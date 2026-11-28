@@ -1,0 +1,7 @@
+name: hello
+publish_to: none
+environment:
+  sdk: ^3.5.0
+dependencies:
+  runtime_sdk:
+    path: ../../sdk

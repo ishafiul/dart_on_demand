@@ -1,0 +1,16 @@
+# Rust build output
+/runtime/target/
+
+# Dart
+.dart_tool/
+build/
+
+# Compiled snapshots (rebuild with ./build.sh)
+/apps/
+*.aot
+
+# OS / editor
+.DS_Store
+.idea/
+.vscode/
+*.swp

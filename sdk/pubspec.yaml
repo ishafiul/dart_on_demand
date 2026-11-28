@@ -1,0 +1,6 @@
+name: runtime_sdk
+description: Minimal SDK for apps run by the runtime.
+version: 0.0.1
+publish_to: none
+environment:
+  sdk: ^3.5.0
