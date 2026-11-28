@@ -1,11 +1,61 @@
 #!/usr/bin/env bash
-# Build the runtime and compile every examples/<name> into apps/<name>.aot
+# Build the runtime and compile every examples/<name> into apps/<name>.aot.
+# Also fetches Dart and the prebuilt rust_http library into .cache/ when missing.
 set -euo pipefail
 cd "$(dirname "$0")"
+source ./env.sh
+
+if [[ ! -x "$DART" ]]; then
+  [[ "$DART_SDK" == "$CACHE/dart-sdk" ]] || { echo "no dart in DART_SDK=$DART_SDK" >&2; exit 1; }
+  echo "downloading Dart $DART_VERSION ($OS-$ARCH)"
+  mkdir -p "$CACHE"
+  curl -fsSL -o "$CACHE/sdk.zip" \
+    "https://storage.googleapis.com/dart-archive/channels/stable/release/$DART_VERSION/sdk/dartsdk-$OS-$ARCH-release.zip"
+  (cd "$CACHE" && unzip -q sdk.zip && rm sdk.zip)
+fi
+"$DART" --version
+
 (cd runtime && cargo build --release)
+
+# `dart compile aot-snapshot` refuses packages with build hooks (rust_http has one),
+# so run the two steps it runs itself: AOT kernel, then gen_snapshot.
+# The hook isn't needed: the app loads the library from RUST_HTTP_LIB at run time.
+aot() { # <package dir> <out.aot>
+  local dill
+  dill=$(mktemp "${TMPDIR:-/tmp}/runtime-aot.XXXXXX")
+  (cd "$1" && "$DART" pub get >/dev/null &&
+    "$DART_SDK/bin/dartaotruntime" "$DART_SDK/bin/snapshots/gen_kernel_aot.dart.snapshot" \
+      --platform "$DART_SDK/lib/_internal/vm_platform_product.dill" \
+      --aot --tfa -Ddart.vm.product=true \
+      --packages .dart_tool/package_config.json -o "$dill" bin/server.dart)
+  "$DART_SDK/bin/utils/gen_snapshot" --snapshot_kind=app-aot-elf --elf="$2" "$dill"
+  rm -f "$dill"
+}
 mkdir -p apps
 for dir in examples/*/; do
   name=$(basename "$dir")
-  (cd "$dir" && dart pub get >/dev/null && dart compile aot-snapshot bin/server.dart -o "../../apps/$name.aot")
+  echo "compiling $name -> apps/$name.aot"
+  aot "$dir" "apps/$name.aot"
 done
-ls -lh apps
+
+# rust_http's prebuilt library. `dart compile aot-snapshot` runs no build hooks,
+# so take the release tag and SHA-256 from the rust_http version pub resolved.
+if [[ ! -f "$RUST_HTTP_LIB" || "$RUST_HTTP_LIB" == "$CACHE/lib/"* ]]; then
+  (cd sdk && "$DART" pub get >/dev/null)
+  pkg=$("$DART" run tool/rust_http_dir.dart sdk)
+  manifest="$pkg/lib/src/native_build/prebuilt_manifest.dart"
+  tag=$(sed -n "s/.*tag: '\([^']*\)'.*/\1/p" "$manifest")
+  asset="$OS-$ARCH-librust_http.$LIB_EXT"
+  sha=$(sed -n "s/.*'$asset': '\([0-9a-f]*\)'.*/\1/p" "$manifest")
+  [[ -n "$tag" && -n "$sha" ]] || { echo "no prebuilt rust_http for $asset in $manifest" >&2; exit 1; }
+  have=$( [[ -f "$RUST_HTTP_LIB" ]] && shasum -a 256 "$RUST_HTTP_LIB" | cut -d' ' -f1 || true)
+  if [[ "$have" != "$sha" ]]; then
+    echo "downloading rust_http library $tag/$asset"
+    mkdir -p "$(dirname "$RUST_HTTP_LIB")"
+    curl -fsSL -o "$RUST_HTTP_LIB.part" "https://github.com/ishafiul/dart_orpc/releases/download/$tag/$asset"
+    got=$(shasum -a 256 "$RUST_HTTP_LIB.part" | cut -d' ' -f1)
+    [[ "$got" == "$sha" ]] || { rm -f "$RUST_HTTP_LIB.part"; echo "SHA-256 mismatch for $asset" >&2; exit 1; }
+    mv "$RUST_HTTP_LIB.part" "$RUST_HTTP_LIB"
+  fi
+fi
+ls -lh apps "$RUST_HTTP_LIB"

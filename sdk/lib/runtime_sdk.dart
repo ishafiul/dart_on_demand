@@ -2,12 +2,18 @@
 ///
 /// The runtime sets APP_SOCKET to a Unix socket path. The app serves HTTP/1.1 on it.
 /// Without APP_SOCKET (local debugging), it listens on PORT or 8081.
+///
+/// HTTP is served by rust_http (Rust owns the sockets and parses HTTP). Snapshots
+/// built with `dart compile aot-snapshot` load its native library from
+/// RUST_HTTP_LIB, which run.sh sets.
 library;
 
 import 'dart:async';
 import 'dart:convert';
 import 'dart:io';
 import 'dart:typed_data';
+
+import 'package:rust_http/rust_http.dart';
 
 class Request {
   Request._(this.method, this.uri, this.headers, this._raw);
@@ -69,11 +75,11 @@ Future<void> serveApp(Handler handler) async {
   if (socketPath != null && socketPath.isNotEmpty) {
     final f = File(socketPath);
     if (f.existsSync()) f.deleteSync();
-    server = await HttpServer.bind(
-        InternetAddress(socketPath, type: InternetAddressType.unix), 0);
+    server = await RustHttpServer.bind(0,
+        address: InternetAddress(socketPath, type: InternetAddressType.unix));
   } else {
     final port = int.tryParse(Platform.environment['PORT'] ?? '') ?? 8081;
-    server = await HttpServer.bind(InternetAddress.loopbackIPv4, port);
+    server = await RustHttpServer.bind(port, address: InternetAddress.loopbackIPv4);
     stdout.writeln('listening on http://127.0.0.1:$port');
   }
 

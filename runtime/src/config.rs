@@ -1,0 +1,144 @@
+//! Settings, read once from `RUNTIME_*` environment variables.
+
+use std::path::PathBuf;
+
+use crate::catalog::limits::{parse_size, Limits};
+use std::time::Duration;
+
+pub struct Config {
+    /// Explicit RUNTIME_LISTEN address, or None for loopback on `port` (v4 + v6).
+    pub listen: Option<String>,
+    pub port: u16,
+    pub apps_dir: PathBuf,
+    /// Where app processes put their Unix sockets.
+    pub socket_dir: PathBuf,
+    /// `dartaotruntime`, which runs `.aot` snapshots.
+    pub aot_runtime: PathBuf,
+    pub idle_timeout: Duration,
+    pub startup_timeout: Duration,
+    pub request_timeout: Duration,
+    pub stop_grace: Duration,
+    pub stats_interval: Duration,
+    pub req_log: ReqLogLevel,
+    /// Spare kept-alive connections per app process.
+    pub pool_max_idle: usize,
+    pub sandbox: SandboxMode,
+    /// cgroup v2 directory the node may manage (Linux); default: its own.
+    pub cgroup_root: Option<PathBuf>,
+    /// Limits for apps whose `<name>.toml` doesn't set them.
+    pub default_limits: Limits,
+}
+
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+pub enum SandboxMode {
+    /// The best sandbox this machine offers; none if there is none (logged).
+    Auto,
+    /// Refuse to start without a sandbox.
+    Required,
+    /// No sandbox (clean environment, private dir and limits still apply).
+    None,
+}
+
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+pub enum ReqLogLevel {
+    /// Every request, with CPU and memory for requests that ran alone.
+    All,
+    /// Only responses with status >= 400.
+    Errors,
+    Off,
+}
+
+impl ReqLogLevel {
+    pub fn describe(self) -> &'static str {
+        match self {
+            ReqLogLevel::All => "all",
+            ReqLogLevel::Errors => "errors only",
+            ReqLogLevel::Off => "off",
+        }
+    }
+}
+
+fn env_secs(name: &str, default: f64) -> Duration {
+    Duration::from_secs_f64(
+        std::env::var(name).ok().and_then(|v| v.parse::<f64>().ok()).unwrap_or(default),
+    )
+}
+
+fn env_parse<T: std::str::FromStr>(name: &str, default: T) -> T {
+    std::env::var(name).ok().and_then(|v| v.parse().ok()).unwrap_or(default)
+}
+
+fn env_bool(name: &str, default: bool) -> Result<bool, String> {
+    match std::env::var(name).as_deref() {
+        Err(_) => Ok(default),
+        Ok("1" | "true" | "yes" | "on") => Ok(true),
+        Ok("0" | "false" | "no" | "off") => Ok(false),
+        Ok(v) => Err(format!("{name}={v:?} is not true|false")),
+    }
+}
+
+fn env_opt<T: std::str::FromStr>(name: &str, default: Option<T>) -> Result<Option<T>, String> {
+    match std::env::var(name).as_deref() {
+        Err(_) => Ok(default),
+        Ok("none" | "unlimited") => Ok(None),
+        Ok(v) => v.parse().map(Some).map_err(|_| format!("{name}={v:?} is not a number")),
+    }
+}
+
+fn find_aot_runtime() -> Option<PathBuf> {
+    if let Ok(p) = std::env::var("RUNTIME_AOT_BIN") {
+        return Some(PathBuf::from(p));
+    }
+    let path = std::env::var_os("PATH")?;
+    std::env::split_paths(&path).map(|d| d.join("dartaotruntime")).find(|p| p.is_file())
+}
+
+impl Config {
+    pub fn from_env() -> Result<Config, String> {
+        let aot_runtime = find_aot_runtime().ok_or(
+            "cannot find `dartaotruntime`. Set RUNTIME_AOT_BIN=/path/to/dart-sdk/bin/dartaotruntime",
+        )?;
+        let req_log = match std::env::var("RUNTIME_REQ_LOG").as_deref() {
+            Ok("errors") => ReqLogLevel::Errors,
+            Ok("off") => ReqLogLevel::Off,
+            Ok("all") | Err(_) => ReqLogLevel::All,
+            Ok(v) => return Err(format!("RUNTIME_REQ_LOG={v:?} is not all|errors|off")),
+        };
+        let sandbox = match std::env::var("RUNTIME_SANDBOX").as_deref() {
+            Ok("auto") | Err(_) => SandboxMode::Auto,
+            Ok("required") => SandboxMode::Required,
+            Ok("none") => SandboxMode::None,
+            Ok(v) => return Err(format!("RUNTIME_SANDBOX={v:?} is not auto|required|none")),
+        };
+        let memory = match std::env::var("RUNTIME_MEMORY") {
+            Ok(v) => parse_size(&v).map_err(|e| format!("RUNTIME_MEMORY: {e}"))?,
+            Err(_) => Some(512 << 20),
+        };
+        let default_limits = Limits {
+            memory,
+            cpu: env_opt("RUNTIME_CPU", None)?,
+            open_files: env_opt("RUNTIME_OPEN_FILES", Some(4096))?,
+            processes: env_opt("RUNTIME_PROCESSES", Some(512))?,
+            network: env_bool("RUNTIME_NETWORK", true)?,
+            subprocess: env_bool("RUNTIME_SUBPROCESS", false)?,
+        };
+        Ok(Config {
+            listen: std::env::var("RUNTIME_LISTEN").ok(),
+            port: env_parse("RUNTIME_PORT", 8080),
+            apps_dir: std::env::var("RUNTIME_APPS").map(PathBuf::from).unwrap_or_else(|_| PathBuf::from("./apps")),
+            // Short path: Unix socket paths are limited to ~104 bytes on macOS.
+            socket_dir: PathBuf::from(format!("/tmp/runtime-{}", std::process::id())),
+            aot_runtime,
+            idle_timeout: env_secs("RUNTIME_IDLE_TIMEOUT", 60.0),
+            startup_timeout: env_secs("RUNTIME_STARTUP_TIMEOUT", 10.0),
+            request_timeout: env_secs("RUNTIME_REQUEST_TIMEOUT", 30.0),
+            stop_grace: env_secs("RUNTIME_STOP_GRACE", 5.0),
+            stats_interval: env_secs("RUNTIME_STATS_INTERVAL", 5.0),
+            req_log,
+            pool_max_idle: env_parse("RUNTIME_POOL_MAX_IDLE", 256),
+            sandbox,
+            cgroup_root: std::env::var_os("RUNTIME_CGROUP").map(PathBuf::from),
+            default_limits,
+        })
+    }
+}

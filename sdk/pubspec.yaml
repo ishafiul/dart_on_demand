@@ -3,4 +3,6 @@ description: Minimal SDK for apps run by the runtime.
 version: 0.0.1
 publish_to: none
 environment:
-  sdk: ^3.5.0
+  sdk: ^3.14.0
+dependencies:
+  rust_http: ^0.1.0-dev.5
