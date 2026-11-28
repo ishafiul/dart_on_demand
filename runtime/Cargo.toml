@@ -11,3 +11,12 @@ http-body-util = "0.1"
 bytes = "1"
 sysinfo = "0.37"
 libc = "0.2"
+mimalloc = { version = "0.1", default-features = false }
+arc-swap = "1"
+crossbeam-queue = "0.3"
+serde = { version = "1", features = ["derive"] }
+toml = { version = "0.9", default-features = false, features = ["parse", "serde"] }
+
+[profile.release]
+lto = "fat"
+codegen-units = 1

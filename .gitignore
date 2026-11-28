@@ -14,3 +14,6 @@ build/
 .idea/
 .vscode/
 *.swp
+
+# Downloaded Dart SDK and rust_http library (build.sh)
+/.cache/

@@ -1,0 +1,26 @@
+//! On-demand runtime for Dart `.aot` apps.
+//!
+//! A request names an app (`Host: hello.localhost` or `x-app: hello`). The node
+//! starts the app's process on first use, proxies requests to it over a Unix
+//! socket, and stops it when idle. See `ARCHITECTURE.md` for how the parts fit
+//! and where planned features go.
+//!
+//! Layers, each depending only on the ones above it:
+//!
+//! - [`config`]: settings from the environment.
+//! - [`telemetry`]: console log, process CPU/memory sampling, request log, stats.
+//! - [`catalog`]: which apps exist and where their artifact is.
+//! - [`launcher`]: how an app's process is started (today: `dartaotruntime`).
+//! - [`upstream`]: kept-alive HTTP connections to one app process.
+//! - [`apps`]: per-app state, the registry, and the supervisor (start, stop, crash).
+//! - [`proxy`]: the public HTTP server: pick the app, admit, forward.
+//! - [`node`]: wires everything together and runs until a signal.
+
+pub mod apps;
+pub mod catalog;
+pub mod config;
+pub mod launcher;
+pub mod node;
+pub mod proxy;
+pub mod telemetry;
+pub mod upstream;

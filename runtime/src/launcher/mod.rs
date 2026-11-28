@@ -1,0 +1,281 @@
+//! How an app's process is started, and how it is confined.
+//!
+//! The process must serve HTTP/1.1 on the Unix socket in `APP_SOCKET`; the
+//! supervisor waits until it accepts a connection.
+//!
+//! Every app, on every platform:
+//! - gets a clean environment: only `APP_*`, `HOME`, `TMPDIR`, `PATH`,
+//!   `RUST_HTTP_LIB` and its own `[env]`, never the runtime's variables;
+//! - runs in its own private directory (home + tmp, removed when it stops);
+//! - has `open_files` as RLIMIT_NOFILE and no core dumps;
+//! - is killed by the supervisor if it goes over `memory` (unless the kernel
+//!   enforces it, below).
+//!
+//! The sandbox adds, by platform ([`Sandbox`]):
+//!
+//! | | macOS: `sandbox-exec` | Linux: bubblewrap + cgroup v2 |
+//! |---|---|---|
+//! | files | reads: system, its artifact, the Dart runtime; writes: its directory | only those paths are mounted (read-only), plus its directory |
+//! | other apps | can't read their files or connect to their sockets | not visible |
+//! | subprocesses | blocked unless `subprocess = true` | no system programs unless `subprocess = true`; `processes` limit (pids.max) |
+//! | network | `network = false` blocks outbound | `network = false`: own network namespace |
+//! | memory | runtime watchdog | kernel limit (memory.max) |
+//! | CPU | not limited | `cpu` (cpu.max) |
+//!
+//! A microVM launcher (Firecracker) would be another [`Launcher`].
+
+pub mod cgroup;
+mod linux;
+mod macos;
+
+use std::collections::BTreeMap;
+use std::path::{Path, PathBuf};
+use std::process::Stdio;
+
+use tokio::process::{Child, Command};
+
+use crate::catalog::AppSpec;
+use crate::config::{Config, SandboxMode};
+
+/// One process start.
+pub struct LaunchCtx<'a> {
+    pub spec: &'a AppSpec,
+    /// The app's private directory (holds the socket, home and tmp).
+    pub dir: &'a Path,
+    pub socket: &'a Path,
+}
+
+pub struct Spawned {
+    pub child: Child,
+    /// The process's cgroup (Linux), removed when dropped.
+    pub cgroup: Option<cgroup::Group>,
+}
+
+pub trait Launcher: Send + Sync {
+    fn spawn(&self, ctx: &LaunchCtx) -> Result<Spawned, String>;
+    /// What runs apps and how they are confined, for the log.
+    fn describe(&self) -> Vec<String>;
+    /// Whether the kernel enforces memory limits (else the supervisor does).
+    fn enforces_memory(&self) -> bool;
+    /// The app's own pid, given the spawned one (a sandbox wrapper may run it
+    /// as a child). None if it isn't running (yet).
+    fn app_pid(&self, spawned: u32) -> Option<u32>;
+}
+
+#[derive(Clone, Debug, PartialEq)]
+pub enum Sandbox {
+    None,
+    /// macOS `sandbox-exec` with a generated profile.
+    SandboxExec,
+    /// Linux bubblewrap, at this path.
+    Bubblewrap(PathBuf),
+}
+
+/// Runs `dartaotruntime <artifact>`, confined as configured.
+pub struct DartAot {
+    pub aot_runtime: PathBuf,
+    /// The rust_http native library the apps load (readable in the sandbox).
+    pub rust_http_lib: Option<PathBuf>,
+    pub sandbox: Sandbox,
+    pub cgroups: Option<cgroup::Cgroups>,
+    /// Warnings found while choosing the sandbox, shown in the banner.
+    pub notes: Vec<String>,
+}
+
+impl DartAot {
+    /// Picks the sandbox for this platform per `RUNTIME_SANDBOX`.
+    pub fn new(cfg: &Config) -> Result<DartAot, String> {
+        let canon = |p: &Path| std::fs::canonicalize(p).unwrap_or_else(|_| p.to_path_buf());
+        let aot_runtime = canon(&cfg.aot_runtime);
+        let rust_http_lib = std::env::var_os("RUST_HTTP_LIB").map(|p| canon(Path::new(&p)));
+        let mut notes = Vec::new();
+        let (sandbox, cgroups) = match cfg.sandbox {
+            SandboxMode::None => (Sandbox::None, None),
+            mode => {
+                let found = detect(cfg, &mut notes);
+                if mode == SandboxMode::Required && found.0 == Sandbox::None {
+                    return Err(format!("RUNTIME_SANDBOX=required, but no sandbox is available: {}", notes.join("; ")));
+                }
+                found
+            }
+        };
+        Ok(DartAot { aot_runtime, rust_http_lib, sandbox, cgroups, notes })
+    }
+
+    /// The environment an app gets: nothing inherited.
+    fn env(&self, ctx: &LaunchCtx) -> BTreeMap<String, String> {
+        let mut env = ctx.spec.env.clone();
+        let mut set = |k: &str, v: &Path| {
+            env.insert(k.to_string(), v.display().to_string());
+        };
+        set("APP_SOCKET", ctx.socket);
+        set("HOME", &ctx.dir.join("home"));
+        set("TMPDIR", &ctx.dir.join("tmp"));
+        if let Some(lib) = &self.rust_http_lib {
+            set("RUST_HTTP_LIB", lib);
+        }
+        env.insert("APP_NAME".into(), ctx.spec.name.clone());
+        env.insert("PATH".into(), "/usr/bin:/bin".into());
+        for k in ["TZ", "LANG"] {
+            if let Ok(v) = std::env::var(k) {
+                env.entry(k.into()).or_insert(v);
+            }
+        }
+        env
+    }
+
+    /// Paths the app must be able to read.
+    fn read_paths(&self, spec: &AppSpec) -> Vec<PathBuf> {
+        // The whole Dart SDK (dart-sdk/, not just bin/): rust_http's library
+        // loader lists dart-sdk/lib even when RUST_HTTP_LIB is set, and fails
+        // if it may not.
+        let bin = self.aot_runtime.parent().unwrap_or(&self.aot_runtime);
+        let sdk = if bin.file_name().is_some_and(|n| n == "bin") { bin.parent().unwrap_or(bin) } else { bin };
+        let mut v = vec![std::fs::canonicalize(&spec.artifact).unwrap_or_else(|_| spec.artifact.clone()), sdk.to_path_buf()];
+        v.extend(self.rust_http_lib.clone());
+        v
+    }
+}
+
+impl Launcher for DartAot {
+    fn spawn(&self, ctx: &LaunchCtx) -> Result<Spawned, String> {
+        for sub in ["home", "tmp"] {
+            std::fs::create_dir_all(ctx.dir.join(sub)).map_err(|e| format!("create app dir: {e}"))?;
+        }
+        let limits = &ctx.spec.limits;
+        let artifact = std::fs::canonicalize(&ctx.spec.artifact).unwrap_or_else(|_| ctx.spec.artifact.clone());
+        let mut cmd = match &self.sandbox {
+            Sandbox::None => Command::new(&self.aot_runtime),
+            Sandbox::SandboxExec => {
+                let profile = macos::profile(ctx.dir, &self.read_paths(ctx.spec), limits);
+                let mut c = Command::new("/usr/bin/sandbox-exec");
+                c.arg("-p").arg(profile).arg(&self.aot_runtime);
+                c
+            }
+            Sandbox::Bubblewrap(bwrap) => {
+                let mut c = Command::new(bwrap);
+                c.args(linux::bwrap_args(ctx.dir, &self.read_paths(ctx.spec), limits)).arg("--").arg(&self.aot_runtime);
+                c
+            }
+        };
+        cmd.arg(&artifact)
+            .env_clear()
+            .envs(self.env(ctx))
+            .current_dir(ctx.dir.join("home"))
+            .stdin(Stdio::null())
+            .stdout(Stdio::piped())
+            .stderr(Stdio::piped())
+            .kill_on_drop(true);
+
+        let group = match &self.cgroups {
+            Some(cg) => Some(cg.create(&ctx.spec.name, ctx.dir, limits)?),
+            None => None,
+        };
+        let procs_fd = group.as_ref().map(|g| g.procs_fd()).transpose()?;
+        let nofile = limits.open_files;
+        // SAFETY: runs in the forked child before exec; only async-signal-safe
+        // calls (setrlimit, getpid, write).
+        unsafe {
+            cmd.pre_exec(move || {
+                let none = libc::rlimit { rlim_cur: 0, rlim_max: 0 };
+                libc::setrlimit(libc::RLIMIT_CORE, &none);
+                if let Some(n) = nofile {
+                    let r = libc::rlimit { rlim_cur: n as libc::rlim_t, rlim_max: n as libc::rlim_t };
+                    if libc::setrlimit(libc::RLIMIT_NOFILE, &r) != 0 {
+                        return Err(std::io::Error::last_os_error());
+                    }
+                }
+                if let Some(fd) = procs_fd {
+                    // Join the app's cgroup before exec, so the app and all
+                    // its children are limited from the first instruction.
+                    let mut buf = [0u8; 20];
+                    let mut n = libc::getpid() as u64;
+                    let mut i = buf.len();
+                    loop {
+                        i -= 1;
+                        buf[i] = b'0' + (n % 10) as u8;
+                        n /= 10;
+                        if n == 0 {
+                            break;
+                        }
+                    }
+                    let len = buf.len() - i;
+                    if libc::write(fd, buf[i..].as_ptr().cast(), len) != len as isize {
+                        return Err(std::io::Error::last_os_error());
+                    }
+                }
+                Ok(())
+            });
+        }
+        let child = cmd.spawn().map_err(|e| format!("spawn failed: {e}"));
+        if let Some(fd) = procs_fd {
+            unsafe { libc::close(fd) };
+        }
+        Ok(Spawned { child: child?, cgroup: group })
+    }
+
+    fn describe(&self) -> Vec<String> {
+        let mut v = vec![format!("runtime  {}", self.aot_runtime.display())];
+        if let Some(lib) = &self.rust_http_lib {
+            v.push(format!("rust_http {}", lib.display()));
+        }
+        v.push(match (&self.sandbox, &self.cgroups) {
+            (Sandbox::None, None) => "sandbox  none (apps run as this user; RUNTIME_SANDBOX=none)".into(),
+            (Sandbox::SandboxExec, _) => {
+                "sandbox  sandbox-exec: files, other apps, subprocesses, network; memory by watchdog, cpu not limited".into()
+            }
+            (Sandbox::Bubblewrap(_), Some(cg)) => {
+                format!("sandbox  bubblewrap + cgroups ({}): files, processes, network, memory, cpu", cg.root().display())
+            }
+            (Sandbox::Bubblewrap(_), None) => "sandbox  bubblewrap: files, network; memory by watchdog, cpu not limited".into(),
+            (Sandbox::None, Some(cg)) => format!("sandbox  cgroups only ({}): memory, cpu, processes", cg.root().display()),
+        });
+        v.extend(self.notes.iter().map(|n| format!("note     {n}")));
+        v
+    }
+
+    fn enforces_memory(&self) -> bool {
+        self.cgroups.is_some()
+    }
+
+    fn app_pid(&self, spawned: u32) -> Option<u32> {
+        match self.sandbox {
+            // bwrap -> bwrap (pid 1 of the namespace) -> dartaotruntime
+            Sandbox::Bubblewrap(_) => linux::find_descendant(spawned, &self.aot_runtime),
+            // sandbox-exec execs the runtime in place
+            _ => Some(spawned),
+        }
+    }
+}
+
+/// The best sandbox this machine offers.
+fn detect(cfg: &Config, notes: &mut Vec<String>) -> (Sandbox, Option<cgroup::Cgroups>) {
+    if cfg!(target_os = "macos") {
+        if Path::new("/usr/bin/sandbox-exec").exists() {
+            return (Sandbox::SandboxExec, None);
+        }
+        notes.push("/usr/bin/sandbox-exec not found".into());
+        return (Sandbox::None, None);
+    }
+    if cfg!(target_os = "linux") {
+        let bwrap = which("bwrap");
+        if bwrap.is_none() {
+            notes.push("bubblewrap (bwrap) not found; install it to confine files and network".into());
+        }
+        let cgroups = match cgroup::Cgroups::setup(cfg.cgroup_root.clone()) {
+            Ok(c) => Some(c),
+            Err(e) => {
+                notes.push(format!("cgroup limits unavailable ({e}); memory by watchdog, cpu not limited"));
+                None
+            }
+        };
+        return (bwrap.map(Sandbox::Bubblewrap).unwrap_or(Sandbox::None), cgroups);
+    }
+    notes.push("no sandbox for this OS".into());
+    (Sandbox::None, None)
+}
+
+fn which(bin: &str) -> Option<PathBuf> {
+    let path = std::env::var_os("PATH")?;
+    std::env::split_paths(&path).map(|d| d.join(bin)).find(|p| p.is_file())
+}

@@ -1,0 +1,8 @@
+name: probe
+description: Tries what a sandboxed app should not be able to do. For testing the runtime's isolation.
+publish_to: none
+environment:
+  sdk: ^3.14.0
+dependencies:
+  runtime_sdk:
+    path: ../../sdk

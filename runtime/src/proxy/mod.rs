@@ -1,0 +1,69 @@
+//! The public HTTP server.
+//!
+//! - [`resolve`]: which app a request is for (Host subdomain, `x-app`).
+//! - [`handler`]: per request: find the app, enter it (fast path or via the
+//!   supervisor), forward, and stream the response back.
+//! - [`forward`]: sends a request to the app over a kept connection.
+//! - [`conn`]: state kept per client connection (its app, its app connection).
+//! - [`body`]: the response body wrapper that finishes a request when it ends.
+//! - [`reqlog`]: one log line per request.
+//!
+//! On several nodes, a router in front would use the same `resolve` rules and
+//! pick a node by the load each node reports.
+
+pub mod body;
+pub mod conn;
+pub mod forward;
+pub mod handler;
+pub mod reqlog;
+pub mod resolve;
+
+use std::sync::Arc;
+
+use hyper::server::conn::http1;
+use hyper::service::service_fn;
+use hyper_util::rt::TokioIo;
+use tokio::net::TcpListener;
+
+use crate::config::Config;
+use crate::node::Node;
+
+/// Binds the listen addresses. By default both loopbacks: `*.localhost`
+/// resolves to ::1 first, and another process on [::1]:port would otherwise
+/// silently answer those requests.
+pub async fn bind(cfg: &Config) -> Result<Vec<TcpListener>, String> {
+    let mut listeners = Vec::new();
+    match &cfg.listen {
+        Some(addr) => listeners.push(TcpListener::bind(addr).await.map_err(|e| format!("cannot listen on {addr}: {e}"))?),
+        None => {
+            for addr in [format!("127.0.0.1:{}", cfg.port), format!("[::1]:{}", cfg.port)] {
+                listeners.push(TcpListener::bind(&addr).await.map_err(|e| {
+                    format!(
+                        "cannot listen on {addr}: {e}\n       another process uses port {}; pick another with RUNTIME_PORT=",
+                        cfg.port
+                    )
+                })?);
+            }
+        }
+    }
+    Ok(listeners)
+}
+
+/// Accepts connections forever, one task per connection.
+pub fn serve(node: Arc<Node>, listeners: Vec<TcpListener>) {
+    for listener in listeners {
+        let node = node.clone();
+        tokio::spawn(async move {
+            loop {
+                let Ok((stream, _)) = listener.accept().await else { continue };
+                let _ = stream.set_nodelay(true);
+                let node = node.clone();
+                tokio::spawn(async move {
+                    let ctx = Arc::new(conn::ConnCtx::new());
+                    let svc = service_fn(move |req| handler::handle(node.clone(), ctx.clone(), req));
+                    let _ = http1::Builder::new().serve_connection(TokioIo::new(stream), svc).await;
+                });
+            }
+        });
+    }
+}

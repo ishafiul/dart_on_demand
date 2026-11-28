@@ -1,0 +1,165 @@
+//! One request: find the app, enter a running instance, forward, stream back.
+#![allow(clippy::result_large_err)] // error responses are the slow path
+
+use std::convert::Infallible;
+use std::sync::atomic::Ordering;
+use std::sync::Arc;
+
+use bytes::Bytes;
+use http_body_util::{Either, Full};
+use hyper::body::Incoming;
+use hyper::{Request, Response, StatusCode};
+
+use super::body::{text, AppBody, InFlight, RespBody};
+use super::conn::ConnCtx;
+use super::forward::{forward, FwdErr};
+use super::reqlog::{Measured, ReqLog};
+use super::resolve::{app_name, valid_name};
+use crate::apps::supervisor::Ensured;
+use crate::apps::{App, Instance};
+use crate::node::Node;
+use crate::telemetry::procstat::sample;
+
+pub async fn handle(node: Arc<Node>, ctx: Arc<ConnCtx>, req: Request<Incoming>) -> Result<Response<RespBody>, Infallible> {
+    let mut rl = ReqLog::new(node.cfg.req_log, &req);
+    match route(&node, &ctx, req, &mut rl).await {
+        Ok(ok) => {
+            rl.status = ok.parts.status.as_u16();
+            let body = AppBody {
+                inner: ok.body,
+                ended: false,
+                conn: Some((ok.conn, ok.instance)),
+                ctx,
+                log: rl,
+                in_flight: ok.in_flight,
+            };
+            Ok(Response::from_parts(ok.parts, Either::Right(body)))
+        }
+        Err((app, resp)) => {
+            rl.status = resp.status().as_u16();
+            rl.write(&app);
+            Ok(resp.map(Either::Left))
+        }
+    }
+}
+
+/// The app's response head; its body still streams from the app.
+struct Forwarded {
+    parts: hyper::http::response::Parts,
+    body: Incoming,
+    conn: crate::upstream::Conn,
+    instance: Arc<Instance>,
+    in_flight: InFlight,
+}
+
+/// An error response, and the app label for its log line.
+type Fail = (String, Response<Full<Bytes>>);
+
+fn not_found(node: &Node, name: &str) -> Response<Full<Bytes>> {
+    text(
+        StatusCode::NOT_FOUND,
+        format!(
+            "app '{name}' not found ({}/{name}.aot)\navailable: {:?}\n",
+            node.apps.catalog.describe(),
+            node.apps.available()
+        ),
+    )
+}
+
+async fn route(node: &Node, ctx: &ConnCtx, req: Request<Incoming>, rl: &mut ReqLog) -> Result<Forwarded, Fail> {
+    let Some(name) = app_name(&req) else {
+        rl.note = "no app selected".into();
+        let msg = format!(
+            "no app selected. Use Host: <app>.localhost or header x-app: <app>\navailable: {:?}\n",
+            node.apps.available()
+        );
+        return Err(("-".into(), text(StatusCode::BAD_REQUEST, msg)));
+    };
+    if !valid_name(name) {
+        rl.note = format!("invalid app name {name:?}");
+        return Err((name.chars().take(64).collect(), text(StatusCode::BAD_REQUEST, "invalid app name\n")));
+    }
+    let Some(app) = ctx.app(&node.apps, name) else {
+        rl.note = "no such .aot".into();
+        return Err((name.to_string(), not_found(node, name)));
+    };
+    app.counters.requests.fetch_add(1, Ordering::Relaxed);
+
+    let deadline = tokio::time::Instant::now() + node.cfg.request_timeout;
+    let mut req = req;
+    let mut retried = false;
+    loop {
+        let (instance, cold, before) = enter(node, &app, retried, rl).await?;
+        let in_flight = InFlight(app.clone());
+        measure(rl, &app, &instance, before);
+        if cold {
+            rl.note = "cold start".into();
+        }
+
+        match tokio::time::timeout_at(deadline, forward(ctx, &instance, req)).await {
+            Ok(Ok((resp, conn))) => {
+                let (parts, body) = resp.into_parts();
+                return Ok(Forwarded { parts, body, conn, instance, in_flight });
+            }
+            // Could not connect, and the request was not sent: the process may
+            // have died. Check it (and restart) once via the supervisor.
+            Ok(Err(FwdErr::Connect(_, r))) if !retried => {
+                drop(in_flight);
+                retried = true;
+                req = *r;
+            }
+            Ok(Err(FwdErr::Connect(e, _))) | Ok(Err(FwdErr::Other(e))) => {
+                drop(in_flight);
+                rl.proc = None;
+                let body = format!("app '{}' error: {e}\n", app.name());
+                rl.note = e;
+                return Err((app.name().to_string(), text(StatusCode::BAD_GATEWAY, body)));
+            }
+            Err(_) => {
+                drop(in_flight);
+                rl.proc = None;
+                rl.note = format!("no response within {:?}", node.cfg.request_timeout);
+                let body = format!("app '{}' timed out\n", app.name());
+                return Err((app.name().to_string(), text(StatusCode::GATEWAY_TIMEOUT, body)));
+            }
+        }
+    }
+}
+
+/// Enters a running instance: lock-free if one runs, else via the supervisor
+/// (start, or restart after a crash). `force_check` skips the fast path.
+async fn enter(node: &Node, app: &Arc<App>, force_check: bool, rl: &mut ReqLog) -> Result<(Arc<Instance>, bool, usize), Fail> {
+    if !force_check {
+        if let Some((i, before)) = app.try_enter() {
+            return Ok((i, false, before));
+        }
+    }
+    match node.supervisor.ensure_running(app).await {
+        Ensured::Ready { instance, cold, before } => Ok((instance, cold, before)),
+        Ensured::Gone => {
+            node.apps.forget(app);
+            rl.note = "no such .aot".into();
+            Err((app.name().to_string(), not_found(node, app.name())))
+        }
+        Ensured::Failed(e) => {
+            rl.note = "start failed".into();
+            let body = format!("app '{}' failed to start: {e}\n", app.name());
+            Err((app.name().to_string(), text(StatusCode::BAD_GATEWAY, body)))
+        }
+    }
+}
+
+/// Measures only requests that start alone: overlapping ones share the
+/// process's CPU and memory, so a per-request number would be wrong.
+fn measure(rl: &mut ReqLog, app: &Arc<App>, instance: &Instance, before: usize) {
+    rl.proc = None;
+    if !rl.measures() {
+        return;
+    }
+    let seq = app.counters.started_reqs.fetch_add(1, Ordering::SeqCst) + 1;
+    if before == 0 {
+        if let Some(b) = sample(instance.pid) {
+            rl.proc = Some(Measured { app: app.clone(), pid: instance.pid, before: b, seq });
+        }
+    }
+}
