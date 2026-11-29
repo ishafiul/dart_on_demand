@@ -1,8 +1,8 @@
 //! Starts, stops and restarts app processes, and enforces their limits.
 //!
 //! All of it runs under the app's lock (`App::proc`): a cold start, crash
-//! detection, a limit kill, an idle stop, shutdown. Requests to a running app
-//! never take it.
+//! detection, a limit kill, an idle stop, a move to a new deploy, shutdown.
+//! Requests to a running app never take it.
 
 use std::path::PathBuf;
 use std::sync::atomic::Ordering;
@@ -13,7 +13,7 @@ use tokio::io::{AsyncBufReadExt, BufReader};
 
 use super::app::{App, DirGuard, Instance, Running};
 use super::registry::Registry;
-use crate::catalog::{AppSpec, Catalog};
+use crate::catalog::{AppSpec, Catalog, Revision};
 use crate::launcher::{LaunchCtx, Launcher};
 use crate::telemetry::format::{mb, ms};
 use crate::telemetry::log::{log, Event};
@@ -27,6 +27,8 @@ pub struct Supervisor {
     pub startup_timeout: Duration,
     pub stop_grace: Duration,
     pub idle_timeout: Duration,
+    /// How long a move to a new version waits for requests in flight.
+    pub drain_timeout: Duration,
     pub pool_max_idle: usize,
 }
 
@@ -51,7 +53,12 @@ impl Supervisor {
         }
         let cold = guard.is_none();
         if cold {
-            let spec = match self.catalog.load(app.name()) {
+            // May download a build: keep it off the async worker threads.
+            let (catalog, name) = (self.catalog.clone(), app.name().to_string());
+            let loaded = tokio::task::spawn_blocking(move || catalog.load(&name))
+                .await
+                .unwrap_or_else(|e| Err(format!("catalog: {e}")));
+            let spec = match loaded {
                 Ok(Some(s)) => s,
                 Ok(None) => return Ensured::Gone,
                 Err(e) => {
@@ -120,7 +127,8 @@ impl Supervisor {
         }
         let pid = self.launcher.app_pid(spawned_pid).unwrap_or(spawned_pid);
         app.counters.starts.fetch_add(1, Ordering::Relaxed);
-        log(Event::Start, app.name(), format!("pid {pid}, ready in {}{}", ms(t0.elapsed()), limits_note(&spec)));
+        let version = spec.version.as_deref().map(|v| format!("version {v}, ")).unwrap_or_default();
+        log(Event::Start, app.name(), format!("{version}pid {pid}, ready in {}{}", ms(t0.elapsed()), limits_note(&spec)));
         let instance = Arc::new(Instance { pid, started: Instant::now(), pool, spec: Arc::new(spec) });
         Ok(Running { child, instance, cgroup: spawned.cgroup, _dir: dir_guard })
     }
@@ -150,7 +158,7 @@ impl Supervisor {
     }
 
     /// Every 500ms: notice crashed processes, enforce memory limits the kernel
-    /// doesn't, and stop idle processes.
+    /// doesn't, move apps to a new deploy, and stop idle processes.
     pub async fn reap(&self, registry: &Registry) {
         loop {
             tokio::time::sleep(Duration::from_millis(500)).await;
@@ -183,12 +191,43 @@ impl Supervisor {
                         }
                     }
                 }
+                match self.catalog.revision(app.name()) {
+                    Revision::Is(v) if r.instance.spec.version.as_deref() != Some(v.as_str()) => {
+                        // New requests wait on the lock, then start the new version.
+                        let r = guard.take().unwrap();
+                        self.drain(&app).await;
+                        self.stop(&app, r, &format!("replaced by version {v}")).await;
+                        continue;
+                    }
+                    Revision::Missing => {
+                        let r = guard.take().unwrap();
+                        self.drain(&app).await;
+                        self.stop(&app, r, "removed").await;
+                        registry.forget(&app);
+                        continue;
+                    }
+                    _ => {}
+                }
                 let idle = app.idle_for();
                 if idle >= self.idle_timeout && app.close_if_idle() {
                     let r = guard.take().unwrap();
                     self.stop(&app, r, &format!("idle {:.0}s", idle.as_secs_f64())).await;
                 }
             }
+        }
+    }
+
+    /// Closes the gate and waits for requests in flight to finish, up to
+    /// `drain_timeout`. Under the app's lock.
+    async fn drain(&self, app: &App) {
+        app.close();
+        let deadline = Instant::now() + self.drain_timeout;
+        while app.in_flight() > 0 {
+            if Instant::now() > deadline {
+                log(Event::Warn, app.name(), format!("{} requests still running after {:?}, stopping anyway", app.in_flight(), self.drain_timeout));
+                return;
+            }
+            tokio::time::sleep(Duration::from_millis(1)).await;
         }
     }
 

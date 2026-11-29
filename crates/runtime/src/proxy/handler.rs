@@ -58,11 +58,14 @@ type Fail = (String, Response<Full<Bytes>>);
 fn not_found(node: &Node, name: &str) -> Response<Full<Bytes>> {
     text(
         StatusCode::NOT_FOUND,
-        format!(
-            "app '{name}' not found ({}/{name}.aot)\navailable: {:?}\n",
-            node.apps.catalog.describe(),
-            node.apps.available()
-        ),
+        match node.cfg.bucket {
+            Some(_) => format!("app '{name}' not found\navailable: {:?}\n", node.apps.available()),
+            None => format!(
+                "app '{name}' not found ({}/{name}.aot)\navailable: {:?}\n",
+                node.apps.catalog.describe(),
+                node.apps.available()
+            ),
+        },
     )
 }
 
@@ -80,7 +83,7 @@ async fn route(node: &Node, ctx: &ConnCtx, req: Request<Incoming>, rl: &mut ReqL
         return Err((name.chars().take(64).collect(), text(StatusCode::BAD_REQUEST, "invalid app name\n")));
     }
     let Some(app) = ctx.app(&node.apps, name) else {
-        rl.note = "no such .aot".into();
+        rl.note = "no such app".into();
         return Err((name.to_string(), not_found(node, name)));
     };
     app.counters.requests.fetch_add(1, Ordering::Relaxed);
@@ -138,7 +141,7 @@ async fn enter(node: &Node, app: &Arc<App>, force_check: bool, rl: &mut ReqLog) 
         Ensured::Ready { instance, cold, before } => Ok((instance, cold, before)),
         Ensured::Gone => {
             node.apps.forget(app);
-            rl.note = "no such .aot".into();
+            rl.note = "no such app".into();
             Err((app.name().to_string(), not_found(node, app.name())))
         }
         Ensured::Failed(e) => {

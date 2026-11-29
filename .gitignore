@@ -1,5 +1,5 @@
 # Rust build output
-/runtime/target/
+/target/
 
 # Dart
 .dart_tool/
@@ -17,3 +17,6 @@ build/
 
 # Downloaded Dart SDK and rust_http library (build.sh)
 /.cache/
+
+# Local credentials (copy .env.example)
+.env

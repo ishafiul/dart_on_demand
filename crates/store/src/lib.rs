@@ -1,0 +1,16 @@
+//! The bucket format, shared by the runtime (which reads it) and the `dod`
+//! CLI (which writes it).
+//!
+//! - [`blob`]: the storage itself (today a directory; later S3, R2, GCS).
+//! - [`bucket`]: the layout on top of it: builds, versions, the live version.
+//! - [`settings`]: an app's limits and env, as written in its `.toml`.
+
+pub mod blob;
+pub mod bucket;
+pub mod settings;
+
+/// App names: letters, digits, `-` and `_`, at most 64. They become a
+/// subdomain, a bucket key and part of a path, so nothing else is allowed.
+pub fn valid_name(n: &str) -> bool {
+    !n.is_empty() && n.len() <= 64 && n.chars().all(|c| c.is_ascii_alphanumeric() || c == '-' || c == '_')
+}

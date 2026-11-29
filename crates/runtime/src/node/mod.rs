@@ -10,7 +10,7 @@ pub mod stats;
 use std::sync::Arc;
 
 use crate::apps::{Registry, Supervisor};
-use crate::catalog::{Catalog, DirCatalog};
+use crate::catalog::{BucketCatalog, Catalog, DirCatalog};
 use crate::config::Config;
 use crate::launcher::{DartAot, Launcher};
 use crate::proxy;
@@ -24,8 +24,20 @@ pub struct Node {
 
 impl Node {
     pub fn new(cfg: Config) -> Result<Node, String> {
-        let catalog: Arc<dyn Catalog> =
-            Arc::new(DirCatalog { dir: cfg.apps_dir.clone(), defaults: cfg.default_limits.clone() });
+        let catalog: Arc<dyn Catalog> = match &cfg.bucket {
+            Some(url) => {
+                // dartaotruntime is <sdk>/bin/dartaotruntime; the SDK has a `version` file.
+                let sdk = cfg.aot_runtime.parent().and_then(|bin| bin.parent());
+                let node = store::bucket::Built {
+                    dart: sdk.and_then(store::bucket::sdk_version).unwrap_or_default(),
+                    target: store::bucket::host_target(),
+                };
+                let c = BucketCatalog::open(store::blob::open(url)?, cfg.cache_dir.clone(), cfg.default_limits.clone(), node)?;
+                c.watch(cfg.deploy_poll);
+                c
+            }
+            None => Arc::new(DirCatalog { dir: cfg.apps_dir.clone(), defaults: cfg.default_limits.clone() }),
+        };
         let launcher: Box<dyn Launcher> = Box::new(DartAot::new(&cfg)?);
         let supervisor = Supervisor {
             launcher,
@@ -34,6 +46,7 @@ impl Node {
             startup_timeout: cfg.startup_timeout,
             stop_grace: cfg.stop_grace,
             idle_timeout: cfg.idle_timeout,
+            drain_timeout: cfg.request_timeout,
             pool_max_idle: cfg.pool_max_idle,
         };
         Ok(Node { apps: Registry::new(catalog), supervisor, cfg })
@@ -78,13 +91,14 @@ fn banner(node: &Node) {
     let l = &cfg.default_limits;
     let opt = |v: Option<String>| v.unwrap_or_else(|| "none".into());
     cont(format!(
-        "limits   mem {}, cpu {}, open files {}, processes {}, network {}, subprocess {} (per app: apps/<name>.toml)",
+        "limits   mem {}, cpu {}, open files {}, processes {}, network {}, subprocess {} (per app: {})",
         opt(l.memory.map(crate::telemetry::format::mb)),
         opt(l.cpu.map(|c| c.to_string())),
         opt(l.open_files.map(|c| c.to_string())),
         opt(l.processes.map(|c| c.to_string())),
         if l.network { "on" } else { "off" },
         if l.subprocess { "on" } else { "off" },
+        if cfg.bucket.is_some() { "dod deploy --settings" } else { "apps/<name>.toml" },
     ));
     cont(format!(
         "timeouts idle {}s, startup {}s, request {}s; stats every {}s",
@@ -98,9 +112,19 @@ fn banner(node: &Node) {
         cfg.req_log.describe(),
         cfg.pool_max_idle
     ));
-    log(
-        Event::Info,
-        "-",
-        format!("apps in {}: {}", node.apps.catalog.describe(), node.apps.available().join(", ")),
-    );
+    let names = node.apps.available();
+    let shown = if names.is_empty() { "none yet".to_string() } else { names.join(", ") };
+    match &cfg.bucket {
+        Some(_) => log(
+            Event::Info,
+            "-",
+            format!(
+                "apps in {}: {shown}  (checked every {}s; builds cached in {})",
+                node.apps.catalog.describe(),
+                cfg.deploy_poll.as_secs_f64(),
+                cfg.cache_dir.display()
+            ),
+        ),
+        None => log(Event::Info, "-", format!("apps in {}: {shown}", node.apps.catalog.describe())),
+    }
 }

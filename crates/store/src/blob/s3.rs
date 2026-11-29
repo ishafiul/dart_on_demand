@@ -1,0 +1,207 @@
+//! An S3-compatible bucket: RustFS (the local container in `compose.yaml`),
+//! MinIO, Cloudflare R2, AWS S3.
+//!
+//! `s3://<bucket>`, with the connection from the environment (`.env`):
+//!
+//! | Var | |
+//! |---|---|
+//! | `S3_ENDPOINT` | `http://127.0.0.1:9000` for the local RustFS; default AWS for the region |
+//! | `AWS_REGION` | `us-east-1` by default |
+//! | `AWS_ACCESS_KEY_ID`, `AWS_SECRET_ACCESS_KEY` | required |
+//!
+//! Requests are signed (SigV4, by `rusty-s3`) and sent with a blocking HTTP
+//! client (`ureq`), with path-style URLs (`<endpoint>/<bucket>/<key>`), which
+//! every S3-compatible server accepts. A single PUT is atomic, so readers see
+//! the old or the new object.
+
+use std::path::Path;
+use std::time::Duration;
+
+use rusty_s3::actions::ListObjectsV2;
+use rusty_s3::{Bucket, Credentials, S3Action, UrlStyle};
+use ureq::Agent;
+
+use super::{check_key, BlobStore};
+
+/// How long a signed URL is valid; requests are sent right away.
+const SIGN_FOR: Duration = Duration::from_secs(300);
+
+pub struct S3Store {
+    bucket: Bucket,
+    creds: Credentials,
+    agent: Agent,
+    endpoint: String,
+}
+
+fn env(name: &str) -> Option<String> {
+    std::env::var(name).ok().filter(|v| !v.is_empty())
+}
+
+impl S3Store {
+    /// The bucket `name`, with the endpoint and credentials from the environment.
+    pub fn from_env(name: &str) -> Result<S3Store, String> {
+        let region = env("AWS_REGION").or_else(|| env("AWS_DEFAULT_REGION")).unwrap_or_else(|| "us-east-1".into());
+        let endpoint = env("S3_ENDPOINT").unwrap_or_else(|| format!("https://s3.{region}.amazonaws.com"));
+        let key = env("AWS_ACCESS_KEY_ID").ok_or("AWS_ACCESS_KEY_ID is not set (put it in .env, see .env.example)")?;
+        let secret =
+            env("AWS_SECRET_ACCESS_KEY").ok_or("AWS_SECRET_ACCESS_KEY is not set (put it in .env, see .env.example)")?;
+        if name.is_empty() || name.contains('/') {
+            return Err(format!("bucket \"s3://{name}\": use s3://<bucket-name>"));
+        }
+        let url = endpoint.parse().map_err(|e| format!("S3_ENDPOINT={endpoint:?}: {e}"))?;
+        let bucket = Bucket::new(url, UrlStyle::Path, name.to_string(), region)
+            .map_err(|e| format!("bucket s3://{name} at {endpoint}: {e}"))?;
+        let agent: Agent = Agent::config_builder()
+            .http_status_as_error(false)
+            .timeout_global(Some(Duration::from_secs(60)))
+            .build()
+            .into();
+        Ok(S3Store { bucket, creds: Credentials::new(key, secret), agent, endpoint })
+    }
+
+    fn call<B>(&self, what: &str, r: Result<ureq::http::Response<B>, ureq::Error>) -> Result<ureq::http::Response<B>, String> {
+        r.map_err(|e| format!("{what}: cannot reach {}: {e} (is the bucket server running? `docker compose up -d`)", self.endpoint))
+    }
+
+    /// Turns a non-2xx answer into an error, with the S3 error code.
+    fn check(&self, what: &str, mut resp: ureq::http::Response<ureq::Body>) -> Result<ureq::http::Response<ureq::Body>, String> {
+        let status = resp.status().as_u16();
+        if (200..300).contains(&status) {
+            return Ok(resp);
+        }
+        let body = resp.body_mut().read_to_string().unwrap_or_default();
+        let code = between(&body, "<Code>", "</Code>").unwrap_or("");
+        let hint = match (status, code) {
+            (403, _) | (_, "InvalidAccessKeyId" | "SignatureDoesNotMatch") => {
+                " (check AWS_ACCESS_KEY_ID / AWS_SECRET_ACCESS_KEY)"
+            }
+            (_, "NoSuchBucket") => " (it's created on the first `dod deploy`)",
+            _ => "",
+        };
+        Err(format!("{what}: {} answered {status} {code}{hint}", self.describe()))
+    }
+
+    /// Creates the bucket if it doesn't exist.
+    fn create_if_missing(&self) -> Result<(), String> {
+        let url = self.bucket.head_bucket(Some(&self.creds)).sign(SIGN_FOR);
+        let resp = self.call("check bucket", self.agent.head(url.as_str()).call())?;
+        match resp.status().as_u16() {
+            200..=299 => Ok(()),
+            404 => {
+                let action = self.bucket.create_bucket(&self.creds);
+                let body = action.body();
+                let url = action.sign(SIGN_FOR);
+                let resp = self.call("create bucket", self.agent.put(url.as_str()).send(body.as_bytes()))?;
+                self.check("create bucket", resp).map(|_| ())
+            }
+            _ => self.check("check bucket", resp).map(|_| ()),
+        }
+    }
+}
+
+fn between<'a>(s: &'a str, open: &str, close: &str) -> Option<&'a str> {
+    let start = s.find(open)? + open.len();
+    let end = s[start..].find(close)? + start;
+    Some(&s[start..end])
+}
+
+impl BlobStore for S3Store {
+    fn get(&self, key: &str) -> Result<Option<Vec<u8>>, String> {
+        check_key(key)?;
+        let url = self.bucket.get_object(Some(&self.creds), key).sign(SIGN_FOR);
+        let resp = self.call(key, self.agent.get(url.as_str()).call())?;
+        if resp.status().as_u16() == 404 {
+            return Ok(None);
+        }
+        let mut resp = self.check(key, resp)?;
+        resp.body_mut().read_to_vec().map(Some).map_err(|e| format!("{key}: {e}"))
+    }
+
+    fn put(&self, key: &str, data: &[u8]) -> Result<(), String> {
+        check_key(key)?;
+        let url = self.bucket.put_object(Some(&self.creds), key).sign(SIGN_FOR);
+        let resp = self.call(key, self.agent.put(url.as_str()).send(data))?;
+        self.check(key, resp).map(|_| ())
+    }
+
+    fn put_file(&self, key: &str, src: &Path) -> Result<(), String> {
+        // S3 needs the length up front; builds are a few MB, so read it whole.
+        let data = std::fs::read(src).map_err(|e| format!("{}: {e}", src.display()))?;
+        self.put(key, &data)
+    }
+
+    fn fetch(&self, key: &str, dest: &Path) -> Result<bool, String> {
+        check_key(key)?;
+        let url = self.bucket.get_object(Some(&self.creds), key).sign(SIGN_FOR);
+        let resp = self.call(key, self.agent.get(url.as_str()).call())?;
+        if resp.status().as_u16() == 404 {
+            return Ok(false);
+        }
+        let resp = self.check(key, resp)?;
+        let mut file = std::fs::File::create(dest).map_err(|e| format!("{}: {e}", dest.display()))?;
+        let mut reader = resp.into_body().into_reader();
+        std::io::copy(&mut reader, &mut file).map_err(|e| format!("{key} -> {}: {e}", dest.display()))?;
+        Ok(true)
+    }
+
+    fn exists(&self, key: &str) -> Result<bool, String> {
+        check_key(key)?;
+        let url = self.bucket.head_object(Some(&self.creds), key).sign(SIGN_FOR);
+        let resp = self.call(key, self.agent.head(url.as_str()).call())?;
+        match resp.status().as_u16() {
+            404 => Ok(false),
+            _ => self.check(key, resp).map(|_| true),
+        }
+    }
+
+    fn children(&self, prefix: &str) -> Result<Vec<String>, String> {
+        check_key(prefix.trim_end_matches('/'))?;
+        let mut names = Vec::new();
+        let mut token: Option<String> = None;
+        loop {
+            let mut action = self.bucket.list_objects_v2(Some(&self.creds));
+            action.with_prefix(prefix);
+            action.with_delimiter("/");
+            if let Some(t) = &token {
+                action.with_continuation_token(t.clone());
+            }
+            let url = action.sign(SIGN_FOR);
+            let resp = self.call(prefix, self.agent.get(url.as_str()).call())?;
+            if resp.status().as_u16() == 404 {
+                return Err(format!("{}: the bucket doesn't exist yet (it's created on the first `dod deploy`)", self.describe()));
+            }
+            let mut resp = self.check(prefix, resp)?;
+            let text = resp.body_mut().read_to_string().map_err(|e| format!("{prefix}: {e}"))?;
+            let list = ListObjectsV2::parse_response(&text).map_err(|e| format!("{prefix}: bad listing: {e}"))?;
+            let strip = |k: &str| k.strip_prefix(prefix).map(|n| n.trim_end_matches('/').to_string());
+            names.extend(list.contents.iter().filter_map(|c| strip(&c.key)));
+            names.extend(list.common_prefixes.iter().filter_map(|p| strip(&p.prefix)));
+            match list.next_continuation_token {
+                Some(t) => token = Some(t),
+                None => break,
+            }
+        }
+        names.retain(|n| !n.is_empty() && !n.contains('/'));
+        names.sort();
+        names.dedup();
+        Ok(names)
+    }
+
+    fn delete(&self, key: &str) -> Result<(), String> {
+        check_key(key)?;
+        let url = self.bucket.delete_object(Some(&self.creds), key).sign(SIGN_FOR);
+        let resp = self.call(key, self.agent.delete(url.as_str()).call())?;
+        match resp.status().as_u16() {
+            404 => Ok(()),
+            _ => self.check(key, resp).map(|_| ()),
+        }
+    }
+
+    fn prepare(&self) -> Result<(), String> {
+        self.create_if_missing()
+    }
+
+    fn describe(&self) -> String {
+        format!("s3://{} at {}", self.bucket.name(), self.endpoint)
+    }
+}

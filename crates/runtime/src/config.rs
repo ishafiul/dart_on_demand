@@ -10,6 +10,13 @@ pub struct Config {
     pub listen: Option<String>,
     pub port: u16,
     pub apps_dir: PathBuf,
+    /// RUNTIME_BUCKET: serve apps deployed with `dod deploy` instead of
+    /// the files in `apps_dir`. A path or `file://` URL.
+    pub bucket: Option<String>,
+    /// Local copies of builds from the bucket.
+    pub cache_dir: PathBuf,
+    /// How often the bucket is checked for deploys.
+    pub deploy_poll: Duration,
     /// Where app processes put their Unix sockets.
     pub socket_dir: PathBuf,
     /// `dartaotruntime`, which runs `.aot` snapshots.
@@ -126,6 +133,9 @@ impl Config {
             listen: std::env::var("RUNTIME_LISTEN").ok(),
             port: env_parse("RUNTIME_PORT", 8080),
             apps_dir: std::env::var("RUNTIME_APPS").map(PathBuf::from).unwrap_or_else(|_| PathBuf::from("./apps")),
+            bucket: std::env::var("RUNTIME_BUCKET").ok().filter(|b| !b.is_empty()),
+            cache_dir: std::env::var("RUNTIME_CACHE").map(PathBuf::from).unwrap_or_else(|_| PathBuf::from("./.cache/builds")),
+            deploy_poll: env_secs("RUNTIME_DEPLOY_POLL", 1.0),
             // Short path: Unix socket paths are limited to ~104 bytes on macOS.
             socket_dir: PathBuf::from(format!("/tmp/runtime-{}", std::process::id())),
             aot_runtime,

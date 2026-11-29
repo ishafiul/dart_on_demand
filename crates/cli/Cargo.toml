@@ -1,0 +1,12 @@
+[package]
+name = "dod"
+version = "0.0.1"
+edition = "2021"
+publish = false
+description = "Deploy and manage apps for the runtime"
+
+[dependencies]
+store = { path = "../store" }
+clap = { version = "4", features = ["derive", "env"] }
+toml = { version = "0.9", default-features = false, features = ["parse", "serde"] }
+dotenvy = "0.15.7"

@@ -1,0 +1,64 @@
+//! Which apps exist, and what to run for each.
+//!
+//! - [`DirCatalog`]: files in a directory, `apps/<name>.aot` plus optional
+//!   `apps/<name>.toml`. Edits apply on the next cold start.
+//! - [`BucketCatalog`]: builds deployed with `dod deploy` into a bucket
+//!   (`store::bucket`). Each deploy is a version; the node notices a new one
+//!   within a poll and moves the app to it.
+//!
+//! The spec is loaded again at every start.
+
+pub mod bucket;
+mod dir;
+
+use std::collections::BTreeMap;
+use std::path::PathBuf;
+
+pub use bucket::BucketCatalog;
+pub use dir::DirCatalog;
+pub use store::settings as limits;
+pub use store::settings::Limits;
+pub use store::valid_name;
+
+/// Everything needed to run one app.
+#[derive(Clone, Debug)]
+pub struct AppSpec {
+    pub name: String,
+    /// The compiled snapshot (`.aot`), on local disk.
+    pub artifact: PathBuf,
+    pub limits: Limits,
+    /// Extra environment for the app (e.g. DATABASE_URL). The app gets only
+    /// these plus the few the runtime sets, never the runtime's own.
+    pub env: BTreeMap<String, String>,
+    /// The deployed version, for catalogs that have versions.
+    pub version: Option<String>,
+}
+
+/// What the catalog currently says about an app, without loading it.
+#[derive(Debug, PartialEq, Eq)]
+pub enum Revision {
+    /// This catalog doesn't track versions (a directory of files).
+    Unversioned,
+    /// The app was removed.
+    Missing,
+    /// The version now deployed.
+    Is(String),
+}
+
+pub trait Catalog: Send + Sync {
+    /// Whether an app called `name` exists (cheap; checked on first request).
+    fn exists(&self, name: &str) -> bool;
+    /// The app's current spec: None if it no longer exists, Err if its
+    /// settings are invalid or its build can't be fetched. May block (it can
+    /// download a build); callers on the async runtime use `spawn_blocking`.
+    fn load(&self, name: &str) -> Result<Option<AppSpec>, String>;
+    /// Names of all apps, sorted.
+    fn names(&self) -> Vec<String>;
+    /// Where apps come from, for the log.
+    fn describe(&self) -> String;
+    /// The current version, from memory. The supervisor compares it with
+    /// the running process's to move to a new deploy or stop a removed app.
+    fn revision(&self, _name: &str) -> Revision {
+        Revision::Unversioned
+    }
+}

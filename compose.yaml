@@ -1,0 +1,29 @@
+# Local bucket for deployed apps: RustFS, an S3-compatible object store.
+#
+#   cp .env.example .env        # once; then set your own secret
+#   docker compose up -d        # S3 API on 127.0.0.1:9000, console on 127.0.0.1:9001
+#
+# The credentials come from .env, the same ones dod and the runtime use.
+name: dart-on-demand
+
+services:
+  rustfs:
+    image: rustfs/rustfs:1.0.5
+    command: /data
+    environment:
+      RUSTFS_ACCESS_KEY: ${AWS_ACCESS_KEY_ID:?set AWS_ACCESS_KEY_ID in .env (see .env.example)}
+      RUSTFS_SECRET_KEY: ${AWS_SECRET_ACCESS_KEY:?set AWS_SECRET_ACCESS_KEY in .env (see .env.example)}
+      RUSTFS_ADDRESS: ":9000"
+      RUSTFS_CONSOLE_ADDRESS: ":9001"
+      RUSTFS_CONSOLE_ENABLE: "true"
+    ports:
+      # Loopback only. Remove 127.0.0.1: to reach it from other machines,
+      # and use a strong secret first.
+      - "127.0.0.1:9000:9000"
+      - "127.0.0.1:9001:9001"
+    volumes:
+      - rustfs-data:/data
+    restart: unless-stopped
+
+volumes:
+  rustfs-data:
