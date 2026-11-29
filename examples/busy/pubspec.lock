@@ -84,10 +84,10 @@ packages:
     dependency: transitive
     description:
       name: rust_http
-      sha256: "713de2c919cf720e20f1c309b187adad878cdb649229ba0d405e83c571d1f7c6"
+      sha256: "06b7c903da0ea183eeb8c375256331275cac29769d7ce98edf993b5a5b60e655"
       url: "https://pub.dev"
     source: hosted
-    version: "0.1.0-dev.5"
+    version: "0.1.0-dev.7"
   source_span:
     dependency: transitive
     description:

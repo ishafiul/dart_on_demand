@@ -1,0 +1,9 @@
+name: relic_hello
+description: A Relic app (the web server Serverpod is built on) running on the runtime.
+publish_to: none
+environment:
+  sdk: ^3.14.0
+dependencies:
+  runtime_sdk:
+    path: ../../sdk
+  relic: ^2.0.1

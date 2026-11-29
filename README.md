@@ -56,11 +56,54 @@ Future<void> main() async {
 }
 ```
 
-See `examples/shelf_hello` (`shelf_router`, JSON, POST, streaming). It needs `rust_http` with [ishafiul/dart_orpc#131](https://github.com/ishafiul/dart_orpc/pull/131). Until a release includes the fix, the example pins it with a git `dependency_overrides` (otherwise every Shelf response with a known length hangs). The SDK doesn't depend on Shelf. Any framework that can serve a `Stream<HttpRequest>` works the same way.
+See `examples/shelf_hello` (`shelf_router`, JSON, POST, streaming). The SDK doesn't depend on Shelf. Any framework that can serve a `Stream<HttpRequest>` works the same way.
+
+### Relic
+
+Relic (the web server inside Serverpod) runs on the socket too: wrap `bindApp()` in its `IOAdapter`.
+
+```dart
+await app.run(() async => IOAdapter(await bindApp())); // was: await app.serve()
+```
+
+See `examples/relic_hello` (routes, path parameters, JSON, POST, middleware). No SDK is needed either: `examples/relic_plain` is the same app on plain `dart:io`, which can serve the runtime's socket itself (`HttpServer.bind(InternetAddress(APP_SOCKET, type: InternetAddressType.unix), 0)`), with its own SIGTERM handling and a `PORT` fallback. No settings file needed. WebSockets don't work yet: the runtime doesn't pass connection upgrades through.
 
 Put it in `examples/myapp/` and run `./build.sh`. Plain `dart compile aot-snapshot` refuses
 packages with build hooks (rust_http has one), so `build.sh` runs the two steps it would run
 (`gen_kernel_aot`, then `gen_snapshot`). The app loads the library from `RUST_HTTP_LIB` instead.
+
+### Dart Frog
+
+`dod deploy` in a Dart Frog project runs `dart_frog build` and compiles the server it writes to `build/` (it needs the CLI: `dart pub global activate dart_frog_cli`). Dart Frog's generated server listens on `PORT`, so it works with `listen = "port"` and no other change. A [custom entrypoint](https://dart-frog.dev/advanced/custom-entrypoint) can serve on the app's private socket instead, which is faster and not reachable from other machines; see `examples/dart_frog_hello`:
+
+```dart
+// main.dart
+Future<HttpServer> run(Handler handler, InternetAddress ip, int port) {
+  final socket = Platform.environment['APP_SOCKET'];
+  if (socket == null || socket.isEmpty) return serve(handler, ip, port);
+  return serve(handler, InternetAddress(socket, type: InternetAddressType.unix), 0);
+}
+```
+
+### Servers that open their own port (Serverpod, Dart Frog, plain `dart:io`)
+
+Apps that can't use `bindApp()` set `listen = "port"` in their settings. The runtime then gives the app a free loopback port in `PORT`, waits until it accepts connections, and proxies to it over TCP. No SDK is needed; a socket is a little faster, so the SDK stays the default. `"${PORT}"` in an `[env]` value becomes the port, for servers that read it from their own variable. The app's public address works the same way: `${APP_URL}` (`https://shop.dod.run`), `${APP_HOST}`, `${APP_PUBLIC_PORT}` and `${APP_SCHEME}`, from the node's `RUNTIME_PUBLIC_URL`. So no hostname is written into an app's settings, and one settings file fits every app. `args` passes command-line arguments. See `examples/port_server`.
+
+**Serverpod** (tested with 4.0.4): `dod deploy` in the server folder (`<project>_server`, it finds `bin/main.dart` and the workspace's dependencies) with this `app.toml`. Serverpod reads all its config from these variables; put secrets in with `dod env set` instead of `app.toml`:
+
+```toml
+listen = "port"
+
+[env]
+SERVERPOD_RUN_MODE = "production"
+SERVERPOD_API_SERVER_PORT = "${PORT}"
+SERVERPOD_API_SERVER_PUBLIC_HOST = "${APP_HOST}"
+SERVERPOD_API_SERVER_PUBLIC_PORT = "${APP_PUBLIC_PORT}"
+SERVERPOD_API_SERVER_PUBLIC_SCHEME = "${APP_SCHEME}"
+# dod env set SERVERPOD_SERVICE_SECRET, SERVERPOD_DATABASE_PASSWORD, ...
+```
+
+Leave the Insights and web server ports unset: only the API port is served. Run database migrations separately (`--apply-migrations`), not on every cold start. Future calls run only while the app is awake. Serverpod's SQLite needs a native library that `dod` builds leave out (build hooks), so use Postgres. A working project is in `examples/serverpod_hello`.
 
 ## Deploying with `dod`
 
@@ -233,6 +276,7 @@ Not done yet: compare-and-swap for two deploys of one app at the same moment, cl
 |---|---|
 | `RUNTIME_PORT` | `8080` (on 127.0.0.1 and ::1) |
 | `RUNTIME_LISTEN` | one exact address instead, e.g. `0.0.0.0:8080` |
+| `RUNTIME_PUBLIC_URL` | `http://{app}.localhost:<RUNTIME_PORT>`: where apps are reached from outside, e.g. `https://{app}.dod.run`. Each app gets its own address in `APP_URL`, `APP_HOST`, `APP_PUBLIC_PORT` and `APP_SCHEME` |
 | `RUNTIME_APPS` | `./apps` (when no bucket is set) |
 | `RUNTIME_BUCKET` | none; `s3://<bucket>` (with `S3_ENDPOINT` and `AWS_*` keys), a directory or `file://`: serve apps deployed with `dod` instead of `apps/` |
 | `RUNTIME_CACHE` | `./.cache/builds`: local copies of builds from the bucket |
@@ -271,7 +315,7 @@ DATABASE_URL = "postgres://..."
 ```
 
 On every platform:
-- **Clean environment.** The app gets only `APP_SOCKET`, `APP_NAME`, `HOME`, `TMPDIR`, `PATH`, `RUST_HTTP_LIB` and its own `[env]`, never the runtime's environment.
+- **Clean environment.** The app gets only `APP_SOCKET` (or `PORT`), `APP_NAME`, `APP_URL`, `APP_HOST`, `APP_PUBLIC_PORT`, `APP_SCHEME`, `HOME`, `TMPDIR`, `PATH`, `RUST_HTTP_LIB` and its own `[env]`, never the runtime's environment.
 - **Private directory.** Its working directory, `HOME` and `TMPDIR` are a fresh private folder, removed when the process stops.
 - **Limits** on open files (`RLIMIT_NOFILE`), and no core dumps.
 - **Memory limit.** An app over its memory limit is killed and restarts on the next request (`limit` in the log).

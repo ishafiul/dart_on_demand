@@ -1,0 +1,15 @@
+# Serverpod opens its own port, so the runtime gives it one in PORT and
+# proxies to it. Serverpod reads all its config from these variables.
+listen = "port"
+
+[env]
+SERVERPOD_RUN_MODE = "production"
+SERVERPOD_API_SERVER_PORT = "${PORT}"
+# The app's public address, from the node (RUNTIME_PUBLIC_URL): locally
+# http://serverpod_hello.localhost:8090, deployed e.g. https://shop.dod.run.
+SERVERPOD_API_SERVER_PUBLIC_HOST = "${APP_HOST}"
+SERVERPOD_API_SERVER_PUBLIC_PORT = "${APP_PUBLIC_PORT}"
+SERVERPOD_API_SERVER_PUBLIC_SCHEME = "${APP_SCHEME}"
+# A placeholder for local runs only. For a real deploy, remove it and run
+# `dod env set SERVERPOD_SERVICE_SECRET` so it is stored encrypted.
+SERVERPOD_SERVICE_SECRET = "local-only-placeholder-change-me-0123456789"

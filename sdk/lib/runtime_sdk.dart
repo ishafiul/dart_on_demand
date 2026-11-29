@@ -104,7 +104,9 @@ Future<HttpServer> bindApp({bool exitOnSignal = true}) async {
     Future<void> shutdown(ProcessSignal sig) async {
       if (closing) return;
       closing = true;
-      await server.close();
+      // The runtime waits for requests in flight before it sends SIGTERM, so
+      // don't let a close that never finishes keep the process alive.
+      await server.close().timeout(const Duration(seconds: 3), onTimeout: () {});
       exit(0);
     }
 

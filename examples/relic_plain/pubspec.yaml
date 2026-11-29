@@ -1,0 +1,7 @@
+name: relic_plain
+description: A Relic app on the runtime without the runtime SDK, using plain dart:io.
+publish_to: none
+environment:
+  sdk: ^3.14.0
+dependencies:
+  relic: ^2.0.1
