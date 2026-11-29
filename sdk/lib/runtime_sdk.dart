@@ -3,6 +3,9 @@
 /// The runtime sets APP_SOCKET to a Unix socket path. The app serves HTTP/1.1 on it.
 /// Without APP_SOCKET (local debugging), it listens on PORT or 8081.
 ///
+/// Use [serveApp] for a plain handler, or [bindApp] to get the server and
+/// hand it to a framework such as Shelf.
+///
 /// HTTP is served by rust_http (Rust owns the sockets and parses HTTP). Snapshots
 /// built with `dart compile aot-snapshot` load its native library from
 /// RUST_HTTP_LIB, which run.sh sets.
@@ -69,7 +72,20 @@ class Response {
 
 typedef Handler = FutureOr<Response> Function(Request request);
 
-Future<void> serveApp(Handler handler) async {
+/// Binds the app's HTTP server where the runtime expects it: the Unix socket
+/// in `APP_SOCKET`, or `127.0.0.1:PORT` (default 8081) when run on its own.
+///
+/// The server is a `dart:io` [HttpServer] (backed by rust_http), so any
+/// framework that serves a `Stream<HttpRequest>` can use it, e.g. Shelf:
+///
+/// ```dart
+/// shelf_io.serveRequests(await bindApp(), handler);
+/// ```
+///
+/// On SIGTERM or SIGINT (the runtime stops idle apps with SIGTERM) it stops
+/// accepting, lets in-flight requests finish, and exits, unless
+/// [exitOnSignal] is false.
+Future<HttpServer> bindApp({bool exitOnSignal = true}) async {
   final socketPath = Platform.environment['APP_SOCKET'];
   final HttpServer server;
   if (socketPath != null && socketPath.isNotEmpty) {
@@ -83,19 +99,24 @@ Future<void> serveApp(Handler handler) async {
     stdout.writeln('listening on http://127.0.0.1:$port');
   }
 
-  var closing = false;
-  Future<void> shutdown(ProcessSignal sig) async {
-    if (closing) return;
-    closing = true;
-    // Finish in-flight requests, refuse new ones.
-    await server.close();
-    exit(0);
+  if (exitOnSignal) {
+    var closing = false;
+    Future<void> shutdown(ProcessSignal sig) async {
+      if (closing) return;
+      closing = true;
+      await server.close();
+      exit(0);
+    }
+
+    ProcessSignal.sigterm.watch().listen(shutdown);
+    ProcessSignal.sigint.watch().listen(shutdown);
   }
+  return server;
+}
 
-  ProcessSignal.sigterm.watch().listen(shutdown);
-  ProcessSignal.sigint.watch().listen(shutdown);
-
-  await for (final raw in server) {
+/// Serves [handler] on the app's server (see [bindApp]).
+Future<void> serveApp(Handler handler) async {
+  await for (final raw in await bindApp()) {
     unawaited(_handle(raw, handler));
   }
 }
