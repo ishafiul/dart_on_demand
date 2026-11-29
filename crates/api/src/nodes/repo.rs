@@ -1,0 +1,41 @@
+use chrono::Utc;
+use sea_orm::{
+    ActiveModelTrait, ColumnTrait, ConnectionTrait, DbErr, EntityTrait, IntoActiveModel, QueryFilter, QueryOrder, Set,
+};
+
+use crate::entity::node;
+
+pub async fn insert<C: ConnectionTrait>(db: &C, name: &str, hash: &str) -> Result<node::Model, DbErr> {
+    node::ActiveModel {
+        name: Set(name.to_string()),
+        hash: Set(hash.to_string()),
+        created_at: Set(Utc::now()),
+        last_seen_at: Set(None),
+        ..Default::default()
+    }
+    .insert(db)
+    .await
+}
+
+pub async fn by_name<C: ConnectionTrait>(db: &C, name: &str) -> Result<Option<node::Model>, DbErr> {
+    node::Entity::find().filter(node::Column::Name.eq(name)).one(db).await
+}
+
+pub async fn by_hash<C: ConnectionTrait>(db: &C, hash: &str) -> Result<Option<node::Model>, DbErr> {
+    node::Entity::find().filter(node::Column::Hash.eq(hash)).one(db).await
+}
+
+pub async fn all<C: ConnectionTrait>(db: &C) -> Result<Vec<node::Model>, DbErr> {
+    node::Entity::find().order_by_asc(node::Column::Name).all(db).await
+}
+
+pub async fn touch<C: ConnectionTrait>(db: &C, n: node::Model) -> Result<(), DbErr> {
+    let mut a = n.into_active_model();
+    a.last_seen_at = Set(Some(Utc::now()));
+    a.update(db).await.map(|_| ())
+}
+
+pub async fn delete<C: ConnectionTrait>(db: &C, name: &str) -> Result<bool, DbErr> {
+    let r = node::Entity::delete_many().filter(node::Column::Name.eq(name)).exec(db).await?;
+    Ok(r.rows_affected > 0)
+}

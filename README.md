@@ -64,7 +64,12 @@ packages with build hooks (rust_http has one), so `build.sh` runs the two steps 
 
 ## Deploying with `dod`
 
-Serving `apps/` is for development. To deploy, point the node at a **bucket** and upload builds with `dod`, a separate CLI that only talks to the bucket. Locally the bucket is [RustFS](https://github.com/rustfs/rustfs), an S3-compatible object store, in a container:
+Serving `apps/` is for development. To deploy, point the node at a **bucket** and upload builds with `dod`, a separate CLI. `dod` reaches the bucket in one of two ways:
+
+- **Through the deploy service** (`api`, below), after `dod login`. The service holds the bucket's keys, so users only get a token. This is the normal way.
+- **Directly**, with the bucket's own keys: `--bucket`, or `RUNTIME_BUCKET` from `.env` when you're not signed in. This is for operators on the server, and for recovery.
+
+Locally the bucket is [RustFS](https://github.com/rustfs/rustfs), an S3-compatible object store, in a container:
 
 ```sh
 cp .env.example .env                  # once: bucket, S3 endpoint, credentials (set a real secret)
@@ -99,7 +104,128 @@ What happens:
 
 Tested on this Mac with the sandbox on, against the RustFS container: deploying a new version while 64 connections kept requesting the app gave 409,125 responses, all 200, at 102k req/s.
 
-Not done yet: app secrets kept apart from versions (`[env]` in settings is stored with each version today), compare-and-swap for two deploys of one app at the same moment, cleaning old builds from the cache, and moving a busy app without a short pause (that needs several instances per app).
+### The deploy service
+
+`api` (in `crates/api`) is what `dod` talks to once you've signed in:
+- It holds the bucket's keys; users get tokens.
+- It checks who may deploy what: apps belong to teams, and a team can deploy only builds it uploaded itself.
+- It checks every upload's SHA-256, size and format before it reaches the bucket.
+- It runs one deploy at a time per app, and keeps an audit log.
+
+Nodes don't change: they keep reading the bucket.
+
+```sh
+cargo build --release -p api
+./target/release/api user add you@example.com --admin   # on the server: the first admin; prints a link to set a password
+./target/release/api                                    # serve on API_ADDR (127.0.0.1:8100); docs at /docs
+
+dod login --api http://127.0.0.1:8100   # opens the browser: sign in, allow access, done
+dod whoami                              # you, your teams, and what this token may do
+dod logout                              # revokes this machine's token
+dod user add bob@example.com            # admins: add an account; prints a link for bob to set a password
+dod user invite bob@example.com         # a new link (forgotten password, or the first expired)
+dod team create acme                    # a team; you're its owner
+dod team add acme bob@example.com       # add a member (--owner to let them manage members)
+dod deploy --team acme                  # a new app goes to a team (default: your only team)
+dod history hello                       # who deployed, rolled back or removed it
+dod token create ci --expires 90        # a token for CI: DOD_API=... DOD_TOKEN=... dod deploy
+dod token list / dod token revoke 3
+dod logout
+```
+
+#### Env and secrets
+
+`app.toml` keeps the limits and plain settings that belong with the code. Use `dod env` for anything secret. Values are encrypted, nobody can read them back (admins included), and only the running app sees them:
+
+```sh
+dod env set DB_PASSWORD             # asks for the value without echo (stays out of shell history)
+dod env set LOG_LEVEL=debug API_URL=https://x   # several at once: one restart
+dod env list                        # names, who set them and when; never values
+dod env unset LOG_LEVEL
+```
+
+In a project folder these use the app from `pubspec.yaml`; elsewhere pass `--app <name>`. You can set env before the first deploy (that gives the name to your team, like a deploy). In the app they're ordinary env vars (`Platform.environment['DB_PASSWORD']`). A `dod env` value wins over the same name in `app.toml`'s `[env]`.
+
+How it works:
+- **Storage:** each value is encrypted with AES-256-GCM under a per-app key, and that key is encrypted with the service's master key (`API_SECRET_KEY`, or a key file made on first start). Each ciphertext is tied to its app and name, so rows can't be swapped around in the database. A copy of the database alone reveals nothing. **Back up the key file**: without it the secrets can't be read.
+- **The bucket never holds values.** A change bumps the app's secrets revision, and only that number goes into `current.json`. Nodes see the new revision on their next poll, let requests in progress finish, and restart the app on the same build with the new values (about 30 ms). Rollbacks don't roll secrets back.
+- **Getting the values to the app:** when a node starts an app that has secrets, it fetches them from the service with its node token. The values stay in memory and are never written to disk or logs. If the service is down, running apps keep going, and a new start fails with a clear error.
+- **Node tokens** (`dodn_...`) come from `api node add <name>` on the server, or `dod node add <name>` as an admin. They can only fetch env, and user tokens can't fetch env. Revoke one with `dod node remove <name>`.
+
+| On the node | |
+|---|---|
+| `RUNTIME_API` | the deploy service, e.g. `https://deploy.example.com` |
+| `RUNTIME_NODE_TOKEN` | this node's token |
+
+Limits: someone who can deploy an app can still deploy code that prints its env, so write-only protects against accidents (screenshots, CLI output, logs), not against your own team. Root on the API server can read the master key, and root on a node can read process memory.
+
+`dod apps`, `versions`, `rollback` and `remove` work the same as before. With the service, they only show and change your teams' apps.
+
+#### Signing in
+
+`dod login` works like `wrangler login`:
+
+```
+$ dod login
+Opened a browser to sign in. If it didn't open, visit:
+  https://deploy.example.com/oauth/authorize?...
+Waiting for you to allow access…
+
+Successfully logged in as bob@example.com on https://deploy.example.com
+Permissions: apps:read, apps:deploy, env:write, teams:write, tokens:write
+```
+
+What happens:
+1. **Sign in:** you sign in on the service's page with your email and password. The password is set from the invite link and is stored as an Argon2id hash. The CLI never sees it.
+2. **Consent:** a page shows which machine is asking ("dod on bobs-laptop") and what it will be able to do. You click **Allow** or **Deny**.
+3. **The token:** the browser goes back to `dod` on a random port at `127.0.0.1` with a one-time code. `dod` exchanges the code for a token named after the machine, and only gets the permissions you approved.
+
+This is OAuth 2 with PKCE and a loopback redirect, which is what `gh`, `gcloud` and Wrangler use. Why it's safe:
+- **The code is useless on its own:** it only works with a secret that never leaves `dod`, and only once.
+- **The redirect can't leave the machine:** it can only go to `127.0.0.1`.
+- **The pages are hardened:** they can't be framed, their forms carry a CSRF token, and the session cookie is `HttpOnly` and `SameSite`.
+
+**Scopes:** every token has scopes, and every route checks the one it needs. A token that lacks one gets a clear error naming it.
+
+| Scope | Allows |
+|---|---|
+| `apps:read` | apps, versions, history, env names |
+| `apps:deploy` | upload, deploy, roll back, remove |
+| `env:write` | `dod env set` / `unset` |
+| `teams:write` | create teams, manage members |
+| `tokens:write` | create and revoke tokens |
+| `admin` | accounts and nodes (only offered to admins) |
+
+**Other ways to sign in:**
+- **No browser on the machine** (SSH, CI): `dod login --token dod_…`, `--paste`, or `DOD_API` and `DOD_TOKEN`.
+- **A narrower token**, for example for CI: `POST /v1/tokens` with `"scopes": "apps:read apps:deploy"`. A token can never have more scopes than the token that made it.
+
+How it works:
+- **Accounts:** an admin adds each account. It gets a personal team and an invite link (good for 7 days) to set a password. The first admin is added on the server with `api user add`, which also prints a token for a machine without a browser.
+- **Tokens:** a token is `dod_` and 48 hex digits. Only its SHA-256 is stored, and the list shows just the first characters. `dod login` saves it in `~/.config/dod/config.toml`, readable only by you.
+- **Who can do what:** teams own apps. Members deploy, roll back and remove. Owners also manage members, and the last owner can't leave. Admins act as owners of every team.
+- **Claiming a name:** the first deploy of a name gives it to that team. A name already in the bucket (deployed directly by an operator) can only be claimed by an admin.
+- **What gets refused:**
+  - a wrong hash or size
+  - a file that isn't an AOT snapshot
+  - a build over `API_MAX_BUILD`
+  - another team's build, even if you know its hash
+  - invalid settings
+- **What's hidden:** versions show env variable names, never their values. Errors from the bucket or the database are logged on the server and come back to the client as a short message.
+- **API reference:** the OpenAPI document is generated from the handlers. It's served at `/openapi.json`, with reference docs at `/docs`, and `api openapi` prints it.
+
+| Var | Default | |
+|---|---|---|
+| `API_ADDR` | `127.0.0.1:8100` | where it listens; put it behind HTTPS (a reverse proxy) before exposing it |
+| `API_PUBLIC_URL` | `http://<API_ADDR>` | the address people use (`https://deploy.example.com`): used in invite links, and makes cookies `Secure` |
+| `DATABASE_URL` | `sqlite://.data/api.db?mode=rwc` | accounts, teams, tokens, audit log |
+| `RUNTIME_BUCKET` and the S3 settings | from `.env` | the bucket the nodes serve |
+| `API_MAX_BUILD` | `256MB` | largest build upload |
+| `API_TMP` | system temp dir | where uploads are staged |
+| `API_SECRET_KEY` | none | the master key for secrets, 64 hex digits (`openssl rand -hex 32`) |
+| `API_SECRET_KEY_FILE` | `.data/secret.key` | used when `API_SECRET_KEY` isn't set; created on first start (back it up) |
+
+Not done yet: compare-and-swap for two deploys of one app at the same moment, cleaning old builds from the cache, and moving a busy app without a short pause (that needs several instances per app).
 
 ## Settings (env vars)
 
@@ -191,11 +317,13 @@ Stats print only while an app is running, plus one line when the last one stops.
 
 ## Code
 
-The repo root is a Cargo workspace with three crates; binaries go to `target/release/`:
+The repo root is a Cargo workspace with four crates; binaries go to `target/release/`:
 
 - `crates/runtime/`: the node, split into config, telemetry, catalog, launcher, upstream, apps, proxy and node.
 - `crates/store/`: the bucket format, shared by the node and the CLI: the blob store, the layout (builds, versions, live version) and the app settings format.
 - `crates/cli/`: `dod`, the CLI. It depends only on `store`, not on the node.
+- `crates/api/`: the deploy service: axum, SeaORM (SQLite), OpenAPI from utoipa. Each feature (`users`, `tokens`, `teams`, `apps`) has handlers (HTTP), a service (rules and permissions) and a repo (queries). Its tests run the whole router against an in-memory database and a directory bucket.
+- `web/`: the landing page and the control panel. It uses TanStack Start, a shadcn/ui design system, and an API client that Orval generates from `crates/api`'s OpenAPI document. See [web/README.md](web/README.md).
 
  [crates/runtime/ARCHITECTURE.md](crates/runtime/ARCHITECTURE.md) shows how a request flows, the rules that keep it correct, and where planned features (load shedding, several instances, deploys, isolation, several nodes) plug in. Run the unit tests with `cargo test --workspace`.
 

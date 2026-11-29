@@ -1,0 +1,66 @@
+//! Settings, from the environment (`.env` is loaded first).
+//!
+//! | Var | Default | |
+//! |---|---|---|
+//! | `API_ADDR` | `127.0.0.1:8100` | where to listen |
+//! | `API_PUBLIC_URL` | `http://<API_ADDR>` | where people reach it (behind a proxy: `https://deploy.example.com`) |
+//! | `DATABASE_URL` | `sqlite://.data/api.db?mode=rwc` | users, teams, tokens, audit log |
+//! | `RUNTIME_BUCKET` | required | the bucket the nodes serve (see the store crate) |
+//! | `API_MAX_BUILD` | `256MB` | largest build upload |
+//! | `API_TMP` | system temp dir | where uploads are staged |
+//! | `API_SECRET_KEY` | from `API_SECRET_KEY_FILE` | 64 hex digits: the master key for app secrets |
+//! | `API_SECRET_KEY_FILE` | `.data/secret.key` | made on first start if `API_SECRET_KEY` isn't set; back it up |
+
+use std::net::SocketAddr;
+use std::path::PathBuf;
+
+pub struct Config {
+    pub addr: SocketAddr,
+    pub public_url: String,
+    pub database_url: String,
+    pub bucket: String,
+    pub max_build: u64,
+    pub tmp_dir: PathBuf,
+    /// `API_SECRET_KEY`, if set.
+    pub secret_key: Option<String>,
+    pub secret_key_file: PathBuf,
+}
+
+fn var(name: &str) -> Option<String> {
+    std::env::var(name).ok().filter(|v| !v.trim().is_empty())
+}
+
+impl Config {
+    pub fn from_env() -> Result<Config, String> {
+        let addr = var("API_ADDR").unwrap_or_else(|| "127.0.0.1:8100".into());
+        let addr = addr.parse().map_err(|e| format!("API_ADDR={addr:?}: {e}"))?;
+        let max = var("API_MAX_BUILD").unwrap_or_else(|| "256MB".into());
+        let max_build = store::settings::parse_size(&max)
+            .map_err(|e| format!("API_MAX_BUILD: {e}"))?
+            .ok_or_else(|| format!("API_MAX_BUILD={max:?}: want a size like 256MB"))?;
+        Ok(Config {
+            public_url: var("API_PUBLIC_URL").unwrap_or_else(|| format!("http://{addr}")),
+            addr,
+            database_url: var("DATABASE_URL").unwrap_or_else(|| "sqlite://.data/api.db?mode=rwc".into()),
+            bucket: var("RUNTIME_BUCKET")
+                .ok_or("RUNTIME_BUCKET is not set: the bucket the nodes serve, e.g. s3://apps (see .env.example)")?,
+            max_build,
+            tmp_dir: var("API_TMP").map(PathBuf::from).unwrap_or_else(std::env::temp_dir),
+            secret_key: var("API_SECRET_KEY"),
+            secret_key_file: var("API_SECRET_KEY_FILE").unwrap_or_else(|| ".data/secret.key".into()).into(),
+        })
+    }
+}
+
+impl Config {
+    /// The master key for app secrets, and where it came from.
+    pub fn master_key(&self) -> Result<(crate::secrets::crypto::MasterKey, String), String> {
+        use crate::secrets::crypto::MasterKey;
+        if let Some(hex) = &self.secret_key {
+            return MasterKey::from_hex(hex).map(|k| (k, "API_SECRET_KEY".into())).map_err(|e| format!("API_SECRET_KEY: {e}"));
+        }
+        let (k, created) = MasterKey::load_or_create(&self.secret_key_file)?;
+        let p = self.secret_key_file.display();
+        Ok((k, if created { format!("{p} (new: back it up, secrets can't be read without it)") } else { p.to_string() }))
+    }
+}

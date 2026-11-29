@@ -1,0 +1,41 @@
+[package]
+name = "api"
+version = "0.0.1"
+edition = "2021"
+description = "The deploy service: accounts, tokens and deploys for dod"
+
+[lib]
+# No doc examples; SeaORM's generated code breaks the doctest build.
+doctest = false
+
+[dependencies]
+aes-gcm = "0.11.1"
+argon2 = "0.6.0"
+axum = "0.8.9"
+base64 = "0.23.1"
+chrono = { version = "0.4.45", features = ["serde"] }
+clap = { version = "4.6.10", features = ["derive", "env"] }
+dotenvy = "0.15.7"
+futures-util = "0.3.34"
+getrandom = "0.4.3"
+sea-orm = { version = "2.0.4", features = ["sqlx-sqlite", "runtime-tokio-rustls", "macros", "with-chrono"] }
+sea-orm-migration = { version = "2.0.4", features = ["sqlx-sqlite", "runtime-tokio-rustls"] }
+serde = { version = "1.0.229", features = ["derive"] }
+serde_json = "1.0.154"
+sha2 = "0.10"
+store = { path = "../store" }
+tempfile = "3.27.0"
+thiserror = "2.0.21"
+tokio = { version = "1", features = ["full"] }
+toml = "0.9"
+tower-http = { version = "0.7.1", features = ["trace", "limit"] }
+tracing = "0.1.44"
+tracing-subscriber = { version = "0.3.23", features = ["env-filter"] }
+utoipa = { version = "6.0.0", features = ["axum_extras", "chrono"] }
+utoipa-axum = "0.3.0"
+utoipa-scalar = { version = "0.4.0", features = ["axum"] }
+
+[dev-dependencies]
+base64 = "0.23.1"
+http-body-util = "0.1.5"
+tower = { version = "0.5.3", features = ["util"] }

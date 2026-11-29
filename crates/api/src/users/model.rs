@@ -1,0 +1,55 @@
+use chrono::{DateTime, Utc};
+use serde::{Deserialize, Serialize};
+use utoipa::ToSchema;
+
+use crate::entity::user;
+use crate::teams::model::TeamDto;
+
+#[derive(Serialize, ToSchema)]
+pub struct UserDto {
+    pub id: i64,
+    pub email: String,
+    pub admin: bool,
+    pub created_at: DateTime<Utc>,
+}
+
+impl From<user::Model> for UserDto {
+    fn from(u: user::Model) -> UserDto {
+        UserDto { id: u.id, email: u.email, admin: u.admin, created_at: u.created_at }
+    }
+}
+
+#[derive(Serialize, ToSchema)]
+pub struct Me {
+    #[serde(flatten)]
+    pub user: UserDto,
+    pub teams: Vec<TeamDto>,
+    /// What this request's token may do.
+    pub scopes: Vec<String>,
+}
+
+#[derive(Deserialize, ToSchema)]
+pub struct CreateUser {
+    pub email: String,
+    #[serde(default)]
+    pub admin: bool,
+}
+
+#[derive(Serialize, ToSchema)]
+pub struct CreatedUser {
+    pub user: UserDto,
+    /// Their personal team.
+    pub team: String,
+    /// A link to set their password (good for 7 days); then they run
+    /// `dod login`. Shown only now.
+    pub setup_url: String,
+    /// A token, for a machine without a browser (`dod login --token`).
+    /// Shown only now.
+    pub token: String,
+}
+
+#[derive(Serialize, ToSchema)]
+pub struct Invite {
+    /// A new link to set (or reset) their password, good for 7 days.
+    pub setup_url: String,
+}

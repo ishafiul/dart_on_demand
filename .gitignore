@@ -20,3 +20,6 @@ build/
 
 # Local credentials (copy .env.example)
 .env
+
+# The deploy service's database (crates/api)
+/.data/

@@ -1,0 +1,130 @@
+use sea_orm::{DatabaseConnection, TransactionTrait};
+use store::valid_name;
+
+use super::model::{AddMember, CreateTeam, MemberDto, TeamDto};
+use super::{repo, Role};
+use crate::audit::{self, Event};
+use crate::auth::AuthUser;
+use crate::entity::team;
+use crate::error::{ApiError, ApiResult};
+use crate::users;
+
+#[derive(Clone)]
+pub struct TeamService {
+    db: DatabaseConnection,
+}
+
+impl TeamService {
+    pub fn new(db: DatabaseConnection) -> TeamService {
+        TeamService { db }
+    }
+
+    /// The team, if `me` is in it (admins: any team). `need` is the least
+    /// role required.
+    pub async fn access(&self, me: &AuthUser, team: &str, need: Role) -> ApiResult<team::Model> {
+        let t = repo::by_name(&self.db, team).await?;
+        let role = match &t {
+            Some(t) => repo::role(&self.db, t.id, me.id()).await?,
+            None => None,
+        };
+        match (t, role) {
+            (Some(t), _) if me.user.admin => Ok(t),
+            (Some(t), Some(r)) if r >= need => Ok(t),
+            (Some(_), Some(_)) => Err(ApiError::Forbidden(format!("only an owner of {team} can do this"))),
+            _ => Err(ApiError::NotFound(format!("you're not in a team named {team}"))),
+        }
+    }
+
+    /// Like [`TeamService::access`], by id.
+    pub async fn access_id(&self, me: &AuthUser, team_id: i64, need: Role) -> ApiResult<team::Model> {
+        let t = repo::by_id(&self.db, team_id).await?.ok_or_else(|| ApiError::Internal(format!("team {team_id} is gone")))?;
+        self.access(me, &t.name, need).await
+    }
+
+    /// The user's only team; an error asking to pick one if they have several.
+    pub async fn default_for(&self, me: &AuthUser) -> ApiResult<team::Model> {
+        let mut all = repo::for_user(&self.db, me.id()).await?;
+        match all.len() {
+            1 => Ok(all.remove(0).0),
+            0 => Err(ApiError::BadRequest("you're not in any team".into())),
+            _ => {
+                let names: Vec<_> = all.iter().map(|(t, _)| t.name.as_str()).collect();
+                Err(ApiError::BadRequest(format!("you're in several teams ({}): pick one with --team", names.join(", "))))
+            }
+        }
+    }
+
+    pub async fn list(&self, me: &AuthUser) -> ApiResult<Vec<TeamDto>> {
+        Ok(repo::for_user(&self.db, me.id()).await?.into_iter().map(Into::into).collect())
+    }
+
+    pub async fn create(&self, me: &AuthUser, req: CreateTeam) -> ApiResult<TeamDto> {
+        let name = req.name.trim();
+        if !valid_name(name) {
+            return Err(ApiError::BadRequest(format!("bad team name {name:?}: use letters, digits, - and _ (at most 64)")));
+        }
+        let tx = self.db.begin().await?;
+        if repo::by_name(&tx, name).await?.is_some() {
+            return Err(ApiError::Conflict(format!("the team name {name} is taken")));
+        }
+        let t = repo::insert(&tx, name).await?;
+        repo::add_member(&tx, t.id, me.id(), Role::Owner).await?;
+        let e = Event { user_id: Some(me.id()), team_id: Some(t.id), app: None, action: "team.create", detail: name.into() };
+        audit::record(&tx, e).await?;
+        tx.commit().await?;
+        Ok((t, Role::Owner).into())
+    }
+
+    pub async fn members(&self, me: &AuthUser, team: &str) -> ApiResult<Vec<MemberDto>> {
+        let t = self.access(me, team, Role::Member).await?;
+        let all = repo::members(&self.db, t.id).await?;
+        Ok(all
+            .into_iter()
+            .map(|(m, u)| MemberDto { email: u.email, role: Role::parse(&m.role), added_at: m.created_at })
+            .collect())
+    }
+
+    /// Adds someone, or changes their role if they're already in.
+    pub async fn add_member(&self, me: &AuthUser, team: &str, req: AddMember) -> ApiResult<MemberDto> {
+        let t = self.access(me, team, Role::Owner).await?;
+        let email = req.email.trim().to_lowercase();
+        let user = users::repo::by_email(&self.db, &email)
+            .await?
+            .ok_or_else(|| ApiError::NotFound(format!("no account for {email}: an admin adds it first (dod user add)")))?;
+        let tx = self.db.begin().await?;
+        match repo::role(&tx, t.id, user.id).await? {
+            None => repo::add_member(&tx, t.id, user.id, req.role).await?,
+            Some(Role::Owner) if req.role != Role::Owner && repo::owners(&tx, t.id).await? <= 1 => {
+                return Err(ApiError::Conflict(format!("{email} is the last owner of {team}")));
+            }
+            Some(_) => repo::set_role(&tx, t.id, user.id, req.role).await?,
+        }
+        let detail = format!("{email} as {}", req.role.as_str());
+        audit::record(&tx, Event { user_id: Some(me.id()), team_id: Some(t.id), app: None, action: "team.member", detail })
+            .await?;
+        tx.commit().await?;
+        Ok(MemberDto { email, role: req.role, added_at: chrono::Utc::now() })
+    }
+
+    pub async fn remove_member(&self, me: &AuthUser, team: &str, email: &str) -> ApiResult<()> {
+        let email = email.trim().to_lowercase();
+        let t = self.access(me, team, Role::Member).await?;
+        let user = users::repo::by_email(&self.db, &email).await?;
+        let leaving = user.as_ref().is_some_and(|u| u.id == me.id());
+        if !leaving {
+            self.access(me, team, Role::Owner).await?; // others are removed by owners
+        }
+        let user = user.ok_or_else(|| ApiError::NotFound(format!("{email} is not in {team}")))?;
+        let tx = self.db.begin().await?;
+        if repo::role(&tx, t.id, user.id).await? == Some(Role::Owner) && repo::owners(&tx, t.id).await? <= 1 {
+            return Err(ApiError::Conflict(format!("{email} is the last owner of {team}; add another owner first")));
+        }
+        if !repo::remove_member(&tx, t.id, user.id).await? {
+            return Err(ApiError::NotFound(format!("{email} is not in {team}")));
+        }
+        audit::record(&tx, Event { user_id: Some(me.id()), team_id: Some(t.id), app: None, action: "team.remove", detail: email })
+            .await?;
+        tx.commit().await?;
+        Ok(())
+    }
+}

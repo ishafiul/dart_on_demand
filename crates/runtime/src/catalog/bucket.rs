@@ -16,6 +16,7 @@ use store::blob::BlobStore;
 use store::bucket::{sha256_file, Bucket, Built, Manifest};
 use store::settings::parse_settings;
 
+use super::secrets::SecretsClient;
 use super::{AppSpec, Catalog, Limits, Revision};
 use crate::telemetry::log::{log, Event};
 
@@ -29,6 +30,8 @@ pub struct BucketCatalog {
     node: Built,
     /// Every app's live manifest, refreshed by [`BucketCatalog::watch`].
     index: RwLock<HashMap<String, Manifest>>,
+    /// Where apps with secrets get them; None if this node has no access.
+    secrets: Option<SecretsClient>,
 }
 
 static TMP_SEQ: AtomicU64 = AtomicU64::new(0);
@@ -39,10 +42,12 @@ impl BucketCatalog {
         cache: PathBuf,
         defaults: Limits,
         node: Built,
+        secrets: Option<SecretsClient>,
     ) -> Result<Arc<BucketCatalog>, String> {
         std::fs::create_dir_all(&cache).map_err(|e| format!("cache {}: {e}", cache.display()))?;
         let cache = std::fs::canonicalize(&cache).map_err(|e| format!("cache {}: {e}", cache.display()))?;
-        let c = Arc::new(BucketCatalog { bucket: Bucket::new(store), cache, defaults, node, index: RwLock::default() });
+        let c =
+            Arc::new(BucketCatalog { bucket: Bucket::new(store), cache, defaults, node, index: RwLock::default(), secrets });
         // The bucket server may come up after the node: start anyway, the poller retries.
         if let Err(e) = c.refresh(false) {
             log(Event::Warn, "-", format!("{e}; retrying every poll"));
@@ -61,6 +66,7 @@ impl BucketCatalog {
                     Some(old) if old.version != m.version => {
                         log(Event::Info, app, format!("new version {} -> {}", old.version, m.version))
                     }
+                    Some(old) if old.secrets != m.secrets => log(Event::Info, app, "env changed"),
                     _ => {}
                 }
             }
@@ -158,9 +164,16 @@ impl Catalog for BucketCatalog {
             return Ok(None);
         };
         self.check_compatible(&m)?;
-        let (limits, env) = parse_settings(&m.settings, &self.defaults).map_err(|e| format!("version {}: {e}", m.version))?;
+        let (limits, mut env) =
+            parse_settings(&m.settings, &self.defaults).map_err(|e| format!("version {}: {e}", m.version))?;
+        if m.secrets > 0 {
+            let client = self.secrets.as_ref().ok_or(
+                "it has secrets in the deploy service, and this node can't fetch them: set RUNTIME_API and RUNTIME_NODE_TOKEN",
+            )?;
+            env.extend(client.fetch(name, m.secrets)?); // over the settings file's [env]
+        }
         let artifact = self.local_build(&m)?;
-        let version = Some(m.version.clone());
+        let version = Some(m.revision());
         self.index.write().unwrap().insert(name.to_string(), m);
         Ok(Some(AppSpec { name: name.to_string(), artifact, limits, env, version }))
     }
@@ -177,7 +190,7 @@ impl Catalog for BucketCatalog {
 
     fn revision(&self, name: &str) -> Revision {
         match self.index.read().unwrap().get(name) {
-            Some(m) => Revision::Is(m.version.clone()),
+            Some(m) => Revision::Is(m.revision()),
             None => Revision::Missing,
         }
     }
@@ -210,7 +223,7 @@ mod tests {
         let v1 = snapshot(&root, "v1.aot", b"one");
         let d = b.deploy("hello", &v1, "[env]\nGREETING = \"hi\"\n").unwrap();
         let node = Built { dart: "3.14.1".into(), target: "linux-x64".into() };
-        let c = BucketCatalog::open(b.store.clone(), root.join("cache"), Limits::default(), node).unwrap();
+        let c = BucketCatalog::open(b.store.clone(), root.join("cache"), Limits::default(), node, None).unwrap();
         assert!(c.exists("hello") && !c.exists("nope"));
         assert_eq!(c.revision("hello"), Revision::Is(d.manifest.version.clone()));
         assert_eq!(c.revision("nope"), Revision::Missing);
@@ -236,6 +249,14 @@ mod tests {
         let old = Built { dart: "3.12.0".into(), target: "linux-x64".into() };
         b.deploy_built("old", &v1, "", &old).unwrap();
         assert!(c.load("old").unwrap_err().contains("Dart 3.12.0, this node runs Dart 3.14.1"));
+
+        // Secrets: a new revision is a new revision for the node, and a node
+        // without access to the service says so.
+        b.deploy_built("hello", &v1, "", &Built { dart: "3.14.1".into(), target: "linux-x64".into() }).unwrap();
+        b.set_secrets("hello", 2).unwrap();
+        c.refresh(false).unwrap();
+        assert!(matches!(c.revision("hello"), Revision::Is(r) if r.ends_with("+env2")));
+        assert!(c.load("hello").unwrap_err().contains("RUNTIME_NODE_TOKEN"));
 
         b.remove("hello").unwrap();
         assert!(c.load("hello").unwrap().is_none());

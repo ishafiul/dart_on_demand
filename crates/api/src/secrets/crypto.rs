@@ -1,0 +1,179 @@
+//! Envelope encryption for app secrets.
+//!
+//! The master key (`API_SECRET_KEY`, 32 bytes) encrypts one random data key
+//! per app; the data key encrypts that app's values. A copy of the database
+//! alone reveals nothing, and the master key can later move to a KMS
+//! without re-encrypting every value.
+//!
+//! Both layers are AES-256-GCM with a random 12-byte nonce. The associated
+//! data binds each ciphertext to its place (app id, and the variable name),
+//! so a value can't be moved to another app or name in the database.
+
+use std::path::Path;
+
+use aes_gcm::aead::{Aead, KeyInit, Payload};
+use aes_gcm::{Aes256Gcm, Nonce};
+
+const NONCE: usize = 12;
+
+fn random<const N: usize>() -> [u8; N] {
+    let mut b = [0u8; N];
+    getrandom::fill(&mut b).expect("the OS random number generator failed");
+    b
+}
+
+fn seal(cipher: &Aes256Gcm, aad: &[u8], msg: &[u8]) -> Vec<u8> {
+    let nonce = random::<NONCE>();
+    let ct = cipher
+        .encrypt(&Nonce::from(nonce), Payload { msg, aad })
+        .expect("AES-GCM encryption can't fail for these sizes");
+    let mut out = nonce.to_vec();
+    out.extend_from_slice(&ct);
+    out
+}
+
+fn open(cipher: &Aes256Gcm, aad: &[u8], sealed: &[u8]) -> Result<Vec<u8>, String> {
+    if sealed.len() < NONCE + 16 {
+        return Err("sealed value is too short".into());
+    }
+    let (nonce, ct) = sealed.split_at(NONCE);
+    let nonce: [u8; NONCE] = nonce.try_into().unwrap();
+    cipher
+        .decrypt(&Nonce::from(nonce), Payload { msg: ct, aad })
+        .map_err(|_| "can't decrypt: wrong API_SECRET_KEY, or the data was changed".to_string())
+}
+
+fn cipher(key: &[u8]) -> Aes256Gcm {
+    Aes256Gcm::new_from_slice(key).expect("keys are 32 bytes")
+}
+
+/// The service's master key.
+#[derive(Clone)]
+pub struct MasterKey(Aes256Gcm);
+
+impl MasterKey {
+    /// 64 hex digits.
+    pub fn from_hex(hex: &str) -> Result<MasterKey, String> {
+        let hex = hex.trim();
+        let bytes: Option<Vec<u8>> = (hex.len() == 64)
+            .then(|| (0..32).map(|i| u8::from_str_radix(&hex[i * 2..i * 2 + 2], 16).ok()).collect())
+            .flatten();
+        let bytes = bytes.ok_or("want 64 hex digits (make one with: openssl rand -hex 32)")?;
+        Ok(MasterKey(cipher(&bytes)))
+    }
+
+    /// The key in `path`, created (readable only by this user) if missing.
+    /// Returns whether it was created.
+    pub fn load_or_create(path: &Path) -> Result<(MasterKey, bool), String> {
+        match std::fs::read_to_string(path) {
+            Ok(text) => MasterKey::from_hex(&text).map(|k| (k, false)).map_err(|e| format!("{}: {e}", path.display())),
+            Err(e) if e.kind() == std::io::ErrorKind::NotFound => {
+                if let Some(dir) = path.parent().filter(|d| !d.as_os_str().is_empty()) {
+                    std::fs::create_dir_all(dir).map_err(|e| format!("{}: {e}", dir.display()))?;
+                }
+                let hex: String = random::<32>().iter().map(|b| format!("{b:02x}")).collect();
+                write_private(path, &format!("{hex}\n")).map_err(|e| format!("{}: {e}", path.display()))?;
+                Ok((MasterKey::from_hex(&hex)?, true))
+            }
+            Err(e) => Err(format!("{}: {e}", path.display())),
+        }
+    }
+
+    /// A new data key for `app_id`, and its wrapped form to store.
+    pub fn new_data_key(&self, app_id: i64) -> (DataKey, Vec<u8>) {
+        let raw = random::<32>();
+        let wrapped = seal(&self.0, &app_aad(app_id), &raw);
+        (DataKey { cipher: cipher(&raw), app_id }, wrapped)
+    }
+
+    pub fn unwrap_data_key(&self, app_id: i64, wrapped: &[u8]) -> Result<DataKey, String> {
+        let raw = open(&self.0, &app_aad(app_id), wrapped)?;
+        if raw.len() != 32 {
+            return Err("bad data key".into());
+        }
+        Ok(DataKey { cipher: cipher(&raw), app_id })
+    }
+}
+
+fn app_aad(app_id: i64) -> Vec<u8> {
+    format!("app-key:{app_id}").into_bytes()
+}
+
+/// One app's key.
+pub struct DataKey {
+    cipher: Aes256Gcm,
+    app_id: i64,
+}
+
+impl DataKey {
+    fn aad(&self, name: &str) -> Vec<u8> {
+        format!("secret:{}:{name}", self.app_id).into_bytes()
+    }
+
+    pub fn seal(&self, name: &str, value: &str) -> Vec<u8> {
+        seal(&self.cipher, &self.aad(name), value.as_bytes())
+    }
+
+    pub fn open(&self, name: &str, sealed: &[u8]) -> Result<String, String> {
+        let bytes = open(&self.cipher, &self.aad(name), sealed)?;
+        String::from_utf8(bytes).map_err(|_| "decrypted value is not UTF-8".into())
+    }
+}
+
+#[cfg(unix)]
+fn write_private(p: &Path, text: &str) -> std::io::Result<()> {
+    use std::io::Write;
+    use std::os::unix::fs::OpenOptionsExt;
+    let mut f = std::fs::OpenOptions::new().write(true).create_new(true).mode(0o600).open(p)?;
+    f.write_all(text.as_bytes())
+}
+
+#[cfg(not(unix))]
+fn write_private(p: &Path, text: &str) -> std::io::Result<()> {
+    std::fs::write(p, text)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn values_round_trip_and_stay_in_place() {
+        let master = MasterKey::from_hex(&"ab".repeat(32)).unwrap();
+        let (key, wrapped) = master.new_data_key(7);
+        let sealed = key.seal("DB_PASSWORD", "hunter2");
+        assert!(!sealed.windows(7).any(|w| w == b"hunter2"));
+        assert_ne!(key.seal("DB_PASSWORD", "hunter2"), sealed, "nonces are random");
+
+        let again = master.unwrap_data_key(7, &wrapped).unwrap();
+        assert_eq!(again.open("DB_PASSWORD", &sealed).unwrap(), "hunter2");
+        // Moved to another name or app, or under another master key: refused.
+        assert!(again.open("OTHER", &sealed).is_err());
+        assert!(master.unwrap_data_key(8, &wrapped).is_err());
+        let other = MasterKey::from_hex(&"cd".repeat(32)).unwrap();
+        assert!(other.unwrap_data_key(7, &wrapped).is_err());
+        let mut tampered = sealed.clone();
+        *tampered.last_mut().unwrap() ^= 1;
+        assert!(again.open("DB_PASSWORD", &tampered).is_err());
+
+        assert!(MasterKey::from_hex("short").is_err());
+    }
+
+    #[test]
+    fn key_file_is_created_once() {
+        let dir = tempfile::tempdir().unwrap();
+        let p = dir.path().join("k/secret.key");
+        let (a, created) = MasterKey::load_or_create(&p).unwrap();
+        assert!(created);
+        let (b, created) = MasterKey::load_or_create(&p).unwrap();
+        assert!(!created);
+        let (key, wrapped) = a.new_data_key(1);
+        let sealed = key.seal("X", "y");
+        assert_eq!(b.unwrap_data_key(1, &wrapped).unwrap().open("X", &sealed).unwrap(), "y");
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::PermissionsExt;
+            assert_eq!(std::fs::metadata(&p).unwrap().permissions().mode() & 0o777, 0o600);
+        }
+    }
+}

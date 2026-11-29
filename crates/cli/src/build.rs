@@ -100,6 +100,11 @@ fn step(label: &str, cmd: &mut Command) -> Result<(), String> {
     Ok(())
 }
 
+/// The package name in `dir`'s pubspec.yaml, if there is one.
+pub fn project_name(dir: &Path) -> Option<String> {
+    pubspec_name(&std::fs::read_to_string(dir.join("pubspec.yaml")).ok()?)
+}
+
 /// `name: my_app` from pubspec.yaml (top-level key only).
 fn pubspec_name(text: &str) -> Option<String> {
     text.lines().find_map(|l| {

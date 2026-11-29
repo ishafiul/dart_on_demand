@@ -1,0 +1,360 @@
+//! The deploy service's API (`crates/api`), used once you've run `dod login`.
+//! Types here mirror its JSON; its OpenAPI document is at `<api>/docs`.
+
+use std::path::Path;
+use std::time::Duration;
+
+use chrono::{DateTime, Utc};
+use serde::de::DeserializeOwned;
+use serde::{Deserialize, Serialize};
+use serde_json::json;
+use ureq::Agent;
+
+pub struct Client {
+    api: String,
+    auth: String,
+    agent: Agent,
+}
+
+#[derive(Deserialize)]
+struct ErrorBody {
+    error: String,
+}
+
+#[derive(Deserialize)]
+pub struct Team {
+    pub name: String,
+    pub role: String,
+}
+
+#[derive(Deserialize)]
+pub struct Me {
+    pub email: String,
+    pub admin: bool,
+    pub teams: Vec<Team>,
+    #[serde(default)]
+    pub scopes: Vec<String>,
+}
+
+#[derive(Deserialize)]
+pub struct Token {
+    pub id: i64,
+    pub name: String,
+    pub prefix: String,
+    pub created_at: DateTime<Utc>,
+    pub last_used_at: Option<DateTime<Utc>>,
+    pub expires_at: Option<DateTime<Utc>>,
+    pub current: bool,
+}
+
+#[derive(Deserialize)]
+pub struct CreatedToken {
+    pub token: String,
+    #[serde(flatten)]
+    pub info: Token,
+}
+
+#[derive(Deserialize)]
+pub struct User {
+    pub email: String,
+    pub admin: bool,
+    pub created_at: DateTime<Utc>,
+}
+
+#[derive(Deserialize)]
+pub struct CreatedUser {
+    pub user: User,
+    pub team: String,
+    pub setup_url: String,
+}
+
+#[derive(Deserialize)]
+struct Invite {
+    setup_url: String,
+}
+
+#[derive(Deserialize)]
+pub struct Member {
+    pub email: String,
+    pub role: String,
+}
+
+#[derive(Deserialize)]
+pub struct Settings {
+    pub limits: Vec<String>,
+    pub env: Vec<String>,
+}
+
+#[derive(Deserialize)]
+pub struct Version {
+    pub version: String,
+    pub build: String,
+    pub size: u64,
+    pub deployed_at: DateTime<Utc>,
+    pub live: bool,
+    pub settings: Settings,
+}
+
+#[derive(Deserialize)]
+pub struct App {
+    pub name: String,
+    pub team: String,
+    pub live: Option<Version>,
+}
+
+#[derive(Deserialize)]
+pub struct Deployed {
+    pub team: String,
+    pub version: String,
+    pub previous: Option<String>,
+    pub created: bool,
+}
+
+#[derive(Deserialize)]
+pub struct RolledBack {
+    pub version: String,
+    pub previous: Option<String>,
+}
+
+#[derive(Deserialize)]
+pub struct EnvVar {
+    pub name: String,
+    pub updated_at: DateTime<Utc>,
+    pub updated_by: Option<String>,
+}
+
+#[derive(Deserialize)]
+pub struct EnvChanged {
+    pub not_set: Vec<String>,
+    pub restarting: bool,
+}
+
+#[derive(Deserialize)]
+pub struct Node {
+    pub name: String,
+    pub created_at: DateTime<Utc>,
+    pub last_seen_at: Option<DateTime<Utc>>,
+}
+
+#[derive(Deserialize)]
+pub struct CreatedNode {
+    pub name: String,
+    pub token: String,
+}
+
+#[derive(Deserialize)]
+pub struct Event {
+    pub at: DateTime<Utc>,
+    pub action: String,
+    pub detail: String,
+    pub by: Option<String>,
+}
+
+/// `a@b.com` as a URL path segment.
+fn seg(s: &str) -> String {
+    s.bytes()
+        .map(|b| match b {
+            b'A'..=b'Z' | b'a'..=b'z' | b'0'..=b'9' | b'-' | b'_' | b'.' | b'~' => (b as char).to_string(),
+            _ => format!("%{b:02X}"),
+        })
+        .collect()
+}
+
+impl Client {
+    pub fn new(api: &str, token: &str) -> Client {
+        let agent: Agent = Agent::config_builder()
+            .http_status_as_error(false)
+            .timeout_global(Some(Duration::from_secs(600)))
+            .build()
+            .into();
+        Client { api: api.trim_end_matches('/').to_string(), auth: format!("Bearer {token}"), agent }
+    }
+
+    pub fn describe(&self) -> &str {
+        &self.api
+    }
+
+    fn url(&self, path: &str) -> String {
+        format!("{}/v1{path}", self.api)
+    }
+
+    /// Turns an answer into `T`, or the service's error message.
+    fn read<T: DeserializeOwned>(&self, r: Result<ureq::http::Response<ureq::Body>, ureq::Error>) -> Result<Option<T>, String> {
+        let mut resp = r.map_err(|e| format!("cannot reach the deploy service at {}: {e}", self.api))?;
+        let status = resp.status().as_u16();
+        if status == 404 {
+            return Ok(None);
+        }
+        if !(200..300).contains(&status) {
+            let text = resp.body_mut().read_to_string().unwrap_or_default();
+            let msg = serde_json::from_str::<ErrorBody>(&text).map(|e| e.error).unwrap_or(text);
+            return Err(match status {
+                401 => format!("{} refused your token: run `dod login`", self.api),
+                _ => msg,
+            });
+        }
+        if status == 204 {
+            return serde_json::from_value(serde_json::Value::Null).map(Some).map_err(|e| e.to_string());
+        }
+        resp.body_mut().read_json().map(Some).map_err(|e| format!("unexpected answer from {}: {e}", self.api))
+    }
+
+    /// Like `read`, with a 404's message as the error.
+    fn must<T: DeserializeOwned>(&self, r: Result<ureq::http::Response<ureq::Body>, ureq::Error>) -> Result<T, String> {
+        let mut resp = r.map_err(|e| format!("cannot reach the deploy service at {}: {e}", self.api))?;
+        if resp.status().as_u16() == 404 {
+            let text = resp.body_mut().read_to_string().unwrap_or_default();
+            return Err(serde_json::from_str::<ErrorBody>(&text).map(|e| e.error).unwrap_or_else(|_| "not found".into()));
+        }
+        self.read(Ok(resp)).map(|v| v.expect("404 handled above"))
+    }
+
+    fn get<T: DeserializeOwned>(&self, path: &str) -> Result<T, String> {
+        self.must(self.agent.get(self.url(path)).header("authorization", &self.auth).call())
+    }
+
+    fn send<T: DeserializeOwned>(&self, method: &str, path: &str, body: impl Serialize) -> Result<T, String> {
+        let url = self.url(path);
+        let r = match method {
+            "POST" => self.agent.post(url).header("authorization", &self.auth).send_json(body),
+            "PATCH" => self.agent.patch(url).header("authorization", &self.auth).send_json(body),
+            _ => self.agent.put(url).header("authorization", &self.auth).send_json(body),
+        };
+        self.must(r)
+    }
+
+    fn delete(&self, path: &str) -> Result<(), String> {
+        self.must::<()>(self.agent.delete(self.url(path)).header("authorization", &self.auth).call())
+    }
+
+    pub fn me(&self) -> Result<Me, String> {
+        self.get("/me")
+    }
+
+    pub fn tokens(&self) -> Result<Vec<Token>, String> {
+        self.get("/tokens")
+    }
+
+    pub fn create_token(&self, name: &str, days: Option<u32>) -> Result<CreatedToken, String> {
+        self.send("POST", "/tokens", json!({ "name": name, "expires_in_days": days }))
+    }
+
+    /// Revokes the token this client uses (`dod logout`).
+    pub fn revoke_current(&self) -> Result<(), String> {
+        self.delete("/tokens/current")
+    }
+
+    pub fn invite(&self, email: &str) -> Result<String, String> {
+        self.send::<Invite>("POST", &format!("/users/{}/invite", seg(email)), json!({})).map(|i| i.setup_url)
+    }
+
+    pub fn revoke_token(&self, id: i64) -> Result<(), String> {
+        self.delete(&format!("/tokens/{id}"))
+    }
+
+    pub fn users(&self) -> Result<Vec<User>, String> {
+        self.get("/users")
+    }
+
+    pub fn create_user(&self, email: &str, admin: bool) -> Result<CreatedUser, String> {
+        self.send("POST", "/users", json!({ "email": email, "admin": admin }))
+    }
+
+    pub fn teams(&self) -> Result<Vec<Team>, String> {
+        self.get("/teams")
+    }
+
+    pub fn create_team(&self, name: &str) -> Result<Team, String> {
+        self.send("POST", "/teams", json!({ "name": name }))
+    }
+
+    pub fn members(&self, team: &str) -> Result<Vec<Member>, String> {
+        self.get(&format!("/teams/{}/members", seg(team)))
+    }
+
+    pub fn add_member(&self, team: &str, email: &str, owner: bool) -> Result<Member, String> {
+        let role = if owner { "owner" } else { "member" };
+        self.send("POST", &format!("/teams/{}/members", seg(team)), json!({ "email": email, "role": role }))
+    }
+
+    pub fn remove_member(&self, team: &str, email: &str) -> Result<(), String> {
+        self.delete(&format!("/teams/{}/members/{}", seg(team), seg(email)))
+    }
+
+    pub fn apps(&self) -> Result<Vec<App>, String> {
+        self.get("/apps")
+    }
+
+    /// None if you have no app with this name (yet).
+    pub fn app(&self, name: &str) -> Result<Option<App>, String> {
+        self.read(self.agent.get(self.url(&format!("/apps/{}", seg(name)))).header("authorization", &self.auth).call())
+    }
+
+    pub fn versions(&self, app: &str) -> Result<Vec<Version>, String> {
+        self.get(&format!("/apps/{}/versions", seg(app)))
+    }
+
+    pub fn events(&self, app: &str) -> Result<Vec<Event>, String> {
+        self.get(&format!("/apps/{}/events", seg(app)))
+    }
+
+    /// Uploads the build unless the team has it. Returns true if it uploaded.
+    pub fn upload(&self, team: &str, aot: &Path, sha: &str, dart: &str, target: &str) -> Result<bool, String> {
+        let path = format!("/teams/{}/builds/{sha}", seg(team));
+        let have: Option<serde_json::Value> =
+            self.read(self.agent.get(self.url(&path)).header("authorization", &self.auth).call())?;
+        if have.is_some() {
+            return Ok(false);
+        }
+        let data = std::fs::read(aot).map_err(|e| format!("{}: {e}", aot.display()))?;
+        let r = self
+            .agent
+            .put(self.url(&path))
+            .query("dart", dart)
+            .query("target", target)
+            .header("authorization", &self.auth)
+            .header("content-type", "application/octet-stream")
+            .send(&data[..]);
+        self.must::<serde_json::Value>(r).map(|_| true)
+    }
+
+    pub fn deploy(&self, app: &str, team: &str, build: &str, settings: &str) -> Result<Deployed, String> {
+        let body = json!({ "build": build, "settings": settings, "team": team });
+        self.send("POST", &format!("/apps/{}/deploys", seg(app)), body)
+    }
+
+    pub fn rollback(&self, app: &str, version: Option<&str>) -> Result<RolledBack, String> {
+        self.send("POST", &format!("/apps/{}/rollback", seg(app)), json!({ "version": version }))
+    }
+
+    pub fn remove(&self, app: &str) -> Result<(), String> {
+        self.delete(&format!("/apps/{}/live", seg(app)))
+    }
+
+    pub fn env(&self, app: &str) -> Result<Vec<EnvVar>, String> {
+        self.get(&format!("/apps/{}/env", seg(app)))
+    }
+
+    pub fn change_env(
+        &self,
+        app: &str,
+        set: &std::collections::BTreeMap<String, String>,
+        unset: &[String],
+        team: Option<&str>,
+    ) -> Result<EnvChanged, String> {
+        let body = json!({ "set": set, "unset": unset, "team": team });
+        self.send("PATCH", &format!("/apps/{}/env", seg(app)), body)
+    }
+
+    pub fn nodes(&self) -> Result<Vec<Node>, String> {
+        self.get("/nodes")
+    }
+
+    pub fn create_node(&self, name: &str) -> Result<CreatedNode, String> {
+        self.send("POST", "/nodes", json!({ "name": name }))
+    }
+
+    pub fn remove_node(&self, name: &str) -> Result<(), String> {
+        self.delete(&format!("/nodes/{}", seg(name)))
+    }
+}

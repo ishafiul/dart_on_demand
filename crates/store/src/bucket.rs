@@ -51,6 +51,28 @@ pub struct Manifest {
     /// if unknown. A node runs it only on the same platform.
     #[serde(default, skip_serializing_if = "String::is_empty")]
     pub target: String,
+    /// Revision of the app's secrets in the deploy service; 0 for none. A
+    /// node fetches them from the service when it starts the app, and a new
+    /// revision restarts the app. The values are never in the bucket.
+    #[serde(default, skip_serializing_if = "is_zero")]
+    pub secrets: u64,
+}
+
+fn is_zero(n: &u64) -> bool {
+    *n == 0
+}
+
+impl Manifest {
+    /// What a node runs: the version, and the secrets revision if any
+    /// (`3368bf4e09af` or `3368bf4e09af+env2`). When it changes, the app is
+    /// restarted.
+    pub fn revision(&self) -> String {
+        if self.secrets == 0 {
+            self.version.clone()
+        } else {
+            format!("{}+env{}", self.version, self.secrets)
+        }
+    }
 }
 
 /// What a build was made with: see [`Manifest::dart`] and [`Manifest::target`].
@@ -125,13 +147,18 @@ pub fn sha256_file(path: &Path) -> Result<(String, u64), String> {
     Ok((hex(&h.finalize()), size))
 }
 
+/// 64 lowercase hex digits.
+pub fn is_sha256(s: &str) -> bool {
+    s.len() == 64 && s.bytes().all(|b| b.is_ascii_digit() || (b'a'..=b'f').contains(&b))
+}
+
 fn hex(bytes: &[u8]) -> String {
     bytes.iter().map(|b| format!("{b:02x}")).collect()
 }
 
 /// AOT snapshots are ELF (`gen_snapshot --snapshot_kind=app-aot-elf`) or
 /// Mach-O. Catches deploying a `.dart`, `.dill` or `.exe` by mistake.
-fn check_snapshot(path: &Path) -> Result<(), String> {
+pub fn check_snapshot(path: &Path) -> Result<(), String> {
     let mut magic = [0u8; 4];
     let mut f = std::fs::File::open(path).map_err(|e| format!("{}: {e}", path.display()))?;
     f.read_exact(&mut magic).map_err(|_| format!("{}: too small to be an AOT snapshot", path.display()))?;
@@ -211,41 +238,80 @@ impl Bucket {
     /// [`Bucket::deploy`], recording what the build was made with.
     pub fn deploy_built(&self, app: &str, aot: &Path, settings: &str, built: &Built) -> Result<Deployed, String> {
         check_app(app)?;
-        check_snapshot(aot)?;
         parse_settings(settings, &Limits::default()).map_err(|e| format!("settings: {e}"))?;
-        let (build, size) = sha256_file(aot)?;
-        let mut h = Sha256::new();
-        h.update(build.as_bytes());
-        h.update(b"\n");
-        h.update(settings.as_bytes());
-        let version = hex(&h.finalize())[..12].to_string();
+        let (build, size, uploaded) = self.upload_build(aot)?;
+        let mut d = self.publish(app, &build, size, settings, built, None)?;
+        d.uploaded = uploaded;
+        Ok(d)
+    }
 
+    /// Stores a build under its hash, unless the bucket has it. Returns
+    /// (sha256, size, uploaded).
+    pub fn upload_build(&self, aot: &Path) -> Result<(String, u64, bool), String> {
+        check_snapshot(aot)?;
+        let (build, size) = sha256_file(aot)?;
         self.store.prepare()?;
         let key = build_key(&build);
         let uploaded = !self.store.exists(&key)?;
         if uploaded {
             self.store.put_file(&key, aot)?;
         }
+        Ok((build, size, uploaded))
+    }
+
+    /// True if the bucket has the build with this sha256.
+    pub fn has_build(&self, sha: &str) -> Result<bool, String> {
+        if !is_sha256(sha) {
+            return Err(format!("bad build id {sha:?}: want a sha256 in hex"));
+        }
+        self.store.exists(&build_key(sha))
+    }
+
+    /// Makes a stored build live with `settings`: writes the version, then
+    /// switches `current.json` to it. `uploaded` in the result is false.
+    /// `secrets` is the app's secrets revision; None keeps the live one's.
+    pub fn publish(
+        &self,
+        app: &str,
+        build: &str,
+        size: u64,
+        settings: &str,
+        built: &Built,
+        secrets: Option<u64>,
+    ) -> Result<Deployed, String> {
+        check_app(app)?;
+        parse_settings(settings, &Limits::default()).map_err(|e| format!("settings: {e}"))?;
+        if !self.has_build(build)? {
+            return Err(format!("build {} is not in the bucket", &build[..12]));
+        }
+        let mut h = Sha256::new();
+        h.update(build.as_bytes());
+        h.update(b"\n");
+        h.update(settings.as_bytes());
+        let version = hex(&h.finalize())[..12].to_string();
+
         let previous = self.current(app)?;
         let manifest = Manifest {
             app: app.into(),
             version,
-            build,
+            build: build.into(),
             size,
             deployed_at: now_secs(),
             settings: settings.into(),
             dart: built.dart.clone(),
             target: built.target.clone(),
+            secrets: secrets.unwrap_or_else(|| previous.as_ref().map_or(0, |p| p.secrets)),
         };
         let body = serde_json::to_vec_pretty(&manifest).map_err(|e| e.to_string())?;
         self.store.put(&version_key(app, &manifest.version), &body)?;
         self.store.put(&current_key(app), &body)?;
-        Ok(Deployed { manifest, uploaded, previous })
+        Ok(Deployed { manifest, uploaded: false, previous })
     }
 
     /// Makes an earlier version live: `to`, or the newest one before the
-    /// current. Returns (from, to).
-    pub fn rollback(&self, app: &str, to: Option<&str>) -> Result<(Option<Manifest>, Manifest), String> {
+    /// current. Returns (from, to). `secrets` is the app's secrets revision;
+    /// None keeps the live one's (secrets don't roll back).
+    pub fn rollback(&self, app: &str, to: Option<&str>, secrets: Option<u64>) -> Result<(Option<Manifest>, Manifest), String> {
         let current = self.current(app)?;
         let versions = self.versions(app)?;
         let target = match to {
@@ -264,9 +330,24 @@ impl Bucket {
         if !self.store.exists(&build_key(&target.build))? {
             return Err(format!("build {} of version {} is missing from the bucket", &target.build[..12], target.version));
         }
-        let body = serde_json::to_vec_pretty(target).map_err(|e| e.to_string())?;
+        let mut target = target.clone();
+        target.secrets = secrets.unwrap_or_else(|| current.as_ref().map_or(target.secrets, |c| c.secrets));
+        let body = serde_json::to_vec_pretty(&target).map_err(|e| e.to_string())?;
         self.store.put(&current_key(app), &body)?;
-        Ok((current, target.clone()))
+        Ok((current, target))
+    }
+
+    /// Sets the live version's secrets revision, which makes nodes restart
+    /// the app with its new secrets. Ok(false) if the app isn't live.
+    pub fn set_secrets(&self, app: &str, revision: u64) -> Result<bool, String> {
+        let Some(mut m) = self.current(app)? else { return Ok(false) };
+        if m.secrets == revision {
+            return Ok(true);
+        }
+        m.secrets = revision;
+        let body = serde_json::to_vec_pretty(&m).map_err(|e| e.to_string())?;
+        self.store.put(&current_key(app), &body)?;
+        Ok(true)
     }
 
     /// Takes the app offline; its versions and builds stay. Ok(false) if it
@@ -329,11 +410,21 @@ mod tests {
         assert!(!again.uploaded);
         assert_eq!(again.manifest.version, d1.manifest.version);
 
-        let (from, to) = b.rollback("hello", None).unwrap();
+        let (from, to) = b.rollback("hello", None, None).unwrap();
         assert_eq!(from.unwrap().version, d2.manifest.version);
         assert_eq!(to.version, d1.manifest.version);
         assert_eq!(b.current("hello").unwrap().unwrap().version, d1.manifest.version);
-        assert!(b.rollback("hello", Some("nope")).is_err());
+        assert!(b.rollback("hello", Some("nope"), None).is_err());
+
+        // The secrets revision survives deploys and rollbacks unless set.
+        assert!(b.set_secrets("hello", 3).unwrap());
+        assert_eq!(b.current("hello").unwrap().unwrap().revision(), format!("{}+env3", d1.manifest.version));
+        let (_, to) = b.rollback("hello", Some(&d2.manifest.version), None).unwrap();
+        assert_eq!(to.secrets, 3);
+        assert_eq!(b.deploy("hello", &v1, "").unwrap().manifest.secrets, 3);
+        let (_, to) = b.rollback("hello", Some(&d2.manifest.version), Some(4)).unwrap();
+        assert_eq!(to.secrets, 4);
+        assert!(!b.set_secrets("nope", 1).unwrap());
 
         assert!(b.remove("hello").unwrap());
         assert!(!b.remove("hello").unwrap());

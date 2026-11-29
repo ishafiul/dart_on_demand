@@ -15,7 +15,15 @@ store/               the bucket format, shared by the node and the CLI (no async
   bucket.rs          Bucket: deploy, versions, rollback, remove; Manifest; layout below
   settings.rs        Limits, the settings file (AppFile), parse_settings
   lib.rs             valid_name
-cli/                 `dod`: deploy and manage apps; depends only on store
+cli/                 `dod`: deploy and manage apps, through the API or straight to the bucket
+  remote.rs          the API client; login.rs keeps the token
+api/                 the deploy service: accounts, teams, tokens, uploads, deploys, audit log
+  auth/              AuthUser extractor (Bearer token -> user + scopes), tokens, scopes, passwords
+  login/             browser login: sign-in, invite and consent pages; OAuth code + PKCE -> token
+  users/ tokens/ teams/ apps/ secrets/ nodes/   per feature: handlers.rs (HTTP + OpenAPI), service.rs, repo.rs, model.rs
+  secrets/crypto.rs  envelope encryption: master key -> per-app key -> values (AES-256-GCM)
+  entity/, db/       SeaORM entities and migrations
+  app.rs             the router, /openapi.json, /docs
 ```
 
 Bucket layout:
@@ -26,7 +34,9 @@ apps/<name>/versions/<v>.json    a version: build hash + settings text (v = hash
 apps/<name>/current.json         the live version; replacing it is the deploy's switch
 ```
 
-The CLI never talks to a node, and nodes never write to the bucket. Several nodes can serve the same bucket.
+A manifest's `secrets` field is the app's secrets revision in the deploy service (0: none). The node's revision of an app is `<version>+env<n>`, so an env change restarts the app like a deploy. The node fetches the values (`catalog/secrets.rs`) when it starts the app. They are never in the bucket.
+
+The CLI never talks to a node, and nodes never write to the bucket. Several nodes can serve the same bucket. With the deploy service, it is the only writer that users reach: it holds the bucket's keys, and `dod` holds only a token.
 
 ## Modules of the node
 
@@ -101,7 +111,7 @@ The gate has unit tests in `apps/gate.rs`, including a concurrent enter-vs-close
 |---|---|---|
 | **Load shedding** | `apps/gate.rs`, `proxy/handler.rs` | `try_enter` refuses above a per-app in-flight limit, and the handler answers `503` with `Retry-After`. A short wait queue could sit in `enter`. |
 | **Several instances per app** | `apps/app.rs`, `apps/supervisor.rs` | `App::instance` becomes a list, each instance with its own `Gate` and `Pool`. The handler picks the instance with the fewest in flight. The supervisor adds an instance when all are busy and removes extras when idle. |
-| **Deploys, versions, rollback** | `store/`, `cli/`, `catalog/bucket.rs`, `apps/supervisor.rs` (done: RustFS/S3 and directory stores) | Next: app secrets apart from versions, compare-and-swap on `current.json` for concurrent deploys, cache cleanup, and starting the new version before draining the old one (needs several instances). |
+| **Deploys, versions, rollback** | `store/`, `cli/`, `api/`, `catalog/bucket.rs`, `apps/supervisor.rs` (done: RustFS/S3 and directory stores; the deploy service with accounts, teams, tokens, encrypted app secrets and an audit log) | Next: compare-and-swap on `current.json` for concurrent deploys, cache cleanup, and starting the new version before draining the old one (needs several instances). |
 | **Isolation and limits** | `launcher/` (done) | Clean environment, private folder, rlimits, and a memory watchdog everywhere. Linux adds bubblewrap and cgroup v2; macOS adds `sandbox-exec`. Next: a seccomp filter, a separate user per app, disk quotas, and a microVM `Launcher` for untrusted code. |
 | **Several nodes** | `node/`, a separate router | Each node reports the numbers in `node/stats.rs` (in flight, req/s, CPU, memory per app) to a control plane. A router uses the same `resolve` rules and sends traffic to a node that runs the app, or asks one to start it. |
 | **Metrics export** | `telemetry/` | Read the same counters (`App::counters`, gates, pools) and expose them, for example at `/metrics`. |

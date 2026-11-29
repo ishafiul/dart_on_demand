@@ -1,0 +1,100 @@
+use chrono::Utc;
+use sea_orm::{
+    ActiveModelTrait, ColumnTrait, ConnectionTrait, DbErr, EntityTrait, PaginatorTrait, QueryFilter, QueryOrder, Set,
+};
+
+use super::Role;
+use crate::entity::{member, team, user};
+
+pub async fn by_name<C: ConnectionTrait>(db: &C, name: &str) -> Result<Option<team::Model>, DbErr> {
+    team::Entity::find().filter(team::Column::Name.eq(name)).one(db).await
+}
+
+pub async fn by_id<C: ConnectionTrait>(db: &C, id: i64) -> Result<Option<team::Model>, DbErr> {
+    team::Entity::find_by_id(id).one(db).await
+}
+
+pub async fn insert<C: ConnectionTrait>(db: &C, name: &str) -> Result<team::Model, DbErr> {
+    team::ActiveModel { name: Set(name.to_string()), created_at: Set(Utc::now()), ..Default::default() }.insert(db).await
+}
+
+/// Inserts `name`, or `name-2`, `name-3`, ... if it's taken.
+pub async fn insert_unique<C: ConnectionTrait>(db: &C, name: &str) -> Result<team::Model, DbErr> {
+    let mut candidate = name.to_string();
+    for n in 2.. {
+        if by_name(db, &candidate).await?.is_none() {
+            break;
+        }
+        candidate = format!("{name}-{n}");
+    }
+    insert(db, &candidate).await
+}
+
+pub async fn add_member<C: ConnectionTrait>(db: &C, team_id: i64, user_id: i64, role: Role) -> Result<(), DbErr> {
+    member::ActiveModel {
+        team_id: Set(team_id),
+        user_id: Set(user_id),
+        role: Set(role.as_str().to_string()),
+        created_at: Set(Utc::now()),
+    }
+    .insert(db)
+    .await
+    .map(|_| ())
+}
+
+pub async fn set_role<C: ConnectionTrait>(db: &C, team_id: i64, user_id: i64, role: Role) -> Result<(), DbErr> {
+    member::Entity::update_many()
+        .col_expr(member::Column::Role, role.as_str().into())
+        .filter(member::Column::TeamId.eq(team_id))
+        .filter(member::Column::UserId.eq(user_id))
+        .exec(db)
+        .await
+        .map(|_| ())
+}
+
+pub async fn remove_member<C: ConnectionTrait>(db: &C, team_id: i64, user_id: i64) -> Result<bool, DbErr> {
+    let r = member::Entity::delete_many()
+        .filter(member::Column::TeamId.eq(team_id))
+        .filter(member::Column::UserId.eq(user_id))
+        .exec(db)
+        .await?;
+    Ok(r.rows_affected > 0)
+}
+
+pub async fn role<C: ConnectionTrait>(db: &C, team_id: i64, user_id: i64) -> Result<Option<Role>, DbErr> {
+    let m = member::Entity::find_by_id((team_id, user_id)).one(db).await?;
+    Ok(m.map(|m| Role::parse(&m.role)))
+}
+
+pub async fn owners<C: ConnectionTrait>(db: &C, team_id: i64) -> Result<u64, DbErr> {
+    member::Entity::find()
+        .filter(member::Column::TeamId.eq(team_id))
+        .filter(member::Column::Role.eq(Role::Owner.as_str()))
+        .count(db)
+        .await
+}
+
+/// The user's teams with their role, by name.
+pub async fn for_user<C: ConnectionTrait>(db: &C, user_id: i64) -> Result<Vec<(team::Model, Role)>, DbErr> {
+    let ms = member::Entity::find().filter(member::Column::UserId.eq(user_id)).all(db).await?;
+    let ids: Vec<i64> = ms.iter().map(|m| m.team_id).collect();
+    let teams = team::Entity::find().filter(team::Column::Id.is_in(ids)).order_by_asc(team::Column::Name).all(db).await?;
+    Ok(teams
+        .into_iter()
+        .map(|t| {
+            let role = ms.iter().find(|m| m.team_id == t.id).map(|m| Role::parse(&m.role)).unwrap_or(Role::Member);
+            (t, role)
+        })
+        .collect())
+}
+
+/// Members of a team with their user, owners first.
+pub async fn members<C: ConnectionTrait>(db: &C, team_id: i64) -> Result<Vec<(member::Model, user::Model)>, DbErr> {
+    let ms = member::Entity::find().filter(member::Column::TeamId.eq(team_id)).all(db).await?;
+    let ids: Vec<i64> = ms.iter().map(|m| m.user_id).collect();
+    let users = user::Entity::find().filter(user::Column::Id.is_in(ids)).all(db).await?;
+    let mut out: Vec<_> =
+        ms.into_iter().filter_map(|m| users.iter().find(|u| u.id == m.user_id).cloned().map(|u| (m, u))).collect();
+    out.sort_by(|a, b| Role::parse(&b.0.role).cmp(&Role::parse(&a.0.role)).then(a.1.email.cmp(&b.1.email)));
+    Ok(out)
+}

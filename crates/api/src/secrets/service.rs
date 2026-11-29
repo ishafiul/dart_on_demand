@@ -1,0 +1,174 @@
+use std::collections::{BTreeMap, HashMap};
+use std::sync::Arc;
+
+use sea_orm::{DatabaseConnection, TransactionTrait};
+use store::settings::RESERVED_ENV;
+
+use super::crypto::{DataKey, MasterKey};
+use super::model::{EnvChange, EnvChanged, EnvVar, NodeEnv};
+use super::repo;
+use crate::apps::{self, AppService};
+use crate::audit::{self, Event};
+use crate::auth::{AuthNode, AuthUser};
+use crate::entity::app;
+use crate::error::{blocking, ApiError, ApiResult};
+use crate::users;
+
+/// Per app.
+const MAX_VARS: u64 = 200;
+const MAX_VALUE: usize = 32 << 10;
+
+#[derive(Clone)]
+pub struct SecretService {
+    db: DatabaseConnection,
+    master: Arc<MasterKey>,
+    apps: AppService,
+}
+
+/// `DATABASE_URL`, `api_key`: what a shell accepts, and not one the
+/// runtime sets.
+fn check_var(name: &str) -> ApiResult<()> {
+    let mut chars = name.chars();
+    let ok = name.len() <= 128
+        && chars.next().is_some_and(|c| c.is_ascii_alphabetic() || c == '_')
+        && chars.all(|c| c.is_ascii_alphanumeric() || c == '_');
+    if !ok {
+        return Err(ApiError::BadRequest(format!("{name:?}: env names are letters, digits and _, not starting with a digit")));
+    }
+    if RESERVED_ENV.contains(&name) {
+        return Err(ApiError::BadRequest(format!("{name} is set by the runtime")));
+    }
+    Ok(())
+}
+
+impl SecretService {
+    pub fn new(db: DatabaseConnection, master: MasterKey, apps: AppService) -> SecretService {
+        SecretService { db, master: Arc::new(master), apps }
+    }
+
+    async fn key(&self, a: &app::Model) -> ApiResult<Option<DataKey>> {
+        match repo::key(&self.db, a.id).await? {
+            Some(k) => self.master.unwrap_data_key(a.id, &k.wrapped).map(Some).map_err(ApiError::Internal),
+            None => Ok(None),
+        }
+    }
+
+    async fn vars(&self, a: &app::Model) -> ApiResult<Vec<EnvVar>> {
+        let rows = repo::for_app(&self.db, a.id).await?;
+        let mut emails: HashMap<i64, Option<String>> = HashMap::new();
+        let mut out = Vec::with_capacity(rows.len());
+        for r in rows {
+            let by = match r.updated_by {
+                Some(id) => match emails.get(&id) {
+                    Some(e) => e.clone(),
+                    None => {
+                        let e = users::repo::by_id(&self.db, id).await?.map(|u| u.email);
+                        emails.insert(id, e.clone());
+                        e
+                    }
+                },
+                None => None,
+            };
+            out.push(EnvVar { name: r.name, updated_at: r.updated_at, updated_by: by });
+        }
+        Ok(out)
+    }
+
+    pub async fn list(&self, me: &AuthUser, name: &str) -> ApiResult<Vec<EnvVar>> {
+        let (a, _) = self.apps.access(me, name).await?;
+        self.vars(&a).await
+    }
+
+    pub async fn change(&self, me: &AuthUser, name: &str, req: EnvChange) -> ApiResult<EnvChanged> {
+        if req.set.is_empty() && req.unset.is_empty() {
+            return Err(ApiError::BadRequest("nothing to change: give `set` or `unset`".into()));
+        }
+        for (k, v) in &req.set {
+            check_var(k)?;
+            if v.len() > MAX_VALUE {
+                return Err(ApiError::TooLarge(format!("{k}: values can be at most {} KB", MAX_VALUE >> 10)));
+            }
+            if v.contains('\0') {
+                return Err(ApiError::BadRequest(format!("{k}: env values can't contain a NUL byte")));
+            }
+        }
+        if let Some(k) = req.unset.iter().find(|k| req.set.contains_key(*k)) {
+            return Err(ApiError::BadRequest(format!("{k} is both set and unset")));
+        }
+
+        let _guard = self.apps.lock(name).await;
+        let (existing, team) = self.apps.resolve(me, name, req.team.as_deref()).await?;
+        let tx = self.db.begin().await?;
+        let a = match existing {
+            Some(a) => a,
+            None => apps::repo::insert(&tx, name, team.id).await?, // env before the first deploy
+        };
+        let key = match repo::key(&tx, a.id).await? {
+            Some(k) => self.master.unwrap_data_key(a.id, &k.wrapped).map_err(ApiError::Internal)?,
+            None => {
+                let (key, wrapped) = self.master.new_data_key(a.id);
+                repo::insert_key(&tx, a.id, wrapped).await?;
+                key
+            }
+        };
+        for (k, v) in &req.set {
+            repo::upsert(&tx, a.id, k, key.seal(k, v), me.id()).await?;
+        }
+        let mut not_set = Vec::new();
+        for k in &req.unset {
+            if !repo::delete(&tx, a.id, k).await? {
+                not_set.push(k.clone());
+            }
+        }
+        if repo::count(&tx, a.id).await? > MAX_VARS {
+            return Err(ApiError::BadRequest(format!("an app can have at most {MAX_VARS} env variables")));
+        }
+        if req.set.is_empty() && not_set.len() == req.unset.len() {
+            // Only unsets of names that weren't set: nothing to restart for.
+            tx.commit().await?;
+            let vars = self.vars(&a).await?;
+            return Ok(EnvChanged { app: name.into(), revision: a.secrets_rev, not_set, restarting: false, vars });
+        }
+        let revision = repo::bump(&tx, a.clone()).await?;
+        let mut detail: Vec<String> = req.set.keys().map(|k| format!("set {k}")).collect();
+        detail.extend(req.unset.iter().filter(|k| !not_set.contains(k)).map(|k| format!("unset {k}")));
+        let e = Event { user_id: Some(me.id()), team_id: Some(team.id), app: Some(name), action: "env", detail: detail.join(", ") };
+        audit::record(&tx, e).await?;
+        tx.commit().await?;
+
+        // Committed: now tell the nodes. If the bucket is down, the values
+        // are saved and the next deploy or env change carries the revision.
+        let (b, n) = (self.apps.bucket(), name.to_string());
+        let restarting = blocking(move || b.set_secrets(&n, revision as u64)).await?;
+        let a = apps::repo::by_name(&self.db, name).await?.unwrap_or(a);
+        Ok(EnvChanged { app: name.into(), revision, not_set, restarting, vars: self.vars(&a).await? })
+    }
+
+    /// The app's env values, for a node starting it.
+    pub async fn for_node(&self, _node: &AuthNode, name: &str) -> ApiResult<NodeEnv> {
+        let a = apps::repo::by_name(&self.db, name)
+            .await?
+            .ok_or_else(|| ApiError::NotFound(format!("no app named {name} in the deploy service")))?;
+        let mut env = BTreeMap::new();
+        if let Some(key) = self.key(&a).await? {
+            for r in repo::for_app(&self.db, a.id).await? {
+                let v = key.open(&r.name, &r.sealed).map_err(|e| ApiError::Internal(format!("{name} {}: {e}", r.name)))?;
+                env.insert(r.name, v);
+            }
+        }
+        Ok(NodeEnv { app: a.name, revision: a.secrets_rev, env })
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    #[test]
+    fn env_names() {
+        for ok in ["DATABASE_URL", "_X", "api_key2"] {
+            assert!(super::check_var(ok).is_ok(), "{ok}");
+        }
+        for bad in ["", "2X", "A-B", "A B", "PATH", "APP_SOCKET"] {
+            assert!(super::check_var(bad).is_err(), "{bad}");
+        }
+    }
+}

@@ -1,0 +1,124 @@
+//! `api`: the deploy service.
+//!
+//! ```text
+//! api                            serve (API_ADDR, default 127.0.0.1:8100)
+//! api user add <email> [--admin] add a user and print their first token
+//! api node add <name>            add a node and print its token
+//! api openapi                    print the OpenAPI document
+//! ```
+
+
+use clap::{Parser, Subcommand};
+
+use api::config::Config;
+use api::nodes::model::CreateNode;
+use api::state::AppState;
+use api::users::model::CreateUser;
+use store::bucket::Bucket;
+
+#[derive(Parser)]
+#[command(name = "api", version, about = "The deploy service for dod")]
+struct Cli {
+    #[command(subcommand)]
+    cmd: Option<Cmd>,
+}
+
+#[derive(Subcommand)]
+enum Cmd {
+    /// Serve the API (the default).
+    Serve,
+    /// Manage users from the server itself (the first admin starts here).
+    User {
+        #[command(subcommand)]
+        cmd: UserCmd,
+    },
+    /// Manage nodes from the server itself.
+    Node {
+        #[command(subcommand)]
+        cmd: NodeCmd,
+    },
+    /// Print the OpenAPI document (JSON).
+    Openapi,
+}
+
+#[derive(Subcommand)]
+enum NodeCmd {
+    /// Add a node, and print the token for its RUNTIME_NODE_TOKEN.
+    Add { name: String },
+}
+
+#[derive(Subcommand)]
+enum UserCmd {
+    /// Add a user with a personal team, and print their first token.
+    Add {
+        email: String,
+        /// Can manage users and every team.
+        #[arg(long)]
+        admin: bool,
+    },
+}
+
+#[tokio::main]
+async fn main() {
+    let _ = dotenvy::dotenv();
+    tracing_subscriber::fmt()
+        .with_env_filter(
+            tracing_subscriber::EnvFilter::try_from_env("API_LOG").unwrap_or_else(|_| "api=info,tower_http=info".into()),
+        )
+        .init();
+    if let Err(e) = run(Cli::parse().cmd.unwrap_or(Cmd::Serve)).await {
+        eprintln!("api: {e}");
+        std::process::exit(1);
+    }
+}
+
+async fn run(cmd: Cmd) -> Result<(), String> {
+    if let Cmd::Openapi = cmd {
+        println!("{}", api::app::openapi().to_pretty_json().map_err(|e| e.to_string())?);
+        return Ok(());
+    }
+    let cfg = Config::from_env()?;
+    let db = api::db::open(&cfg.database_url).await.map_err(|e| format!("database {}: {e}", cfg.database_url))?;
+    let bucket = Bucket::new(store::blob::open(&cfg.bucket)?);
+    let describe = bucket.store.describe();
+    let (master, key_from) = cfg.master_key()?;
+    let state = AppState::new(db, bucket, master, cfg.tmp_dir.clone(), cfg.max_build, &cfg.public_url);
+
+    match cmd {
+        Cmd::Openapi => unreachable!(),
+        Cmd::User { cmd: UserCmd::Add { email, admin } } => {
+            let u = state.users.create(None, CreateUser { email, admin }).await.map_err(|e| e.to_string())?;
+            println!("added {}{} (team {})", u.user.email, if admin { ", admin" } else { "" }, u.team);
+            println!("set a password (link good for 7 days): {}", u.setup_url);
+            println!("then sign in from a terminal: dod login --api {}", cfg.public_url);
+            println!("(no browser on that machine? dod login --token {})", u.token);
+            Ok(())
+        }
+        Cmd::Node { cmd: NodeCmd::Add { name } } => {
+            let n = state.nodes.create(None, CreateNode { name }).await.map_err(|e| e.to_string())?;
+            println!("added node {}", n.node.name);
+            println!("token: {}", n.token);
+            println!("it's shown only now. On the node, set RUNTIME_API=http://<this server> and RUNTIME_NODE_TOKEN=<token>");
+            Ok(())
+        }
+        Cmd::Serve => {
+            let users = state.users.count().await.map_err(|e| e.to_string())?;
+            let listener = tokio::net::TcpListener::bind(cfg.addr).await.map_err(|e| format!("{}: {e}", cfg.addr))?;
+            println!("api on http://{} (docs: /docs)", cfg.addr);
+            println!("  public   {}", cfg.public_url);
+            println!("  bucket   {describe}");
+            println!("  database {}", cfg.database_url);
+            println!("  secrets  key from {key_from}");
+            if users == 0 {
+                println!("  no users yet: add the first admin with `api user add you@example.com --admin`");
+            }
+            let app = api::app::router(state);
+            axum::serve(listener, app)
+                .with_graceful_shutdown(async {
+                    let _ = tokio::signal::ctrl_c().await;
+                })
+                .await
+                .map_err(|e| e.to_string())
+        }
+    }
+}
