@@ -1735,6 +1735,13 @@
           "team": {
             "type": "string"
           },
+          "url": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "Where the app is reached, when the service knows (`API_APP_URL`)."
+          },
           "version": {
             "type": "string"
           }

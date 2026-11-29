@@ -28,14 +28,23 @@ aot() { # <package dir> <out.aot>
       --platform "$DART_SDK/lib/_internal/vm_platform_product.dill" \
       --aot --tfa -Ddart.vm.product=true \
       --packages .dart_tool/package_config.json -o "$dill" bin/server.dart)
-  "$DART_SDK/bin/utils/gen_snapshot" --snapshot_kind=app-aot-elf --elf="$2" "$dill"
+  # dartaotruntime loads a Mach-O dylib on macOS (Dart 3.14 refuses an ELF there).
+  if [[ "$(uname)" == Darwin ]]; then
+    "$DART_SDK/bin/utils/gen_snapshot" --snapshot_kind=app-aot-macho-dylib --macho="$2" "$dill"
+  else
+    "$DART_SDK/bin/utils/gen_snapshot" --snapshot_kind=app-aot-elf --elf="$2" "$dill"
+  fi
   rm -f "$dill"
 }
 mkdir -p apps
 for dir in examples/*/; do
   name=$(basename "$dir")
+  # Workspaces (serverpod_hello) and Dart Frog projects build with `dod build`.
+  [[ -f "$dir/bin/server.dart" ]] || { echo "skipping $name (no bin/server.dart)"; continue; }
   echo "compiling $name -> apps/$name.aot"
   aot "$dir" "apps/$name.aot"
+  # Its settings, e.g. listen = "port".
+  if [[ -f "$dir/app.toml" ]]; then cp "$dir/app.toml" "apps/$name.toml"; fi
 done
 
 # rust_http's prebuilt library. `dart compile aot-snapshot` runs no build hooks,

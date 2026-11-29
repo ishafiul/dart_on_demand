@@ -17,6 +17,9 @@ use std::path::PathBuf;
 pub struct Config {
     pub addr: SocketAddr,
     pub public_url: String,
+    /// `API_APP_URL`: where apps are reached, `https://{app}.dod.run` (the
+    /// nodes' `RUNTIME_PUBLIC_URL`), so a deploy can say its address.
+    pub app_url: Option<store::url::AppUrls>,
     pub database_url: String,
     pub bucket: String,
     pub max_build: u64,
@@ -39,6 +42,9 @@ impl Config {
             .map_err(|e| format!("API_MAX_BUILD: {e}"))?
             .ok_or_else(|| format!("API_MAX_BUILD={max:?}: want a size like 256MB"))?;
         Ok(Config {
+            app_url: var("API_APP_URL")
+                .map(|v| store::url::AppUrls::parse(&v).map_err(|e| format!("API_APP_URL={e}")))
+                .transpose()?,
             public_url: var("API_PUBLIC_URL").unwrap_or_else(|| format!("http://{addr}")),
             addr,
             database_url: var("DATABASE_URL").unwrap_or_else(|| "sqlite://.data/api.db?mode=rwc".into()),

@@ -4,10 +4,12 @@
 //! - [`blob`]: the storage itself (today a directory; later S3, R2, GCS).
 //! - [`bucket`]: the layout on top of it: builds, versions, the live version.
 //! - [`settings`]: an app's limits and env, as written in its `.toml`.
+//! - [`url`]: each app's public address, from one pattern.
 
 pub mod blob;
 pub mod bucket;
 pub mod settings;
+pub mod url;
 
 /// App names: letters, digits, `-` and `_`, at most 64. They become a
 /// subdomain, a bucket key and part of a path, so nothing else is allowed.

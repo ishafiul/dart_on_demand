@@ -60,6 +60,7 @@ impl Node {
             idle_timeout: cfg.idle_timeout,
             drain_timeout: cfg.request_timeout,
             pool_max_idle: cfg.pool_max_idle,
+            stopping: Default::default(),
         };
         Ok(Node { apps: Registry::new(catalog), supervisor, cfg })
     }

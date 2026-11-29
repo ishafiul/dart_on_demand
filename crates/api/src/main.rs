@@ -82,7 +82,7 @@ async fn run(cmd: Cmd) -> Result<(), String> {
     let bucket = Bucket::new(store::blob::open(&cfg.bucket)?);
     let describe = bucket.store.describe();
     let (master, key_from) = cfg.master_key()?;
-    let state = AppState::new(db, bucket, master, cfg.tmp_dir.clone(), cfg.max_build, &cfg.public_url);
+    let state = AppState::new(db, bucket, master, cfg.tmp_dir.clone(), cfg.max_build, &cfg.public_url, cfg.app_url.clone());
 
     match cmd {
         Cmd::Openapi => unreachable!(),
@@ -106,6 +106,9 @@ async fn run(cmd: Cmd) -> Result<(), String> {
             let listener = tokio::net::TcpListener::bind(cfg.addr).await.map_err(|e| format!("{}: {e}", cfg.addr))?;
             println!("api on http://{} (docs: /docs)", cfg.addr);
             println!("  public   {}", cfg.public_url);
+            if let Some(u) = &cfg.app_url {
+                println!("  apps at  {}", u.pattern());
+            }
             println!("  bucket   {describe}");
             println!("  database {}", cfg.database_url);
             println!("  secrets  key from {key_from}");

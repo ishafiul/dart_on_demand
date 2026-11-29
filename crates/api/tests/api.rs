@@ -28,7 +28,7 @@ async fn setup(max_build: u64) -> (Api, String) {
     let bucket = Bucket::new(store);
     let db = api::db::open("sqlite::memory:").await.unwrap();
     let master = api::secrets::crypto::MasterKey::from_hex(&"5e".repeat(32)).unwrap();
-    let state = AppState::new(db, bucket.clone(), master, dir.path().to_path_buf(), max_build, "http://deploy.test");
+    let state = AppState::new(db, bucket.clone(), master, dir.path().to_path_buf(), max_build, "http://deploy.test", store::url::AppUrls::parse("https://{app}.apps.test").ok());
     let admin = state.users.create(None, CreateUser { email: "admin@example.com".into(), admin: true }).await.unwrap();
     (Api { router: api::app::router(state), bucket, _dir: dir }, admin.token)
 }
@@ -158,6 +158,7 @@ async fn deploy_through_the_api() {
     let (s, d1) = api.send(Method::POST, "/v1/apps/hello/deploys", &bob, json!({ "build": sha1, "settings": settings })).await;
     assert_eq!(s, StatusCode::CREATED, "{d1}");
     assert_eq!((d1["team"].as_str(), d1["created"].as_bool()), (Some("bob"), Some(true)));
+    assert_eq!(d1["url"].as_str(), Some("https://hello.apps.test"));
     assert_eq!(api.bucket.current("hello").unwrap().unwrap().target, "linux-x64");
 
     // The name is bob's now.

@@ -9,7 +9,22 @@ use std::collections::BTreeMap;
 use serde::Deserialize;
 
 /// Environment variables the runtime sets for every app.
-pub const RESERVED_ENV: &[&str] = &["APP_SOCKET", "APP_NAME", "HOME", "TMPDIR", "PATH", "RUST_HTTP_LIB"];
+pub const RESERVED_ENV: &[&str] = &[
+    "APP_SOCKET",
+    "PORT",
+    "APP_NAME",
+    "APP_URL",
+    "APP_HOST",
+    "APP_PUBLIC_PORT",
+    "APP_SCHEME",
+    "HOME",
+    "TMPDIR",
+    "PATH",
+    "RUST_HTTP_LIB",
+];
+
+/// Runtime variables a settings value may use as `${NAME}`.
+pub const SUBSTITUTED_ENV: &[&str] = &["PORT", "APP_NAME", "APP_URL", "APP_HOST", "APP_PUBLIC_PORT", "APP_SCHEME"];
 
 #[derive(Clone, Debug, PartialEq)]
 pub struct Limits {
@@ -55,6 +70,19 @@ impl Limits {
     }
 }
 
+/// How the runtime reaches an app.
+#[derive(Deserialize, Clone, Copy, Debug, Default, PartialEq, Eq)]
+#[serde(rename_all = "lowercase")]
+pub enum Listen {
+    /// HTTP on the Unix socket in `APP_SOCKET` (the SDK's `bindApp`): private
+    /// to the app, and the fastest.
+    #[default]
+    Socket,
+    /// HTTP on `127.0.0.1:$PORT`, for servers that open their own TCP port
+    /// (Serverpod, Dart Frog, plain `dart:io`). Needs no SDK.
+    Port,
+}
+
 /// A settings file. Every key is optional.
 ///
 /// ```toml
@@ -64,9 +92,16 @@ impl Limits {
 /// processes = 32       # Linux cgroups
 /// network = true       # outbound network
 /// subprocess = false   # may the app run other programs
+/// listen = "socket"    # or "port": the app serves on 127.0.0.1:$PORT
+/// args = ["--mode", "production"]   # command-line arguments
 ///
 /// [env]
 /// DATABASE_URL = "postgres://..."
+/// # "${NAME}" in a value becomes a runtime variable, for servers that read it
+/// # from their own: PORT (with listen = "port"), APP_NAME, APP_URL
+/// # ("https://shop.dod.run"), APP_HOST, APP_PUBLIC_PORT, APP_SCHEME.
+/// SERVERPOD_API_SERVER_PORT = "${PORT}"
+/// SERVERPOD_API_SERVER_PUBLIC_HOST = "${APP_HOST}"
 /// ```
 #[derive(Deserialize, Default, Debug)]
 #[serde(deny_unknown_fields)]
@@ -77,19 +112,38 @@ pub struct AppFile {
     pub processes: Option<u64>,
     pub network: Option<bool>,
     pub subprocess: Option<bool>,
+    pub listen: Option<Listen>,
+    #[serde(default)]
+    pub args: Vec<String>,
     #[serde(default)]
     pub env: BTreeMap<String, String>,
 }
 
-/// Settings text (empty for none) over `defaults`: the limits and the env.
-pub fn parse_settings(text: &str, defaults: &Limits) -> Result<(Limits, BTreeMap<String, String>), String> {
+/// An app's settings, resolved over the node's defaults.
+#[derive(Clone, Debug, PartialEq)]
+pub struct Settings {
+    pub limits: Limits,
+    pub env: BTreeMap<String, String>,
+    pub listen: Listen,
+    pub args: Vec<String>,
+}
+
+/// Settings text (empty for none) over `defaults`.
+pub fn parse_settings(text: &str, defaults: &Limits) -> Result<Settings, String> {
     let file: AppFile = toml::from_str(text).map_err(|e| e.message().to_string())?;
     for key in file.env.keys() {
         if RESERVED_ENV.contains(&key.as_str()) {
             return Err(format!("env {key} is set by the runtime"));
         }
     }
-    Ok((defaults.with(&file)?, file.env))
+    let limits = defaults.with(&file)?;
+    let listen = file.listen.unwrap_or_default();
+    // Without network, Linux gives the app its own network namespace, where
+    // the runtime can't reach a TCP port.
+    if listen == Listen::Port && !limits.network {
+        return Err("listen = \"port\" needs network = true (the runtime connects over TCP)".into());
+    }
+    Ok(Settings { limits, env: file.env, listen, args: file.args })
 }
 
 /// A size in a settings file: `"256MB"`, `"1.5GB"`, `"none"`, or bytes.
@@ -131,6 +185,18 @@ pub fn parse_size(s: &str) -> Result<Option<u64>, String> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn listen_and_args() {
+        let s = parse_settings("", &Limits::default()).unwrap();
+        assert_eq!((s.listen, s.args.len()), (Listen::Socket, 0));
+        let s = parse_settings("listen = \"port\"\nargs = [\"--mode\", \"production\"]\n", &Limits::default()).unwrap();
+        assert_eq!(s.listen, Listen::Port);
+        assert_eq!(s.args, ["--mode", "production"]);
+        assert!(parse_settings("listen = \"port\"\nnetwork = false\n", &Limits::default()).is_err());
+        assert!(parse_settings("listen = \"tcp\"\n", &Limits::default()).is_err());
+        assert!(parse_settings("[env]\nPORT = \"80\"\n", &Limits::default()).is_err());
+    }
 
     #[test]
     fn sizes() {

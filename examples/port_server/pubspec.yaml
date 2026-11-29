@@ -1,0 +1,5 @@
+name: port_server
+description: A plain dart:io server on $PORT, with no runtime SDK, as Serverpod or Dart Frog serve.
+publish_to: none
+environment:
+  sdk: ^3.9.0

@@ -9,6 +9,10 @@ use super::conn::ConnCtx;
 use crate::apps::Instance;
 use crate::upstream::Conn;
 
+/// How long a request waits for a busy app to accept its connection, before
+/// it fails with 502.
+const CONNECT_WAIT: std::time::Duration = std::time::Duration::from_millis(500);
+
 pub enum FwdErr {
     /// No connection; the request was not sent and is handed back.
     Connect(String, Box<Request<Incoming>>),
@@ -37,7 +41,7 @@ pub async fn forward(
             },
         }
     }
-    let mut c = match pool.connect().await {
+    let mut c = match pool.connect_waiting(CONNECT_WAIT).await {
         Ok(c) => c,
         Err(e) => return Err(FwdErr::Connect(e, Box::new(req))),
     };

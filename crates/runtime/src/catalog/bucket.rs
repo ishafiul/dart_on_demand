@@ -164,8 +164,8 @@ impl Catalog for BucketCatalog {
             return Ok(None);
         };
         self.check_compatible(&m)?;
-        let (limits, mut env) =
-            parse_settings(&m.settings, &self.defaults).map_err(|e| format!("version {}: {e}", m.version))?;
+        let s = parse_settings(&m.settings, &self.defaults).map_err(|e| format!("version {}: {e}", m.version))?;
+        let mut env = s.env;
         if m.secrets > 0 {
             let client = self.secrets.as_ref().ok_or(
                 "it has secrets in the deploy service, and this node can't fetch them: set RUNTIME_API and RUNTIME_NODE_TOKEN",
@@ -175,7 +175,15 @@ impl Catalog for BucketCatalog {
         let artifact = self.local_build(&m)?;
         let version = Some(m.revision());
         self.index.write().unwrap().insert(name.to_string(), m);
-        Ok(Some(AppSpec { name: name.to_string(), artifact, limits, env, version }))
+        Ok(Some(AppSpec {
+            name: name.to_string(),
+            artifact,
+            limits: s.limits,
+            env,
+            listen: s.listen,
+            args: s.args,
+            version,
+        }))
     }
 
     fn names(&self) -> Vec<String> {

@@ -3,12 +3,16 @@
 use std::path::PathBuf;
 
 use crate::catalog::limits::{parse_size, Limits};
+use store::url::AppUrls;
 use std::time::Duration;
 
 pub struct Config {
     /// Explicit RUNTIME_LISTEN address, or None for loopback on `port` (v4 + v6).
     pub listen: Option<String>,
     pub port: u16,
+    /// RUNTIME_PUBLIC_URL: where apps are reached, `https://{app}.dod.run`.
+    /// Each app gets its own address in `APP_URL` (and its parts).
+    pub public_url: AppUrls,
     pub apps_dir: PathBuf,
     /// RUNTIME_BUCKET: serve apps deployed with `dod deploy` instead of
     /// the files in `apps_dir`. A path or `file://` URL.
@@ -133,9 +137,15 @@ impl Config {
             network: env_bool("RUNTIME_NETWORK", true)?,
             subprocess: env_bool("RUNTIME_SUBPROCESS", false)?,
         };
+        let port = env_parse("RUNTIME_PORT", 8080);
+        let public_url = match std::env::var("RUNTIME_PUBLIC_URL").ok().filter(|v| !v.is_empty()) {
+            Some(v) => AppUrls::parse(&v).map_err(|e| format!("RUNTIME_PUBLIC_URL={e}"))?,
+            None => AppUrls::parse(&format!("http://{{app}}.localhost:{port}"))?,
+        };
         Ok(Config {
             listen: std::env::var("RUNTIME_LISTEN").ok(),
-            port: env_parse("RUNTIME_PORT", 8080),
+            port,
+            public_url,
             apps_dir: std::env::var("RUNTIME_APPS").map(PathBuf::from).unwrap_or_else(|_| PathBuf::from("./apps")),
             bucket: std::env::var("RUNTIME_BUCKET").ok().filter(|b| !b.is_empty()),
             cache_dir: std::env::var("RUNTIME_CACHE").map(PathBuf::from).unwrap_or_else(|_| PathBuf::from("./.cache/builds")),

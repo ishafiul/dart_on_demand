@@ -144,6 +144,11 @@ async fn enter(node: &Node, app: &Arc<App>, force_check: bool, rl: &mut ReqLog) 
             rl.note = "no such app".into();
             Err((app.name().to_string(), not_found(node, app.name())))
         }
+        Ensured::Stopping => {
+            rl.note = "node stopping".into();
+            let body = "the server is restarting, try again\n".to_string();
+            Err((app.name().to_string(), text(StatusCode::SERVICE_UNAVAILABLE, body)))
+        }
         Ensured::Failed(e) => {
             rl.note = "start failed".into();
             let body = format!("app '{}' failed to start: {e}\n", app.name());

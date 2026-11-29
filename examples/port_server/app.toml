@@ -1,0 +1,3 @@
+# This server opens its own port: the runtime picks one, passes it in PORT,
+# and proxies to it.
+listen = "port"

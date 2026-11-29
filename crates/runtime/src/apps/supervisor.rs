@@ -5,7 +5,7 @@
 //! Requests to a running app never take it.
 
 use std::path::PathBuf;
-use std::sync::atomic::Ordering;
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::Arc;
 use std::time::{Duration, Instant};
 
@@ -13,12 +13,12 @@ use tokio::io::{AsyncBufReadExt, BufReader};
 
 use super::app::{App, DirGuard, Instance, Running};
 use super::registry::Registry;
-use crate::catalog::{AppSpec, Catalog, Revision};
+use crate::catalog::{AppSpec, Catalog, Listen, Revision};
 use crate::launcher::{LaunchCtx, Launcher};
 use crate::telemetry::format::{mb, ms};
 use crate::telemetry::log::{log, Event};
 use crate::telemetry::procstat::sample;
-use crate::upstream::Pool;
+use crate::upstream::{Pool, Target};
 
 pub struct Supervisor {
     pub launcher: Box<dyn Launcher>,
@@ -30,6 +30,8 @@ pub struct Supervisor {
     /// How long a move to a new version waits for requests in flight.
     pub drain_timeout: Duration,
     pub pool_max_idle: usize,
+    /// Set by `shutdown`: no app starts again while the node stops.
+    pub stopping: AtomicBool,
 }
 
 pub enum Ensured {
@@ -37,6 +39,8 @@ pub enum Ensured {
     Ready { instance: Arc<Instance>, cold: bool, before: usize },
     /// The app no longer exists.
     Gone,
+    /// The node is shutting down and starts nothing.
+    Stopping,
     Failed(String),
 }
 
@@ -44,7 +48,14 @@ impl Supervisor {
     /// Slow path for a request: detect a crashed process, start one if needed,
     /// and enter it. Concurrent cold requests wait here and share one start.
     pub async fn ensure_running(&self, app: &App) -> Ensured {
+        // Checked before and after the lock: shutdown holds it while it drains.
+        if self.stopping.load(Ordering::SeqCst) {
+            return Ensured::Stopping;
+        }
         let mut guard = app.proc.lock().await;
+        if self.stopping.load(Ordering::SeqCst) {
+            return Ensured::Stopping;
+        }
         if let Some(r) = guard.as_mut() {
             if let Ok(Some(status)) = r.child.try_wait() {
                 log(Event::Crash, app.name(), format!("{}, restarting", exit_reason(r, status)));
@@ -96,9 +107,12 @@ impl Supervisor {
         let _ = std::fs::remove_dir_all(&dir);
         std::fs::create_dir_all(&dir).map_err(|e| format!("create {}: {e}", dir.display()))?;
         let dir_guard = DirGuard(dir.clone());
-        let socket = dir.join("s.sock");
+        let target = match spec.listen {
+            Listen::Socket => Target::Unix(dir.join("s.sock")),
+            Listen::Port => Target::free_port()?,
+        };
         let t0 = Instant::now();
-        let spawned = self.launcher.spawn(&LaunchCtx { spec: &spec, dir: &dir, socket: &socket })?;
+        let spawned = self.launcher.spawn(&LaunchCtx { spec: &spec, dir: &dir, target: &target })?;
         let mut child = spawned.child;
         let spawned_pid = child.id().unwrap_or(0);
         if let Some(out) = child.stdout.take() {
@@ -108,8 +122,13 @@ impl Supervisor {
             pipe_logs(app.name().to_string(), err, Event::Err);
         }
 
-        // Ready when the socket accepts a connection; keep it as the first spare.
-        let pool = Arc::new(Pool::new(socket, self.pool_max_idle));
+        // Ready when the socket or port accepts a connection; keep it as the
+        // first spare.
+        let port = match &target {
+            Target::Tcp(addr) => format!(", port {}", addr.port()),
+            Target::Unix(_) => String::new(),
+        };
+        let pool = Arc::new(Pool::new(target, self.pool_max_idle));
         let deadline = t0 + self.startup_timeout;
         loop {
             if let Ok(Some(status)) = child.try_wait() {
@@ -128,7 +147,7 @@ impl Supervisor {
         let pid = self.launcher.app_pid(spawned_pid).unwrap_or(spawned_pid);
         app.counters.starts.fetch_add(1, Ordering::Relaxed);
         let version = spec.version.as_deref().map(|v| format!("version {v}, ")).unwrap_or_default();
-        log(Event::Start, app.name(), format!("{version}pid {pid}, ready in {}{}", ms(t0.elapsed()), limits_note(&spec)));
+        log(Event::Start, app.name(), format!("{version}pid {pid}{port}, ready in {}{}", ms(t0.elapsed()), limits_note(&spec)));
         let instance = Arc::new(Instance { pid, started: Instant::now(), pool, spec: Arc::new(spec) });
         Ok(Running { child, instance, cgroup: spawned.cgroup, _dir: dir_guard })
     }
@@ -231,15 +250,25 @@ impl Supervisor {
         }
     }
 
-    /// Stops every process (waits for requests holding an app's lock).
+    /// Stops every process. Each app first finishes the requests it has in
+    /// flight (up to `drain_timeout`, all apps at once); requests that arrive
+    /// meanwhile get 503 instead of starting an app.
     pub async fn shutdown(&self, registry: &Registry) {
-        for app in registry.all() {
+        self.stopping.store(true, Ordering::SeqCst);
+        let stops = registry.all().into_iter().map(|app| async move {
             let mut g = app.proc.lock().await;
             if let Some(r) = g.take() {
-                app.close();
-                self.stop(&app, r, "runtime exiting").await;
+                let in_flight = app.in_flight();
+                self.drain(&app).await;
+                let why = match in_flight {
+                    0 => "runtime exiting".to_string(),
+                    1 => "runtime exiting, finished 1 request first".to_string(),
+                    n => format!("runtime exiting, finished {n} requests first"),
+                };
+                self.stop(&app, r, &why).await;
             }
-        }
+        });
+        futures_util::future::join_all(stops).await;
         let _ = std::fs::remove_dir_all(&self.socket_dir);
     }
 }

@@ -28,7 +28,8 @@ pub struct AppState {
 
 impl AppState {
     /// `public_url`: where people reach the service (`https://deploy.example.com`),
-    /// for links in invites and secure cookies.
+    /// for links in invites and secure cookies. `app_url`: where apps are
+    /// reached (`API_APP_URL`), for deploy results.
     pub fn new(
         db: DatabaseConnection,
         bucket: Bucket,
@@ -36,10 +37,11 @@ impl AppState {
         tmp_dir: PathBuf,
         max_build: u64,
         public_url: &str,
+        app_url: Option<store::url::AppUrls>,
     ) -> AppState {
         let teams = TeamService::new(db.clone());
         let login = LoginService::new(db.clone(), public_url.to_string());
-        let apps = AppService::new(db.clone(), Arc::new(bucket), teams.clone(), tmp_dir, max_build);
+        let apps = AppService::new(db.clone(), Arc::new(bucket), teams.clone(), tmp_dir, max_build, app_url);
         AppState {
             users: UserService::new(db.clone(), login.clone()),
             login,
