@@ -2,12 +2,38 @@
 
 The runtime is one **node**: it receives HTTP requests, starts each app's process on demand, proxies requests to it over a Unix socket, and stops it when idle.
 
-## Modules
+## Crates
+
+The repo root is a Cargo workspace (`Cargo.toml`); the crates are in `crates/`:
+
+```
+runtime/             the node (below)
+store/               the bucket format, shared by the node and the CLI (no async, no I/O deps)
+  blob/mod.rs        BlobStore trait: get, put, put_file, fetch, children, delete
+  blob/s3.rs         S3Store: s3://<bucket> (RustFS locally, MinIO, R2, AWS), SigV4 + blocking HTTP
+  blob/fs.rs         FsStore: a directory as a bucket (atomic writes by rename), for tests
+  bucket.rs          Bucket: deploy, versions, rollback, remove; Manifest; layout below
+  settings.rs        Limits, the settings file (AppFile), parse_settings
+  lib.rs             valid_name
+cli/                 `dod`: deploy and manage apps; depends only on store
+```
+
+Bucket layout:
+
+```
+builds/<sha256>.aot              a build, stored once by its hash
+apps/<name>/versions/<v>.json    a version: build hash + settings text (v = hash of both)
+apps/<name>/current.json         the live version; replacing it is the deploy's switch
+```
+
+The CLI never talks to a node, and nodes never write to the bucket. Several nodes can serve the same bucket.
+
+## Modules of the node
 
 Each layer depends only on the layers above it.
 
 ```
-src/
+runtime/src/
   main.rs            entry point: config, run the node, exit on error
   lib.rs             module overview
   config.rs          RUNTIME_* settings
@@ -15,9 +41,9 @@ src/
     log.rs           console log: lock-free queue, one writer thread
     format.rs        ms / MB / durations / rates for log lines
     procstat.rs      CPU time and RSS of a process (one syscall)
-  catalog/           Catalog trait: which apps exist, what to run
-    dir.rs           DirCatalog: apps/<name>.aot + optional apps/<name>.toml
-    limits.rs        Limits (memory, cpu, files, processes, network, subprocess)
+  catalog/           Catalog trait: which apps exist, what to run, which version is live
+    dir.rs           DirCatalog: apps/<name>.aot + optional apps/<name>.toml (development)
+    bucket.rs        BucketCatalog: apps from a bucket; index in memory, builds cached by hash
   launcher/          Launcher trait: how a process is started and confined
     mod.rs           DartAot: clean env, private dir, rlimits; picks the sandbox
     macos.rs         sandbox-exec profile
@@ -63,6 +89,8 @@ src/
 - **The instance is set whenever the gate is open.** `open()` stores the instance and then opens the gate. `close()` closes the gate and then clears the instance.
 - **A connection is reused only after its response was read to the end.** Spare connections are dropped after 20 s, before `rust_http` closes them at 30 s.
 - **Logging never blocks a request.** When the queue is full, lines are dropped and counted.
+- **Requests never touch the bucket.** `BucketCatalog` answers `exists` and `revision` from memory, refreshed by its own thread every `RUNTIME_DEPLOY_POLL`. Only a cold start reads `current.json` (so it gets a deploy before the next poll) and maybe downloads a build, in `spawn_blocking`.
+- **A version change never cuts a request.** When the catalog's version differs from the running one (or the app was removed), the reaper takes the app's lock, closes the gate, waits for requests in flight (up to the request timeout), then stops the process. New requests wait on the lock and start the new version.
 - **An app process starts with nothing it wasn't given.** Its environment is cleared (only `APP_*`, `HOME`, `TMPDIR`, `PATH`, `RUST_HTTP_LIB` and its `[env]`). It joins its cgroup before `exec`, and every start gets a fresh private folder `a<id>/`. Inside bubblewrap, the supervisor tracks the app's own pid, not the wrapper's, for signals and stats.
 
 The gate has unit tests in `apps/gate.rs`, including a concurrent enter-vs-close test. Request parsing has tests in `proxy/resolve.rs`.
@@ -73,7 +101,7 @@ The gate has unit tests in `apps/gate.rs`, including a concurrent enter-vs-close
 |---|---|---|
 | **Load shedding** | `apps/gate.rs`, `proxy/handler.rs` | `try_enter` refuses above a per-app in-flight limit, and the handler answers `503` with `Retry-After`. A short wait queue could sit in `enter`. |
 | **Several instances per app** | `apps/app.rs`, `apps/supervisor.rs` | `App::instance` becomes a list, each instance with its own `Gate` and `Pool`. The handler picks the instance with the fewest in flight. The supervisor adds an instance when all are busy and removes extras when idle. |
-| **Deploy API, versions, rollback** | `catalog.rs` (new impl), `apps/supervisor.rs` | A `Catalog` that stores uploaded builds and returns the current version in `AppSpec` (version, env, limits). On a new version, the supervisor starts it, opens it, and drains the old instance. That's the same as several instances, with one being replaced. |
+| **Deploys, versions, rollback** | `store/`, `cli/`, `catalog/bucket.rs`, `apps/supervisor.rs` (done: RustFS/S3 and directory stores) | Next: app secrets apart from versions, compare-and-swap on `current.json` for concurrent deploys, cache cleanup, and starting the new version before draining the old one (needs several instances). |
 | **Isolation and limits** | `launcher/` (done) | Clean environment, private folder, rlimits, and a memory watchdog everywhere. Linux adds bubblewrap and cgroup v2; macOS adds `sandbox-exec`. Next: a seccomp filter, a separate user per app, disk quotas, and a microVM `Launcher` for untrusted code. |
 | **Several nodes** | `node/`, a separate router | Each node reports the numbers in `node/stats.rs` (in flight, req/s, CPU, memory per app) to a control plane. A router uses the same `resolve` rules and sends traffic to a node that runs the app, or asks one to start it. |
 | **Metrics export** | `telemetry/` | Read the same counters (`App::counters`, gates, pools) and expose them, for example at `/metrics`. |

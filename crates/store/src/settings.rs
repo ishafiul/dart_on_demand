@@ -1,9 +1,12 @@
-//! What an app may use. How much of it is enforced depends on the platform;
-//! see `launcher`.
+//! An app's settings: what it may use (limits) and its environment.
+//!
+//! Written as TOML, in `apps/<name>.toml` or passed to `dod deploy
+//! --settings`. How much of a limit is enforced depends on the platform; see
+//! the runtime's `launcher`.
+
+use std::collections::BTreeMap;
 
 use serde::Deserialize;
-
-use super::dir::AppFile;
 
 /// Environment variables the runtime sets for every app.
 pub const RESERVED_ENV: &[&str] = &["APP_SOCKET", "APP_NAME", "HOME", "TMPDIR", "PATH", "RUST_HTTP_LIB"];
@@ -32,7 +35,7 @@ impl Default for Limits {
 
 impl Limits {
     /// These defaults, overridden by an app's settings file.
-    pub(crate) fn with(&self, f: &AppFile) -> Result<Limits, String> {
+    pub fn with(&self, f: &AppFile) -> Result<Limits, String> {
         if let Some(c) = f.cpu {
             if !(c > 0.0 && c.is_finite()) {
                 return Err(format!("cpu must be a positive number of cores, got {c}"));
@@ -50,6 +53,43 @@ impl Limits {
             subprocess: f.subprocess.unwrap_or(self.subprocess),
         })
     }
+}
+
+/// A settings file. Every key is optional.
+///
+/// ```toml
+/// memory = "256MB"     # or "none"
+/// cpu = 0.5            # cores (Linux cgroups)
+/// open_files = 1024
+/// processes = 32       # Linux cgroups
+/// network = true       # outbound network
+/// subprocess = false   # may the app run other programs
+///
+/// [env]
+/// DATABASE_URL = "postgres://..."
+/// ```
+#[derive(Deserialize, Default, Debug)]
+#[serde(deny_unknown_fields)]
+pub struct AppFile {
+    pub memory: Option<Size>,
+    pub cpu: Option<f64>,
+    pub open_files: Option<u64>,
+    pub processes: Option<u64>,
+    pub network: Option<bool>,
+    pub subprocess: Option<bool>,
+    #[serde(default)]
+    pub env: BTreeMap<String, String>,
+}
+
+/// Settings text (empty for none) over `defaults`: the limits and the env.
+pub fn parse_settings(text: &str, defaults: &Limits) -> Result<(Limits, BTreeMap<String, String>), String> {
+    let file: AppFile = toml::from_str(text).map_err(|e| e.message().to_string())?;
+    for key in file.env.keys() {
+        if RESERVED_ENV.contains(&key.as_str()) {
+            return Err(format!("env {key} is set by the runtime"));
+        }
+    }
+    Ok((defaults.with(&file)?, file.env))
 }
 
 /// A size in a settings file: `"256MB"`, `"1.5GB"`, `"none"`, or bytes.

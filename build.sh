@@ -15,7 +15,7 @@ if [[ ! -x "$DART" ]]; then
 fi
 "$DART" --version
 
-(cd runtime && cargo build --release)
+cargo build --release --workspace   # target/release/runtime (the node) and target/release/dod (the CLI)
 
 # `dart compile aot-snapshot` refuses packages with build hooks (rust_http has one),
 # so run the two steps it runs itself: AOT kernel, then gen_snapshot.
