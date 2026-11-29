@@ -9,6 +9,7 @@ use sha2::{Digest, Sha256};
 use store::bucket::{is_sha256, Bucket, Built, Manifest};
 use store::valid_name;
 use store::settings::{parse_settings, Limits};
+use store::url::AppUrls;
 use tokio::io::AsyncWriteExt;
 use tokio::sync::OwnedMutexGuard;
 
@@ -28,6 +29,8 @@ pub struct AppService {
     teams: TeamService,
     tmp_dir: PathBuf,
     max_build: u64,
+    /// Where apps are reached, if known (`API_APP_URL`).
+    app_url: Option<AppUrls>,
     /// One deploy, rollback or remove at a time per app.
     locks: Arc<Mutex<HashMap<String, Arc<tokio::sync::Mutex<()>>>>>,
 }
@@ -49,8 +52,15 @@ fn check_platform(field: &str, v: &str) -> ApiResult<()> {
 }
 
 impl AppService {
-    pub fn new(db: DatabaseConnection, bucket: Arc<Bucket>, teams: TeamService, tmp_dir: PathBuf, max_build: u64) -> AppService {
-        AppService { db, bucket, teams, tmp_dir, max_build, locks: Default::default() }
+    pub fn new(
+        db: DatabaseConnection,
+        bucket: Arc<Bucket>,
+        teams: TeamService,
+        tmp_dir: PathBuf,
+        max_build: u64,
+        app_url: Option<AppUrls>,
+    ) -> AppService {
+        AppService { db, bucket, teams, tmp_dir, max_build, app_url, locks: Default::default() }
     }
 
     pub(crate) fn bucket(&self) -> Arc<Bucket> {
@@ -222,7 +232,8 @@ impl AppService {
         };
         audit::record(&self.db, Event { user_id: Some(me.id()), team_id: Some(team.id), app: Some(name), action: "deploy", detail })
             .await?;
-        Ok(DeployResult { app: name.into(), team: team.name, version: d.manifest.version, previous, created: existing.is_none() })
+        let url = self.app_url.as_ref().map(|u| u.for_app(name).url);
+        Ok(DeployResult { app: name.into(), team: team.name, version: d.manifest.version, previous, created: existing.is_none(), url })
     }
 
     pub async fn rollback(&self, me: &AuthUser, name: &str, to: Option<String>) -> ApiResult<RollbackResult> {

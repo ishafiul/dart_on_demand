@@ -1,7 +1,8 @@
 //! How an app's process is started, and how it is confined.
 //!
-//! The process must serve HTTP/1.1 on the Unix socket in `APP_SOCKET`; the
-//! supervisor waits until it accepts a connection.
+//! The process must serve HTTP/1.1 on the Unix socket in `APP_SOCKET`, or,
+//! with `listen = "port"`, on `127.0.0.1:$PORT`; the supervisor waits until it
+//! accepts a connection.
 //!
 //! Every app, on every platform:
 //! - gets a clean environment: only `APP_*`, `HOME`, `TMPDIR`, `PATH`,
@@ -36,13 +37,17 @@ use tokio::process::{Child, Command};
 
 use crate::catalog::AppSpec;
 use crate::config::{Config, SandboxMode};
+use crate::upstream::Target;
+use store::settings::SUBSTITUTED_ENV;
+use store::url::AppUrls;
 
 /// One process start.
 pub struct LaunchCtx<'a> {
     pub spec: &'a AppSpec,
     /// The app's private directory (holds the socket, home and tmp).
     pub dir: &'a Path,
-    pub socket: &'a Path,
+    /// Where it must serve: sets `APP_SOCKET` or `PORT`.
+    pub target: &'a Target,
 }
 
 pub struct Spawned {
@@ -80,6 +85,8 @@ pub struct DartAot {
     pub cgroups: Option<cgroup::Cgroups>,
     /// Warnings found while choosing the sandbox, shown in the banner.
     pub notes: Vec<String>,
+    /// Each app's public address, for `APP_URL`.
+    pub public_url: AppUrls,
 }
 
 impl DartAot {
@@ -99,22 +106,42 @@ impl DartAot {
                 found
             }
         };
-        Ok(DartAot { aot_runtime, rust_http_lib, sandbox, cgroups, notes })
+        Ok(DartAot { aot_runtime, rust_http_lib, sandbox, cgroups, notes, public_url: cfg.public_url.clone() })
     }
 
     /// The environment an app gets: nothing inherited.
     fn env(&self, ctx: &LaunchCtx) -> BTreeMap<String, String> {
         let mut env = ctx.spec.env.clone();
+        let addr = self.public_url.for_app(&ctx.spec.name);
+        let mut runtime: BTreeMap<String, String> = BTreeMap::from([
+            ("APP_NAME".into(), ctx.spec.name.clone()),
+            ("APP_URL".into(), addr.url),
+            ("APP_HOST".into(), addr.host),
+            ("APP_PUBLIC_PORT".into(), addr.port.to_string()),
+            ("APP_SCHEME".into(), addr.scheme),
+        ]);
+        match ctx.target {
+            Target::Unix(socket) => runtime.insert("APP_SOCKET".into(), socket.display().to_string()),
+            Target::Tcp(addr) => runtime.insert("PORT".into(), addr.port().to_string()),
+        };
+        // Frameworks read these from their own variables
+        // (SERVERPOD_API_SERVER_PORT = "${PORT}" in the settings).
+        for v in env.values_mut().filter(|v| v.contains("${")) {
+            for k in SUBSTITUTED_ENV {
+                if let Some(value) = runtime.get(*k) {
+                    *v = v.replace(&format!("${{{k}}}"), value);
+                }
+            }
+        }
+        env.extend(runtime);
         let mut set = |k: &str, v: &Path| {
             env.insert(k.to_string(), v.display().to_string());
         };
-        set("APP_SOCKET", ctx.socket);
         set("HOME", &ctx.dir.join("home"));
         set("TMPDIR", &ctx.dir.join("tmp"));
         if let Some(lib) = &self.rust_http_lib {
             set("RUST_HTTP_LIB", lib);
         }
-        env.insert("APP_NAME".into(), ctx.spec.name.clone());
         env.insert("PATH".into(), "/usr/bin:/bin".into());
         for k in ["TZ", "LANG"] {
             if let Ok(v) = std::env::var(k) {
@@ -159,6 +186,7 @@ impl Launcher for DartAot {
             }
         };
         cmd.arg(&artifact)
+            .args(&ctx.spec.args)
             .env_clear()
             .envs(self.env(ctx))
             .current_dir(ctx.dir.join("home"))
@@ -216,6 +244,7 @@ impl Launcher for DartAot {
 
     fn describe(&self) -> Vec<String> {
         let mut v = vec![format!("runtime  {}", self.aot_runtime.display())];
+        v.push(format!("app urls {} (RUNTIME_PUBLIC_URL)", self.public_url.pattern()));
         if let Some(lib) = &self.rust_http_lib {
             v.push(format!("rust_http {}", lib.display()));
         }

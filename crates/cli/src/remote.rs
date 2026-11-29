@@ -108,6 +108,9 @@ pub struct Deployed {
     pub version: String,
     pub previous: Option<String>,
     pub created: bool,
+    /// Where the app is reached, if the service knows.
+    #[serde(default)]
+    pub url: Option<String>,
 }
 
 #[derive(Deserialize)]

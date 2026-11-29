@@ -12,6 +12,7 @@ export const DeployResult = zod.object({
   "created": zod.boolean().describe('True on the app\'s first deploy.'),
   "previous": zod.string().nullish().describe('The version that was live before.'),
   "team": zod.string(),
+  "url": zod.string().nullish().describe('Where the app is reached, when the service knows (`API_APP_URL`).'),
   "version": zod.string()
 })
 

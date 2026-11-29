@@ -4,6 +4,7 @@
 //! Most reuse doesn't touch the [`Pool`]: each client connection keeps its last
 //! app connection (see `proxy::conn`), and only spares come back here.
 
+use std::net::SocketAddr;
 use std::path::PathBuf;
 use std::sync::atomic::{AtomicUsize, Ordering};
 use std::sync::{Arc, Mutex};
@@ -11,7 +12,7 @@ use std::time::{Duration, Instant};
 
 use hyper::body::Incoming;
 use hyper_util::rt::TokioIo;
-use tokio::net::UnixStream;
+use tokio::net::{TcpStream, UnixStream};
 
 pub type Sender = hyper::client::conn::http1::SendRequest<Incoming>;
 
@@ -30,16 +31,34 @@ impl Drop for Conn {
     }
 }
 
+/// Where an app process serves HTTP.
+#[derive(Clone, Debug)]
+pub enum Target {
+    /// Its private Unix socket (`APP_SOCKET`).
+    Unix(PathBuf),
+    /// A loopback TCP port (`PORT`), for apps with `listen = "port"`.
+    Tcp(SocketAddr),
+}
+
+impl Target {
+    /// A loopback port nobody uses right now, for an app to listen on.
+    pub fn free_port() -> Result<Target, String> {
+        let err = |e: std::io::Error| format!("find a free port: {e}");
+        let l = std::net::TcpListener::bind("127.0.0.1:0").map_err(err)?;
+        Ok(Target::Tcp(l.local_addr().map_err(err)?))
+    }
+}
+
 pub struct Pool {
-    pub socket: PathBuf,
+    pub target: Target,
     max_idle: usize,
     idle: Mutex<Vec<(Conn, Instant)>>,
     open: Arc<AtomicUsize>,
 }
 
 impl Pool {
-    pub fn new(socket: PathBuf, max_idle: usize) -> Pool {
-        Pool { socket, max_idle, idle: Mutex::new(Vec::new()), open: Arc::new(AtomicUsize::new(0)) }
+    pub fn new(target: Target, max_idle: usize) -> Pool {
+        Pool { target, max_idle, idle: Mutex::new(Vec::new()), open: Arc::new(AtomicUsize::new(0)) }
     }
 
     /// A spare connection, newest first.
@@ -83,14 +102,54 @@ impl Pool {
     }
 
     pub async fn connect(&self) -> Result<Conn, String> {
-        let stream = UnixStream::connect(&self.socket).await.map_err(|e| format!("connect: {e}"))?;
-        let (s, conn) = hyper::client::conn::http1::handshake(TokioIo::new(stream))
-            .await
-            .map_err(|e| format!("handshake: {e}"))?;
-        tokio::spawn(async move {
-            let _ = conn.await;
-        });
+        self.dial().await.map_err(|(_, e)| e)
+    }
+
+    /// Like `connect`, for a running app: waits out a full accept queue for
+    /// up to `wait`. Under a burst of new connections an app's queue (at most
+    /// 128 on macOS) refuses some, though it takes them a moment later.
+    pub async fn connect_waiting(&self, wait: Duration) -> Result<Conn, String> {
+        let deadline = Instant::now() + wait;
+        let mut pause = Duration::from_millis(1);
+        loop {
+            match self.dial().await {
+                Err((true, _)) if Instant::now() + pause < deadline => {
+                    tokio::time::sleep(pause).await;
+                    pause = (pause * 2).min(Duration::from_millis(20));
+                }
+                r => return r.map_err(|(_, e)| e),
+            }
+        }
+    }
+
+    /// A new connection, or why not and whether the app was only busy.
+    async fn dial(&self) -> Result<Conn, (bool, String)> {
+        let failed = |e: std::io::Error| {
+            let busy = matches!(e.kind(), std::io::ErrorKind::ConnectionRefused | std::io::ErrorKind::WouldBlock);
+            (busy, format!("connect: {e}"))
+        };
+        let s = match &self.target {
+            Target::Unix(path) => handshake(UnixStream::connect(path).await.map_err(failed)?).await,
+            Target::Tcp(addr) => {
+                let stream = TcpStream::connect(addr).await.map_err(failed)?;
+                let _ = stream.set_nodelay(true);
+                handshake(stream).await
+            }
+        }
+        .map_err(|e| (false, e))?;
         self.open.fetch_add(1, Ordering::Relaxed);
         Ok(Conn { s, open: self.open.clone() })
     }
+}
+
+async fn handshake<S>(stream: S) -> Result<Sender, String>
+where
+    S: tokio::io::AsyncRead + tokio::io::AsyncWrite + Unpin + Send + 'static,
+{
+    let (s, conn) =
+        hyper::client::conn::http1::handshake(TokioIo::new(stream)).await.map_err(|e| format!("handshake: {e}"))?;
+    tokio::spawn(async move {
+        let _ = conn.await;
+    });
+    Ok(s)
 }

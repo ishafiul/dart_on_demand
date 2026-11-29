@@ -35,8 +35,16 @@ impl Catalog for DirCatalog {
             Err(e) if e.kind() == std::io::ErrorKind::NotFound => String::new(),
             Err(e) => return Err(format!("{}: {e}", settings.display())),
         };
-        let (limits, env) = parse_settings(&text, &self.defaults).map_err(|e| format!("{}: {e}", settings.display()))?;
-        Ok(Some(AppSpec { name: name.to_string(), artifact, limits, env, version: None }))
+        let s = parse_settings(&text, &self.defaults).map_err(|e| format!("{}: {e}", settings.display()))?;
+        Ok(Some(AppSpec {
+            name: name.to_string(),
+            artifact,
+            limits: s.limits,
+            env: s.env,
+            listen: s.listen,
+            args: s.args,
+            version: None,
+        }))
     }
 
     fn names(&self) -> Vec<String> {

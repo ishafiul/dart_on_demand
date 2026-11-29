@@ -18,7 +18,7 @@ use std::path::PathBuf;
 pub use bucket::BucketCatalog;
 pub use dir::DirCatalog;
 pub use store::settings as limits;
-pub use store::settings::Limits;
+pub use store::settings::{Limits, Listen};
 pub use store::valid_name;
 
 /// Everything needed to run one app.
@@ -31,6 +31,10 @@ pub struct AppSpec {
     /// Extra environment for the app (e.g. DATABASE_URL). The app gets only
     /// these plus the few the runtime sets, never the runtime's own.
     pub env: BTreeMap<String, String>,
+    /// How the runtime reaches it: its Unix socket, or a TCP port.
+    pub listen: Listen,
+    /// Command-line arguments after the snapshot.
+    pub args: Vec<String>,
     /// The deployed version, for catalogs that have versions.
     pub version: Option<String>,
 }

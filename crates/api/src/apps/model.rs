@@ -113,6 +113,8 @@ pub struct DeployResult {
     pub previous: Option<String>,
     /// True on the app's first deploy.
     pub created: bool,
+    /// Where the app is reached, when the service knows (`API_APP_URL`).
+    pub url: Option<String>,
 }
 
 #[derive(Deserialize, ToSchema, Default)]

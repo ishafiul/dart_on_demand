@@ -422,6 +422,9 @@ fn deploy_api(
         None if d.created => println!("{app}: version {} is live (first deploy, team {})", d.version, d.team),
         None => println!("{app}: version {} is live", d.version),
     }
+    if let Some(url) = &d.url {
+        println!("  {url}");
+    }
     Ok(())
 }
 
@@ -662,6 +665,10 @@ fn deploy(b: &Bucket, app: &str, aot: &Path, settings_file: Option<PathBuf>, bui
         Some(p) if p.version == m.version => println!("{app}: version {} was already live", m.version),
         Some(p) => println!("{app}: version {} is live (was {})", m.version, p.version),
         None => println!("{app}: version {} is live (first deploy)", m.version),
+    }
+    // The nodes' address pattern, when it's in the same .env.
+    if let Some(urls) = std::env::var("RUNTIME_PUBLIC_URL").ok().and_then(|v| store::url::AppUrls::parse(&v).ok()) {
+        println!("  {}", urls.for_app(app).url);
     }
     Ok(())
 }
