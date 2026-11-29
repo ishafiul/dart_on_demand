@@ -48,8 +48,8 @@ const START: State = {
 /** What the node logs for one app: a cold start, warm requests, an idle stop. */
 const STEPS: ReadonlyArray<BusyStep> = [
   { dt: 0, log: { ev: "req", app: "my_server", msg: "GET /orders", hl: "cold start" }, set: { state: "starting", label: "Starting" } },
-  { dt: 41, log: { ev: "start", app: "my_server", msg: "3368bf4e ready in", hl: "41ms" }, set: { state: "running", label: "Running", mem: 31.2, freed: null } },
-  { dt: 60, log: { ev: "req", app: "my_server", msg: "200  GET /orders  44ms  cpu 12ms  mem 36.9MB (+5.7MB)" }, set: { lat: "44 ms", cpu: "12 ms", mem: 36.9, n: 1 } },
+  { dt: 31, log: { ev: "start", app: "my_server", msg: "3368bf4e ready in", hl: "31ms" }, set: { state: "running", label: "Running", mem: 31.2, freed: null } },
+  { dt: 60, log: { ev: "req", app: "my_server", msg: "200  GET /orders  33ms  cpu 12ms  mem 36.9MB (+5.7MB)" }, set: { lat: "33 ms", cpu: "12 ms", mem: 36.9, n: 1 } },
   { dt: 260, log: { ev: "req", app: "my_server", msg: "200  GET /orders/17  1.8ms  cpu <1ms  mem 37.0MB (+0.1MB)" }, set: { lat: "1.8 ms", cpu: "<1 ms", mem: 37, n: 2 } },
   { dt: 140, log: { ev: "req", app: "my_server", msg: "200  GET /orders/18  1.4ms  cpu <1ms  mem 37.0MB" }, set: { lat: "1.4 ms", n: 3 } },
   { dt: 120, log: { ev: "req", app: "my_server", msg: "200  POST /orders  2.6ms  cpu 1ms  mem 37.4MB (+0.4MB)" }, set: { lat: "2.6 ms", cpu: "1 ms", mem: 37.4, n: 4 } },

@@ -63,7 +63,7 @@ const STEPS: ReadonlyArray<DeployStep> = [
   { dt: 60, sys: `switching to ${NEW} · 2 requests finishing on ${OLD}`, set: { state: "draining", live: "switching" } },
   { dt: 80, req: { method: "POST", path: "/pay", ms: "8.4ms", on: "old", note: "finished on old" } },
   { dt: 30, req: { method: "GET", path: "/orders/20", ms: "3.1ms", on: "old", note: "finished on old" } },
-  { dt: 20, sys: `${NEW} started in 39 ms` },
+  { dt: 20, sys: `${NEW} started in 31 ms` },
   { dt: 30, req: { method: "GET", path: "/orders", ms: "42ms", on: "new", note: "waited for the start" }, set: { state: "running", live: "new", slow: "42 ms" } },
   { dt: 140, req: { method: "GET", path: "/orders/21", ms: "1.5ms", on: "new" } },
   { dt: 130, req: { method: "POST", path: "/orders", ms: "2.4ms", on: "new" } },

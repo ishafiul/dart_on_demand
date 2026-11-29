@@ -18,8 +18,10 @@ import { landingOnly } from "@/lib/site"
 
 export const Route = createFileRoute("/")({ component: Landing })
 
+const frameworks = ["Shelf", "Relic", "Dart Frog", "Serverpod", "dart:io"]
+
 const stats = [
-  { value: "~40 ms", label: "cold start" },
+  { value: "~30 ms", label: "cold start" },
   { value: "0 MB", label: "memory while idle" },
   { value: "1 command", label: "to deploy or roll back" },
 ]
@@ -27,7 +29,7 @@ const stats = [
 const features = [
   {
     title: "Starts in milliseconds",
-    text: "Apps are compiled ahead of time. A cold start is about 40 ms, so nothing has to stay warm.",
+    text: "Apps are compiled ahead of time. A cold start is about 30 ms, so nothing has to stay warm.",
   },
   {
     title: "Free while idle",
@@ -79,9 +81,9 @@ function Landing() {
               Deploy Dart servers that start in milliseconds.
             </h1>
             <p className="max-w-xl text-lg text-pretty text-muted-foreground">
-              Push a Shelf or plain Dart server with one command. It runs when
-              requests come in, sleeps when they stop, and every deploy and
-              rollback is instant.
+              Push a Shelf, Relic, Dart Frog, Serverpod or plain Dart server
+              with one command. It runs when requests come in, sleeps when they
+              stop, and every deploy and rollback is instant.
             </p>
             <div className="flex flex-wrap gap-3">
               <Button asChild size="lg">
@@ -119,6 +121,15 @@ function Landing() {
               </div>
             ))}
           </dl>
+          <div className="mt-5 flex flex-wrap items-center gap-2 text-sm text-muted-foreground">
+            <span className="mr-1">Works with</span>
+            {frameworks.map((f) => (
+              <Badge key={f} variant="outline">
+                {f}
+              </Badge>
+            ))}
+            <span className="ml-1">and any server that listens on a port.</span>
+          </div>
         </section>
 
         <section id="how" className="mx-auto max-w-6xl scroll-mt-20 px-6 pb-20">
@@ -126,7 +137,7 @@ function Landing() {
             Fast when it's busy. Free when it's not.
           </h2>
           <p className="mt-2 mb-7 max-w-2xl text-muted-foreground">
-            The first request starts your app in about 40 ms. After that,
+            The first request starts your app in about 30 ms. After that,
             requests take a couple of milliseconds. When traffic stops, the app
             stops too and gives all its memory back.
           </p>
@@ -172,8 +183,8 @@ function Landing() {
               </p>
               <ul className="mt-2 flex flex-col gap-2 text-sm">
                 {[
-                  "Shelf or plain dart:io servers",
-                  "Free while idle, ~40 ms to wake",
+                  "Shelf, Relic, Dart Frog, Serverpod or dart:io",
+                  "Free while idle, ~30 ms to wake",
                   "Zero-downtime deploys",
                 ].map((item) => (
                   <li key={item} className="flex items-center gap-2.5">

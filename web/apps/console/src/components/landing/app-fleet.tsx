@@ -102,7 +102,7 @@ export function AppFleet() {
         app.freed = false
         later(45, () => {
           app.state = "running"
-          app.label = `cold ${Math.round(ms(38, 44))} ms`
+          app.label = `cold ${Math.round(ms(26, 34))} ms`
           app.mem = app.mb
         })
       })
