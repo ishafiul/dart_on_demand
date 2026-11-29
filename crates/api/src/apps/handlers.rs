@@ -1,0 +1,132 @@
+use axum::body::Body;
+use axum::extract::{Path, Query, State};
+use axum::http::StatusCode;
+use axum::Json;
+use utoipa_axum::router::OpenApiRouter;
+use utoipa_axum::routes;
+
+use super::model::{
+    AppDto, BuildDto, BuildQuery, DeployRequest, DeployResult, EventDto, RollbackRequest, RollbackResult, VersionDto,
+};
+use crate::auth::scope::Scope;
+use crate::auth::AuthUser;
+use crate::error::{ApiResult, ErrorBody};
+use crate::state::AppState;
+
+pub fn router() -> OpenApiRouter<AppState> {
+    OpenApiRouter::new()
+        .routes(routes!(list_apps))
+        .routes(routes!(get_app))
+        .routes(routes!(list_versions))
+        .routes(routes!(deploy))
+        .routes(routes!(rollback))
+        .routes(routes!(remove))
+        .routes(routes!(list_events))
+        .routes(routes!(get_build, upload_build))
+}
+
+/// Your teams' apps, with what's live.
+#[utoipa::path(get, path = "/apps", tag = "apps", security(("token" = [])),
+    responses((status = 200, description = "OK", body = Vec<AppDto>), (status = 401, description = "Not signed in, or the token is invalid", body = ErrorBody)))]
+async fn list_apps(me: AuthUser, State(s): State<AppState>) -> ApiResult<Json<Vec<AppDto>>> {
+    me.require(Scope::AppsRead)?;
+    Ok(Json(s.apps.list(&me).await?))
+}
+
+#[utoipa::path(get, path = "/apps/{name}", tag = "apps", security(("token" = [])),
+    params(("name" = String, Path)),
+    responses((status = 200, description = "OK", body = AppDto), (status = 404, description = "Not found", body = ErrorBody)))]
+async fn get_app(me: AuthUser, State(s): State<AppState>, Path(name): Path<String>) -> ApiResult<Json<AppDto>> {
+    me.require(Scope::AppsRead)?;
+    Ok(Json(s.apps.get(&me, &name).await?))
+}
+
+/// An app's versions, newest first.
+#[utoipa::path(get, path = "/apps/{name}/versions", tag = "apps", security(("token" = [])),
+    params(("name" = String, Path)),
+    responses((status = 200, description = "OK", body = Vec<VersionDto>), (status = 404, description = "Not found", body = ErrorBody)))]
+async fn list_versions(me: AuthUser, State(s): State<AppState>, Path(name): Path<String>) -> ApiResult<Json<Vec<VersionDto>>> {
+    me.require(Scope::AppsRead)?;
+    Ok(Json(s.apps.versions(&me, &name).await?))
+}
+
+/// Make an uploaded build live. Nodes switch to it within a poll, after
+/// requests in progress finish.
+#[utoipa::path(post, path = "/apps/{name}/deploys", tag = "apps", security(("token" = [])),
+    params(("name" = String, Path)), request_body = DeployRequest,
+    responses((status = 201, description = "Created", body = DeployResult), (status = 400, description = "The request is invalid", body = ErrorBody), (status = 404, description = "Not found", body = ErrorBody),
+        (status = 409, description = "Conflicts with the current state", body = ErrorBody)))]
+async fn deploy(
+    me: AuthUser,
+    State(s): State<AppState>,
+    Path(name): Path<String>,
+    Json(req): Json<DeployRequest>,
+) -> ApiResult<(StatusCode, Json<DeployResult>)> {
+    me.require(Scope::AppsDeploy)?;
+    Ok((StatusCode::CREATED, Json(s.apps.deploy(&me, &name, req).await?)))
+}
+
+/// Make an earlier version live again.
+#[utoipa::path(post, path = "/apps/{name}/rollback", tag = "apps", security(("token" = [])),
+    params(("name" = String, Path)), request_body = RollbackRequest,
+    responses((status = 200, description = "OK", body = RollbackResult), (status = 404, description = "Not found", body = ErrorBody), (status = 409, description = "Conflicts with the current state", body = ErrorBody)))]
+async fn rollback(
+    me: AuthUser,
+    State(s): State<AppState>,
+    Path(name): Path<String>,
+    req: Option<Json<RollbackRequest>>,
+) -> ApiResult<Json<RollbackResult>> {
+    me.require(Scope::AppsDeploy)?;
+    let version = req.and_then(|Json(r)| r.version);
+    Ok(Json(s.apps.rollback(&me, &name, version).await?))
+}
+
+/// Take an app offline. It keeps its name and versions: roll back to
+/// bring it back.
+#[utoipa::path(delete, path = "/apps/{name}/live", tag = "apps", security(("token" = [])),
+    params(("name" = String, Path)),
+    responses((status = 204, description = "Done, no content"), (status = 404, description = "Not found", body = ErrorBody), (status = 409, description = "Conflicts with the current state", body = ErrorBody)))]
+async fn remove(me: AuthUser, State(s): State<AppState>, Path(name): Path<String>) -> ApiResult<StatusCode> {
+    me.require(Scope::AppsDeploy)?;
+    s.apps.remove(&me, &name).await?;
+    Ok(StatusCode::NO_CONTENT)
+}
+
+/// Who deployed, rolled back or removed the app, newest first.
+#[utoipa::path(get, path = "/apps/{name}/events", tag = "apps", security(("token" = [])),
+    params(("name" = String, Path)),
+    responses((status = 200, description = "OK", body = Vec<EventDto>), (status = 404, description = "Not found", body = ErrorBody)))]
+async fn list_events(me: AuthUser, State(s): State<AppState>, Path(name): Path<String>) -> ApiResult<Json<Vec<EventDto>>> {
+    me.require(Scope::AppsRead)?;
+    Ok(Json(s.apps.events(&me, &name).await?))
+}
+
+/// Whether the team already uploaded this build (so it can be skipped).
+#[utoipa::path(get, path = "/teams/{team}/builds/{sha256}", tag = "builds", security(("token" = [])),
+    params(("team" = String, Path), ("sha256" = String, Path)),
+    responses((status = 200, description = "OK", body = BuildDto), (status = 404, description = "Not found", body = ErrorBody)))]
+async fn get_build(
+    me: AuthUser,
+    State(s): State<AppState>,
+    Path((team, sha)): Path<(String, String)>,
+) -> ApiResult<Json<BuildDto>> {
+    me.require(Scope::AppsRead)?;
+    Ok(Json(s.apps.build(&me, &team, &sha).await?))
+}
+
+/// Upload a build (the `.aot` file) under its sha256. The server checks
+/// the hash, size and format before storing it.
+#[utoipa::path(put, path = "/teams/{team}/builds/{sha256}", tag = "builds", security(("token" = [])),
+    params(("team" = String, Path), ("sha256" = String, Path), BuildQuery),
+    request_body(content = Vec<u8>, content_type = "application/octet-stream"),
+    responses((status = 200, description = "OK", body = BuildDto), (status = 400, description = "The request is invalid", body = ErrorBody), (status = 413, description = "Too large", body = ErrorBody)))]
+async fn upload_build(
+    me: AuthUser,
+    State(s): State<AppState>,
+    Path((team, sha)): Path<(String, String)>,
+    Query(q): Query<BuildQuery>,
+    body: Body,
+) -> ApiResult<Json<BuildDto>> {
+    me.require(Scope::AppsDeploy)?;
+    Ok(Json(s.apps.upload(&me, &team, &sha, q, body).await?))
+}

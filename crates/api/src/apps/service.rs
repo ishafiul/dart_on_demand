@@ -1,0 +1,294 @@
+use std::collections::HashMap;
+use std::path::PathBuf;
+use std::sync::{Arc, Mutex};
+
+use axum::body::Body;
+use futures_util::StreamExt;
+use sea_orm::DatabaseConnection;
+use sha2::{Digest, Sha256};
+use store::bucket::{is_sha256, Bucket, Built, Manifest};
+use store::valid_name;
+use store::settings::{parse_settings, Limits};
+use tokio::io::AsyncWriteExt;
+use tokio::sync::OwnedMutexGuard;
+
+use super::model::{AppDto, BuildDto, BuildQuery, DeployRequest, DeployResult, EventDto, RollbackResult, VersionDto};
+use super::repo;
+use crate::audit::{self, Event};
+use crate::auth::AuthUser;
+use crate::entity::{app, team};
+use crate::error::{blocking, ApiError, ApiResult};
+use crate::teams::{self, Role, TeamService};
+use crate::users;
+
+#[derive(Clone)]
+pub struct AppService {
+    db: DatabaseConnection,
+    bucket: Arc<Bucket>,
+    teams: TeamService,
+    tmp_dir: PathBuf,
+    max_build: u64,
+    /// One deploy, rollback or remove at a time per app.
+    locks: Arc<Mutex<HashMap<String, Arc<tokio::sync::Mutex<()>>>>>,
+}
+
+fn check_name(name: &str) -> ApiResult<()> {
+    if valid_name(name) {
+        Ok(())
+    } else {
+        Err(ApiError::BadRequest(format!("bad app name {name:?}: use letters, digits, - and _ (at most 64)")))
+    }
+}
+
+fn check_platform(field: &str, v: &str) -> ApiResult<()> {
+    if v.len() <= 32 && v.chars().all(|c| c.is_ascii_alphanumeric() || ".-_+".contains(c)) {
+        Ok(())
+    } else {
+        Err(ApiError::BadRequest(format!("{field}: {v:?} doesn't look like a {field}")))
+    }
+}
+
+impl AppService {
+    pub fn new(db: DatabaseConnection, bucket: Arc<Bucket>, teams: TeamService, tmp_dir: PathBuf, max_build: u64) -> AppService {
+        AppService { db, bucket, teams, tmp_dir, max_build, locks: Default::default() }
+    }
+
+    pub(crate) fn bucket(&self) -> Arc<Bucket> {
+        self.bucket.clone()
+    }
+
+    /// Held while changing what's live for an app (deploy, rollback,
+    /// remove, env), so two changes never interleave.
+    pub(crate) async fn lock(&self, app: &str) -> OwnedMutexGuard<()> {
+        let m = self.locks.lock().unwrap().entry(app.to_string()).or_default().clone();
+        m.lock_owned().await
+    }
+
+    /// The app and its team, if `me` may see it.
+    pub(crate) async fn access(&self, me: &AuthUser, name: &str) -> ApiResult<(app::Model, team::Model)> {
+        check_name(name)?;
+        let not_found = || ApiError::NotFound(format!("you have no app named {name}"));
+        let a = repo::by_name(&self.db, name).await?.ok_or_else(not_found)?;
+        let t = self.teams.access_id(me, a.team_id, Role::Member).await.map_err(|_| not_found())?;
+        Ok((a, t))
+    }
+
+    async fn current(&self, name: &str) -> ApiResult<Option<Manifest>> {
+        let (b, n) = (self.bucket.clone(), name.to_string());
+        blocking(move || b.current(&n)).await
+    }
+
+    pub async fn list(&self, me: &AuthUser) -> ApiResult<Vec<AppDto>> {
+        let mine = teams::repo::for_user(&self.db, me.id()).await?;
+        let scope = (!me.user.admin).then(|| mine.iter().map(|(t, _)| t.id).collect());
+        let apps = repo::list(&self.db, scope).await?;
+        let mut out = Vec::with_capacity(apps.len());
+        for a in apps {
+            let team = teams::repo::by_id(&self.db, a.team_id).await?.map(|t| t.name).unwrap_or_default();
+            let live = self.current(&a.name).await?.map(|m| VersionDto::of(&m, true));
+            out.push(AppDto { name: a.name, team, live });
+        }
+        Ok(out)
+    }
+
+    pub async fn get(&self, me: &AuthUser, name: &str) -> ApiResult<AppDto> {
+        let (a, t) = self.access(me, name).await?;
+        let live = self.current(&a.name).await?.map(|m| VersionDto::of(&m, true));
+        Ok(AppDto { name: a.name, team: t.name, live })
+    }
+
+    pub async fn versions(&self, me: &AuthUser, name: &str) -> ApiResult<Vec<VersionDto>> {
+        self.access(me, name).await?;
+        let (b, n) = (self.bucket.clone(), name.to_string());
+        let (all, live) = blocking(move || Ok((b.versions(&n)?, b.current(&n)?))).await?;
+        let live = live.map(|m| m.version);
+        Ok(all.iter().map(|m| VersionDto::of(m, live.as_deref() == Some(m.version.as_str()))).collect())
+    }
+
+    pub async fn build(&self, me: &AuthUser, team: &str, sha: &str) -> ApiResult<BuildDto> {
+        let t = self.teams.access(me, team, Role::Member).await?;
+        let b = repo::build(&self.db, t.id, sha).await?;
+        b.map(Into::into).ok_or_else(|| ApiError::NotFound(format!("{team} has no build {sha}")))
+    }
+
+    /// Stores an uploaded build: checks its size, hash and format, and puts
+    /// it in the bucket. Uploading one the team has is a no-op.
+    pub async fn upload(&self, me: &AuthUser, team: &str, sha: &str, q: BuildQuery, body: Body) -> ApiResult<BuildDto> {
+        if !is_sha256(sha) {
+            return Err(ApiError::BadRequest(format!("{sha:?}: want the build's sha256 in lowercase hex")));
+        }
+        check_platform("dart", &q.dart)?;
+        check_platform("target", &q.target)?;
+        let t = self.teams.access(me, team, Role::Member).await?;
+        if let Some(b) = repo::build(&self.db, t.id, sha).await? {
+            return Ok(b.into());
+        }
+
+        let tmp = tempfile::Builder::new()
+            .prefix("upload-")
+            .suffix(".aot")
+            .tempfile_in(&self.tmp_dir)
+            .map_err(|e| ApiError::Internal(format!("{}: {e}", self.tmp_dir.display())))?;
+        let mut file = tokio::fs::File::from_std(tmp.reopen().map_err(|e| ApiError::Internal(e.to_string()))?);
+        let mut hash = Sha256::new();
+        let mut size = 0u64;
+        let mut stream = body.into_data_stream();
+        while let Some(chunk) = stream.next().await {
+            let chunk = chunk.map_err(|e| ApiError::BadRequest(format!("upload broke off: {e}")))?;
+            size += chunk.len() as u64;
+            if size > self.max_build {
+                return Err(ApiError::TooLarge(format!("builds can be at most {} MB", self.max_build >> 20)));
+            }
+            hash.update(&chunk);
+            file.write_all(&chunk).await.map_err(|e| ApiError::Internal(e.to_string()))?;
+        }
+        file.flush().await.map_err(|e| ApiError::Internal(e.to_string()))?;
+        drop(file);
+        let got: String = hash.finalize().iter().map(|b| format!("{b:02x}")).collect();
+        if got != sha {
+            return Err(ApiError::BadRequest(format!("the upload's sha256 is {got}, not {sha}: it was changed or cut short")));
+        }
+        store::bucket::check_snapshot(tmp.path()).map_err(|_| ApiError::BadRequest("that's not an AOT snapshot".into()))?;
+
+        let (b, path) = (self.bucket.clone(), tmp.path().to_path_buf());
+        let (stored, _, _) = blocking(move || b.upload_build(&path)).await?;
+        debug_assert_eq!(stored, sha);
+        let row = repo::insert_build(&self.db, t.id, sha, size, &q.dart, &q.target).await?;
+        let detail = format!("{} ({size} bytes, {} {})", &sha[..12], q.dart, q.target);
+        audit::record(&self.db, Event { user_id: Some(me.id()), team_id: Some(t.id), app: None, action: "build.upload", detail })
+            .await?;
+        Ok(row.into())
+    }
+
+    /// The app `name` if it exists (and `me` is in its team), else the team
+    /// that would get it: `team`, or `me`'s only team. A name that's in the
+    /// bucket but not here (deployed directly by an operator) is taken,
+    /// except for admins.
+    pub(crate) async fn resolve(
+        &self,
+        me: &AuthUser,
+        name: &str,
+        team: Option<&str>,
+    ) -> ApiResult<(Option<app::Model>, team::Model)> {
+        check_name(name)?;
+        let existing = repo::by_name(&self.db, name).await?;
+        let t = match (&existing, team) {
+            (Some(a), wanted) => {
+                let t = self
+                    .teams
+                    .access_id(me, a.team_id, Role::Member)
+                    .await
+                    .map_err(|_| ApiError::Conflict(format!("the app name {name} is taken")))?;
+                if let Some(w) = wanted.filter(|w| *w != t.name) {
+                    return Err(ApiError::Conflict(format!("{name} belongs to team {}, not {w}", t.name)));
+                }
+                t
+            }
+            (None, Some(w)) => self.teams.access(me, w, Role::Member).await?,
+            (None, None) => self.teams.default_for(me).await?,
+        };
+        if existing.is_none() && !me.user.admin {
+            let (b, n) = (self.bucket.clone(), name.to_string());
+            if blocking(move || Ok(b.current(&n)?.is_some() || !b.versions(&n)?.is_empty())).await? {
+                return Err(ApiError::Conflict(format!("the app name {name} is taken")));
+            }
+        }
+        Ok((existing, t))
+    }
+
+    /// Makes an uploaded build live as `name`. The first deploy of a name
+    /// gives it to the team.
+    pub async fn deploy(&self, me: &AuthUser, name: &str, req: DeployRequest) -> ApiResult<DeployResult> {
+        check_name(name)?;
+        parse_settings(&req.settings, &Limits::default()).map_err(|e| ApiError::BadRequest(format!("settings: {e}")))?;
+        let _guard = self.lock(name).await;
+        let (existing, team) = self.resolve(me, name, req.team.as_deref()).await?;
+        let build = repo::build(&self.db, team.id, &req.build)
+            .await?
+            .ok_or_else(|| ApiError::NotFound(format!("{} has no build {}: upload it first", team.name, req.build)))?;
+
+        let (b, n, settings) = (self.bucket.clone(), name.to_string(), req.settings.clone());
+        let built = Built { dart: build.dart.clone(), target: build.target.clone() };
+        let (sha, size) = (build.sha256.clone(), build.size as u64);
+        let secrets = existing.as_ref().map_or(0, |a| a.secrets_rev as u64);
+        let d = blocking(move || b.publish(&n, &sha, size, &settings, &built, Some(secrets))).await?;
+        if existing.is_none() {
+            repo::insert(&self.db, name, team.id).await?;
+        }
+        let previous = d.previous.map(|p| p.version);
+        let detail = match &previous {
+            Some(p) => format!("{} (was {p})", d.manifest.version),
+            None => d.manifest.version.clone(),
+        };
+        audit::record(&self.db, Event { user_id: Some(me.id()), team_id: Some(team.id), app: Some(name), action: "deploy", detail })
+            .await?;
+        Ok(DeployResult { app: name.into(), team: team.name, version: d.manifest.version, previous, created: existing.is_none() })
+    }
+
+    pub async fn rollback(&self, me: &AuthUser, name: &str, to: Option<String>) -> ApiResult<RollbackResult> {
+        let (app, team) = self.access(me, name).await?;
+        let _guard = self.lock(name).await;
+        let (b, n) = (self.bucket.clone(), name.to_string());
+        let (versions, current) = blocking(move || Ok((b.versions(&n)?, b.current(&n)?))).await?;
+        let cur = current.as_ref().map(|m| m.version.clone());
+        let target = match &to {
+            Some(v) => versions
+                .iter()
+                .find(|m| m.version.starts_with(v.as_str()))
+                .ok_or_else(|| ApiError::NotFound(format!("{name} has no version {v}")))?,
+            None => versions
+                .iter()
+                .find(|m| Some(&m.version) != cur.as_ref())
+                .ok_or_else(|| ApiError::Conflict(format!("{name} has no earlier version to roll back to")))?,
+        };
+        let version = target.version.clone();
+        let (b, n, v) = (self.bucket.clone(), name.to_string(), version.clone());
+        // Secrets don't roll back: the app keeps its current ones.
+        let secrets = app.secrets_rev as u64;
+        blocking(move || b.rollback(&n, Some(&v), Some(secrets))).await?;
+        let detail = match &cur {
+            Some(p) => format!("{version} (was {p})"),
+            None => version.clone(),
+        };
+        audit::record(&self.db, Event { user_id: Some(me.id()), team_id: Some(team.id), app: Some(name), action: "rollback", detail })
+            .await?;
+        Ok(RollbackResult { app: name.into(), version, previous: cur })
+    }
+
+    /// Takes the app offline; it keeps its name and versions.
+    pub async fn remove(&self, me: &AuthUser, name: &str) -> ApiResult<()> {
+        let (_, team) = self.access(me, name).await?;
+        let _guard = self.lock(name).await;
+        let (b, n) = (self.bucket.clone(), name.to_string());
+        if !blocking(move || b.remove(&n)).await? {
+            return Err(ApiError::Conflict(format!("{name} is not live")));
+        }
+        let e = Event { user_id: Some(me.id()), team_id: Some(team.id), app: Some(name), action: "remove", detail: String::new() };
+        audit::record(&self.db, e).await?;
+        Ok(())
+    }
+
+    pub async fn events(&self, me: &AuthUser, name: &str) -> ApiResult<Vec<EventDto>> {
+        self.access(me, name).await?;
+        let events = audit::for_app(&self.db, name, 100).await?;
+        let mut emails: HashMap<i64, String> = HashMap::new();
+        let mut out = Vec::with_capacity(events.len());
+        for e in events {
+            let by = match e.user_id {
+                Some(id) => match emails.get(&id) {
+                    Some(m) => Some(m.clone()),
+                    None => {
+                        let m = users::repo::by_id(&self.db, id).await?.map(|u| u.email);
+                        if let Some(m) = &m {
+                            emails.insert(id, m.clone());
+                        }
+                        m
+                    }
+                },
+                None => None,
+            };
+            out.push(EventDto { at: e.at, action: e.action, detail: e.detail, by });
+        }
+        Ok(out)
+    }
+}

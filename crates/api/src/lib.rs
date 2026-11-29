@@ -1,0 +1,20 @@
+//! The deploy service. `dod` talks to it with a token; it alone holds the
+//! bucket's keys and writes deploys into the bucket, which runtime nodes
+//! poll. Each feature (users, tokens, teams, apps) has its handlers (HTTP),
+//! service (rules and permissions) and repo (database).
+
+pub mod app;
+pub mod apps;
+pub mod audit;
+pub mod auth;
+pub mod config;
+pub mod db;
+pub mod entity;
+pub mod error;
+pub mod login;
+pub mod nodes;
+pub mod secrets;
+pub mod state;
+pub mod teams;
+pub mod tokens;
+pub mod users;

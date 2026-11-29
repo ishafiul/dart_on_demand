@@ -10,3 +10,11 @@ store = { path = "../store" }
 clap = { version = "4", features = ["derive", "env"] }
 toml = { version = "0.9", default-features = false, features = ["parse", "serde"] }
 dotenvy = "0.15.7"
+ureq = { version = "3.5.2", features = ["json"] }
+serde = { version = "1.0.229", features = ["derive"] }
+serde_json = "1.0.154"
+rpassword = "7.5.5"
+chrono = { version = "0.4.45", default-features = false, features = ["serde", "clock"] }
+getrandom = "0.4.3"
+sha2 = "0.10"
+base64 = "0.23.1"

@@ -10,6 +10,7 @@ pub mod stats;
 use std::sync::Arc;
 
 use crate::apps::{Registry, Supervisor};
+use crate::catalog::secrets::SecretsClient;
 use crate::catalog::{BucketCatalog, Catalog, DirCatalog};
 use crate::config::Config;
 use crate::launcher::{DartAot, Launcher};
@@ -32,7 +33,18 @@ impl Node {
                     dart: sdk.and_then(store::bucket::sdk_version).unwrap_or_default(),
                     target: store::bucket::host_target(),
                 };
-                let c = BucketCatalog::open(store::blob::open(url)?, cfg.cache_dir.clone(), cfg.default_limits.clone(), node)?;
+                let secrets = match (&cfg.api, &cfg.node_token) {
+                    (Some(api), Some(token)) => Some(SecretsClient::new(api, token)),
+                    (None, None) => None,
+                    _ => return Err("set both RUNTIME_API and RUNTIME_NODE_TOKEN, or neither".into()),
+                };
+                let c = BucketCatalog::open(
+                    store::blob::open(url)?,
+                    cfg.cache_dir.clone(),
+                    cfg.default_limits.clone(),
+                    node,
+                    secrets,
+                )?;
                 c.watch(cfg.deploy_poll);
                 c
             }
@@ -126,5 +138,12 @@ fn banner(node: &Node) {
             ),
         ),
         None => log(Event::Info, "-", format!("apps in {}: {shown}", node.apps.catalog.describe())),
+    }
+    if cfg.bucket.is_some() {
+        let secrets = match &cfg.api {
+            Some(api) => format!("secrets from {api} (with this node's token)"),
+            None => "no RUNTIME_API: apps with secrets (dod env) won't start here".into(),
+        };
+        log(Event::Info, "-", secrets);
     }
 }

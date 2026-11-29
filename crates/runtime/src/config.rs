@@ -17,6 +17,10 @@ pub struct Config {
     pub cache_dir: PathBuf,
     /// How often the bucket is checked for deploys.
     pub deploy_poll: Duration,
+    /// RUNTIME_API: the deploy service, for apps with secrets.
+    pub api: Option<String>,
+    /// RUNTIME_NODE_TOKEN: this node's token there (`api node add`).
+    pub node_token: Option<String>,
     /// Where app processes put their Unix sockets.
     pub socket_dir: PathBuf,
     /// `dartaotruntime`, which runs `.aot` snapshots.
@@ -136,6 +140,8 @@ impl Config {
             bucket: std::env::var("RUNTIME_BUCKET").ok().filter(|b| !b.is_empty()),
             cache_dir: std::env::var("RUNTIME_CACHE").map(PathBuf::from).unwrap_or_else(|_| PathBuf::from("./.cache/builds")),
             deploy_poll: env_secs("RUNTIME_DEPLOY_POLL", 1.0),
+            api: std::env::var("RUNTIME_API").ok().filter(|v| !v.is_empty()),
+            node_token: std::env::var("RUNTIME_NODE_TOKEN").ok().filter(|v| !v.is_empty()),
             // Short path: Unix socket paths are limited to ~104 bytes on macOS.
             socket_dir: PathBuf::from(format!("/tmp/runtime-{}", std::process::id())),
             aot_runtime,

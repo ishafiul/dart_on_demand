@@ -1,0 +1,22 @@
+use sea_orm::entity::prelude::*;
+
+/// An API token. Only its sha256 is stored; `prefix` is shown in lists.
+#[sea_orm::model]
+#[derive(Clone, Debug, PartialEq, Eq, DeriveEntityModel)]
+#[sea_orm(table_name = "tokens")]
+pub struct Model {
+    #[sea_orm(primary_key)]
+    pub id: i64,
+    pub user_id: i64,
+    pub name: String,
+    #[sea_orm(unique)]
+    pub hash: String,
+    pub prefix: String,
+    pub created_at: DateTimeUtc,
+    pub last_used_at: Option<DateTimeUtc>,
+    pub expires_at: Option<DateTimeUtc>,
+    /// What it may do: `apps:read apps:deploy`, or `*` for everything.
+    pub scopes: String,
+}
+
+impl ActiveModelBehavior for ActiveModel {}

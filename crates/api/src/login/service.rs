@@ -1,0 +1,254 @@
+use base64::engine::general_purpose::URL_SAFE_NO_PAD;
+use base64::Engine;
+use chrono::{Duration, Utc};
+use sea_orm::{DatabaseConnection, Set, TransactionTrait};
+use sha2::{Digest, Sha256};
+
+use super::model::{Authorize, TokenRequest, TokenResponse};
+use super::pages::urlencode;
+use super::repo;
+use crate::audit::{self, Event};
+use crate::auth::scope::{Scope, Scopes};
+use crate::auth::{password, token};
+use crate::entity::{oauth_code, session, user};
+use crate::error::{ApiError, ApiResult};
+use crate::{tokens, users};
+
+const SESSION_FOR: Duration = Duration::hours(12);
+const INVITE_FOR: Duration = Duration::days(7);
+const CODE_FOR: Duration = Duration::minutes(5);
+
+/// The only client: the CLI.
+pub const CLIENT_ID: &str = "dod";
+
+#[derive(Clone)]
+pub struct LoginService {
+    db: DatabaseConnection,
+    /// `https://deploy.example.com`, for links in invites.
+    pub public_url: String,
+}
+
+fn random_hex(n: usize) -> String {
+    let mut b = vec![0u8; n];
+    getrandom::fill(&mut b).expect("the OS random number generator failed");
+    b.iter().map(|x| format!("{x:02x}")).collect()
+}
+
+/// `http://127.0.0.1:<port>/callback` (or localhost, or [::1]): the CLI on
+/// this machine, nothing else.
+fn loopback_redirect(uri: &str) -> bool {
+    ["http://127.0.0.1:", "http://localhost:", "http://[::1]:"].iter().any(|host| {
+        uri.strip_prefix(host)
+            .and_then(|rest| rest.split_once('/'))
+            .is_some_and(|(port, path)| port.parse::<u16>().is_ok_and(|p| p > 0) && path == "callback")
+    })
+}
+
+/// A name for the token: `bob-mbp` from the CLI's hostname.
+fn device_name(d: &str) -> String {
+    let d: String = d.chars().filter(|c| c.is_ascii_alphanumeric() || "-_. ".contains(*c)).take(64).collect();
+    if d.trim().is_empty() {
+        "unknown machine".into()
+    } else {
+        d.trim().to_string()
+    }
+}
+
+impl LoginService {
+    pub fn new(db: DatabaseConnection, public_url: String) -> LoginService {
+        LoginService { db, public_url: public_url.trim_end_matches('/').to_string() }
+    }
+
+    /// Cookies get `Secure` when the service is reached over HTTPS.
+    pub fn secure_cookies(&self) -> bool {
+        self.public_url.starts_with("https://")
+    }
+
+    /// The user, if the email and password match. One message for every
+    /// failure, and the same time spent, so it doesn't reveal accounts.
+    pub async fn password_login(&self, email: &str, pw: &str) -> ApiResult<user::Model> {
+        let email = email.trim().to_lowercase();
+        let u = users::repo::by_email(&self.db, &email).await?;
+        let (stored, pw2) = (u.as_ref().and_then(|u| u.password_hash.clone()), pw.to_string());
+        let ok = tokio::task::spawn_blocking(move || match stored {
+            Some(h) => password::verify(&h, &pw2),
+            None => {
+                password::verify_nothing(&pw2);
+                false
+            }
+        })
+        .await
+        .map_err(|e| ApiError::Internal(e.to_string()))?;
+        match u {
+            Some(u) if ok => Ok(u),
+            _ => {
+                tokio::time::sleep(std::time::Duration::from_millis(300)).await;
+                Err(ApiError::Unauthorized)
+            }
+        }
+    }
+
+    /// A new browser session: (cookie value, CSRF token).
+    pub async fn new_session(&self, user_id: i64) -> ApiResult<(String, String)> {
+        let raw = random_hex(32);
+        let csrf = random_hex(16);
+        repo::insert_session(&self.db, user_id, &token::hash(&raw), &csrf, Utc::now() + SESSION_FOR).await?;
+        Ok((raw, csrf))
+    }
+
+    pub async fn session(&self, raw: &str) -> ApiResult<Option<(session::Model, user::Model)>> {
+        let Some(s) = repo::session(&self.db, &token::hash(raw)).await? else { return Ok(None) };
+        if s.expires_at <= Utc::now() {
+            repo::delete_session(&self.db, &s.hash).await?;
+            return Ok(None);
+        }
+        Ok(users::repo::by_id(&self.db, s.user_id).await?.map(|u| (s, u)))
+    }
+
+    pub async fn end_session(&self, raw: &str) -> ApiResult<()> {
+        Ok(repo::delete_session(&self.db, &token::hash(raw)).await?)
+    }
+
+    /// A link to set a password, good for a week.
+    pub async fn invite(&self, user_id: i64) -> ApiResult<String> {
+        let raw = random_hex(24);
+        repo::insert_invite(&self.db, user_id, &token::hash(&raw), Utc::now() + INVITE_FOR).await?;
+        Ok(format!("{}/setup?code={raw}", self.public_url))
+    }
+
+    /// The account an unused, unexpired invite is for.
+    pub async fn invite_user(&self, raw: &str) -> ApiResult<user::Model> {
+        let bad = || ApiError::NotFound("this link is invalid, used or expired: ask your admin for a new one".into());
+        let i = repo::invite(&self.db, &token::hash(raw)).await?.ok_or_else(bad)?;
+        if i.used_at.is_some() || i.expires_at <= Utc::now() {
+            return Err(bad());
+        }
+        users::repo::by_id(&self.db, i.user_id).await?.ok_or_else(bad)
+    }
+
+    /// Sets the password from an invite; the invite can't be used again.
+    pub async fn accept_invite(&self, raw: &str, pw: &str) -> ApiResult<user::Model> {
+        password::check(pw).map_err(ApiError::BadRequest)?;
+        let u = self.invite_user(raw).await?;
+        let pw = pw.to_string();
+        let h = tokio::task::spawn_blocking(move || password::hash(&pw)).await.map_err(|e| ApiError::Internal(e.to_string()))?;
+        let tx = self.db.begin().await?;
+        let i = repo::invite(&tx, &token::hash(raw)).await?.ok_or(ApiError::Unauthorized)?;
+        repo::use_invite(&tx, i).await?;
+        repo::set_password(&tx, u.clone(), h).await?;
+        let e = Event { user_id: Some(u.id), team_id: None, app: None, action: "user.password", detail: u.email.clone() };
+        audit::record(&tx, e).await?;
+        tx.commit().await?;
+        Ok(u)
+    }
+
+    /// Checks a `/oauth/authorize` request; returns the scopes it asks for.
+    /// Errors are shown on the page, never sent to `redirect_uri`.
+    pub fn check(&self, r: &Authorize) -> Result<Scopes, String> {
+        if r.client_id != CLIENT_ID {
+            return Err(format!("unknown client {:?}", r.client_id));
+        }
+        if r.response_type != "code" {
+            return Err("response_type must be code".into());
+        }
+        if !loopback_redirect(&r.redirect_uri) {
+            return Err("redirect_uri must be http://127.0.0.1:<port>/callback".into());
+        }
+        if r.code_challenge_method != "S256" || r.code_challenge.len() != 43 {
+            return Err("a PKCE S256 code_challenge is required".into());
+        }
+        if r.state.is_empty() || r.state.len() > 256 {
+            return Err("state is required".into());
+        }
+        let s = if r.scope.trim().is_empty() { Scopes::all() } else { Scopes::parse(&r.scope)? };
+        Ok(s)
+    }
+
+    /// What `u` can actually grant of `asked`: admin only for admins.
+    pub fn grantable(u: &user::Model, asked: Scopes) -> Scopes {
+        if u.admin {
+            asked
+        } else {
+            asked.without(Scope::Admin)
+        }
+    }
+
+    /// After "Allow": a one-time code, and where to send the browser.
+    pub async fn approve(&self, u: &user::Model, r: &Authorize, scopes: &Scopes) -> ApiResult<String> {
+        let raw = random_hex(32);
+        let code = oauth_code::ActiveModel {
+            user_id: Set(u.id),
+            hash: Set(token::hash(&raw)),
+            challenge: Set(r.code_challenge.clone()),
+            redirect_uri: Set(r.redirect_uri.clone()),
+            scopes: Set(scopes.to_text()),
+            device: Set(device_name(&r.device)),
+            created_at: Set(Utc::now()),
+            expires_at: Set(Utc::now() + CODE_FOR),
+            used_at: Set(None),
+            ..Default::default()
+        };
+        repo::insert_code(&self.db, code).await?;
+        Ok(format!("{}?code={raw}&state={}", r.redirect_uri, urlencode(&r.state)))
+    }
+
+    pub fn deny(r: &Authorize) -> String {
+        format!("{}?error=access_denied&state={}", r.redirect_uri, urlencode(&r.state))
+    }
+
+    /// A code and its PKCE verifier for an API token.
+    pub async fn exchange(&self, req: TokenRequest) -> ApiResult<TokenResponse> {
+        let bad = |why: &str| ApiError::BadRequest(format!("invalid_grant: {why}"));
+        if req.grant_type != "authorization_code" || req.client_id != CLIENT_ID {
+            return Err(ApiError::BadRequest("unsupported_grant_type: want authorization_code for client dod".into()));
+        }
+        let c = repo::code(&self.db, &token::hash(&req.code)).await?.ok_or_else(|| bad("unknown code"))?;
+        if c.used_at.is_some() {
+            return Err(bad("code already used"));
+        }
+        if c.expires_at <= Utc::now() {
+            return Err(bad("code expired: run dod login again"));
+        }
+        if c.redirect_uri != req.redirect_uri {
+            return Err(bad("redirect_uri doesn't match"));
+        }
+        let challenge = URL_SAFE_NO_PAD.encode(Sha256::digest(req.code_verifier.as_bytes()));
+        if challenge != c.challenge {
+            return Err(bad("code_verifier doesn't match"));
+        }
+        let u = users::repo::by_id(&self.db, c.user_id).await?.ok_or_else(|| bad("the account is gone"))?;
+        let tx = self.db.begin().await?;
+        if !repo::use_code(&tx, c.id).await? {
+            return Err(bad("code already used"));
+        }
+        let new = token::generate();
+        let name = format!("dod on {}", c.device);
+        tokens::repo::insert(&tx, u.id, &name, &new, None, &c.scopes).await?;
+        let e = Event { user_id: Some(u.id), team_id: None, app: None, action: "login", detail: format!("{name} ({})", c.scopes) };
+        audit::record(&tx, e).await?;
+        tx.commit().await?;
+        Ok(TokenResponse { access_token: new.raw, token_type: "bearer".into(), scope: c.scopes, email: u.email })
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn redirects_only_to_this_machine() {
+        assert!(loopback_redirect("http://127.0.0.1:53682/callback"));
+        assert!(loopback_redirect("http://localhost:1/callback"));
+        assert!(loopback_redirect("http://[::1]:8080/callback"));
+        for bad in [
+            "https://evil.com/callback",
+            "http://127.0.0.1.evil.com:80/callback",
+            "http://127.0.0.1:80/other",
+            "http://127.0.0.1:0/callback",
+            "http://127.0.0.1:80/callback?x=1",
+            "http://localhost@evil.com:80/callback",
+        ] {
+            assert!(!loopback_redirect(bad), "{bad}");
+        }
+    }
+}

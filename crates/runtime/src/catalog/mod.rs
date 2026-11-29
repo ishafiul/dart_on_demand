@@ -9,6 +9,7 @@
 //! The spec is loaded again at every start.
 
 pub mod bucket;
+pub mod secrets;
 mod dir;
 
 use std::collections::BTreeMap;

@@ -1,0 +1,53 @@
+//! What every handler can reach: one service per feature.
+
+use std::path::PathBuf;
+use std::sync::Arc;
+
+use sea_orm::DatabaseConnection;
+use store::bucket::Bucket;
+
+use crate::apps::AppService;
+use crate::login::LoginService;
+use crate::nodes::NodeService;
+use crate::secrets::crypto::MasterKey;
+use crate::secrets::SecretService;
+use crate::teams::TeamService;
+use crate::tokens::TokenService;
+use crate::users::UserService;
+
+#[derive(Clone)]
+pub struct AppState {
+    pub users: UserService,
+    pub tokens: TokenService,
+    pub teams: TeamService,
+    pub apps: AppService,
+    pub nodes: NodeService,
+    pub secrets: SecretService,
+    pub login: LoginService,
+}
+
+impl AppState {
+    /// `public_url`: where people reach the service (`https://deploy.example.com`),
+    /// for links in invites and secure cookies.
+    pub fn new(
+        db: DatabaseConnection,
+        bucket: Bucket,
+        master: MasterKey,
+        tmp_dir: PathBuf,
+        max_build: u64,
+        public_url: &str,
+    ) -> AppState {
+        let teams = TeamService::new(db.clone());
+        let login = LoginService::new(db.clone(), public_url.to_string());
+        let apps = AppService::new(db.clone(), Arc::new(bucket), teams.clone(), tmp_dir, max_build);
+        AppState {
+            users: UserService::new(db.clone(), login.clone()),
+            login,
+            tokens: TokenService::new(db.clone()),
+            nodes: NodeService::new(db.clone()),
+            secrets: SecretService::new(db, master, apps.clone()),
+            apps,
+            teams,
+        }
+    }
+}
