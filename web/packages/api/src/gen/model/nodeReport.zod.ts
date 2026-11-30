@@ -33,6 +33,8 @@ export const nodeReportCoresMin = 0;
 
 export const nodeReportIdleTimeoutSecsMin = 0;
 
+export const nodeReportKvOneWriteLimitMin = 0;
+
 export const nodeReportLogsItemAtMin = 0;
 
 export const nodeReportLogsItemCpuMicrosMin = 0;
@@ -84,6 +86,9 @@ export const NodeReport = zod.object({
 }).describe('One app on one node.')),
   "cores": zod.int().min(nodeReportCoresMin).describe('Cores on the node (CPU % is per core: 200% = two cores).'),
   "idle_timeout_secs": zod.int().min(nodeReportIdleTimeoutSecsMin),
+  "kv": zod.union([zod.object({
+  "write_limit": zod.int().min(nodeReportKvOneWriteLimitMin).nullish().describe('Writes allowed per app per month; none means no limit.')
+}).describe('The node\'s kv settings; absent from nodes older than kv.'),zod.null()]).optional(),
   "logs": zod.array(zod.object({
   "app": zod.string().optional(),
   "at": zod.int().min(nodeReportLogsItemAtMin).describe('Unix time in milliseconds.'),

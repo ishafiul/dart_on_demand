@@ -1,0 +1,272 @@
+use std::collections::HashMap;
+use std::sync::{Arc, Mutex};
+
+use serde::Deserialize;
+use store::blob::BlobStore;
+use store::bucket::Bucket;
+use store::kv::{self, View};
+
+use super::model::{KeysQuery, KvKey, KvKeyPage, KvOverview, KvStore, KvValue};
+use crate::error::{blocking, ApiError, ApiResult};
+
+/// Writes allowed per app per month when no node has said otherwise (the
+/// nodes' default, `RUNTIME_KV_WRITE_LIMIT`).
+pub const DEFAULT_WRITE_LIMIT: u64 = 30_000;
+
+/// Most of a value shown as text.
+const SHOW_TEXT: usize = 64 << 10;
+/// Most of a binary value shown, in bytes.
+const SHOW_HEX: usize = 256;
+
+/// (app, binding) -> the segments a view was read from, and the view.
+type Cache = HashMap<(String, String), (Vec<String>, Arc<View>)>;
+
+#[derive(Clone)]
+pub struct KvService {
+    bucket: Arc<Bucket>,
+    /// Stores read lately, with the segments they were read from: a store
+    /// whose segments didn't change isn't downloaded again.
+    cache: Arc<Mutex<Cache>>,
+}
+
+/// A store as read: who serves it, and its contents.
+struct Read {
+    node: Option<String>,
+    view: Arc<View>,
+}
+
+#[derive(Deserialize, Default)]
+struct SettingsFile {
+    #[serde(default)]
+    kv: Vec<Binding>,
+}
+
+#[derive(Deserialize)]
+struct Binding {
+    binding: String,
+}
+
+fn now_ms() -> u64 {
+    std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map(|d| d.as_millis() as u64).unwrap_or(0)
+}
+
+/// The UTC year and month of `ms`.
+fn year_month(ms: u64) -> (i64, u32) {
+    let z = (ms / 86_400_000) as i64 + 719_468;
+    let era = z.div_euclid(146_097);
+    let doe = z - era * 146_097;
+    let yoe = (doe - doe / 1460 + doe / 36_524 - doe / 146_096) / 365;
+    let doy = doe - (365 * yoe + yoe / 4 - yoe / 100);
+    let mp = (5 * doy + 2) / 153;
+    let m = if mp < 10 { mp + 3 } else { mp - 9 } as u32;
+    (yoe + era * 400 + i64::from(m <= 2), m)
+}
+
+fn live(at: u64, now: u64) -> bool {
+    at == 0 || at > now
+}
+
+impl KvService {
+    pub fn new(bucket: Arc<Bucket>) -> KvService {
+        KvService { bucket, cache: Default::default() }
+    }
+
+    fn store(&self) -> Arc<dyn BlobStore> {
+        self.bucket.store.clone()
+    }
+
+    /// The live version's `[[kv]]` bindings.
+    async fn declared(&self, app: &str) -> ApiResult<Vec<String>> {
+        let (b, a) = (self.bucket.clone(), app.to_string());
+        let current = blocking(move || b.current(&a)).await?;
+        Ok(current
+            .and_then(|m| toml::from_str::<SettingsFile>(&m.settings).ok())
+            .map(|f| f.kv.into_iter().map(|b| b.binding).collect())
+            .unwrap_or_default())
+    }
+
+    /// A store's contents; None if it was never written.
+    async fn read(&self, app: &str, binding: &str) -> ApiResult<Option<Read>> {
+        if !store::settings::valid_binding(binding) {
+            return Err(ApiError::NotFound(format!("no store {binding:?}")));
+        }
+        let (st, cache, key) = (self.store(), self.cache.clone(), (app.to_string(), binding.to_string()));
+        blocking(move || {
+            // A segment can vanish between finding and reading it (the node
+            // compacted): look again.
+            for _ in 0..3 {
+                let Some(found) = kv::find(&*st, &key.0, &key.1)? else { return Ok(None) };
+                let node = Some(found.owner.node.clone()).filter(|n| !n.is_empty());
+                if let Some((keys, view)) = cache.lock().unwrap().get(&key) {
+                    if *keys == found.keys {
+                        return Ok(Some(Read { node, view: view.clone() }));
+                    }
+                }
+                match kv::read(&*st, &found) {
+                    Ok(view) => {
+                        let view = Arc::new(view);
+                        cache.lock().unwrap().insert(key.clone(), (found.keys, view.clone()));
+                        return Ok(Some(Read { node, view }));
+                    }
+                    Err(e) if e.contains("vanished") => continue,
+                    Err(e) => return Err(e),
+                }
+            }
+            Err("the store kept changing while it was read; try again".into())
+        })
+        .await
+    }
+
+    pub async fn overview(&self, app: &str, write_limit: Option<Option<u64>>) -> ApiResult<KvOverview> {
+        let now = now_ms();
+        let (y, m) = year_month(now);
+        let month = format!("{y}-{m:02}");
+        let resets_on = if m == 12 { format!("{}-01-01", y + 1) } else { format!("{y}-{:02}-01", m + 1) };
+
+        let declared = self.declared(app).await?;
+        let (st, a) = (self.store(), app.to_string());
+        let mut names = blocking(move || kv::bindings(&*st, &a)).await?;
+        names.extend(declared.iter().cloned());
+        names.sort();
+        names.dedup();
+
+        let mut stores = Vec::new();
+        for b in names {
+            let read = self.read(app, &b).await?;
+            let (keys, bytes, writes, node) = match &read {
+                Some(r) => {
+                    let mut keys = 0;
+                    let mut bytes = 0;
+                    for (k, (at, v)) in &r.view.data {
+                        if live(*at, now) {
+                            keys += 1;
+                            bytes += (k.len() + v.len()) as u64;
+                        }
+                    }
+                    (keys, bytes, r.view.counts.get(&month).copied().unwrap_or(0), r.node.clone())
+                }
+                None => (0, 0, 0, None),
+            };
+            stores.push(KvStore { declared: declared.contains(&b), binding: b, keys, bytes, writes, node });
+        }
+        Ok(KvOverview {
+            writes: stores.iter().map(|s| s.writes).sum(),
+            write_limit: write_limit.unwrap_or(Some(DEFAULT_WRITE_LIMIT)),
+            month,
+            resets_on,
+            stores,
+        })
+    }
+
+    pub async fn keys(&self, app: &str, binding: &str, q: KeysQuery) -> ApiResult<KvKeyPage> {
+        let Some(r) = self.read(app, binding).await? else { return Ok(KvKeyPage { keys: vec![], cursor: None }) };
+        let now = now_ms();
+        let prefix = q.prefix.unwrap_or_default();
+        let limit = q.limit.unwrap_or(100).clamp(1, 1000);
+        let start = q.cursor.unwrap_or_default();
+        let mut keys = Vec::new();
+        for (k, (at, v)) in r.view.data.range(prefix.as_bytes().to_vec()..) {
+            if !k.starts_with(prefix.as_bytes()) {
+                break;
+            }
+            if !start.is_empty() && k.as_slice() <= start.as_bytes() || !live(*at, now) {
+                continue;
+            }
+            if keys.len() == limit {
+                let cursor = keys.last().map(|k: &KvKey| k.name.clone());
+                return Ok(KvKeyPage { keys, cursor });
+            }
+            keys.push(KvKey {
+                name: String::from_utf8_lossy(k).into_owned(),
+                size: v.len() as u64,
+                expires_at: (*at != 0).then_some(*at),
+            });
+        }
+        Ok(KvKeyPage { keys, cursor: None })
+    }
+
+    pub async fn value(&self, app: &str, binding: &str, key: &str) -> ApiResult<KvValue> {
+        let missing = || ApiError::NotFound(format!("no key {key:?} in {binding}"));
+        let r = self.read(app, binding).await?.ok_or_else(missing)?;
+        let (at, v) = r.view.data.get(key.as_bytes()).filter(|(at, _)| live(*at, now_ms())).ok_or_else(missing)?;
+        let (text, hex, truncated) = match std::str::from_utf8(v) {
+            Ok(t) => {
+                let mut end = t.len().min(SHOW_TEXT);
+                while !t.is_char_boundary(end) {
+                    end -= 1;
+                }
+                (Some(t[..end].to_string()), None, end < t.len())
+            }
+            Err(_) => {
+                let shown = &v[..v.len().min(SHOW_HEX)];
+                (None, Some(shown.iter().map(|b| format!("{b:02x}")).collect::<Vec<_>>().join(" ")), shown.len() < v.len())
+            }
+        };
+        Ok(KvValue { key: key.to_string(), size: v.len() as u64, expires_at: (*at != 0).then_some(*at), text, hex, truncated })
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use store::blob::FsStore;
+    use store::kv::{encode_ops, Epoch, LogName, Op, Owner, Segment};
+
+    /// A bucket with one store written the way a node writes it.
+    fn bucket(dir: &std::path::Path) -> Arc<Bucket> {
+        let st: Arc<dyn BlobStore> = Arc::new(FsStore::open(dir).unwrap());
+        let prefix = kv::cell_prefix("shop", "CACHE");
+        let owner = Owner { node: "n1".into(), epoch: 1, history: vec![Epoch { epoch: 1, from: 1 }] };
+        st.put(&format!("{prefix}owner.json"), &serde_json::to_vec(&owner).unwrap()).unwrap();
+        let (y, m) = year_month(now_ms());
+        let log = |first, last, ops: Vec<Op>| {
+            let mut enc = Vec::new();
+            encode_ops(&ops, &mut enc);
+            st.put(&LogName { first, last, epoch: 1 }.key(&prefix), &Segment::encode(false, 1, first, last, &enc)).unwrap();
+        };
+        log(1, 1, vec![
+            Op::Put(b"user:1".to_vec(), 0, b"Ada".to_vec()),
+            Op::Put(b"user:2".to_vec(), 0, vec![0xff, 0x00]),
+            Op::Put(b"old".to_vec(), 1, b"expired".to_vec()),
+            Op::Count(format!("{y}-{m:02}"), 3),
+        ]);
+        log(2, 2, vec![Op::Delete(b"user:3".to_vec()), Op::Put(b"user:3".to_vec(), 0, b"Bo".to_vec()), Op::Count(format!("{y}-{m:02}"), 5)]);
+        Arc::new(Bucket::new(st))
+    }
+
+    #[tokio::test]
+    async fn shows_usage_keys_and_values() {
+        let dir = tempfile::tempdir().unwrap();
+        let kv = KvService::new(bucket(dir.path()));
+
+        let o = kv.overview("shop", Some(Some(30_000))).await.unwrap();
+        assert_eq!((o.writes, o.write_limit), (5, Some(30_000)));
+        assert_eq!(o.stores.len(), 1);
+        let s = &o.stores[0];
+        assert_eq!((s.binding.as_str(), s.keys, s.writes, s.node.as_deref(), s.declared), ("CACHE", 3, 5, Some("n1"), false));
+        // No node reported yet: the default.
+        assert_eq!(kv.overview("shop", None).await.unwrap().write_limit, Some(DEFAULT_WRITE_LIMIT));
+
+        let page = kv.keys("shop", "CACHE", KeysQuery { prefix: Some("user:".into()), cursor: None, limit: Some(2) }).await.unwrap();
+        assert_eq!(page.keys.iter().map(|k| k.name.as_str()).collect::<Vec<_>>(), ["user:1", "user:2"]);
+        let next = KeysQuery { prefix: Some("user:".into()), cursor: page.cursor, limit: Some(2) };
+        let page = kv.keys("shop", "CACHE", next).await.unwrap();
+        assert_eq!((page.keys.len(), page.cursor), (1, None));
+
+        let v = kv.value("shop", "CACHE", "user:1").await.unwrap();
+        assert_eq!((v.text.as_deref(), v.hex, v.size), (Some("Ada"), None, 3));
+        let v = kv.value("shop", "CACHE", "user:2").await.unwrap();
+        assert_eq!((v.text, v.hex.as_deref()), (None, Some("ff 00")));
+        assert!(kv.value("shop", "CACHE", "old").await.is_err()); // expired
+        assert!(kv.value("shop", "CACHE", "nope").await.is_err());
+        // An app without stores.
+        assert!(kv.overview("blog", None).await.unwrap().stores.is_empty());
+    }
+
+    #[test]
+    fn months() {
+        assert_eq!(year_month(1_796_083_199_000), (2026, 11));
+        assert_eq!(year_month(1_796_083_200_000), (2026, 12));
+        assert_eq!(year_month(951_782_400_000), (2000, 2));
+    }
+}

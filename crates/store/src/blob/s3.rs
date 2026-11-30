@@ -17,7 +17,7 @@
 use std::path::Path;
 use std::time::Duration;
 
-use rusty_s3::actions::ListObjectsV2;
+use rusty_s3::actions::{DeleteObjectsResponse, ListObjectsV2, ObjectIdentifier};
 use rusty_s3::{Bucket, Credentials, S3Action, UrlStyle};
 use ureq::Agent;
 
@@ -97,6 +97,10 @@ impl S3Store {
             _ => self.check("check bucket", resp).map(|_| ()),
         }
     }
+}
+
+fn etag<B>(resp: &ureq::http::Response<B>) -> Option<String> {
+    resp.headers().get("etag")?.to_str().ok().map(str::to_string)
 }
 
 fn between<'a>(s: &'a str, open: &str, close: &str) -> Option<&'a str> {
@@ -194,6 +198,59 @@ impl BlobStore for S3Store {
         match resp.status().as_u16() {
             404 => Ok(()),
             _ => self.check(key, resp).map(|_| ()),
+        }
+    }
+
+    fn delete_many(&self, keys: &[String]) -> Result<(), String> {
+        for chunk in keys.chunks(1000) {
+            chunk.iter().try_for_each(|k| check_key(k))?;
+            let ids: Vec<ObjectIdentifier> = chunk.iter().map(|k| ObjectIdentifier::new(k.clone())).collect();
+            let mut action = self.bucket.delete_objects(Some(&self.creds), ids.iter());
+            action.set_quiet(true);
+            let url = action.sign(SIGN_FOR);
+            let (body, md5) = action.body_with_md5();
+            let what = format!("delete {} objects", chunk.len());
+            let resp = self.call(&what, self.agent.post(url.as_str()).header("Content-MD5", &md5).send(body.as_bytes()))?;
+            let mut resp = self.check(&what, resp)?;
+            let text = resp.body_mut().read_to_string().map_err(|e| format!("{what}: {e}"))?;
+            if let Ok(r) = DeleteObjectsResponse::parse(&text) {
+                if let Some(e) = r.errors.first() {
+                    return Err(format!("{what}: {} {}: {}", e.key, e.code, e.message));
+                }
+            }
+        }
+        Ok(())
+    }
+
+    fn get_tagged(&self, key: &str) -> Result<Option<(Vec<u8>, String)>, String> {
+        check_key(key)?;
+        let url = self.bucket.get_object(Some(&self.creds), key).sign(SIGN_FOR);
+        let resp = self.call(key, self.agent.get(url.as_str()).call())?;
+        if resp.status().as_u16() == 404 {
+            return Ok(None);
+        }
+        let mut resp = self.check(key, resp)?;
+        let tag = etag(&resp).ok_or_else(|| format!("{key}: {} sent no ETag", self.describe()))?;
+        let data = resp.body_mut().read_to_vec().map_err(|e| format!("{key}: {e}"))?;
+        Ok(Some((data, tag)))
+    }
+
+    fn put_if(&self, key: &str, data: &[u8], expect: Option<&str>) -> Result<Option<String>, String> {
+        check_key(key)?;
+        let url = self.bucket.put_object(Some(&self.creds), key).sign(SIGN_FOR);
+        let req = match expect {
+            None => self.agent.put(url.as_str()).header("If-None-Match", "*"),
+            Some(t) => self.agent.put(url.as_str()).header("If-Match", t),
+        };
+        let resp = self.call(key, req.send(data))?;
+        match resp.status().as_u16() {
+            // 412: the condition failed. 409: another conditional write to
+            // the same key was in flight; it may win, so this one lost.
+            412 | 409 => Ok(None),
+            _ => {
+                let resp = self.check(key, resp)?;
+                etag(&resp).map(Some).ok_or_else(|| format!("{key}: {} sent no ETag", self.describe()))
+            }
         }
     }
 

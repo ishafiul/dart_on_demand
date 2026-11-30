@@ -5,6 +5,9 @@
 
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicU64, Ordering};
+use std::sync::Mutex;
+
+use sha2::{Digest, Sha256};
 
 use super::{check_key, BlobStore};
 
@@ -13,6 +16,14 @@ pub struct FsStore {
 }
 
 static TMP_SEQ: AtomicU64 = AtomicU64::new(0);
+
+/// Conditional writes check and write under this lock: they are atomic
+/// within one process (tests, a single node), not between processes.
+static CAS: Mutex<()> = Mutex::new(());
+
+fn tag(data: &[u8]) -> String {
+    Sha256::digest(data).iter().map(|b| format!("{b:02x}")).collect()
+}
 
 impl FsStore {
     /// Creates the directory if needed.
@@ -83,6 +94,8 @@ impl BlobStore for FsStore {
         let entries = match std::fs::read_dir(&dir) {
             Ok(e) => e,
             Err(e) if e.kind() == std::io::ErrorKind::NotFound => return Ok(Vec::new()),
+            // An object, not a "folder": like S3, nothing under it.
+            Err(_) if dir.is_file() => return Ok(Vec::new()),
             Err(e) => return Err(format!("{}: {e}", dir.display())),
         };
         let mut names: Vec<String> = entries
@@ -96,11 +109,33 @@ impl BlobStore for FsStore {
 
     fn delete(&self, key: &str) -> Result<(), String> {
         let p = self.path(key)?;
+        if p.is_dir() {
+            // A "folder": no object to delete, like S3. Tidy it if empty.
+            let _ = std::fs::remove_dir(&p);
+            return Ok(());
+        }
         match std::fs::remove_file(&p) {
             Ok(()) => Ok(()),
             Err(e) if e.kind() == std::io::ErrorKind::NotFound => Ok(()),
             Err(e) => Err(format!("{}: {e}", p.display())),
         }
+    }
+
+    fn get_tagged(&self, key: &str) -> Result<Option<(Vec<u8>, String)>, String> {
+        Ok(self.get(key)?.map(|b| {
+            let t = tag(&b);
+            (b, t)
+        }))
+    }
+
+    fn put_if(&self, key: &str, data: &[u8], expect: Option<&str>) -> Result<Option<String>, String> {
+        let _held = CAS.lock().unwrap_or_else(|e| e.into_inner());
+        let now = self.get(key)?.map(|b| tag(&b));
+        if now.as_deref() != expect {
+            return Ok(None);
+        }
+        self.put(key, data)?;
+        Ok(Some(tag(data)))
     }
 
     fn describe(&self) -> String {
@@ -127,6 +162,12 @@ mod tests {
         s.delete("apps/a/current.json").unwrap();
         assert!(!s.exists("apps/a/current.json").unwrap());
         assert!(s.get("../escape").is_err());
+        // Conditional writes: one winner.
+        let t = s.put_if("lock.json", b"a", None).unwrap().unwrap();
+        assert_eq!(s.put_if("lock.json", b"b", None).unwrap(), None);
+        assert_eq!(s.put_if("lock.json", b"b", Some("stale")).unwrap(), None);
+        let t2 = s.put_if("lock.json", b"b", Some(&t)).unwrap().unwrap();
+        assert_eq!(s.get_tagged("lock.json").unwrap(), Some((b"b".to_vec(), t2)));
         std::fs::remove_dir_all(root).unwrap();
     }
 }

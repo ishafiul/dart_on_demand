@@ -1,6 +1,18 @@
 /** `1.6 MB` */
-export function megabytes(bytes: number) {
-  return `${(bytes / 1024 / 1024).toFixed(1)} MB`
+export function megabytes(n: number) {
+  return `${(n / 1024 / 1024).toFixed(1)} MB`
+}
+
+/** `512 B`, `4.2 KB`, `1.6 MB` */
+export function bytes(n: number) {
+  if (n < 1024) return `${n} B`
+  if (n < 1024 * 1024) return `${(n / 1024).toFixed(1)} KB`
+  return megabytes(n)
+}
+
+/** `30,000` */
+export function count(n: number) {
+  return n.toLocaleString("en-US")
 }
 
 /** `45s`, `3m 07s`, `2h 05m` */

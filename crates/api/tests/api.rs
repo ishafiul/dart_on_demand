@@ -705,3 +705,58 @@ async fn every_request_is_logged_and_searchable() {
     let carol = api.user(&admin, "carol@example.com").await;
     assert_eq!(api.get("/v1/apps/shop/logs", &carol).await.0, StatusCode::NOT_FOUND);
 }
+
+#[tokio::test]
+async fn kv_stores_usage_and_keys() {
+    use store::kv::{cell_prefix, encode_ops, Epoch, LogName, Op, Owner, Segment};
+    let (api, admin) = setup(1 << 20).await;
+    let bob = api.user(&admin, "bob@example.com").await;
+    let carol = api.user(&admin, "carol@example.com").await;
+    let (v1, sha1) = snapshot("kv");
+    api.upload("bob", &bob, &sha1, &v1).await;
+    let settings = "[[kv]]\nbinding = \"CACHE\"\n\n[[kv]]\nbinding = \"NOTES\"\n";
+    assert_eq!(api.send(Method::POST, "/v1/apps/shop/deploys", &bob, json!({ "build": sha1, "settings": settings })).await.0, StatusCode::CREATED);
+
+    // CACHE written the way a node writes it; NOTES never written.
+    let st = api.bucket.store.clone();
+    let prefix = cell_prefix("shop", "CACHE");
+    let owner = Owner { node: "node-1".into(), epoch: 1, history: vec![Epoch { epoch: 1, from: 1 }] };
+    st.put(&format!("{prefix}owner.json"), &serde_json::to_vec(&owner).unwrap()).unwrap();
+    let (_, o) = api.get("/v1/apps/shop/kv", &bob).await;
+    let month = o["month"].as_str().unwrap().to_string();
+    let mut ops = Vec::new();
+    encode_ops(
+        &[
+            Op::Put(b"user:1".to_vec(), 0, br#"{"name":"Ada"}"#.to_vec()),
+            Op::Put(b"a b/c".to_vec(), 0, b"spaces and slashes".to_vec()),
+            Op::Count(month, 7),
+        ],
+        &mut ops,
+    );
+    st.put(&LogName { first: 1, last: 1, epoch: 1 }.key(&prefix), &Segment::encode(false, 1, 1, 1, &ops)).unwrap();
+
+    let (s, o) = api.get("/v1/apps/shop/kv", &bob).await;
+    assert_eq!(s, StatusCode::OK, "{o}");
+    assert_eq!((o["writes"].as_u64(), o["write_limit"].as_u64()), (Some(7), Some(30_000)));
+    assert_eq!(o["stores"][0], json!({ "binding": "CACHE", "declared": true, "keys": 2, "bytes": 43, "writes": 7, "node": "node-1" }));
+    assert_eq!(o["stores"][1], json!({ "binding": "NOTES", "declared": true, "keys": 0, "bytes": 0, "writes": 0, "node": null }));
+
+    let (_, page) = api.get("/v1/apps/shop/kv/CACHE/keys?prefix=user", &bob).await;
+    assert_eq!(page, json!({ "keys": [{ "name": "user:1", "size": 14, "expires_at": null }], "cursor": null }));
+    let (s, v) = api.get("/v1/apps/shop/kv/CACHE/value?key=a%20b%2Fc", &bob).await;
+    assert_eq!((s, v["text"].as_str()), (StatusCode::OK, Some("spaces and slashes")));
+    assert_eq!(api.get("/v1/apps/shop/kv/CACHE/value?key=nope", &bob).await.0, StatusCode::NOT_FOUND);
+
+    // Only the app's team sees it.
+    assert_eq!(api.get("/v1/apps/shop/kv", &carol).await.0, StatusCode::NOT_FOUND);
+    assert_eq!(api.get("/v1/apps/shop/kv/CACHE/value?key=user%3A1", &carol).await.0, StatusCode::NOT_FOUND);
+
+    // The limit is the one nodes report.
+    let (_, n) = api.send(Method::POST, "/v1/nodes", &admin, json!({ "name": "node-1" })).await;
+    let node = n["token"].as_str().unwrap().to_string();
+    let report = |limit: Value| json!({ "cores": 1, "idle_timeout_secs": 20, "apps": [], "kv": { "write_limit": limit } });
+    api.send(Method::POST, "/v1/node/report", &node, report(json!(100))).await;
+    assert_eq!(api.get("/v1/apps/shop/kv", &bob).await.1["write_limit"], 100);
+    api.send(Method::POST, "/v1/node/report", &node, report(Value::Null)).await;
+    assert_eq!(api.get("/v1/apps/shop/kv", &bob).await.1["write_limit"], Value::Null);
+}

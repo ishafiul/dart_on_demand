@@ -35,6 +35,13 @@ struct Report {
     logs: Vec<recent::Request>,
     /// Requests left out of `logs` (more than the node keeps between reports).
     logs_dropped: u64,
+    kv: KvInfo,
+}
+
+#[derive(Serialize)]
+struct KvInfo {
+    /// Writes allowed per app per month; null for no limit.
+    write_limit: Option<u64>,
 }
 
 /// The deploy service's answer.
@@ -124,6 +131,7 @@ pub async fn run(node: Arc<Node>, api: String, token: String) {
             minutes: minutes::take_finished(),
             logs: Vec::new(),
             logs_dropped: 0,
+            kv: KvInfo { write_limit: node.cfg.kv_write_limit },
         };
         let mut report = report;
         (report.logs, report.logs_dropped) = history::take();

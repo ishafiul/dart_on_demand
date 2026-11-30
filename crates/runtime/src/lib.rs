@@ -25,6 +25,7 @@ pub mod catalog;
 pub mod config;
 pub mod launcher;
 pub mod node;
+pub mod platform;
 pub mod proxy;
 pub mod telemetry;
 pub mod upstream;

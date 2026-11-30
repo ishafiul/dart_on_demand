@@ -1,0 +1,10 @@
+name: shelf_kv
+description: A shelf app that stores notes and caches in the node's key-value store.
+publish_to: none
+environment:
+  sdk: ^3.6.0
+dependencies:
+  dod_platform:
+    path: ../../dod_platform
+  shelf: ^1.4.0
+  shelf_router: ^1.1.4

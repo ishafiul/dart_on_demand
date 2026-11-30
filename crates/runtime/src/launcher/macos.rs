@@ -30,6 +30,8 @@ pub fn profile(dir: &Path, reads: &[PathBuf], limits: &Limits) -> String {
     );
     // Other apps' sockets live in temp dirs too.
     let _ = writeln!(p, "(deny network-outbound (remote unix-socket (subpath \"/private/tmp\")))");
+    // Its own directory holds its platform socket (kv).
+    let _ = writeln!(p, "(allow network-outbound (remote unix-socket (subpath {dir})))");
     if !limits.subprocess {
         p.push_str("(deny process-fork)\n");
     }
@@ -60,6 +62,11 @@ mod tests {
         assert!(p.contains("(literal \"/x/app.aot\")"));
         assert!(p.contains("(deny process-fork)"));
         assert!(p.contains("(deny network-outbound (remote ip))"));
+        // Other apps' sockets are off limits; its own platform socket isn't,
+        // and that rule comes later, so it wins.
+        let deny = p.find("(deny network-outbound (remote unix-socket").unwrap();
+        let own = p.find("(allow network-outbound (remote unix-socket (subpath \"/private/tmp/r/a1\")))").unwrap();
+        assert!(own > deny);
         let open = profile(Path::new("/d"), &[], &Limits { subprocess: true, ..Limits::default() });
         assert!(!open.contains("process-fork") && !open.contains("(remote ip)"));
     }

@@ -31,6 +31,8 @@ pub struct Running {
     pub child: Child,
     pub instance: Arc<Instance>,
     pub cgroup: Option<cgroup::Group>,
+    /// Its platform socket (kv), served while it runs.
+    pub(crate) _platform: crate::platform::Serving,
     pub(crate) _dir: DirGuard,
 }
 

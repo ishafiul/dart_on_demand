@@ -23,6 +23,16 @@ pub struct NodeReport {
     /// Requests the node left out (more than it keeps between reports).
     #[serde(default)]
     pub logs_dropped: u64,
+    /// The node's kv settings; absent from nodes older than kv.
+    #[serde(default)]
+    pub kv: Option<NodeKv>,
+}
+
+/// A node's kv settings.
+#[derive(Deserialize, ToSchema)]
+pub struct NodeKv {
+    /// Writes allowed per app per month; none means no limit.
+    pub write_limit: Option<u64>,
 }
 
 /// Upper bounds of the latency buckets nodes count in, in milliseconds; one

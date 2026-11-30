@@ -8,6 +8,7 @@
 
 pub mod blob;
 pub mod bucket;
+pub mod kv;
 pub mod settings;
 pub mod url;
 

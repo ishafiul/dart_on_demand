@@ -26,6 +26,7 @@ pub const RESERVED_ENV: &[&str] = &[
     "TMPDIR",
     "PATH",
     "RUST_HTTP_LIB",
+    "DOD_PLATFORM_SOCKET",
 ];
 
 /// Runtime variables a settings value may use as `${NAME}`.
@@ -102,6 +103,9 @@ pub enum Listen {
 /// idle_timeout = 120   # seconds without requests before it stops (5 to 600;
 ///                      # default: the node's, 20 s)
 ///
+/// [[kv]]              # a key-value store the app reaches by this name
+/// binding = "CACHE"
+///
 /// [env]
 /// DATABASE_URL = "postgres://..."
 /// # "${NAME}" in a value becomes a runtime variable, for servers that read it
@@ -125,6 +129,25 @@ pub struct AppFile {
     pub args: Vec<String>,
     #[serde(default)]
     pub env: BTreeMap<String, String>,
+    #[serde(default)]
+    pub kv: Vec<KvBinding>,
+}
+
+/// `[[kv]]`: a key-value store, private to the app.
+#[derive(Deserialize, Debug)]
+#[serde(deny_unknown_fields)]
+pub struct KvBinding {
+    /// The name the app uses for it: `Kv('CACHE')`.
+    pub binding: String,
+}
+
+/// A binding name: `CACHE`, `SESSIONS_2` (upper case, digits, `_`; at
+/// most 64 characters, not starting with a digit).
+pub fn valid_binding(name: &str) -> bool {
+    let mut chars = name.chars();
+    name.len() <= 64
+        && chars.next().is_some_and(|c| c.is_ascii_uppercase() || c == '_')
+        && chars.all(|c| c.is_ascii_uppercase() || c.is_ascii_digit() || c == '_')
 }
 
 /// An app's settings, resolved over the node's defaults.
@@ -136,6 +159,8 @@ pub struct Settings {
     pub args: Vec<String>,
     /// Its own idle timeout; None: the node's.
     pub idle_timeout: Option<Duration>,
+    /// Its `[[kv]]` binding names.
+    pub kv: Vec<String>,
 }
 
 /// Settings text (empty for none) over `defaults`.
@@ -163,7 +188,20 @@ pub fn parse_settings(text: &str, defaults: &Limits) -> Result<Settings, String>
         }
         t => t.map(Duration::from_secs_f64),
     };
-    Ok(Settings { limits, env: file.env, listen, args: file.args, idle_timeout })
+    let mut kv: Vec<String> = Vec::new();
+    for b in file.kv {
+        if !valid_binding(&b.binding) {
+            return Err(format!(
+                "kv binding {:?}: use upper case letters, digits and _, like \"CACHE\"",
+                b.binding
+            ));
+        }
+        if kv.contains(&b.binding) {
+            return Err(format!("kv binding {:?} is declared twice", b.binding));
+        }
+        kv.push(b.binding);
+    }
+    Ok(Settings { limits, env: file.env, listen, args: file.args, idle_timeout, kv })
 }
 
 /// A size in a settings file: `"256MB"`, `"1.5GB"`, `"none"`, or bytes.
@@ -228,6 +266,17 @@ mod tests {
         assert!(parse_settings("idle_timeout = 1\n", &Limits::default()).is_err());
         assert!(parse_settings("idle_timeout = 3600\n", &Limits::default()).is_err());
         assert!(parse_settings("idle_timeout = \"2m\"\n", &Limits::default()).is_err());
+    }
+
+    #[test]
+    fn kv_bindings() {
+        let s = parse_settings("[[kv]]\nbinding = \"CACHE\"\n[[kv]]\nbinding = \"SESSIONS_2\"\n", &Limits::default()).unwrap();
+        assert_eq!(s.kv, ["CACHE", "SESSIONS_2"]);
+        assert!(parse_settings("", &Limits::default()).unwrap().kv.is_empty());
+        assert!(parse_settings("[[kv]]\nbinding = \"cache\"\n", &Limits::default()).is_err());
+        assert!(parse_settings("[[kv]]\nbinding = \"2X\"\n", &Limits::default()).is_err());
+        assert!(parse_settings("[[kv]]\nbinding = \"A\"\n[[kv]]\nbinding = \"A\"\n", &Limits::default()).is_err());
+        assert!(parse_settings("[[kv]]\nname = \"A\"\n", &Limits::default()).is_err());
     }
 
     #[test]

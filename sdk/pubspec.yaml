@@ -5,4 +5,4 @@ publish_to: none
 environment:
   sdk: ^3.14.0
 dependencies:
-  rust_http: ^0.1.0-dev.7
+  rust_http: ^0.1.0-dev.8
