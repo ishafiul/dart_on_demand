@@ -373,6 +373,50 @@
       }
     },
     "/v1/apps/{name}/live": {
+      "get": {
+        "tags": [
+          "apps"
+        ],
+        "summary": "An app's state on the nodes now: serving, idle or stopped, with CPU,\nmemory and counts.",
+        "operationId": "app_live",
+        "parameters": [
+          {
+            "name": "name",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "OK",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/AppLive"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "Not found",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "token": []
+          }
+        ]
+      },
       "delete": {
         "tags": [
           "apps"
@@ -405,6 +449,167 @@
           },
           "409": {
             "description": "Conflicts with the current state",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "token": []
+          }
+        ]
+      }
+    },
+    "/v1/apps/{name}/logs": {
+      "get": {
+        "tags": [
+          "apps"
+        ],
+        "summary": "The request log: every request (no headers), newest first, kept 7 days.",
+        "operationId": "app_log_history",
+        "parameters": [
+          {
+            "name": "name",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "before",
+            "in": "query",
+            "description": "The `next` of the previous page: older entries.",
+            "required": false,
+            "schema": {
+              "type": [
+                "integer",
+                "null"
+              ],
+              "format": "int64"
+            }
+          },
+          {
+            "name": "limit",
+            "in": "query",
+            "description": "At most this many (default 50, at most 200).",
+            "required": false,
+            "schema": {
+              "type": [
+                "integer",
+                "null"
+              ],
+              "format": "int64",
+              "minimum": 0
+            }
+          },
+          {
+            "name": "status",
+            "in": "query",
+            "description": "`2xx`, `3xx`, `4xx`, `5xx` or `errors`.",
+            "required": false,
+            "schema": {
+              "type": [
+                "string",
+                "null"
+              ]
+            }
+          },
+          {
+            "name": "method",
+            "in": "query",
+            "description": "`GET`, `POST`, ...",
+            "required": false,
+            "schema": {
+              "type": [
+                "string",
+                "null"
+              ]
+            }
+          },
+          {
+            "name": "search",
+            "in": "query",
+            "description": "Text the path (with its query) contains.",
+            "required": false,
+            "schema": {
+              "type": [
+                "string",
+                "null"
+              ]
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "OK",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/LogPage"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "A filter is invalid",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "Not found",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "token": []
+          }
+        ]
+      }
+    },
+    "/v1/apps/{name}/logs/live": {
+      "get": {
+        "tags": [
+          "apps"
+        ],
+        "summary": "Live logs: the app's requests as they finish, as server-sent events\n(`request` events with a `RequestDto`). Nodes send them only while\nsomeone is connected; closing the connection stops them.",
+        "operationId": "app_logs",
+        "parameters": [
+          {
+            "name": "name",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "A text/event-stream of `request` events",
+            "content": {
+              "text/event-stream": {}
+            }
+          },
+          "404": {
+            "description": "Not found",
             "content": {
               "application/json": {
                 "schema": {
@@ -487,6 +692,64 @@
         ]
       }
     },
+    "/v1/apps/{name}/stats": {
+      "get": {
+        "tags": [
+          "apps"
+        ],
+        "summary": "An app's requests over a time range: totals, a series for charts, and\nthe busiest paths. From per-minute summaries, kept 7 days.",
+        "operationId": "app_stats",
+        "parameters": [
+          {
+            "name": "name",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "range",
+            "in": "query",
+            "description": "`1h` (default), `24h` or `7d`.",
+            "required": false,
+            "schema": {
+              "type": [
+                "string",
+                "null"
+              ]
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "OK",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/AppStats"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "Not found",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "token": []
+          }
+        ]
+      }
+    },
     "/v1/apps/{name}/versions": {
       "get": {
         "tags": [
@@ -534,6 +797,99 @@
             "token": []
           }
         ]
+      }
+    },
+    "/v1/invites/{code}": {
+      "get": {
+        "tags": [
+          "session"
+        ],
+        "summary": "The account an invite link is for, while it's unused and unexpired.",
+        "operationId": "get_invite",
+        "parameters": [
+          {
+            "name": "code",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "OK",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/InviteInfo"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "Invalid, used or expired",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          }
+        }
+      },
+      "post": {
+        "tags": [
+          "session"
+        ],
+        "summary": "Accept an invite: set the password, then sign in to the console.",
+        "operationId": "accept_invite",
+        "parameters": [
+          {
+            "name": "code",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/AcceptInvite"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "204": {
+            "description": "Password set, signed in"
+          },
+          "400": {
+            "description": "The password is too weak",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "Invalid, used or expired",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          }
+        }
       }
     },
     "/v1/me": {
@@ -612,6 +968,130 @@
           },
           "404": {
             "description": "Not found",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "node_token": []
+          }
+        ]
+      }
+    },
+    "/v1/node/changes": {
+      "get": {
+        "tags": [
+          "nodes"
+        ],
+        "summary": "For nodes (node token): which apps' live version or env changed since\n`after`. Waits up to `wait` seconds for one, so a node hears about a\ndeploy at once without re-reading the bucket. `full` means re-read the\nwhole bucket.",
+        "operationId": "changes",
+        "parameters": [
+          {
+            "name": "epoch",
+            "in": "query",
+            "description": "The `epoch` of your last answer; none on the first call.",
+            "required": false,
+            "schema": {
+              "type": [
+                "string",
+                "null"
+              ]
+            }
+          },
+          {
+            "name": "after",
+            "in": "query",
+            "description": "The `seq` of your last answer; none on the first call.",
+            "required": false,
+            "schema": {
+              "type": [
+                "integer",
+                "null"
+              ],
+              "format": "int64",
+              "minimum": 0
+            }
+          },
+          {
+            "name": "wait",
+            "in": "query",
+            "description": "Seconds to wait for a change (default 25, at most 50).",
+            "required": false,
+            "schema": {
+              "type": [
+                "integer",
+                "null"
+              ],
+              "format": "int64",
+              "minimum": 0
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "OK",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Changes"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Not a node token",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "node_token": []
+          }
+        ]
+      }
+    },
+    "/v1/node/report": {
+      "post": {
+        "tags": [
+          "nodes"
+        ],
+        "summary": "For nodes (node token): what the node sees now, sent every few seconds.\nThe answer names the apps whose live logs someone is watching.",
+        "operationId": "report",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/NodeReport"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "description": "Kept",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ReportAnswer"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Not a node token",
             "content": {
               "application/json": {
                 "schema": {
@@ -758,6 +1238,62 @@
             "token": []
           }
         ]
+      }
+    },
+    "/v1/session": {
+      "post": {
+        "tags": [
+          "session"
+        ],
+        "summary": "Sign in to the console: sets the session cookie (12 hours).",
+        "operationId": "sign_in",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/SignIn"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "204": {
+            "description": "Signed in"
+          },
+          "401": {
+            "description": "Wrong email or password",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          }
+        }
+      },
+      "delete": {
+        "tags": [
+          "session"
+        ],
+        "summary": "Sign out of the console: ends the session and clears its cookie.",
+        "operationId": "sign_out",
+        "responses": {
+          "204": {
+            "description": "Signed out"
+          },
+          "403": {
+            "description": "Missing the x-dod-console header",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          }
+        }
       }
     },
     "/v1/teams": {
@@ -1486,6 +2022,18 @@
   },
   "components": {
     "schemas": {
+      "AcceptInvite": {
+        "type": "object",
+        "description": "`POST /v1/invites/{code}`: the password to set.",
+        "required": [
+          "password"
+        ],
+        "properties": {
+          "password": {
+            "type": "string"
+          }
+        }
+      },
       "AddMember": {
         "type": "object",
         "required": [
@@ -1522,8 +2070,285 @@
           "name": {
             "type": "string"
           },
+          "runtime": {
+            "oneOf": [
+              {
+                "$ref": "#/components/schemas/AppLive",
+                "description": "What the nodes report now: serving, idle or stopped, CPU, memory."
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
           "team": {
             "type": "string"
+          },
+          "url": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "Where it's reached, when the service knows (`API_APP_URL`)."
+          }
+        }
+      },
+      "AppLive": {
+        "type": "object",
+        "description": "An app's state on the nodes, for the console.",
+        "required": [
+          "state",
+          "in_flight",
+          "requests",
+          "starts",
+          "crashes",
+          "early_stops",
+          "nodes"
+        ],
+        "properties": {
+          "cpu_percent": {
+            "type": [
+              "number",
+              "null"
+            ],
+            "format": "float",
+            "description": "CPU over all its processes; per core (100 = one core)."
+          },
+          "crashes": {
+            "type": "integer",
+            "format": "int64",
+            "minimum": 0
+          },
+          "early_stops": {
+            "type": "integer",
+            "format": "int64",
+            "description": "Stopped before the idle timeout to free memory for other apps.",
+            "minimum": 0
+          },
+          "idle_secs": {
+            "type": [
+              "integer",
+              "null"
+            ],
+            "format": "int64",
+            "description": "Seconds since its last request ended (the least over the nodes).",
+            "minimum": 0
+          },
+          "in_flight": {
+            "type": "integer",
+            "format": "int64",
+            "minimum": 0
+          },
+          "mem_bytes": {
+            "type": [
+              "integer",
+              "null"
+            ],
+            "format": "int64",
+            "minimum": 0
+          },
+          "mem_limit_bytes": {
+            "type": [
+              "integer",
+              "null"
+            ],
+            "format": "int64",
+            "minimum": 0
+          },
+          "nodes": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/NodeApp"
+            },
+            "description": "Each node that reported it."
+          },
+          "reported_at": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "format": "date-time",
+            "description": "The newest report."
+          },
+          "requests": {
+            "type": "integer",
+            "format": "int64",
+            "minimum": 0
+          },
+          "starts": {
+            "type": "integer",
+            "format": "int64",
+            "minimum": 0
+          },
+          "state": {
+            "type": "string",
+            "description": "`serving`, `idle`, `stopped`, or `unknown` when no node reported it\nlately."
+          },
+          "stops_in_secs": {
+            "type": [
+              "integer",
+              "null"
+            ],
+            "format": "int64",
+            "description": "When it stops if nothing comes, in seconds; for idle apps.",
+            "minimum": 0
+          },
+          "uptime_secs": {
+            "type": [
+              "integer",
+              "null"
+            ],
+            "format": "int64",
+            "minimum": 0
+          }
+        }
+      },
+      "AppReport": {
+        "type": "object",
+        "description": "One app on one node.",
+        "required": [
+          "name",
+          "state",
+          "in_flight",
+          "idle_secs",
+          "requests",
+          "starts",
+          "crashes"
+        ],
+        "properties": {
+          "cpu_percent": {
+            "type": [
+              "number",
+              "null"
+            ],
+            "format": "float",
+            "description": "Per core: 100 = one full core."
+          },
+          "crashes": {
+            "type": "integer",
+            "format": "int64",
+            "minimum": 0
+          },
+          "early_stops": {
+            "type": "integer",
+            "format": "int64",
+            "description": "Stopped before the idle timeout to free memory for other apps.",
+            "minimum": 0
+          },
+          "idle_secs": {
+            "type": "integer",
+            "format": "int64",
+            "description": "Since its last request ended.",
+            "minimum": 0
+          },
+          "idle_timeout_secs": {
+            "type": [
+              "integer",
+              "null"
+            ],
+            "format": "int64",
+            "description": "Its own idle timeout, when running (else the node's applies).",
+            "minimum": 0
+          },
+          "in_flight": {
+            "type": "integer",
+            "format": "int64",
+            "minimum": 0
+          },
+          "mem_bytes": {
+            "type": [
+              "integer",
+              "null"
+            ],
+            "format": "int64",
+            "minimum": 0
+          },
+          "mem_limit_bytes": {
+            "type": [
+              "integer",
+              "null"
+            ],
+            "format": "int64",
+            "minimum": 0
+          },
+          "name": {
+            "type": "string"
+          },
+          "pid": {
+            "type": [
+              "integer",
+              "null"
+            ],
+            "format": "int32",
+            "minimum": 0
+          },
+          "requests": {
+            "type": "integer",
+            "format": "int64",
+            "description": "Counted since the node started.",
+            "minimum": 0
+          },
+          "starts": {
+            "type": "integer",
+            "format": "int64",
+            "minimum": 0
+          },
+          "state": {
+            "type": "string",
+            "description": "`serving` (requests in flight), `idle` (running, waiting) or `stopped`."
+          },
+          "uptime_secs": {
+            "type": [
+              "integer",
+              "null"
+            ],
+            "format": "int64",
+            "minimum": 0
+          },
+          "version": {
+            "type": [
+              "string",
+              "null"
+            ]
+          }
+        }
+      },
+      "AppStats": {
+        "type": "object",
+        "description": "An app's requests over a time range, for charts.",
+        "required": [
+          "range",
+          "step",
+          "totals",
+          "series",
+          "paths"
+        ],
+        "properties": {
+          "paths": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/PathCount"
+            },
+            "description": "The busiest paths over the range."
+          },
+          "range": {
+            "type": "string",
+            "description": "`1h`, `24h` or `7d`."
+          },
+          "series": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/StatsPoint"
+            },
+            "description": "Oldest first, one per `step`, including empty ones."
+          },
+          "step": {
+            "type": "integer",
+            "format": "int64",
+            "description": "Seconds per point."
+          },
+          "totals": {
+            "$ref": "#/components/schemas/StatsTotals"
           }
         }
       },
@@ -1553,6 +2378,39 @@
           "uploaded_at": {
             "type": "string",
             "format": "date-time"
+          }
+        }
+      },
+      "Changes": {
+        "type": "object",
+        "description": "What changed since a node's last look.",
+        "required": [
+          "epoch",
+          "seq",
+          "apps",
+          "full"
+        ],
+        "properties": {
+          "apps": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            },
+            "description": "Apps whose live version or env changed: re-read their `current.json`."
+          },
+          "epoch": {
+            "type": "string",
+            "description": "This run of the service; send it back with `after`."
+          },
+          "full": {
+            "type": "boolean",
+            "description": "Re-read the whole bucket (first call, restart, or too far behind)."
+          },
+          "seq": {
+            "type": "integer",
+            "format": "int64",
+            "description": "The newest change; send it back as `after`.",
+            "minimum": 0
           }
         }
       },
@@ -1896,6 +2754,66 @@
           }
         }
       },
+      "InviteInfo": {
+        "type": "object",
+        "description": "An invite link's account, for the console's setup page.",
+        "required": [
+          "email"
+        ],
+        "properties": {
+          "email": {
+            "type": "string"
+          }
+        }
+      },
+      "LogPage": {
+        "type": "object",
+        "description": "A page of the request log, newest first.",
+        "required": [
+          "logs"
+        ],
+        "properties": {
+          "logs": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/LoggedRequest"
+            }
+          },
+          "next": {
+            "type": [
+              "integer",
+              "null"
+            ],
+            "format": "int64",
+            "description": "Pass as `before` for the next (older) page; none at the end."
+          }
+        }
+      },
+      "LoggedRequest": {
+        "allOf": [
+          {
+            "$ref": "#/components/schemas/RequestDto"
+          },
+          {
+            "type": "object",
+            "required": [
+              "log_id",
+              "node"
+            ],
+            "properties": {
+              "log_id": {
+                "type": "integer",
+                "format": "int64",
+                "description": "Its place in the log (for paging)."
+              },
+              "node": {
+                "type": "string"
+              }
+            }
+          }
+        ],
+        "description": "A stored request."
+      },
       "Me": {
         "allOf": [
           {
@@ -1945,6 +2863,112 @@
           }
         }
       },
+      "MinuteReport": {
+        "type": "object",
+        "description": "One app's requests in one minute, from a node.",
+        "required": [
+          "app",
+          "minute",
+          "requests",
+          "s2xx",
+          "s3xx",
+          "s4xx",
+          "s5xx",
+          "cold_starts",
+          "cpu_micros",
+          "cpu_samples",
+          "latency"
+        ],
+        "properties": {
+          "app": {
+            "type": "string"
+          },
+          "cold_starts": {
+            "type": "integer",
+            "format": "int64"
+          },
+          "cpu_micros": {
+            "type": "integer",
+            "format": "int64"
+          },
+          "cpu_samples": {
+            "type": "integer",
+            "format": "int64"
+          },
+          "latency": {
+            "type": "array",
+            "items": {
+              "type": "integer",
+              "format": "int64"
+            },
+            "description": "Requests per latency bucket (`LATENCY_BUCKETS_MS`, plus one slower)."
+          },
+          "minute": {
+            "type": "integer",
+            "format": "int64",
+            "description": "Unix time of the minute's start, in seconds."
+          },
+          "other_paths": {
+            "type": "integer",
+            "format": "int64"
+          },
+          "paths": {
+            "type": "object",
+            "description": "Requests per path, the busiest 50.",
+            "additionalProperties": {
+              "type": "integer",
+              "format": "int64"
+            },
+            "propertyNames": {
+              "type": "string"
+            }
+          },
+          "requests": {
+            "type": "integer",
+            "format": "int64"
+          },
+          "s2xx": {
+            "type": "integer",
+            "format": "int64"
+          },
+          "s3xx": {
+            "type": "integer",
+            "format": "int64"
+          },
+          "s4xx": {
+            "type": "integer",
+            "format": "int64"
+          },
+          "s5xx": {
+            "type": "integer",
+            "format": "int64"
+          }
+        }
+      },
+      "NodeApp": {
+        "allOf": [
+          {
+            "$ref": "#/components/schemas/AppReport"
+          },
+          {
+            "type": "object",
+            "required": [
+              "node",
+              "reported_at"
+            ],
+            "properties": {
+              "node": {
+                "type": "string"
+              },
+              "reported_at": {
+                "type": "string",
+                "format": "date-time"
+              }
+            }
+          }
+        ],
+        "description": "The app on one node."
+      },
       "NodeDto": {
         "type": "object",
         "required": [
@@ -1993,6 +3017,243 @@
           "revision": {
             "type": "integer",
             "format": "int64"
+          }
+        }
+      },
+      "NodeReport": {
+        "type": "object",
+        "description": "`POST /v1/node/report`: what a node sees now.",
+        "required": [
+          "cores",
+          "idle_timeout_secs",
+          "apps"
+        ],
+        "properties": {
+          "apps": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/AppReport"
+            }
+          },
+          "cores": {
+            "type": "integer",
+            "format": "int32",
+            "description": "Cores on the node (CPU % is per core: 200% = two cores).",
+            "minimum": 0
+          },
+          "idle_timeout_secs": {
+            "type": "integer",
+            "format": "int64",
+            "minimum": 0
+          },
+          "logs": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/RequestDto"
+            },
+            "description": "The request log: every request since the last report, no headers."
+          },
+          "logs_dropped": {
+            "type": "integer",
+            "format": "int64",
+            "description": "Requests the node left out (more than it keeps between reports).",
+            "minimum": 0
+          },
+          "minutes": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/MinuteReport"
+            },
+            "description": "Per-minute summaries that finished since the last report."
+          },
+          "requests": {
+            "type": "object",
+            "description": "Live-log requests of the apps someone watches, oldest first.",
+            "additionalProperties": {
+              "type": "array",
+              "items": {
+                "$ref": "#/components/schemas/RequestDto"
+              }
+            },
+            "propertyNames": {
+              "type": "string"
+            }
+          }
+        }
+      },
+      "PathCount": {
+        "type": "object",
+        "required": [
+          "path",
+          "requests"
+        ],
+        "properties": {
+          "path": {
+            "type": "string"
+          },
+          "requests": {
+            "type": "integer",
+            "format": "int64"
+          }
+        }
+      },
+      "ReportAnswer": {
+        "type": "object",
+        "description": "The answer to a node's report.",
+        "required": [
+          "watch"
+        ],
+        "properties": {
+          "watch": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            },
+            "description": "Apps whose live logs someone is watching: send their requests."
+          }
+        }
+      },
+      "RequestDto": {
+        "type": "object",
+        "description": "One finished request: Cloudflare-style request fields. Headers come only\nin live logs, and are never stored.",
+        "required": [
+          "at",
+          "method",
+          "path",
+          "status",
+          "micros"
+        ],
+        "properties": {
+          "app": {
+            "type": "string"
+          },
+          "at": {
+            "type": "integer",
+            "format": "int64",
+            "description": "Unix time in milliseconds.",
+            "minimum": 0
+          },
+          "client_ip": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "The client's address as the node saw it (a proxy in front shows up as\nitself; see `x-forwarded-for`)."
+          },
+          "content_type": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "country": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "Two letters, when Cloudflare is in front (`cf-ipcountry`)."
+          },
+          "cpu_micros": {
+            "type": [
+              "integer",
+              "null"
+            ],
+            "format": "int64",
+            "description": "CPU time, when the request ran alone in its process.",
+            "minimum": 0
+          },
+          "host": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "http_version": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "`HTTP/1.1`, ..."
+          },
+          "id": {
+            "type": "string",
+            "description": "Unique per request."
+          },
+          "mem_bytes": {
+            "type": [
+              "integer",
+              "null"
+            ],
+            "format": "int64",
+            "description": "Memory after it, when it ran alone.",
+            "minimum": 0
+          },
+          "method": {
+            "type": "string"
+          },
+          "micros": {
+            "type": "integer",
+            "format": "int64",
+            "description": "Wall time, in microseconds.",
+            "minimum": 0
+          },
+          "note": {
+            "type": "string",
+            "description": "`cold start`, `no response within 30s`, ..."
+          },
+          "path": {
+            "type": "string"
+          },
+          "referer": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "request_bytes": {
+            "type": [
+              "integer",
+              "null"
+            ],
+            "format": "int64",
+            "description": "From the request's `content-length`.",
+            "minimum": 0
+          },
+          "request_headers": {
+            "type": "array",
+            "items": {
+              "type": "array",
+              "items": {
+                "type": "string"
+              }
+            },
+            "description": "`[name, value]` pairs as sent; credentials and cookies are masked on\nthe node and never leave it."
+          },
+          "response_bytes": {
+            "type": "integer",
+            "format": "int64",
+            "description": "Response body bytes sent.",
+            "minimum": 0
+          },
+          "response_headers": {
+            "type": "array",
+            "items": {
+              "type": "array",
+              "items": {
+                "type": "string"
+              }
+            }
+          },
+          "status": {
+            "type": "integer",
+            "format": "int32",
+            "minimum": 0
+          },
+          "user_agent": {
+            "type": [
+              "string",
+              "null"
+            ]
           }
         }
       },
@@ -2056,6 +3317,134 @@
               "type": "string"
             },
             "description": "Limits that were set (`memory`, `cpu`, ...)."
+          }
+        }
+      },
+      "SignIn": {
+        "type": "object",
+        "description": "`POST /v1/session`: sign in to the console.",
+        "required": [
+          "email",
+          "password"
+        ],
+        "properties": {
+          "email": {
+            "type": "string"
+          },
+          "password": {
+            "type": "string"
+          }
+        }
+      },
+      "StatsPoint": {
+        "type": "object",
+        "required": [
+          "at",
+          "requests",
+          "s2xx",
+          "s3xx",
+          "s4xx",
+          "s5xx"
+        ],
+        "properties": {
+          "at": {
+            "type": "integer",
+            "format": "int64",
+            "description": "Unix time of the point's start, in seconds."
+          },
+          "p95_ms": {
+            "type": [
+              "number",
+              "null"
+            ],
+            "format": "double"
+          },
+          "requests": {
+            "type": "integer",
+            "format": "int64"
+          },
+          "s2xx": {
+            "type": "integer",
+            "format": "int64"
+          },
+          "s3xx": {
+            "type": "integer",
+            "format": "int64"
+          },
+          "s4xx": {
+            "type": "integer",
+            "format": "int64"
+          },
+          "s5xx": {
+            "type": "integer",
+            "format": "int64"
+          }
+        }
+      },
+      "StatsTotals": {
+        "type": "object",
+        "required": [
+          "requests",
+          "s2xx",
+          "s3xx",
+          "s4xx",
+          "s5xx",
+          "cold_starts"
+        ],
+        "properties": {
+          "cold_starts": {
+            "type": "integer",
+            "format": "int64"
+          },
+          "cpu_ms": {
+            "type": [
+              "number",
+              "null"
+            ],
+            "format": "double",
+            "description": "Mean CPU time of requests measured alone, in ms."
+          },
+          "p50_ms": {
+            "type": [
+              "number",
+              "null"
+            ],
+            "format": "double",
+            "description": "Upper bounds of the percentile's latency bucket, in ms; none without\nrequests."
+          },
+          "p95_ms": {
+            "type": [
+              "number",
+              "null"
+            ],
+            "format": "double"
+          },
+          "p99_ms": {
+            "type": [
+              "number",
+              "null"
+            ],
+            "format": "double"
+          },
+          "requests": {
+            "type": "integer",
+            "format": "int64"
+          },
+          "s2xx": {
+            "type": "integer",
+            "format": "int64"
+          },
+          "s3xx": {
+            "type": "integer",
+            "format": "int64"
+          },
+          "s4xx": {
+            "type": "integer",
+            "format": "int64"
+          },
+          "s5xx": {
+            "type": "integer",
+            "format": "int64"
           }
         }
       },

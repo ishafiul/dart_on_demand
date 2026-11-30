@@ -5,8 +5,13 @@
 //! the runtime's `launcher`.
 
 use std::collections::BTreeMap;
+use std::time::Duration;
 
 use serde::Deserialize;
+
+/// The range an app's own `idle_timeout` may take, in seconds: short enough
+/// that one app can't hold a node's memory for long, long enough to matter.
+pub const IDLE_TIMEOUT_SECS: std::ops::RangeInclusive<f64> = 5.0..=600.0;
 
 /// Environment variables the runtime sets for every app.
 pub const RESERVED_ENV: &[&str] = &[
@@ -94,6 +99,8 @@ pub enum Listen {
 /// subprocess = false   # may the app run other programs
 /// listen = "socket"    # or "port": the app serves on 127.0.0.1:$PORT
 /// args = ["--mode", "production"]   # command-line arguments
+/// idle_timeout = 120   # seconds without requests before it stops (5 to 600;
+///                      # default: the node's, 20 s)
 ///
 /// [env]
 /// DATABASE_URL = "postgres://..."
@@ -113,6 +120,7 @@ pub struct AppFile {
     pub network: Option<bool>,
     pub subprocess: Option<bool>,
     pub listen: Option<Listen>,
+    pub idle_timeout: Option<f64>,
     #[serde(default)]
     pub args: Vec<String>,
     #[serde(default)]
@@ -126,6 +134,8 @@ pub struct Settings {
     pub env: BTreeMap<String, String>,
     pub listen: Listen,
     pub args: Vec<String>,
+    /// Its own idle timeout; None: the node's.
+    pub idle_timeout: Option<Duration>,
 }
 
 /// Settings text (empty for none) over `defaults`.
@@ -143,7 +153,17 @@ pub fn parse_settings(text: &str, defaults: &Limits) -> Result<Settings, String>
     if listen == Listen::Port && !limits.network {
         return Err("listen = \"port\" needs network = true (the runtime connects over TCP)".into());
     }
-    Ok(Settings { limits, env: file.env, listen, args: file.args })
+    let idle_timeout = match file.idle_timeout {
+        Some(t) if !IDLE_TIMEOUT_SECS.contains(&t) => {
+            return Err(format!(
+                "idle_timeout must be {} to {} seconds, got {t}",
+                IDLE_TIMEOUT_SECS.start(),
+                IDLE_TIMEOUT_SECS.end()
+            ))
+        }
+        t => t.map(Duration::from_secs_f64),
+    };
+    Ok(Settings { limits, env: file.env, listen, args: file.args, idle_timeout })
 }
 
 /// A size in a settings file: `"256MB"`, `"1.5GB"`, `"none"`, or bytes.
@@ -196,6 +216,18 @@ mod tests {
         assert!(parse_settings("listen = \"port\"\nnetwork = false\n", &Limits::default()).is_err());
         assert!(parse_settings("listen = \"tcp\"\n", &Limits::default()).is_err());
         assert!(parse_settings("[env]\nPORT = \"80\"\n", &Limits::default()).is_err());
+    }
+
+    #[test]
+    fn idle_timeout() {
+        assert_eq!(parse_settings("", &Limits::default()).unwrap().idle_timeout, None);
+        let s = parse_settings("idle_timeout = 120\n", &Limits::default()).unwrap();
+        assert_eq!(s.idle_timeout, Some(Duration::from_secs(120)));
+        let s = parse_settings("idle_timeout = 7.5\n", &Limits::default()).unwrap();
+        assert_eq!(s.idle_timeout, Some(Duration::from_millis(7500)));
+        assert!(parse_settings("idle_timeout = 1\n", &Limits::default()).is_err());
+        assert!(parse_settings("idle_timeout = 3600\n", &Limits::default()).is_err());
+        assert!(parse_settings("idle_timeout = \"2m\"\n", &Limits::default()).is_err());
     }
 
     #[test]

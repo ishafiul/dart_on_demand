@@ -11,8 +11,8 @@ export function ApiErrorAlert({ error }: { error: unknown }) {
   const [title, text] =
     e?.code === "unauthorized"
       ? [
-          "Sign in needed",
-          "Console sign-in is coming next. Until then, use the CLI: dod login.",
+          "Signed out",
+          "Your session ended. Sign in again to continue.",
         ]
       : e?.code === "network"
         ? [

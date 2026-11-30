@@ -10,7 +10,7 @@ use utoipa_axum::router::OpenApiRouter;
 use utoipa_scalar::{Scalar, Servable};
 
 use crate::state::AppState;
-use crate::{apps, login, nodes, secrets, teams, tokens, users};
+use crate::{apps, live, login, nodes, secrets, teams, tokens, users};
 
 #[derive(OpenApi)]
 #[openapi(
@@ -52,7 +52,9 @@ fn routes() -> OpenApiRouter<AppState> {
         .merge(teams::router())
         .merge(apps::router())
         .merge(secrets::router())
-        .merge(nodes::router());
+        .merge(nodes::router())
+        .merge(login::console_router())
+        .merge(live::router());
     OpenApiRouter::with_openapi(ApiDoc::openapi()).nest("/v1", v1).merge(login::oauth_router())
 }
 

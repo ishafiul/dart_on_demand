@@ -5,6 +5,7 @@
 //! load (the numbers in [`stats`]) to a control plane; a router in front would
 //! send each app's traffic to a node that runs it, or ask one to start it.
 
+pub mod report;
 pub mod stats;
 
 use std::sync::Arc;
@@ -58,6 +59,7 @@ impl Node {
             startup_timeout: cfg.startup_timeout,
             stop_grace: cfg.stop_grace,
             idle_timeout: cfg.idle_timeout,
+            apps_memory: cfg.apps_memory,
             drain_timeout: cfg.request_timeout,
             pool_max_idle: cfg.pool_max_idle,
             stopping: Default::default(),
@@ -79,6 +81,9 @@ pub async fn run(mut cfg: Config) -> Result<(), String> {
         async move { node.supervisor.reap(&node.apps).await }
     });
     tokio::spawn(stats::report(node.clone()));
+    if let (Some(api), Some(token)) = (node.cfg.api.clone(), node.cfg.node_token.clone()) {
+        tokio::spawn(report::run(node.clone(), api, token));
+    }
     proxy::serve(node.clone(), listeners);
 
     let mut term = tokio::signal::unix::signal(tokio::signal::unix::SignalKind::terminate())
@@ -120,6 +125,10 @@ fn banner(node: &Node) {
         cfg.request_timeout.as_secs_f64(),
         cfg.stats_interval.as_secs_f64()
     ));
+    cont(match cfg.apps_memory {
+        Some(b) => format!("memory   apps may use {} together; over it, idle apps stop early", crate::telemetry::format::mb(b)),
+        None => "memory   no budget for apps together (RUNTIME_APPS_MEMORY=none)".to_string(),
+    });
     cont(format!(
         "request log {}; up to {} spare connections per app",
         cfg.req_log.describe(),
@@ -132,9 +141,12 @@ fn banner(node: &Node) {
             Event::Info,
             "-",
             format!(
-                "apps in {}: {shown}  (checked every {}s; builds cached in {})",
+                "apps in {}: {shown}  ({}; builds cached in {})",
                 node.apps.catalog.describe(),
-                cfg.deploy_poll.as_secs_f64(),
+                match &cfg.api {
+                    Some(api) => format!("told of deploys by {api}, full check every 5 min"),
+                    None => format!("checked every {}s", cfg.deploy_poll.as_secs_f64()),
+                },
                 cfg.cache_dir.display()
             ),
         ),

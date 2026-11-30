@@ -3,6 +3,30 @@ export function megabytes(bytes: number) {
   return `${(bytes / 1024 / 1024).toFixed(1)} MB`
 }
 
+/** `45s`, `3m 07s`, `2h 05m` */
+export function seconds(s: number) {
+  if (s < 60) return `${Math.round(s)}s`
+  if (s < 3600) return `${Math.floor(s / 60)}m ${String(Math.round(s % 60)).padStart(2, "0")}s`
+  return `${Math.floor(s / 3600)}h ${String(Math.floor((s % 3600) / 60)).padStart(2, "0")}m`
+}
+
+/** CPU per core: `12%`, `0.4%`, `150%` (more than one core). */
+export function cpu(percent: number) {
+  return `${percent < 10 ? percent.toFixed(1) : Math.round(percent)}%`
+}
+
+/** A request's wall or CPU time from microseconds: `0.4 ms`, `31 ms`, `2.1 s`. */
+export function micros(us: number) {
+  if (us < 10_000) return `${(us / 1000).toFixed(1)} ms`
+  if (us < 1_000_000) return `${Math.round(us / 1000)} ms`
+  return `${(us / 1_000_000).toFixed(1)} s`
+}
+
+/** `14:03:22` for a Unix time in milliseconds. */
+export function clock(ms: number) {
+  return new Date(ms).toLocaleTimeString("en-GB", { hour12: false })
+}
+
 const rtf = new Intl.RelativeTimeFormat("en", { numeric: "auto" })
 
 /** `3 minutes ago` */

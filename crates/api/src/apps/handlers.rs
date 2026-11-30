@@ -30,7 +30,11 @@ pub fn router() -> OpenApiRouter<AppState> {
     responses((status = 200, description = "OK", body = Vec<AppDto>), (status = 401, description = "Not signed in, or the token is invalid", body = ErrorBody)))]
 async fn list_apps(me: AuthUser, State(s): State<AppState>) -> ApiResult<Json<Vec<AppDto>>> {
     me.require(Scope::AppsRead)?;
-    Ok(Json(s.apps.list(&me).await?))
+    let mut apps = s.apps.list(&me).await?;
+    for a in &mut apps {
+        a.runtime = Some(s.live.summary(&a.name));
+    }
+    Ok(Json(apps))
 }
 
 #[utoipa::path(get, path = "/apps/{name}", tag = "apps", security(("token" = [])),
@@ -38,7 +42,9 @@ async fn list_apps(me: AuthUser, State(s): State<AppState>) -> ApiResult<Json<Ve
     responses((status = 200, description = "OK", body = AppDto), (status = 404, description = "Not found", body = ErrorBody)))]
 async fn get_app(me: AuthUser, State(s): State<AppState>, Path(name): Path<String>) -> ApiResult<Json<AppDto>> {
     me.require(Scope::AppsRead)?;
-    Ok(Json(s.apps.get(&me, &name).await?))
+    let mut app = s.apps.get(&me, &name).await?;
+    app.runtime = Some(s.live.summary(&app.name));
+    Ok(Json(app))
 }
 
 /// An app's versions, newest first.

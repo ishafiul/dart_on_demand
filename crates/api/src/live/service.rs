@@ -1,0 +1,449 @@
+use std::collections::{HashMap, HashSet};
+use std::sync::{Arc, Mutex, RwLock};
+
+use chrono::{DateTime, Utc};
+use sea_orm::{ActiveModelTrait, ColumnTrait, Condition, DatabaseConnection, EntityTrait, QueryFilter, QueryOrder, QuerySelect, Set};
+use tokio::sync::broadcast;
+
+use super::model::{
+    AppLive, AppReport, AppStats, LogPage, LoggedRequest, MinuteReport, NodeApp, NodeReport, PathCount, RequestDto,
+    StatsPoint, StatsTotals, LATENCY_BUCKETS_MS,
+};
+use crate::apps::AppService;
+use crate::auth::AuthUser;
+use crate::entity::{app_minute, request_log};
+use crate::error::{ApiError, ApiResult};
+
+/// A node that hasn't reported for this long no longer counts.
+const STALE_SECS: i64 = 15;
+/// Per-minute summaries are kept this long.
+const KEEP_MINUTES_SECS: i64 = 7 * 24 * 3600;
+
+/// A node's newest report of one app.
+struct Seen {
+    at: DateTime<Utc>,
+    idle_timeout_secs: u64,
+    app: AppReport,
+}
+
+#[derive(Clone)]
+pub struct LiveService {
+    db: DatabaseConnection,
+    /// app -> node -> what it last said about the app.
+    seen: Arc<RwLock<HashMap<String, HashMap<String, Seen>>>>,
+    /// Live logs: each watched app's channel; its receivers are the watchers.
+    watchers: Arc<Mutex<HashMap<String, broadcast::Sender<RequestDto>>>>,
+    pruned: Arc<Mutex<Option<DateTime<Utc>>>>,
+    apps: AppService,
+}
+
+/// One console watching an app's live logs. Dropping it (the page closed,
+/// reloaded, or the stream ended) stops it.
+pub struct Watching {
+    pub rx: broadcast::Receiver<RequestDto>,
+    app: String,
+    watchers: Arc<Mutex<HashMap<String, broadcast::Sender<RequestDto>>>>,
+}
+
+impl Drop for Watching {
+    fn drop(&mut self) {
+        let mut w = self.watchers.lock().unwrap();
+        // This receiver is still counted while we're here.
+        if w.get(&self.app).is_some_and(|tx| tx.receiver_count() <= 1) {
+            w.remove(&self.app);
+        }
+    }
+}
+
+impl LiveService {
+    pub fn new(db: DatabaseConnection, apps: AppService) -> LiveService {
+        LiveService { db, seen: Default::default(), watchers: Default::default(), pruned: Default::default(), apps }
+    }
+
+    /// Keeps a node's report; answers with the apps whose live logs are
+    /// watched.
+    pub async fn ingest(&self, node: &str, r: NodeReport) -> ApiResult<Vec<String>> {
+        let now = Utc::now();
+        {
+            let mut s = self.seen.write().unwrap();
+            for a in r.apps {
+                let seen = Seen { at: now, idle_timeout_secs: r.idle_timeout_secs, app: a };
+                s.entry(seen.app.name.clone()).or_default().insert(node.to_string(), seen);
+            }
+        }
+        {
+            let w = self.watchers.lock().unwrap();
+            for (app, reqs) in r.requests {
+                if let Some(tx) = w.get(&app) {
+                    for req in reqs {
+                        let _ = tx.send(req);
+                    }
+                }
+            }
+        }
+        for m in r.minutes {
+            self.store_minute(node, m).await?;
+        }
+        if r.logs_dropped > 0 {
+            tracing::warn!("node {node} dropped {} request log entries", r.logs_dropped);
+        }
+        self.store_logs(node, r.logs).await?;
+        self.prune(now).await?;
+        Ok(self.watched())
+    }
+
+    fn watched(&self) -> Vec<String> {
+        let mut v: Vec<String> = self.watchers.lock().unwrap().keys().cloned().collect();
+        v.sort();
+        v
+    }
+
+    async fn store_minute(&self, node: &str, m: MinuteReport) -> ApiResult<()> {
+        app_minute::ActiveModel {
+            app: Set(m.app),
+            node: Set(node.to_string()),
+            minute: Set(m.minute),
+            requests: Set(m.requests),
+            s2xx: Set(m.s2xx),
+            s3xx: Set(m.s3xx),
+            s4xx: Set(m.s4xx),
+            s5xx: Set(m.s5xx),
+            cold_starts: Set(m.cold_starts),
+            cpu_micros: Set(m.cpu_micros),
+            cpu_samples: Set(m.cpu_samples),
+            latency: Set(serde_json::to_string(&m.latency).unwrap_or_default()),
+            paths: Set(serde_json::to_string(&m.paths).unwrap_or_default()),
+            other_paths: Set(m.other_paths),
+            ..Default::default()
+        }
+        .insert(&self.db)
+        .await?;
+        Ok(())
+    }
+
+    /// Keeps a report's requests, in one insert.
+    async fn store_logs(&self, node: &str, logs: Vec<RequestDto>) -> ApiResult<()> {
+        if logs.is_empty() {
+            return Ok(());
+        }
+        let rows = logs.into_iter().map(|r| request_log::ActiveModel {
+            request_id: Set(r.id),
+            app: Set(r.app),
+            node: Set(node.to_string()),
+            at: Set(r.at as i64),
+            method: Set(r.method),
+            path: Set(r.path),
+            status: Set(i32::from(r.status)),
+            micros: Set(r.micros as i64),
+            cpu_micros: Set(r.cpu_micros.map(|v| v as i64)),
+            mem_bytes: Set(r.mem_bytes.map(|v| v as i64)),
+            note: Set(r.note),
+            client_ip: Set(r.client_ip),
+            http_version: Set(r.http_version),
+            host: Set(r.host),
+            user_agent: Set(r.user_agent),
+            referer: Set(r.referer),
+            country: Set(r.country),
+            request_bytes: Set(r.request_bytes.map(|v| v as i64)),
+            response_bytes: Set(r.response_bytes as i64),
+            content_type: Set(r.content_type),
+            ..Default::default()
+        });
+        // SQLite allows ~32k bound values per statement: 21 columns, so
+        // batches of 1000 stay well under it.
+        let rows: Vec<request_log::ActiveModel> = rows.collect();
+        for chunk in rows.chunks(1000) {
+            request_log::Entity::insert_many(chunk.to_vec()).exec(&self.db).await?;
+        }
+        Ok(())
+    }
+
+    /// `name`'s request log, newest first, if you may see the app.
+    pub async fn logs(&self, me: &AuthUser, name: &str, q: LogQuery) -> ApiResult<LogPage> {
+        self.apps.access(me, name).await?;
+        let limit = q.limit.clamp(1, 200);
+        let mut find = request_log::Entity::find().filter(request_log::Column::App.eq(name));
+        if let Some(before) = q.before {
+            find = find.filter(request_log::Column::Id.lt(before));
+        }
+        if let Some(status) = q.status.as_deref() {
+            let range = |lo: i32, hi: i32| Condition::all().add(request_log::Column::Status.gte(lo)).add(request_log::Column::Status.lt(hi));
+            find = find.filter(match status {
+                "2xx" => range(200, 300),
+                "3xx" => range(300, 400),
+                "4xx" => range(400, 500),
+                "5xx" => range(500, 600),
+                "errors" => Condition::all().add(request_log::Column::Status.gte(400)),
+                other => return Err(ApiError::BadRequest(format!("status {other:?}: use 2xx, 3xx, 4xx, 5xx or errors"))),
+            });
+        }
+        if let Some(m) = q.method.as_deref().filter(|m| !m.is_empty()) {
+            find = find.filter(request_log::Column::Method.eq(m.to_uppercase()));
+        }
+        if let Some(text) = q.search.as_deref().filter(|t| !t.is_empty()) {
+            find = find.filter(request_log::Column::Path.contains(text));
+        }
+        let rows = find.order_by_desc(request_log::Column::Id).limit(limit + 1).all(&self.db).await?;
+        let more = rows.len() as u64 > limit;
+        let logs: Vec<LoggedRequest> = rows.into_iter().take(limit as usize).map(logged).collect();
+        let next = if more { logs.last().map(|l| l.log_id) } else { None };
+        Ok(LogPage { logs, next })
+    }
+
+    /// Drops summaries older than `KEEP_MINUTES_SECS`, at most once an hour.
+    async fn prune(&self, now: DateTime<Utc>) -> ApiResult<()> {
+        {
+            let mut p = self.pruned.lock().unwrap();
+            if p.is_some_and(|t| (now - t).num_seconds() < 3600) {
+                return Ok(());
+            }
+            *p = Some(now);
+        }
+        app_minute::Entity::delete_many()
+            .filter(app_minute::Column::Minute.lt(now.timestamp() - KEEP_MINUTES_SECS))
+            .exec(&self.db)
+            .await?;
+        request_log::Entity::delete_many()
+            .filter(request_log::Column::At.lt((now.timestamp() - KEEP_MINUTES_SECS) * 1000))
+            .exec(&self.db)
+            .await?;
+        Ok(())
+    }
+
+    /// Starts watching `name`'s live logs, if you may see the app. Nodes
+    /// start sending its requests with their next report.
+    pub async fn watch(&self, me: &AuthUser, name: &str) -> ApiResult<Watching> {
+        self.apps.access(me, name).await?;
+        let rx = self
+            .watchers
+            .lock()
+            .unwrap()
+            .entry(name.to_string())
+            .or_insert_with(|| broadcast::channel(1024).0)
+            .subscribe();
+        Ok(Watching { rx, app: name.to_string(), watchers: self.watchers.clone() })
+    }
+
+    /// `name`'s state, if you may see the app.
+    pub async fn app(&self, me: &AuthUser, name: &str) -> ApiResult<AppLive> {
+        self.apps.access(me, name).await?;
+        Ok(self.summary(name))
+    }
+
+    /// `name`'s requests over `range` (`1h`, `24h` or `7d`), if you may see
+    /// the app.
+    pub async fn stats(&self, me: &AuthUser, name: &str, range: &str) -> ApiResult<AppStats> {
+        self.apps.access(me, name).await?;
+        let (span, step) = match range {
+            "1h" => (3600, 60),
+            "24h" => (86_400, 900),
+            "7d" => (7 * 86_400, 3600),
+            _ => return Err(ApiError::BadRequest(format!("range {range:?}: use 1h, 24h or 7d"))),
+        };
+        let now = Utc::now().timestamp();
+        let end = now / step * step + step; // the current step, still filling
+        let start = end - span;
+        let rows = app_minute::Entity::find()
+            .filter(app_minute::Column::App.eq(name))
+            .filter(app_minute::Column::Minute.gte(start))
+            .order_by_asc(app_minute::Column::Minute)
+            .all(&self.db)
+            .await?;
+        Ok(summarize(range, start, end, step, &rows))
+    }
+
+    /// The app over the nodes that reported it lately.
+    pub fn summary(&self, name: &str) -> AppLive {
+        let now = Utc::now();
+        let s = self.seen.read().unwrap();
+        let fresh: Vec<(&String, &Seen)> = s
+            .get(name)
+            .map(|m| m.iter().filter(|(_, seen)| (now - seen.at).num_seconds() <= STALE_SECS).collect())
+            .unwrap_or_default();
+        let has = |state: &str| fresh.iter().any(|(_, seen)| seen.app.state == state);
+        let state = if fresh.is_empty() {
+            "unknown"
+        } else if has("serving") {
+            "serving"
+        } else if has("idle") {
+            "idle"
+        } else {
+            "stopped"
+        };
+        let running: Vec<&AppReport> = fresh.iter().map(|(_, seen)| &seen.app).filter(|a| a.state != "stopped").collect();
+        let sum_f = |f: fn(&AppReport) -> Option<f32>| running.iter().filter_map(|a| f(a)).reduce(|x, y| x + y);
+        let sum_u = |f: fn(&AppReport) -> Option<u64>| running.iter().filter_map(|a| f(a)).reduce(|x, y| x + y);
+        let stops_in_secs = (state == "idle")
+            .then(|| {
+                fresh
+                    .iter()
+                    .filter(|(_, seen)| seen.app.state == "idle")
+                    .map(|(_, seen)| seen.app.idle_timeout_secs.unwrap_or(seen.idle_timeout_secs).saturating_sub(seen.app.idle_secs))
+                    .max()
+            })
+            .flatten();
+        AppLive {
+            state: state.into(),
+            cpu_percent: sum_f(|a| a.cpu_percent),
+            mem_bytes: sum_u(|a| a.mem_bytes),
+            mem_limit_bytes: running.iter().filter_map(|a| a.mem_limit_bytes).max(),
+            in_flight: fresh.iter().map(|(_, seen)| seen.app.in_flight).sum(),
+            idle_secs: fresh.iter().map(|(_, seen)| seen.app.idle_secs).min(),
+            stops_in_secs,
+            uptime_secs: running.iter().filter_map(|a| a.uptime_secs).max(),
+            requests: fresh.iter().map(|(_, seen)| seen.app.requests).sum(),
+            starts: fresh.iter().map(|(_, seen)| seen.app.starts).sum(),
+            crashes: fresh.iter().map(|(_, seen)| seen.app.crashes).sum(),
+            early_stops: fresh.iter().map(|(_, seen)| seen.app.early_stops).sum(),
+            reported_at: fresh.iter().map(|(_, seen)| seen.at).max(),
+            nodes: fresh
+                .iter()
+                .map(|(n, seen)| NodeApp { node: (*n).clone(), reported_at: seen.at, app: seen.app.clone() })
+                .collect(),
+        }
+    }
+}
+
+/// Filters for [`LiveService::logs`].
+pub struct LogQuery {
+    /// Only entries older than this `log_id` (the next page).
+    pub before: Option<i64>,
+    pub limit: u64,
+    /// `2xx`, `3xx`, `4xx`, `5xx` or `errors` (4xx and 5xx).
+    pub status: Option<String>,
+    pub method: Option<String>,
+    /// Text the path (with its query) contains.
+    pub search: Option<String>,
+}
+
+fn logged(r: request_log::Model) -> LoggedRequest {
+    LoggedRequest {
+        log_id: r.id,
+        node: r.node,
+        request: RequestDto {
+            id: r.request_id,
+            app: r.app,
+            at: r.at as u64,
+            method: r.method,
+            path: r.path,
+            status: r.status as u16,
+            micros: r.micros as u64,
+            cpu_micros: r.cpu_micros.map(|v| v as u64),
+            mem_bytes: r.mem_bytes.map(|v| v as u64),
+            note: r.note,
+            client_ip: r.client_ip,
+            http_version: r.http_version,
+            host: r.host,
+            user_agent: r.user_agent,
+            referer: r.referer,
+            country: r.country,
+            request_bytes: r.request_bytes.map(|v| v as u64),
+            response_bytes: r.response_bytes as u64,
+            content_type: r.content_type,
+            request_headers: Vec::new(),
+            response_headers: Vec::new(),
+        },
+    }
+}
+
+/// The bucket's upper bound in ms where `q` (0..1) of the requests fall.
+fn percentile(hist: &[i64], q: f64) -> Option<f64> {
+    let total: i64 = hist.iter().sum();
+    if total == 0 {
+        return None;
+    }
+    let want = (total as f64 * q).ceil() as i64;
+    let mut seen = 0;
+    for (i, n) in hist.iter().enumerate() {
+        seen += n;
+        if seen >= want {
+            return Some(LATENCY_BUCKETS_MS.get(i).copied().unwrap_or(LATENCY_BUCKETS_MS[LATENCY_BUCKETS_MS.len() - 1] * 2.0));
+        }
+    }
+    None
+}
+
+fn add(into: &mut Vec<i64>, from: &[i64]) {
+    if into.len() < from.len() {
+        into.resize(from.len(), 0);
+    }
+    for (a, b) in into.iter_mut().zip(from) {
+        *a += b;
+    }
+}
+
+fn summarize(range: &str, start: i64, end: i64, step: i64, rows: &[app_minute::Model]) -> AppStats {
+    let n = ((end - start) / step) as usize;
+    let mut series: Vec<(StatsPoint, Vec<i64>)> = (0..n)
+        .map(|i| {
+            let p = StatsPoint { at: start + i as i64 * step, requests: 0, s2xx: 0, s3xx: 0, s4xx: 0, s5xx: 0, p95_ms: None };
+            (p, Vec::new())
+        })
+        .collect();
+    let mut totals = StatsTotals::default();
+    let mut hist = Vec::new();
+    let (mut cpu, mut cpu_n) = (0i64, 0i64);
+    let mut paths: HashMap<String, i64> = HashMap::new();
+    let mut nodes = HashSet::new();
+    for r in rows {
+        nodes.insert(&r.node);
+        let lat: Vec<i64> = serde_json::from_str(&r.latency).unwrap_or_default();
+        let ps: HashMap<String, i64> = serde_json::from_str(&r.paths).unwrap_or_default();
+        if let Some((p, h)) = series.get_mut(((r.minute - start) / step) as usize) {
+            p.requests += r.requests;
+            p.s2xx += r.s2xx;
+            p.s3xx += r.s3xx;
+            p.s4xx += r.s4xx;
+            p.s5xx += r.s5xx;
+            add(h, &lat);
+        }
+        totals.requests += r.requests;
+        totals.s2xx += r.s2xx;
+        totals.s3xx += r.s3xx;
+        totals.s4xx += r.s4xx;
+        totals.s5xx += r.s5xx;
+        totals.cold_starts += r.cold_starts;
+        cpu += r.cpu_micros;
+        cpu_n += r.cpu_samples;
+        add(&mut hist, &lat);
+        for (path, c) in ps {
+            *paths.entry(path).or_default() += c;
+        }
+    }
+    totals.p50_ms = percentile(&hist, 0.50);
+    totals.p95_ms = percentile(&hist, 0.95);
+    totals.p99_ms = percentile(&hist, 0.99);
+    totals.cpu_ms = (cpu_n > 0).then(|| cpu as f64 / cpu_n as f64 / 1000.0);
+    let mut paths: Vec<PathCount> = paths.into_iter().map(|(path, requests)| PathCount { path, requests }).collect();
+    paths.sort_by(|a, b| b.requests.cmp(&a.requests).then(a.path.cmp(&b.path)));
+    paths.truncate(20);
+    AppStats {
+        range: range.into(),
+        step,
+        totals,
+        series: series
+            .into_iter()
+            .map(|(mut p, h)| {
+                p.p95_ms = percentile(&h, 0.95);
+                p
+            })
+            .collect(),
+        paths,
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::percentile;
+
+    #[test]
+    fn percentiles_from_buckets() {
+        // 90 requests ≤1 ms, 9 ≤50 ms, 1 slower than 10 s
+        let mut h = vec![0; 14];
+        (h[0], h[5], h[13]) = (90, 9, 1);
+        assert_eq!(percentile(&h, 0.5), Some(1.0));
+        assert_eq!(percentile(&h, 0.95), Some(50.0));
+        assert_eq!(percentile(&h, 1.0), Some(20_000.0));
+        assert_eq!(percentile(&[0; 14], 0.5), None);
+    }
+}

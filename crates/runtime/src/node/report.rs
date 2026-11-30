@@ -1,0 +1,172 @@
+//! What this node tells the deploy service (`POST /v1/node/report`) every
+//! couple of seconds, when it has one (`RUNTIME_API` and
+//! `RUNTIME_NODE_TOKEN`): each app's state, CPU and memory, the per-minute
+//! request summaries that finished, and live-log requests of the apps
+//! someone watches. The answer says which apps are watched; while any is,
+//! the node reports every second.
+
+use std::collections::HashMap;
+use std::sync::atomic::Ordering;
+use std::sync::Arc;
+use std::time::Duration;
+
+use serde::{Deserialize, Serialize};
+use sysinfo::{Pid, ProcessRefreshKind, ProcessesToUpdate, System};
+
+use super::Node;
+use crate::telemetry::log::{log, Event};
+use crate::telemetry::{history, minutes, recent};
+
+const EVERY: Duration = Duration::from_secs(2);
+/// While someone watches live logs.
+const WATCHED_EVERY: Duration = Duration::from_secs(1);
+
+#[derive(Serialize)]
+struct Report {
+    /// Cores on this node (CPU % is per core: 200% = two cores).
+    cores: usize,
+    idle_timeout_secs: u64,
+    apps: Vec<AppReport>,
+    /// Live-log requests of watched apps since the last report, oldest first.
+    requests: HashMap<String, Vec<recent::Request>>,
+    /// Per-minute summaries that finished since the last report.
+    minutes: Vec<minutes::Minute>,
+    /// The request log: every request since the last report, no headers.
+    logs: Vec<recent::Request>,
+    /// Requests left out of `logs` (more than the node keeps between reports).
+    logs_dropped: u64,
+}
+
+/// The deploy service's answer.
+#[derive(Deserialize, Default)]
+struct Answer {
+    /// Apps whose live logs someone is watching now.
+    #[serde(default)]
+    watch: Vec<String>,
+}
+
+#[derive(Serialize)]
+struct AppReport {
+    name: String,
+    /// `serving` (requests in flight), `idle` (running, waiting) or `stopped`.
+    state: &'static str,
+    version: Option<String>,
+    pid: Option<u32>,
+    uptime_secs: Option<u64>,
+    cpu_percent: Option<f32>,
+    mem_bytes: Option<u64>,
+    mem_limit_bytes: Option<u64>,
+    in_flight: usize,
+    /// Since the last request ended.
+    idle_secs: u64,
+    /// Its own idle timeout, when running.
+    idle_timeout_secs: Option<u64>,
+    /// Counted since this node started.
+    requests: u64,
+    starts: u64,
+    crashes: u64,
+    /// Stopped before the idle timeout to free memory.
+    early_stops: u64,
+}
+
+pub async fn run(node: Arc<Node>, api: String, token: String) {
+    let url = format!("{}/v1/node/report", api.trim_end_matches('/'));
+    let auth = format!("Bearer {token}");
+    let agent: ureq::Agent = ureq::Agent::config_builder()
+        .http_status_as_error(false)
+        .timeout_global(Some(Duration::from_secs(5)))
+        .build()
+        .into();
+    let mut sys = System::new();
+    let kind = ProcessRefreshKind::nothing().with_cpu().with_memory();
+    sys.refresh_processes_specifics(ProcessesToUpdate::All, true, kind);
+    let cores = std::thread::available_parallelism().map(|n| n.get()).unwrap_or(1);
+    let mut sent_up_to = 0u64;
+    let mut failing = false;
+    loop {
+        tokio::time::sleep(if recent::any_watched() { WATCHED_EVERY } else { EVERY }).await;
+        let apps = node.apps.all();
+        let pids: Vec<Pid> = apps.iter().filter_map(|a| a.instance()).map(|i| Pid::from_u32(i.pid)).collect();
+        sys.refresh_processes_specifics(ProcessesToUpdate::Some(&pids), true, kind);
+        let report = Report {
+            cores,
+            idle_timeout_secs: node.cfg.idle_timeout.as_secs(),
+            apps: apps
+                .iter()
+                .map(|a| {
+                    let i = a.instance();
+                    let usage = i.as_ref().and_then(|i| sys.process(Pid::from_u32(i.pid)));
+                    let in_flight = a.in_flight();
+                    AppReport {
+                        name: a.name().to_string(),
+                        state: match (&i, in_flight) {
+                            (None, _) => "stopped",
+                            (Some(_), 0) => "idle",
+                            _ => "serving",
+                        },
+                        version: i.as_ref().and_then(|i| i.spec.version.clone()),
+                        pid: i.as_ref().map(|i| i.pid),
+                        uptime_secs: i.as_ref().map(|i| i.started.elapsed().as_secs()),
+                        cpu_percent: usage.map(|p| p.cpu_usage()),
+                        mem_bytes: usage.map(|p| p.memory()),
+                        mem_limit_bytes: i.as_ref().and_then(|i| i.spec.limits.memory),
+                        in_flight,
+                        idle_secs: a.idle_for().as_secs(),
+                        idle_timeout_secs: i.as_ref().map(|i| node.supervisor.idle_timeout_for(&i.spec).as_secs()),
+                        requests: a.counters.requests.load(Ordering::Relaxed),
+                        starts: a.counters.starts.load(Ordering::Relaxed),
+                        crashes: a.counters.crashes.load(Ordering::Relaxed),
+                        early_stops: a.counters.early_stops.load(Ordering::Relaxed),
+                    }
+                })
+                .collect(),
+            requests: recent::since(sent_up_to),
+            minutes: minutes::take_finished(),
+            logs: Vec::new(),
+            logs_dropped: 0,
+        };
+        let mut report = report;
+        (report.logs, report.logs_dropped) = history::take();
+        let newest = report.requests.values().flatten().map(|r| r.seq).max();
+        let (agent, url, auth) = (agent.clone(), url.clone(), auth.clone());
+        let sent = tokio::task::spawn_blocking(move || {
+            let resp = agent.post(&url).header("authorization", &auth).send_json(&report);
+            match resp {
+                Ok(mut r) if r.status().is_success() => Ok(r.body_mut().read_json::<Answer>().unwrap_or_default()),
+                Ok(r) => Err((format!("{url} answered {}", r.status()), report.minutes, report.logs)),
+                Err(e) => Err((format!("cannot reach {url}: {e}"), report.minutes, report.logs)),
+            }
+        })
+        .await
+        .unwrap_or_else(|e| Err((e.to_string(), Vec::new(), Vec::new())));
+        let sent = match sent {
+            Ok(answer) => {
+                recent::set_watched(answer.watch);
+                Ok(())
+            }
+            // The minutes wait for the next report; live logs are just lost.
+            Err((e, unsent, logs)) => {
+                minutes::put_back(unsent);
+                history::put_back(logs);
+                Err(e)
+            }
+        };
+        match sent {
+            Ok(()) => {
+                if let Some(n) = newest {
+                    sent_up_to = n;
+                }
+                if failing {
+                    log(Event::Info, "-", "reporting to the deploy service again");
+                }
+                failing = false;
+            }
+            // Once per outage, not every two seconds; the requests wait.
+            Err(e) if !failing => {
+                log(Event::Info, "-", format!("can't report to the deploy service: {e}"));
+                failing = true;
+            }
+            Err(_) => {}
+        }
+    }
+}

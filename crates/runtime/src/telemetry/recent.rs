@@ -1,0 +1,231 @@
+//! Live logs: the requests of apps someone is watching in the console, kept
+//! until the node's next report sends them (see `node::report`). The deploy
+//! service says which apps are watched; for the others nothing is kept, so a
+//! request costs nothing here unless someone looks.
+
+use std::collections::{HashMap, HashSet, VecDeque};
+use std::sync::atomic::{AtomicU64, Ordering};
+use std::sync::{Mutex, OnceLock, RwLock};
+use std::time::{SystemTime, UNIX_EPOCH};
+
+use serde::Serialize;
+
+/// Kept per app between reports.
+const KEEP: usize = 200;
+/// Paths longer than this are cut (they can carry anything in a query).
+const MAX_PATH: usize = 200;
+
+/// One finished request: the request log's fields (like Cloudflare's
+/// default HTTP request fields), plus headers in live logs only.
+#[derive(Clone, Serialize)]
+pub struct Request {
+    /// Unique per request.
+    pub id: String,
+    pub app: String,
+    /// Increases by one per live-log request on this node; the report sends
+    /// the ones after the last it sent.
+    #[serde(skip)]
+    pub seq: u64,
+    /// Unix time in milliseconds.
+    pub at: u64,
+    pub method: String,
+    pub path: String,
+    pub status: u16,
+    /// Wall time, in microseconds.
+    pub micros: u64,
+    /// CPU time and memory after, when the request ran alone in its process.
+    pub cpu_micros: Option<u64>,
+    pub mem_bytes: Option<u64>,
+    /// `cold start`, `no response within 30s`, ...
+    pub note: String,
+    /// The connection's address (a proxy in front shows up as itself; see
+    /// `x-forwarded-for` in the headers).
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub client_ip: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub http_version: Option<String>,
+    pub host: Option<String>,
+    pub user_agent: Option<String>,
+    pub referer: Option<String>,
+    /// Two letters, from `cf-ipcountry` when Cloudflare is in front.
+    pub country: Option<String>,
+    pub request_bytes: Option<u64>,
+    /// Response body bytes sent.
+    pub response_bytes: u64,
+    pub content_type: Option<String>,
+    /// Headers as sent, secrets masked (see [`headers`]).
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    pub request_headers: Vec<[String; 2]>,
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    pub response_headers: Vec<[String; 2]>,
+}
+
+/// Headers kept per request, and the longest value kept.
+const MAX_HEADERS: usize = 64;
+const MAX_VALUE: usize = 512;
+
+/// Header names whose values are never sent: credentials and sessions.
+fn secret(name: &str) -> bool {
+    matches!(name, "authorization" | "proxy-authorization" | "cookie" | "set-cookie")
+        || ["token", "secret", "password", "api-key", "apikey", "session", "signature"].iter().any(|w| name.contains(w))
+}
+
+/// Headers for the console: names lowercased, secret values masked (only
+/// their length shows), long values cut.
+pub fn headers(map: &hyper::HeaderMap) -> Vec<[String; 2]> {
+    map.iter()
+        .take(MAX_HEADERS)
+        .map(|(k, v)| {
+            let name = k.as_str().to_string();
+            let value = if secret(&name) {
+                format!("[hidden, {} characters]", v.len())
+            } else {
+                let mut s = String::from_utf8_lossy(v.as_bytes()).into_owned();
+                if s.len() > MAX_VALUE {
+                    let mut cut = MAX_VALUE;
+                    while !s.is_char_boundary(cut) {
+                        cut -= 1;
+                    }
+                    s.truncate(cut);
+                    s.push('…');
+                }
+                s
+            };
+            [name, value]
+        })
+        .collect()
+}
+
+static SEQ: AtomicU64 = AtomicU64::new(0);
+
+fn watching() -> &'static RwLock<HashSet<String>> {
+    static W: OnceLock<RwLock<HashSet<String>>> = OnceLock::new();
+    W.get_or_init(Default::default)
+}
+
+fn store() -> &'static Mutex<HashMap<String, VecDeque<Request>>> {
+    static S: OnceLock<Mutex<HashMap<String, VecDeque<Request>>>> = OnceLock::new();
+    S.get_or_init(Default::default)
+}
+
+/// The apps someone watches now (from the deploy service). Others' kept
+/// requests are dropped.
+pub fn set_watched(apps: Vec<String>) {
+    let apps: HashSet<String> = apps.into_iter().collect();
+    store().lock().unwrap().retain(|a, _| apps.contains(a));
+    *watching().write().unwrap() = apps;
+}
+
+/// Is someone watching `app`'s live logs?
+pub fn watched(app: &str) -> bool {
+    let w = watching().read().unwrap();
+    !w.is_empty() && w.contains(app)
+}
+
+/// Is anyone watching any app?
+pub fn any_watched() -> bool {
+    !watching().read().unwrap().is_empty()
+}
+
+/// Unix time in milliseconds.
+pub fn now_ms() -> u64 {
+    SystemTime::now().duration_since(UNIX_EPOCH).map(|d| d.as_millis() as u64).unwrap_or(0)
+}
+
+/// Keeps one request of `app` for live logs (`seq` is filled here).
+pub fn record(app: &str, mut r: Request) {
+    if !watched(app) {
+        return;
+    }
+    r.seq = SEQ.fetch_add(1, Ordering::Relaxed) + 1;
+    if r.path.len() > MAX_PATH {
+        let mut cut = MAX_PATH;
+        while !r.path.is_char_boundary(cut) {
+            cut -= 1;
+        }
+        r.path.truncate(cut);
+        r.path.push('…');
+    }
+    let mut s = store().lock().unwrap();
+    let q = s.entry(app.to_string()).or_default();
+    if q.len() == KEEP {
+        q.pop_front();
+    }
+    q.push_back(r);
+}
+
+/// Each app's requests after `seq` (oldest first, at most `KEEP` each).
+pub fn since(seq: u64) -> HashMap<String, Vec<Request>> {
+    let s = store().lock().unwrap();
+    s.iter()
+        .map(|(app, q)| (app.clone(), q.iter().filter(|r| r.seq > seq).cloned().collect::<Vec<_>>()))
+        .filter(|(_, v)| !v.is_empty())
+        .collect()
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn req(path: &str) -> Request {
+        Request {
+            id: String::new(),
+            app: String::new(),
+            seq: 0,
+            at: 0,
+            method: "GET".into(),
+            path: path.into(),
+            status: 200,
+            micros: 1,
+            cpu_micros: None,
+            mem_bytes: None,
+            note: String::new(),
+            client_ip: None,
+            http_version: None,
+            host: None,
+            user_agent: None,
+            referer: None,
+            country: None,
+            request_bytes: None,
+            response_bytes: 0,
+            content_type: None,
+            request_headers: Vec::new(),
+            response_headers: Vec::new(),
+        }
+    }
+
+    #[test]
+    fn keeps_the_newest_and_sends_each_once() {
+        record("off", req("/")); // nobody watches it: dropped
+        set_watched(vec!["a".into(), "b".into()]);
+        for i in 0..(KEEP + 5) {
+            record("a", req(&format!("/{i}")));
+        }
+        record("b", req(&"x".repeat(300)));
+        let all = since(0);
+        assert!(!all.contains_key("off"));
+        let a = &all["a"];
+        assert_eq!((a.len(), a[0].path.as_str()), (KEEP, "/5"), "the oldest fell off");
+        assert!(all["b"][0].path.ends_with('…') && all["b"][0].path.len() < 210);
+        let last = all.values().flatten().map(|r| r.seq).max().unwrap();
+        assert!(since(last).is_empty(), "nothing new after the last sent");
+        set_watched(vec!["b".into()]);
+        assert!(!since(0).contains_key("a"), "a closed its page: its lines are dropped");
+    }
+
+    #[test]
+    fn secrets_in_headers_are_masked() {
+        let mut h = hyper::HeaderMap::new();
+        h.insert("authorization", "Bearer dod_abc".parse().unwrap());
+        h.insert("cookie", "dod_session=xyz".parse().unwrap());
+        h.insert("x-api-key", "k".parse().unwrap());
+        h.insert("x-csrf-token", "t".parse().unwrap());
+        h.insert("user-agent", "curl/8".parse().unwrap());
+        h.insert("x-long", "a".repeat(600).parse().unwrap());
+        let got: HashMap<String, String> = headers(&h).into_iter().map(|[k, v]| (k, v)).collect();
+        assert_eq!(got["authorization"], "[hidden, 14 characters]");
+        assert!(got["cookie"].starts_with("[hidden") && got["x-api-key"].starts_with("[hidden") && got["x-csrf-token"].starts_with("[hidden"));
+        assert_eq!(got["user-agent"], "curl/8");
+        assert!(got["x-long"].ends_with('…') && got["x-long"].len() < 520);
+    }
+}

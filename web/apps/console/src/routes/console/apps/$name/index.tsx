@@ -1,0 +1,177 @@
+import { createFileRoute } from "@tanstack/react-router"
+import {
+  useAppLive,
+  useGetApp,
+  useListEvents,
+  useListVersions,
+} from "@workspace/api/endpoints/apps"
+import { Badge } from "@workspace/ui/components/badge"
+import { Button } from "@workspace/ui/components/button"
+import {
+  Card,
+  CardContent,
+  CardDescription,
+  CardHeader,
+  CardTitle,
+} from "@workspace/ui/components/card"
+import {
+  Panel,
+  PanelStat,
+  PanelStats,
+  PanelValue,
+} from "@workspace/ui/components/panel"
+import { Progress } from "@workspace/ui/components/progress"
+import {
+  Table,
+  TableBody,
+  TableCell,
+  TableHead,
+  TableHeader,
+  TableRow,
+} from "@workspace/ui/components/table"
+import { Undo2 } from "lucide-react"
+
+import { ApiErrorAlert } from "@/components/api-error"
+import { RollbackDialog } from "@/components/console/rollback-dialog"
+import { ago, cpu, megabytes, seconds } from "@/lib/format"
+
+export const Route = createFileRoute("/console/apps/$name/")({
+  component: Overview,
+})
+
+function Overview() {
+  const { name } = Route.useParams()
+  const versions = useListVersions(name)
+  const events = useListEvents(name)
+
+  return (
+    <div className="flex flex-col gap-6">
+      <LiveStats name={name} />
+
+      <div className="grid gap-6 lg:grid-cols-5">
+        <Card className="lg:col-span-3">
+          <CardHeader>
+            <CardTitle>Versions</CardTitle>
+            <CardDescription>Every deploy is kept, newest first.</CardDescription>
+          </CardHeader>
+          <CardContent>
+            {versions.isError ? (
+              <ApiErrorAlert error={versions.error} />
+            ) : (
+              <Table>
+                <TableHeader>
+                  <TableRow>
+                    <TableHead>Version</TableHead>
+                    <TableHead>Deployed</TableHead>
+                    <TableHead>Size</TableHead>
+                    <TableHead />
+                  </TableRow>
+                </TableHeader>
+                <TableBody>
+                  {(versions.data ?? []).map((v) => (
+                    <TableRow key={v.version}>
+                      <TableCell>
+                        <div className="flex items-center gap-2">
+                          <code className="font-mono">{v.version}</code>
+                          {v.live && <Badge variant="secondary">Live</Badge>}
+                        </div>
+                        <p className="text-xs text-muted-foreground">
+                          Dart {v.dart} · {v.target}
+                          {v.settings.env.length > 0 &&
+                            ` · env: ${v.settings.env.join(", ")}`}
+                        </p>
+                      </TableCell>
+                      <TableCell>{ago(v.deployed_at)}</TableCell>
+                      <TableCell>{megabytes(v.size)}</TableCell>
+                      <TableCell className="text-right">
+                        {!v.live && (
+                          <RollbackDialog
+                            app={name}
+                            version={v.version}
+                            trigger={
+                              <Button variant="outline" size="sm">
+                                <Undo2 />
+                                Roll back
+                              </Button>
+                            }
+                          />
+                        )}
+                      </TableCell>
+                    </TableRow>
+                  ))}
+                </TableBody>
+              </Table>
+            )}
+          </CardContent>
+        </Card>
+
+        <Card className="lg:col-span-2">
+          <CardHeader>
+            <CardTitle>History</CardTitle>
+          </CardHeader>
+          <CardContent>
+            {events.isError ? (
+              <ApiErrorAlert error={events.error} />
+            ) : (events.data ?? []).length === 0 ? (
+              <p className="text-sm text-muted-foreground">Nothing yet.</p>
+            ) : (
+              <ul className="flex flex-col gap-3">
+                {(events.data ?? []).map((e, i) => (
+                  <li key={i} className="flex justify-between gap-4 text-sm">
+                    <div className="min-w-0">
+                      <p>
+                        {e.action}{" "}
+                        <span className="text-muted-foreground">{e.detail}</span>
+                      </p>
+                      <p className="text-xs text-muted-foreground">{e.by ?? "-"}</p>
+                    </div>
+                    <span className="shrink-0 text-xs text-muted-foreground">
+                      {ago(e.at)}
+                    </span>
+                  </li>
+                ))}
+              </ul>
+            )}
+          </CardContent>
+        </Card>
+      </div>
+    </div>
+  )
+}
+
+/** State, CPU, memory and counts, from the nodes' reports (every 2 s). */
+function LiveStats({ name }: { name: string }) {
+  const app = useGetApp(name)
+  const live = useAppLive(name, { query: { refetchInterval: 2000 } })
+  const r = live.data
+  if (!r || !app.data?.live) return null
+  const running = r.state === "serving" || r.state === "idle"
+  const limit = r.mem_limit_bytes ?? undefined
+  return (
+    <Panel>
+      <PanelStats>
+        <PanelStat label="CPU">
+          <PanelValue>{running && r.cpu_percent != null ? cpu(r.cpu_percent) : "-"}</PanelValue>
+        </PanelStat>
+        <PanelStat label={limit ? `Memory of ${megabytes(limit)}` : "Memory"}>
+          <PanelValue>{running && r.mem_bytes != null ? megabytes(r.mem_bytes) : "0 MB"}</PanelValue>
+          {limit && <Progress value={((running ? r.mem_bytes ?? 0 : 0) / limit) * 100} />}
+        </PanelStat>
+        <PanelStat label="Last request">
+          <PanelValue>
+            {r.state === "serving"
+              ? `${r.in_flight} in flight`
+              : r.idle_secs != null
+                ? `${seconds(r.idle_secs)} ago`
+                : "-"}
+          </PanelValue>
+        </PanelStat>
+        <PanelStat label="Requests · cold starts">
+          <PanelValue>
+            {r.requests} · {r.starts}
+          </PanelValue>
+        </PanelStat>
+      </PanelStats>
+    </Panel>
+  )
+}

@@ -29,13 +29,17 @@ import type {
 } from '@tanstack/react-query';
 
 import {
+  Changes,
   CreatedNode,
   NodeDto,
-  NodeEnv
+  NodeEnv,
+  ReportAnswer
 } from '../model';
 import type {
+  ChangesParams,
   CreateNode,
-  ErrorBody
+  ErrorBody,
+  NodeReport
 } from '../model';
 
 import * as zod from 'zod';
@@ -240,7 +244,289 @@ export function useNodeEnvSuspense<TData = Awaited<ReturnType<typeof nodeEnv>>, 
 
 
 
-export const getListNodesUrl = () => {
+export const getChangesUrl = (params?: ChangesParams,) => {
+  const normalizedParams = new URLSearchParams();
+
+  Object.entries(params || {}).forEach(([key, value]) => {
+
+    if (value !== undefined) {
+      normalizedParams.append(key, value === null ? 'null' : String(value))
+    }
+  });
+
+  const stringifiedParams = normalizedParams.toString();
+
+  return stringifiedParams.length > 0 ? `/v1/node/changes?${stringifiedParams}` : `/v1/node/changes`
+}
+
+/**
+ * @summary For nodes (node token): which apps' live version or env changed since
+`after`. Waits up to `wait` seconds for one, so a node hears about a
+deploy at once without re-reading the bucket. `full` means re-read the
+whole bucket.
+ */
+export const changes = async (params?: ChangesParams, options?: Parameters<typeof apiFetch>[1]): Promise<Changes> => {
+
+  return apiFetch<Changes>(getChangesUrl(params),
+  {
+    ...options,
+    method: 'GET'
+
+    ,
+    schema: Changes
+  }
+);}
+
+
+
+
+
+export const getChangesQueryKey = (params?: ChangesParams,) => {
+    return [
+    `/v1/node/changes`, ...(params ? [params] : [])
+    ] as const;
+    }
+
+
+export const getChangesQueryOptions = <TData = Awaited<ReturnType<typeof changes>>, TError = ErrorType<ErrorBody>>(params?: ChangesParams, options?: { query?:Partial<UseQueryOptions<Awaited<ReturnType<typeof changes>>, TError, TData>>, request?: SecondParameter<typeof apiFetch>}
+) => {
+
+const {query: queryOptions, request: requestOptions} = options ?? {};
+
+  const queryKey =  queryOptions?.queryKey ?? getChangesQueryKey(params);
+
+
+
+    const queryFn: QueryFunction<Awaited<ReturnType<typeof changes>>> = ({ signal }) => changes(params, { signal, ...requestOptions });
+
+
+
+
+
+   return  { queryKey, queryFn, ...queryOptions} as UseQueryOptions<Awaited<ReturnType<typeof changes>>, TError, TData> & { queryKey: DataTag<QueryKey, TData, TError> }
+}
+
+export type ChangesQueryResult = NonNullable<Awaited<ReturnType<typeof changes>>>
+export type ChangesQueryError = ErrorType<ErrorBody>
+
+
+/**
+ * @summary For nodes (node token): which apps' live version or env changed since
+`after`. Waits up to `wait` seconds for one, so a node hears about a
+deploy at once without re-reading the bucket. `full` means re-read the
+whole bucket.
+ */
+export function useChanges<TData = Awaited<ReturnType<typeof changes>>, TError = ErrorType<ErrorBody>>(
+ params: undefined |  ChangesParams, options: { query:Partial<UseQueryOptions<Awaited<ReturnType<typeof changes>>, TError, TData>> & Pick<
+        DefinedInitialDataOptions<
+          Awaited<ReturnType<typeof changes>>,
+          TError,
+          Awaited<ReturnType<typeof changes>>
+        > , 'initialData'
+      >, request?: SecondParameter<typeof apiFetch>}
+ , queryClient?: QueryClient
+  ):  DefinedUseQueryResult<TData, TError> & { queryKey: DataTag<QueryKey, TData, TError> }
+/**
+ * @summary For nodes (node token): which apps' live version or env changed since
+`after`. Waits up to `wait` seconds for one, so a node hears about a
+deploy at once without re-reading the bucket. `full` means re-read the
+whole bucket.
+ */
+export function useChanges<TData = Awaited<ReturnType<typeof changes>>, TError = ErrorType<ErrorBody>>(
+ params?: ChangesParams, options?: { query?:Partial<UseQueryOptions<Awaited<ReturnType<typeof changes>>, TError, TData>> & Pick<
+        UndefinedInitialDataOptions<
+          Awaited<ReturnType<typeof changes>>,
+          TError,
+          Awaited<ReturnType<typeof changes>>
+        > , 'initialData'
+      >, request?: SecondParameter<typeof apiFetch>}
+ , queryClient?: QueryClient
+  ):  UseQueryResult<TData, TError> & { queryKey: DataTag<QueryKey, TData, TError> }
+/**
+ * @summary For nodes (node token): which apps' live version or env changed since
+`after`. Waits up to `wait` seconds for one, so a node hears about a
+deploy at once without re-reading the bucket. `full` means re-read the
+whole bucket.
+ */
+export function useChanges<TData = Awaited<ReturnType<typeof changes>>, TError = ErrorType<ErrorBody>>(
+ params?: ChangesParams, options?: { query?:Partial<UseQueryOptions<Awaited<ReturnType<typeof changes>>, TError, TData>>, request?: SecondParameter<typeof apiFetch>}
+ , queryClient?: QueryClient
+  ):  UseQueryResult<TData, TError> & { queryKey: DataTag<QueryKey, TData, TError> }
+/**
+ * @summary For nodes (node token): which apps' live version or env changed since
+`after`. Waits up to `wait` seconds for one, so a node hears about a
+deploy at once without re-reading the bucket. `full` means re-read the
+whole bucket.
+ */
+export function useChanges<TData = Awaited<ReturnType<typeof changes>>, TError = ErrorType<ErrorBody>>(
+ params?: ChangesParams, options?: { query?:Partial<UseQueryOptions<Awaited<ReturnType<typeof changes>>, TError, TData>>, request?: SecondParameter<typeof apiFetch>}
+ , queryClient?: QueryClient
+ ):  UseQueryResult<TData, TError> & { queryKey: DataTag<QueryKey, TData, TError> } {
+
+  const queryOptions = getChangesQueryOptions(params,options)
+
+  const query = useQuery(queryOptions, queryClient) as  UseQueryResult<TData, TError> & { queryKey: DataTag<QueryKey, TData, TError> };
+
+  return withQueryKey(query, queryOptions.queryKey);
+}
+
+
+
+
+
+
+export const getChangesSuspenseQueryOptions = <TData = Awaited<ReturnType<typeof changes>>, TError = ErrorType<ErrorBody>>(params?: ChangesParams, options?: { query?:Partial<UseSuspenseQueryOptions<Awaited<ReturnType<typeof changes>>, TError, TData>>, request?: SecondParameter<typeof apiFetch>}
+) => {
+
+const {query: queryOptions, request: requestOptions} = options ?? {};
+
+  const queryKey =  queryOptions?.queryKey ?? getChangesQueryKey(params);
+
+
+
+    const queryFn: QueryFunction<Awaited<ReturnType<typeof changes>>> = ({ signal }) => changes(params, { signal, ...requestOptions });
+
+
+
+
+
+   return  queryOptionsBuilder({ queryKey, ...queryOptions, queryFn: queryOptions?.queryFn ?? queryFn}) as UseSuspenseQueryOptions<Awaited<ReturnType<typeof changes>>, TError, TData> & { queryKey: DataTag<QueryKey, TData, TError> } & { throwOnError?: ((this: never, error: TError) => boolean) & { readonly __inferenceOnly: never } }
+}
+
+export type ChangesSuspenseQueryResult = NonNullable<Awaited<ReturnType<typeof changes>>>
+export type ChangesSuspenseQueryError = ErrorType<ErrorBody>
+
+
+/**
+ * @summary For nodes (node token): which apps' live version or env changed since
+`after`. Waits up to `wait` seconds for one, so a node hears about a
+deploy at once without re-reading the bucket. `full` means re-read the
+whole bucket.
+ */
+export function useChangesSuspense<TData = Awaited<ReturnType<typeof changes>>, TError = ErrorType<ErrorBody>>(
+ params: undefined |  ChangesParams, options: { query:Partial<UseSuspenseQueryOptions<Awaited<ReturnType<typeof changes>>, TError, TData>>, request?: SecondParameter<typeof apiFetch>}
+ , queryClient?: QueryClient
+  ):  UseSuspenseQueryResult<TData, TError> & { queryKey: DataTag<QueryKey, TData, TError> }
+/**
+ * @summary For nodes (node token): which apps' live version or env changed since
+`after`. Waits up to `wait` seconds for one, so a node hears about a
+deploy at once without re-reading the bucket. `full` means re-read the
+whole bucket.
+ */
+export function useChangesSuspense<TData = Awaited<ReturnType<typeof changes>>, TError = ErrorType<ErrorBody>>(
+ params?: ChangesParams, options?: { query?:Partial<UseSuspenseQueryOptions<Awaited<ReturnType<typeof changes>>, TError, TData>>, request?: SecondParameter<typeof apiFetch>}
+ , queryClient?: QueryClient
+  ):  UseSuspenseQueryResult<TData, TError> & { queryKey: DataTag<QueryKey, TData, TError> }
+/**
+ * @summary For nodes (node token): which apps' live version or env changed since
+`after`. Waits up to `wait` seconds for one, so a node hears about a
+deploy at once without re-reading the bucket. `full` means re-read the
+whole bucket.
+ */
+export function useChangesSuspense<TData = Awaited<ReturnType<typeof changes>>, TError = ErrorType<ErrorBody>>(
+ params?: ChangesParams, options?: { query?:Partial<UseSuspenseQueryOptions<Awaited<ReturnType<typeof changes>>, TError, TData>>, request?: SecondParameter<typeof apiFetch>}
+ , queryClient?: QueryClient
+  ):  UseSuspenseQueryResult<TData, TError> & { queryKey: DataTag<QueryKey, TData, TError> }
+/**
+ * @summary For nodes (node token): which apps' live version or env changed since
+`after`. Waits up to `wait` seconds for one, so a node hears about a
+deploy at once without re-reading the bucket. `full` means re-read the
+whole bucket.
+ */
+export function useChangesSuspense<TData = Awaited<ReturnType<typeof changes>>, TError = ErrorType<ErrorBody>>(
+ params?: ChangesParams, options?: { query?:Partial<UseSuspenseQueryOptions<Awaited<ReturnType<typeof changes>>, TError, TData>>, request?: SecondParameter<typeof apiFetch>}
+ , queryClient?: QueryClient
+ ):  UseSuspenseQueryResult<TData, TError> & { queryKey: DataTag<QueryKey, TData, TError> } {
+
+  const queryOptions = getChangesSuspenseQueryOptions(params,options)
+
+  const query = useSuspenseQuery(queryOptions, queryClient) as  UseSuspenseQueryResult<TData, TError> & { queryKey: DataTag<QueryKey, TData, TError> };
+
+  return withQueryKey(query, queryOptions.queryKey);
+}
+
+
+
+
+
+
+export const getReportUrl = () => {
+
+
+
+
+  return `/v1/node/report`
+}
+
+/**
+ * @summary For nodes (node token): what the node sees now, sent every few seconds.
+The answer names the apps whose live logs someone is watching.
+ */
+export const report = async (nodeReport: NodeReport, options?: Parameters<typeof apiFetch>[1]): Promise<ReportAnswer> => {
+
+  return apiFetch<ReportAnswer>(getReportUrl(),
+  {
+    ...options,
+    method: 'POST',
+    headers: getHeaders({ 'Content-Type': 'application/json' }, options?.headers),
+    body: JSON.stringify(nodeReport),
+    schema: ReportAnswer
+  }
+);}
+
+
+
+
+
+export const getReportMutationKey = () => ['report'] as const;
+
+export const getReportMutationOptions = <TError = ErrorType<ErrorBody>,
+    TContext = unknown>(options?: { mutation?:UseMutationOptions<Awaited<ReturnType<typeof report>>, TError,ReportMutationVariables, TContext>, request?: SecondParameter<typeof apiFetch>}
+): UseMutationOptions<Awaited<ReturnType<typeof report>>, TError,ReportMutationVariables, TContext> => {
+
+const mutationKey = getReportMutationKey();
+const {mutation: mutationOptions, request: requestOptions} = options ?
+      options.mutation && 'mutationKey' in options.mutation && options.mutation.mutationKey ?
+      options
+      : {...options, mutation: {...options.mutation, mutationKey}}
+      : {mutation: { mutationKey, }, request: undefined};
+
+
+
+
+      const mutationFn: MutationFunction<Awaited<ReturnType<typeof report>>, ReportMutationVariables> = (props) => {
+          const {data} = props ?? {};
+
+          return  report(data,requestOptions)
+        }
+
+
+
+
+
+
+  return  { mutationFn, ...mutationOptions }}
+
+    export type ReportMutationResult = NonNullable<Awaited<ReturnType<typeof report>>>
+    export type ReportMutationBody = NodeReport
+    export type ReportMutationError = ErrorType<ErrorBody>
+    export type ReportMutationVariables = {data: NodeReport}
+
+    /**
+ * @summary For nodes (node token): what the node sees now, sent every few seconds.
+The answer names the apps whose live logs someone is watching.
+ */
+export const useReport = <TError = ErrorType<ErrorBody>,
+    TContext = unknown>(options?: { mutation?:UseMutationOptions<Awaited<ReturnType<typeof report>>, TError,ReportMutationVariables, TContext>, request?: SecondParameter<typeof apiFetch>}
+ , queryClient?: QueryClient): UseMutationResult<
+        Awaited<ReturnType<typeof report>>,
+        TError,
+        ReportMutationVariables,
+        TContext
+      > => {
+      return useMutation(getReportMutationOptions(options), queryClient);
+    }
+    export const getListNodesUrl = () => {
 
 
 

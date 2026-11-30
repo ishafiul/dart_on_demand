@@ -1,8 +1,12 @@
 //! The node's view of a bucket of deployed apps (see `store::bucket` for the
 //! layout and the CLI that writes it).
 //!
-//! It keeps every app's live manifest in memory, re-read every
-//! `RUNTIME_DEPLOY_POLL`, so `exists` and `revision` never touch the bucket.
+//! It keeps every app's live manifest in memory, so `exists` and `revision`
+//! never touch the bucket. With a deploy service (`RUNTIME_API`), the node
+//! waits for it to name the apps that changed and re-reads only those; the
+//! whole bucket is re-read every 5 minutes as a safety net, and every 30 s
+//! while the service is unreachable. Without one, it re-reads everything
+//! every `RUNTIME_DEPLOY_POLL`. Each read is an S3/R2 request, which R2 bills.
 //! On a cold start it reads the app's `current.json` and downloads the build
 //! into a local cache keyed by hash, checking the hash.
 
@@ -35,6 +39,15 @@ pub struct BucketCatalog {
 }
 
 static TMP_SEQ: AtomicU64 = AtomicU64::new(0);
+
+/// With a deploy service: re-read the whole bucket this often anyway.
+const FULL_EVERY: Duration = Duration::from_secs(300);
+/// With a deploy service that can't be reached: re-read the bucket this often.
+const FALLBACK_EVERY: Duration = Duration::from_secs(30);
+/// Cached builds that aren't live are kept this long after their last use.
+const KEEP_UNUSED: Duration = Duration::from_secs(7 * 24 * 3600);
+/// The cache is pruned at most this often.
+const PRUNE_EVERY: Duration = Duration::from_secs(3600);
 
 impl BucketCatalog {
     pub fn open(
@@ -78,19 +91,125 @@ impl BucketCatalog {
         Ok(())
     }
 
+    /// Re-reads only these apps' `current.json`, as the deploy service named
+    /// them. Logs what changed.
+    pub fn refresh_apps(&self, apps: &[String]) -> Result<(), String> {
+        let mut read = Vec::with_capacity(apps.len());
+        for app in apps {
+            read.push((app.clone(), self.bucket.current(app)?));
+        }
+        let mut index = self.index.write().unwrap();
+        for (app, m) in read {
+            match (index.get(&app), m) {
+                (None, Some(m)) => {
+                    log(Event::Info, &app, format!("deployed {} ({})", m.version, crate::telemetry::format::mb(m.size)));
+                    index.insert(app, m);
+                }
+                (Some(old), Some(m)) => {
+                    if old.version != m.version {
+                        log(Event::Info, &app, format!("new version {} -> {}", old.version, m.version));
+                    } else if old.secrets != m.secrets {
+                        log(Event::Info, &app, "env changed");
+                    }
+                    index.insert(app, m);
+                }
+                (Some(_), None) => {
+                    log(Event::Info, &app, "removed from the bucket");
+                    index.remove(&app);
+                }
+                (None, None) => {}
+            }
+        }
+        Ok(())
+    }
+
+    /// Keeps the index current on its own thread: told by the deploy service
+    /// when it has one, else re-reading the bucket every `every`.
+    pub fn watch(self: &Arc<Self>, every: Duration) {
+        if self.secrets.is_some() {
+            let c = self.clone();
+            std::thread::Builder::new()
+                .name("deploy-changes".into())
+                .spawn(move || c.follow_service())
+                .expect("spawn deploy watcher");
+        } else {
+            self.poll(every);
+        }
+    }
+
+    /// Waits on the deploy service for changes and reads only the apps it
+    /// names. The whole bucket every [`FULL_EVERY`] as a safety net, and
+    /// every [`FALLBACK_EVERY`] while the service can't be reached.
+    fn follow_service(&self) {
+        let Some(client) = &self.secrets else { return };
+        let mut cursor: Option<(String, u64)> = None;
+        let mut last_full = std::time::Instant::now();
+        let mut pruned: Option<std::time::Instant> = None;
+        let mut down: Option<String> = None;
+        loop {
+            match client.changes(cursor.as_ref().map(|(e, _)| e.as_str()), cursor.as_ref().map(|(_, s)| *s), 25) {
+                Ok(c) => {
+                    if down.take().is_some() {
+                        log(Event::Info, "-", "the deploy service is reachable again");
+                    }
+                    let full = c.full || last_full.elapsed() >= FULL_EVERY;
+                    let read = if full { self.refresh(true) } else if c.apps.is_empty() { Ok(()) } else { self.refresh_apps(&c.apps) };
+                    match read {
+                        Ok(()) => {
+                            if full || !c.apps.is_empty() {
+                                self.prefetch();
+                            }
+                            if full {
+                                last_full = std::time::Instant::now();
+                                if pruned.is_none_or(|t| t.elapsed() >= PRUNE_EVERY) {
+                                    self.prune();
+                                    pruned = Some(std::time::Instant::now());
+                                }
+                            }
+                            cursor = Some((c.epoch, c.seq));
+                        }
+                        // The bucket is down: keep the cursor, ask again shortly.
+                        Err(e) => {
+                            log(Event::Warn, "-", format!("{e}; apps keep their last known version"));
+                            std::thread::sleep(Duration::from_secs(2));
+                        }
+                    }
+                }
+                Err(e) => {
+                    if down.as_deref() != Some(e.as_str()) {
+                        log(Event::Warn, "-", format!("{e}; re-reading the bucket every {}s until it's back", FALLBACK_EVERY.as_secs()));
+                        down = Some(e);
+                    }
+                    std::thread::sleep(FALLBACK_EVERY);
+                    if self.refresh(true).is_ok() {
+                        self.prefetch();
+                        last_full = std::time::Instant::now();
+                    }
+                    cursor = None; // start over: the service may have restarted
+                }
+            }
+        }
+    }
+
     /// Refreshes the index every `every`, on its own thread. While the bucket
     /// can't be read, apps keep their last known version; an error is logged
     /// when it changes, and once when the bucket is back.
-    pub fn watch(self: &Arc<Self>, every: Duration) {
+    fn poll(self: &Arc<Self>, every: Duration) {
         let c = self.clone();
         std::thread::Builder::new()
             .name("deploy-poll".into())
             .spawn(move || {
                 let mut last_err: Option<String> = None;
+                let mut pruned: Option<std::time::Instant> = None;
                 loop {
                     std::thread::sleep(every);
                     match c.refresh(true) {
                         Ok(()) => {
+                            c.prefetch(); // only builds not on disk: a file check each
+                            if pruned.is_none_or(|t| t.elapsed() >= PRUNE_EVERY) {
+                                c.prune();
+                                pruned = Some(std::time::Instant::now());
+                            }
                             if last_err.take().is_some() {
                                 log(Event::Info, "-", format!("{} is reachable again", c.bucket.store.describe()));
                             }
@@ -124,13 +243,75 @@ impl BucketCatalog {
         Ok(())
     }
 
+    /// Downloads the builds of live versions that aren't on disk yet, so the
+    /// first request after a deploy doesn't wait for a download.
+    pub fn prefetch(&self) {
+        let missing: Vec<(String, Manifest)> = self
+            .index
+            .read()
+            .unwrap()
+            .iter()
+            .filter(|(_, m)| self.check_compatible(m).is_ok() && !self.has_build(m))
+            .map(|(a, m)| (a.clone(), m.clone()))
+            .collect();
+        for (app, m) in missing {
+            let t0 = std::time::Instant::now();
+            match self.local_build(&m) {
+                Ok(_) => log(
+                    Event::Info,
+                    &app,
+                    format!(
+                        "downloaded build {} ({}) in {}",
+                        &m.build[..12],
+                        crate::telemetry::format::mb(m.size),
+                        crate::telemetry::format::ms(t0.elapsed())
+                    ),
+                ),
+                Err(e) => log(Event::Warn, &app, format!("{e}; it downloads on its next start")),
+            }
+        }
+    }
+
+    /// Deletes cached builds that aren't live and weren't used for
+    /// [`KEEP_UNUSED`] (a rollback to one downloads it again), and leftover
+    /// partial downloads.
+    pub fn prune(&self) {
+        let live: std::collections::HashSet<String> =
+            self.index.read().unwrap().values().map(|m| format!("{}.aot", m.build)).collect();
+        let Ok(dir) = std::fs::read_dir(&self.cache) else { return };
+        let (mut n, mut bytes) = (0, 0);
+        for e in dir.flatten() {
+            let name = e.file_name().to_string_lossy().into_owned();
+            let Ok(md) = e.metadata() else { continue };
+            let age = md.modified().ok().and_then(|t| t.elapsed().ok()).unwrap_or_default();
+            let stale = if name.starts_with(".tmp-") {
+                age > Duration::from_secs(3600)
+            } else {
+                name.ends_with(".aot") && !live.contains(&name) && age > KEEP_UNUSED
+            };
+            if stale && std::fs::remove_file(e.path()).is_ok() {
+                n += 1;
+                bytes += md.len();
+            }
+        }
+        if n > 0 {
+            log(Event::Info, "-", format!("removed {n} unused build(s) from the cache ({})", crate::telemetry::format::mb(bytes)));
+        }
+    }
+
+    fn has_build(&self, m: &Manifest) -> bool {
+        std::fs::metadata(self.cache.join(format!("{}.aot", m.build))).is_ok_and(|md| md.len() == m.size)
+    }
+
     /// The build on local disk, downloaded and checked if needed.
     fn local_build(&self, m: &Manifest) -> Result<PathBuf, String> {
         if m.build.len() != 64 || !m.build.bytes().all(|b| b.is_ascii_hexdigit()) {
             return Err(format!("version {}: bad build hash", m.version));
         }
         let path = self.cache.join(format!("{}.aot", m.build));
-        if std::fs::metadata(&path).is_ok_and(|md| md.len() == m.size) {
+        if self.has_build(m) {
+            // Mark it used, so pruning keeps builds that still start.
+            let _ = std::fs::File::options().append(true).open(&path).and_then(|f| f.set_modified(std::time::SystemTime::now()));
             return Ok(path);
         }
         let tmp = self.cache.join(format!(".tmp-{}-{}", std::process::id(), TMP_SEQ.fetch_add(1, Ordering::Relaxed)));
@@ -157,11 +338,16 @@ impl Catalog for BucketCatalog {
     }
 
     fn load(&self, name: &str) -> Result<Option<AppSpec>, String> {
-        // Read the bucket, not the index: a cold start right after a deploy
-        // gets the new version even before the next poll.
-        let Some(m) = self.bucket.current(name)? else {
-            self.index.write().unwrap().remove(name);
-            return Ok(None);
+        // The index is current (the deploy service names changed apps at
+        // once), so a cold start costs no bucket request. Only an app the
+        // index doesn't know yet is read from the bucket.
+        let known = self.index.read().unwrap().get(name).cloned();
+        let m = match known {
+            Some(m) => m,
+            None => match self.bucket.current(name)? {
+                Some(m) => m,
+                None => return Ok(None),
+            },
         };
         self.check_compatible(&m)?;
         let s = parse_settings(&m.settings, &self.defaults).map_err(|e| format!("version {}: {e}", m.version))?;
@@ -174,7 +360,7 @@ impl Catalog for BucketCatalog {
         }
         let artifact = self.local_build(&m)?;
         let version = Some(m.revision());
-        self.index.write().unwrap().insert(name.to_string(), m);
+        self.index.write().unwrap().entry(name.to_string()).or_insert(m);
         Ok(Some(AppSpec {
             name: name.to_string(),
             artifact,
@@ -182,6 +368,7 @@ impl Catalog for BucketCatalog {
             env,
             listen: s.listen,
             args: s.args,
+            idle_timeout: s.idle_timeout,
             version,
         }))
     }
@@ -226,6 +413,71 @@ mod tests {
     }
 
     #[test]
+    fn prefetches_starts_from_memory_and_prunes() {
+        let (b, root) = setup("prefetch");
+        let v1 = snapshot(&root, "v1.aot", b"one");
+        let v2 = snapshot(&root, "v2.aot", b"two");
+        let d1 = b.deploy("shop", &v1, "").unwrap();
+        let node = Built { dart: String::new(), target: String::new() };
+        let c = BucketCatalog::open(b.store.clone(), root.join("cache"), Limits::default(), node, None).unwrap();
+        let cached = |m: &Manifest| root.join("cache").join(format!("{}.aot", m.build));
+
+        // Told of a deploy: the build is on disk before any request.
+        assert!(!cached(&d1.manifest).exists());
+        c.prefetch();
+        assert!(cached(&d1.manifest).exists());
+
+        // A cold start reads nothing from the bucket: it works with the
+        // bucket's copy of current.json gone.
+        let current = root.join("bucket/apps/shop/current.json");
+        let saved = std::fs::read(&current).unwrap();
+        std::fs::remove_file(&current).unwrap();
+        assert!(c.load("shop").unwrap().is_some());
+        std::fs::write(&current, saved).unwrap();
+
+        // A new version: the old build is kept until it's unused for a week.
+        std::thread::sleep(std::time::Duration::from_millis(1100));
+        let d2 = b.deploy("shop", &v2, "").unwrap();
+        c.refresh_apps(&["shop".to_string()]).unwrap();
+        c.prefetch();
+        std::fs::write(root.join("cache/.tmp-1-1"), b"partial").unwrap();
+        c.prune();
+        assert!(cached(&d1.manifest).exists() && cached(&d2.manifest).exists(), "recent: kept");
+        let week_ago = std::time::SystemTime::now() - KEEP_UNUSED - Duration::from_secs(60);
+        for f in [cached(&d1.manifest), cached(&d2.manifest), root.join("cache/.tmp-1-1")] {
+            std::fs::File::options().append(true).open(&f).unwrap().set_modified(week_ago).unwrap();
+        }
+        c.prune();
+        assert!(!cached(&d1.manifest).exists(), "old and not live: removed");
+        assert!(cached(&d2.manifest).exists(), "live: kept however old");
+        assert!(!root.join("cache/.tmp-1-1").exists(), "a partial download: removed");
+        let _ = std::fs::remove_dir_all(&root);
+    }
+
+    #[test]
+    fn refresh_apps_reads_only_the_apps_named() {
+        let (b, root) = setup("named");
+        let v1 = snapshot(&root, "v1.aot", b"one");
+        let v2 = snapshot(&root, "v2.aot", b"two");
+        b.deploy("shop", &v1, "").unwrap();
+        b.deploy("chat", &v1, "").unwrap();
+        let node = Built { dart: String::new(), target: String::new() };
+        let c = BucketCatalog::open(b.store.clone(), root.join("cache"), Limits::default(), node, None).unwrap();
+        let version = |app: &str| c.index.read().unwrap().get(app).map(|m| m.version.clone());
+        let shop_v1 = version("shop").unwrap();
+
+        std::thread::sleep(std::time::Duration::from_millis(1100)); // versions sort by second
+        b.deploy("shop", &v2, "").unwrap();
+        b.remove("chat").unwrap();
+        c.refresh_apps(&["shop".to_string()]).unwrap();
+        assert_ne!(version("shop").unwrap(), shop_v1, "shop was named: re-read");
+        assert!(version("chat").is_some(), "chat wasn't named: untouched");
+        c.refresh_apps(&["chat".to_string(), "never_deployed".to_string()]).unwrap();
+        assert!(version("chat").is_none(), "removed");
+        let _ = std::fs::remove_dir_all(&root);
+    }
+
+    #[test]
     fn catalog_downloads_and_checks_builds() {
         let (b, root) = setup("catalog");
         let v1 = snapshot(&root, "v1.aot", b"one");
@@ -266,7 +518,9 @@ mod tests {
         assert!(matches!(c.revision("hello"), Revision::Is(r) if r.ends_with("+env2")));
         assert!(c.load("hello").unwrap_err().contains("RUNTIME_NODE_TOKEN"));
 
+        // Removed: once the node is told, it's gone.
         b.remove("hello").unwrap();
+        c.refresh_apps(&["hello".to_string()]).unwrap();
         assert!(c.load("hello").unwrap().is_none());
         assert!(!c.exists("hello"));
         std::fs::remove_dir_all(root).unwrap();

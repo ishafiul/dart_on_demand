@@ -56,8 +56,8 @@ const STEPS: ReadonlyArray<BusyStep> = [
   { dt: 110, log: { ev: "req", app: "my_server", msg: "200  GET /orders/19  1.2ms  cpu <1ms  mem 37.4MB" }, set: { lat: "1.2 ms", cpu: "<1 ms", n: 5 } },
   { dt: 100, log: { ev: "req", app: "my_server", msg: "200  GET /health  0.4ms  cpu <1ms  mem 37.4MB" }, set: { lat: "0.4 ms", n: 6 } },
   { dt: 130, log: { ev: "req", app: "my_server", msg: "200  GET /orders  1.6ms  cpu <1ms  mem 37.5MB" }, set: { lat: "1.6 ms", mem: 37.5, n: 7 } },
-  { dt: 700, skip: 60_000, log: { ev: "skip", app: "", msg: "no requests for 60 s" }, set: { label: "Idle" } },
-  { dt: 500, log: { ev: "stop", app: "my_server", msg: "idle 60s, ran 61s, stopped in 3ms" }, set: { state: "asleep", label: "Stopped", mem: 0, freed: 37.5, lat: "–", cpu: "–" } },
+  { dt: 700, skip: 20_000, log: { ev: "skip", app: "", msg: "no requests for 20 s" }, set: { label: "Idle" } },
+  { dt: 500, log: { ev: "stop", app: "my_server", msg: "idle 20s, ran 21s, stopped in 3ms" }, set: { state: "asleep", label: "Stopped", mem: 0, freed: 37.5, lat: "–", cpu: "–" } },
   { dt: 2600 },
 ]
 

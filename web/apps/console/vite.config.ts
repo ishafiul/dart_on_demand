@@ -9,7 +9,9 @@ import { cloudflare } from "@cloudflare/vite-plugin"
 
 export default defineConfig(({ mode }) => {
   // API_URL: the deploy API (crates/api). The browser calls it through this
-  // server at the same origin (/v1/...), so no CORS and no token in URLs.
+  // server at the same origin (/v1/...), so no CORS and no token in URLs,
+  // and the console's session cookie belongs to this origin. /oauth is
+  // `dod login`'s consent flow: it redirects to this console's /login.
   const env = loadEnv(mode, process.cwd(), "")
   const api = env.API_URL || "http://127.0.0.1:8100"
 
@@ -20,7 +22,7 @@ export default defineConfig(({ mode }) => {
     ssr: { noExternal: true },
     server: {
       port: 3000,
-      proxy: { "/v1": api },
+      proxy: { "/v1": api, "/oauth": api },
     },
     plugins: [
       devtools(),

@@ -4,7 +4,10 @@
 //! (Prometheus, a control plane) would read the same counters.
 
 pub mod format;
+pub mod history;
 pub mod log;
+pub mod minutes;
 pub mod procstat;
+pub mod recent;
 
 pub use log::Event;

@@ -138,8 +138,9 @@ fn queue() -> &'static Queue {
 
 fn writer(q: &'static Queue) {
     use std::io::Write;
-    let stdout = std::io::stdout();
-    let mut w = std::io::BufWriter::with_capacity(64 * 1024, stdout.lock());
+    // Stdout itself, not its lock: each flush locks it briefly, so anything
+    // else printing (a panic message, the test harness) never waits forever.
+    let mut w = std::io::BufWriter::with_capacity(64 * 1024, std::io::stdout());
     let mut empty_rounds = 0u32;
     loop {
         let mut n = 0;

@@ -140,6 +140,9 @@ impl SecretService {
         // are saved and the next deploy or env change carries the revision.
         let (b, n) = (self.apps.bucket(), name.to_string());
         let restarting = blocking(move || b.set_secrets(&n, revision as u64)).await?;
+        if restarting {
+            self.apps.changes().changed(name);
+        }
         let a = apps::repo::by_name(&self.db, name).await?.unwrap_or(a);
         Ok(EnvChanged { app: name.into(), revision, not_set, restarting, vars: self.vars(&a).await? })
     }

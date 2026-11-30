@@ -53,6 +53,8 @@ pub struct Counters {
     /// Requests that reached the process. Used to tell whether a request ran
     /// alone; only counted when requests are logged with CPU and memory.
     pub started_reqs: AtomicU64,
+    /// Stopped before its idle timeout to free memory for other apps.
+    pub early_stops: AtomicU64,
 }
 
 pub struct App {
@@ -69,6 +71,9 @@ pub struct App {
     last_done_ms: AtomicU64,
     /// Its artifact was removed; connections that cached this App look again.
     removed: AtomicBool,
+    /// Resident memory when last seen running, in bytes (0: never seen): what
+    /// a cold start is expected to need.
+    pub last_rss: AtomicU64,
     pub counters: Counters,
 }
 
@@ -88,6 +93,7 @@ impl App {
             instance: ArcSwapOption::empty(),
             last_done_ms: AtomicU64::new(now_ms()),
             removed: AtomicBool::new(false),
+            last_rss: AtomicU64::new(0),
             counters: Counters::default(),
         }
     }

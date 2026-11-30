@@ -8,6 +8,8 @@ use crate::apps::{App, Instance, Registry};
 use crate::upstream::{self, Conn};
 
 pub struct ConnCtx {
+    /// The client's address, for live logs.
+    pub peer: Option<std::net::SocketAddr>,
     /// The app the last request used, so the next one skips the registry.
     app: Mutex<Option<Arc<App>>>,
     /// The app connection the last request used, reused by the next one.
@@ -22,7 +24,12 @@ impl Default for ConnCtx {
 
 impl ConnCtx {
     pub fn new() -> ConnCtx {
-        ConnCtx { app: Mutex::new(None), sticky: Mutex::new(None) }
+        ConnCtx::from(None)
+    }
+
+    /// A connection from `peer`.
+    pub fn from(peer: Option<std::net::SocketAddr>) -> ConnCtx {
+        ConnCtx { peer, app: Mutex::new(None), sticky: Mutex::new(None) }
     }
 
     /// The app for `name`: the last one if it matches, else from the registry.

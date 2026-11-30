@@ -32,6 +32,11 @@ enum Cmd {
         #[command(subcommand)]
         cmd: UserCmd,
     },
+    /// Manage apps from the server itself.
+    App {
+        #[command(subcommand)]
+        cmd: AppCmd,
+    },
     /// Manage nodes from the server itself.
     Node {
         #[command(subcommand)]
@@ -48,6 +53,13 @@ enum NodeCmd {
 }
 
 #[derive(Subcommand)]
+enum AppCmd {
+    /// Give a team the apps in the bucket that no team owns yet (deployed
+    /// straight to the bucket): all of them, or the ones named.
+    Adopt { team: String, names: Vec<String> },
+}
+
+#[derive(Subcommand)]
 enum UserCmd {
     /// Add a user with a personal team, and print their first token.
     Add {
@@ -56,6 +68,24 @@ enum UserCmd {
         #[arg(long)]
         admin: bool,
     },
+    /// Set someone's password: typed without echo, or read from stdin.
+    Password { email: String },
+}
+
+/// A new password: typed twice without echo, or one line from stdin.
+fn read_password(email: &str) -> Result<String, String> {
+    use std::io::IsTerminal;
+    if !std::io::stdin().is_terminal() {
+        let mut line = String::new();
+        std::io::stdin().read_line(&mut line).map_err(|e| format!("reading the password: {e}"))?;
+        return Ok(line.trim_end_matches(['\r', '\n']).to_string());
+    }
+    let pw = rpassword::prompt_password(format!("new password for {email}: ")).map_err(|e| e.to_string())?;
+    let again = rpassword::prompt_password("again: ").map_err(|e| e.to_string())?;
+    if pw != again {
+        return Err("the two passwords differ".into());
+    }
+    Ok(pw)
 }
 
 #[tokio::main]
@@ -92,6 +122,20 @@ async fn run(cmd: Cmd) -> Result<(), String> {
             println!("set a password (link good for 7 days): {}", u.setup_url);
             println!("then sign in from a terminal: dod login --api {}", cfg.public_url);
             println!("(no browser on that machine? dod login --token {})", u.token);
+            Ok(())
+        }
+        Cmd::User { cmd: UserCmd::Password { email } } => {
+            let pw = read_password(&email)?;
+            state.users.set_password(&email, &pw).await.map_err(|e| e.to_string())?;
+            println!("password set for {}", email.trim().to_lowercase());
+            Ok(())
+        }
+        Cmd::App { cmd: AppCmd::Adopt { team, names } } => {
+            let adopted = state.apps.adopt(&team, names).await.map_err(|e| e.to_string())?;
+            match adopted.as_slice() {
+                [] => println!("nothing to adopt: every app in the bucket has a team"),
+                a => println!("team {team} now owns {}", a.join(", ")),
+            }
             Ok(())
         }
         Cmd::Node { cmd: NodeCmd::Add { name } } => {

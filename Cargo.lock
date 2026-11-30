@@ -151,6 +151,7 @@ dependencies = [
  "futures-util",
  "getrandom 0.4.3",
  "http-body-util",
+ "rpassword",
  "sea-orm",
  "sea-orm-migration",
  "serde",

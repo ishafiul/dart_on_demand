@@ -65,7 +65,7 @@ pub async fn report(node: Arc<Node>) {
             let state = if active > 0 {
                 format!("serving {active}")
             } else {
-                let left = st.cfg.idle_timeout.saturating_sub(a.idle_for());
+                let left = st.supervisor.idle_timeout_for(&l.spec).saturating_sub(a.idle_for());
                 format!("idle, stops in {}", dur(left))
             };
             let crashes = a.counters.crashes.load(Ordering::Relaxed);

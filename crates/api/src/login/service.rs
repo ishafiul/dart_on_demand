@@ -126,6 +126,19 @@ impl LoginService {
         users::repo::by_id(&self.db, i.user_id).await?.ok_or_else(bad)
     }
 
+    /// Sets `u`'s password directly (the server's `api user password`).
+    pub async fn set_password(&self, u: user::Model, pw: &str) -> ApiResult<()> {
+        password::check(pw).map_err(ApiError::BadRequest)?;
+        let pw = pw.to_string();
+        let h = tokio::task::spawn_blocking(move || password::hash(&pw)).await.map_err(|e| ApiError::Internal(e.to_string()))?;
+        let tx = self.db.begin().await?;
+        let e = Event { user_id: Some(u.id), team_id: None, app: None, action: "user.password", detail: u.email.clone() };
+        repo::set_password(&tx, u, h).await?;
+        audit::record(&tx, e).await?;
+        tx.commit().await?;
+        Ok(())
+    }
+
     /// Sets the password from an invite; the invite can't be used again.
     pub async fn accept_invite(&self, raw: &str, pw: &str) -> ApiResult<user::Model> {
         password::check(pw).map_err(ApiError::BadRequest)?;

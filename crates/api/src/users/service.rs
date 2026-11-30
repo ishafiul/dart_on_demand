@@ -45,6 +45,13 @@ impl UserService {
         Ok(super::model::Invite { setup_url })
     }
 
+    /// Sets a password from the server itself (`api user password`).
+    pub async fn set_password(&self, email: &str, pw: &str) -> ApiResult<()> {
+        let email = normalize_email(email)?;
+        let u = repo::by_email(&self.db, &email).await?.ok_or_else(|| ApiError::NotFound(format!("no account for {email}")))?;
+        self.login.set_password(u, pw).await
+    }
+
     pub async fn me(&self, me: &AuthUser) -> ApiResult<Me> {
         let teams = teams::repo::for_user(&self.db, me.id()).await?;
         let scopes = me.scopes.names().into_iter().map(String::from).collect();

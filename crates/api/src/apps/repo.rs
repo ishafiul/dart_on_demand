@@ -20,12 +20,9 @@ pub async fn insert<C: ConnectionTrait>(db: &C, name: &str, team_id: i64) -> Res
 }
 
 /// Apps of these teams (every app if None), by name.
-pub async fn list<C: ConnectionTrait>(db: &C, teams: Option<Vec<i64>>) -> Result<Vec<app::Model>, DbErr> {
-    let mut q = app::Entity::find().order_by_asc(app::Column::Name);
-    if let Some(ids) = teams {
-        q = q.filter(app::Column::TeamId.is_in(ids));
-    }
-    q.all(db).await
+/// The apps of these teams, by name.
+pub async fn list<C: ConnectionTrait>(db: &C, teams: Vec<i64>) -> Result<Vec<app::Model>, DbErr> {
+    app::Entity::find().filter(app::Column::TeamId.is_in(teams)).order_by_asc(app::Column::Name).all(db).await
 }
 
 pub async fn build<C: ConnectionTrait>(db: &C, team_id: i64, sha: &str) -> Result<Option<build::Model>, DbErr> {

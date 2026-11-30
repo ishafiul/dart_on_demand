@@ -3,12 +3,14 @@
 
 pub mod app;
 pub mod app_key;
+pub mod app_minute;
 pub mod build;
 pub mod event;
 pub mod invite;
 pub mod member;
 pub mod node;
 pub mod oauth_code;
+pub mod request_log;
 pub mod secret;
 pub mod session;
 pub mod team;

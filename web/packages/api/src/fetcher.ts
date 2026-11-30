@@ -29,8 +29,10 @@ export class ApiError extends Error {
 type Config = {
   /** The deploy API, e.g. https://deploy.example.com. */
   baseUrl: string
-  /** The current token, if signed in. */
+  /** The current token, if signed in with one (not the console's cookie). */
   token?: () => string | undefined
+  /** Sent with every request, e.g. the console's `x-dod-console`. */
+  headers?: Record<string, string>
 }
 
 let config: Config = { baseUrl: "" }
@@ -50,6 +52,7 @@ export async function apiFetch<T>(
   { schema, ...init }: ApiRequestInit = {}
 ): Promise<T> {
   const headers = new Headers(init.headers)
+  for (const [k, v] of Object.entries(config.headers ?? {})) headers.set(k, v)
   const token = config.token?.()
   if (token) headers.set("authorization", `Bearer ${token}`)
   if (init.body && !headers.has("content-type")) {

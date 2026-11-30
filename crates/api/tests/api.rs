@@ -442,3 +442,266 @@ async fn browser_login() {
     let (s, _) = api.send(Method::POST, "/v1/teams", &ci, json!({ "name": "nope" })).await;
     assert_eq!(s, StatusCode::FORBIDDEN);
 }
+
+/// A console request with the session cookie; `console` adds the header a
+/// request that changes something needs. (status, set-cookie, body).
+async fn console(api: &Api, method: Method, path: &str, cookie: Option<&str>, console: bool, body: Option<Value>) -> (StatusCode, Option<String>, Value) {
+    let mut req = Request::builder().method(method).uri(path).header("content-type", "application/json");
+    if let Some(c) = cookie {
+        req = req.header("cookie", c);
+    }
+    if console {
+        req = req.header("x-dod-console", "1");
+    }
+    let body = body.map_or(Body::empty(), |b| Body::from(b.to_string()));
+    let resp = api.router.clone().oneshot(req.body(body).unwrap()).await.unwrap();
+    let status = resp.status();
+    let set = resp.headers().get("set-cookie").map(|v| v.to_str().unwrap().split(';').next().unwrap().to_string());
+    let bytes = resp.into_body().collect().await.unwrap().to_bytes();
+    (status, set, serde_json::from_slice(&bytes).unwrap_or(Value::Null))
+}
+
+#[tokio::test]
+async fn console_session() {
+    let (api, admin) = setup(1 << 20).await;
+    let (s, created) = api.send(Method::POST, "/v1/users", &admin, json!({ "email": "dana@example.com" })).await;
+    assert_eq!(s, StatusCode::CREATED, "{created}");
+    let code = created["setup_url"].as_str().unwrap().split("code=").nth(1).unwrap().to_string();
+
+    // The invite: who it's for, a weak password refused, then signed in.
+    let (s, _, v) = console(&api, Method::GET, &format!("/v1/invites/{code}"), None, false, None).await;
+    assert_eq!((s, v["email"].as_str()), (StatusCode::OK, Some("dana@example.com")));
+    let path = format!("/v1/invites/{code}");
+    let (s, _, _) = console(&api, Method::POST, &path, None, false, Some(json!({ "password": "short" }))).await;
+    assert_eq!(s, StatusCode::BAD_REQUEST);
+    let pw = "correct horse battery staple";
+    let (s, cookie, _) = console(&api, Method::POST, &path, None, false, Some(json!({ "password": pw }))).await;
+    assert_eq!(s, StatusCode::NO_CONTENT);
+    let cookie = cookie.expect("a session cookie");
+    let (s, _, _) = console(&api, Method::GET, &path, None, false, None).await;
+    assert_eq!(s, StatusCode::NOT_FOUND, "an invite works once");
+
+    // The cookie signs requests in; a change also needs the console header.
+    let (s, _, me) = console(&api, Method::GET, "/v1/me", Some(&cookie), false, None).await;
+    assert_eq!((s, me["email"].as_str()), (StatusCode::OK, Some("dana@example.com")));
+    assert!(!me["scopes"].as_array().unwrap().contains(&json!("admin")), "{me}");
+    let new_token = Some(json!({ "name": "ci" }));
+    let (s, _, _) = console(&api, Method::POST, "/v1/tokens", Some(&cookie), false, new_token.clone()).await;
+    assert_eq!(s, StatusCode::FORBIDDEN, "no x-dod-console header");
+    let (s, _, _) = console(&api, Method::POST, "/v1/tokens", Some(&cookie), true, new_token).await;
+    assert_eq!(s, StatusCode::CREATED);
+    let (s, _, _) = console(&api, Method::DELETE, "/v1/tokens/current", Some(&cookie), true, None).await;
+    assert_eq!(s, StatusCode::BAD_REQUEST, "a session is not a token");
+
+    // Sign out ends the session; sign in again with the password.
+    let (s, cleared, _) = console(&api, Method::DELETE, "/v1/session", Some(&cookie), true, None).await;
+    assert_eq!((s, cleared.as_deref()), (StatusCode::NO_CONTENT, Some("dod_session=")));
+    let (s, _, _) = console(&api, Method::GET, "/v1/me", Some(&cookie), false, None).await;
+    assert_eq!(s, StatusCode::UNAUTHORIZED);
+    let wrong = Some(json!({ "email": "dana@example.com", "password": "not the password" }));
+    assert_eq!(console(&api, Method::POST, "/v1/session", None, false, wrong).await.0, StatusCode::UNAUTHORIZED);
+    let right = Some(json!({ "email": "Dana@Example.com", "password": pw }));
+    let (s, cookie, _) = console(&api, Method::POST, "/v1/session", None, false, right).await;
+    assert_eq!(s, StatusCode::NO_CONTENT);
+    let (s, _, me) = console(&api, Method::GET, "/v1/me", Some(&cookie.unwrap()), false, None).await;
+    assert_eq!((s, me["email"].as_str()), (StatusCode::OK, Some("dana@example.com")));
+}
+
+#[tokio::test]
+async fn app_list_shows_only_your_teams() {
+    let (api, admin) = setup(1 << 20).await;
+    let bob = api.user(&admin, "bob@example.com").await;
+    let (v1, sha1) = snapshot("mine");
+    let (v2, sha2) = snapshot("bobs");
+    api.upload("admin", &admin, &sha1, &v1).await;
+    api.upload("bob", &bob, &sha2, &v2).await;
+    assert_eq!(api.send(Method::POST, "/v1/apps/mine/deploys", &admin, json!({ "build": sha1 })).await.0, StatusCode::CREATED);
+    assert_eq!(api.send(Method::POST, "/v1/apps/bobs/deploys", &bob, json!({ "build": sha2 })).await.0, StatusCode::CREATED);
+    let names = |v: Value| v.as_array().unwrap().iter().map(|a| a["name"].as_str().unwrap().to_string()).collect::<Vec<_>>();
+    assert_eq!(names(api.get("/v1/apps", &admin).await.1), ["mine"], "an admin's list is their own too");
+    assert_eq!(names(api.get("/v1/apps", &bob).await.1), ["bobs"]);
+    assert_eq!(api.get("/v1/apps/bobs", &admin).await.0, StatusCode::OK, "an admin can still open it by name");
+}
+
+#[tokio::test]
+async fn adopt_apps_deployed_straight_to_the_bucket() {
+    let dir = tempfile::tempdir().unwrap();
+    let store: Arc<dyn BlobStore> = Arc::new(FsStore::open(&dir.path().join("bucket")).unwrap());
+    let bucket = Bucket::new(store);
+    let (data, _) = snapshot("old");
+    let aot = dir.path().join("old.aot");
+    std::fs::write(&aot, &data).unwrap();
+    bucket.deploy("old_app", &aot, "").unwrap();
+    bucket.deploy("other_app", &aot, "").unwrap();
+
+    let db = api::db::open("sqlite::memory:").await.unwrap();
+    let master = api::secrets::crypto::MasterKey::from_hex(&"5e".repeat(32)).unwrap();
+    let state = AppState::new(db, bucket, master, dir.path().to_path_buf(), 1 << 20, "http://deploy.test", None);
+    let admin = state.users.create(None, CreateUser { email: "admin@example.com".into(), admin: true }).await.unwrap();
+    state.users.create(None, CreateUser { email: "bob@example.com".into(), admin: false }).await.unwrap();
+
+    assert!(state.apps.adopt("admin", vec!["nope".into()]).await.is_err(), "not in the bucket");
+    assert_eq!(state.apps.adopt("admin", vec!["old_app".into()]).await.unwrap(), ["old_app"]);
+    assert!(state.apps.adopt("bob", vec!["old_app".into()]).await.is_err(), "already admin's");
+    assert_eq!(state.apps.adopt("admin", vec![]).await.unwrap(), ["other_app"], "the rest");
+    assert!(state.apps.adopt("admin", vec![]).await.unwrap().is_empty());
+
+    let router = api::app::router(state);
+    let req = Request::get("/v1/apps").header("authorization", format!("Bearer {}", admin.token)).body(Body::empty()).unwrap();
+    let resp = router.oneshot(req).await.unwrap();
+    let v: Value = serde_json::from_slice(&resp.into_body().collect().await.unwrap().to_bytes()).unwrap();
+    let names: Vec<_> = v.as_array().unwrap().iter().map(|a| a["name"].as_str().unwrap()).collect();
+    assert_eq!(names, ["old_app", "other_app"]);
+}
+
+#[tokio::test]
+async fn nodes_report_what_runs_and_teams_see_it() {
+    let (api, admin) = setup(1 << 20).await;
+    let bob = api.user(&admin, "bob@example.com").await;
+    let (v1, sha1) = snapshot("live");
+    api.upload("bob", &bob, &sha1, &v1).await;
+    assert_eq!(api.send(Method::POST, "/v1/apps/shop/deploys", &bob, json!({ "build": sha1 })).await.0, StatusCode::CREATED);
+    let (s, n) = api.send(Method::POST, "/v1/nodes", &admin, json!({ "name": "node-1" })).await;
+    assert_eq!(s, StatusCode::CREATED, "{n}");
+    let node = n["token"].as_str().unwrap().to_string();
+    assert_eq!(api.get("/v1/apps/shop/live", &bob).await.1["state"], "unknown");
+
+    let now = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).unwrap().as_secs() as i64;
+    let minute = now / 60 * 60 - 60;
+    let mut latency = vec![0; 14];
+    (latency[0], latency[5]) = (95, 5);
+    let report = json!({
+        "cores": 8, "idle_timeout_secs": 60,
+        "apps": [{ "name": "shop", "state": "idle", "version": "abc", "pid": 42, "uptime_secs": 9,
+                   "cpu_percent": 1.5, "mem_bytes": 30_000_000, "mem_limit_bytes": 512_000_000,
+                   "in_flight": 0, "idle_secs": 12, "requests": 100, "starts": 1, "crashes": 0 }],
+        "requests": { "shop": [{ "at": 1, "method": "GET", "path": "/a", "status": 200, "micros": 400, "note": "" }] },
+        "minutes": [{ "app": "shop", "minute": minute, "requests": 100, "s2xx": 97, "s3xx": 0, "s4xx": 2, "s5xx": 1,
+                      "cold_starts": 1, "cpu_micros": 5000, "cpu_samples": 10, "latency": latency,
+                      "paths": { "/orders": 70, "/health": 30 }, "other_paths": 0 }]
+    });
+    assert_eq!(api.send(Method::POST, "/v1/node/report", &bob, report.clone()).await.0, StatusCode::UNAUTHORIZED);
+    let (s, answer) = api.send(Method::POST, "/v1/node/report", &node, report).await;
+    assert_eq!((s, answer["watch"].clone()), (StatusCode::OK, json!([])), "nobody watches live logs yet");
+
+    let (s, live) = api.get("/v1/apps/shop/live", &bob).await;
+    assert_eq!(s, StatusCode::OK);
+    assert_eq!((live["state"].as_str(), live["stops_in_secs"].as_u64()), (Some("idle"), Some(48)));
+    assert_eq!(api.get("/v1/apps", &bob).await.1[0]["runtime"]["state"], "idle");
+
+    let (s, stats) = api.get("/v1/apps/shop/stats?range=1h", &bob).await;
+    assert_eq!(s, StatusCode::OK, "{stats}");
+    let t = &stats["totals"];
+    assert_eq!((t["requests"].as_i64(), t["s5xx"].as_i64(), t["p50_ms"].as_f64(), t["p99_ms"].as_f64()), (Some(100), Some(1), Some(1.0), Some(50.0)));
+    assert_eq!(t["cpu_ms"].as_f64(), Some(0.5));
+    assert_eq!(stats["series"].as_array().unwrap().len(), 60);
+    assert_eq!(stats["series"].as_array().unwrap().iter().map(|p| p["requests"].as_i64().unwrap()).sum::<i64>(), 100);
+    assert_eq!(stats["paths"][0], json!({ "path": "/orders", "requests": 70 }));
+    assert_eq!(api.get("/v1/apps/shop/stats?range=1y", &bob).await.0, StatusCode::BAD_REQUEST);
+
+    // Live logs: while bob's stream is open, the node is told to send shop's
+    // requests, and they reach the stream. Closing it stops them.
+    let req = Request::get("/v1/apps/shop/logs/live").header("authorization", format!("Bearer {bob}")).body(Body::empty()).unwrap();
+    let resp = api.router.clone().oneshot(req).await.unwrap();
+    assert_eq!(resp.headers()["content-type"], "text/event-stream");
+    let mut body = resp.into_body();
+    let line = json!({ "cores": 8, "idle_timeout_secs": 60, "apps": [],
+        "requests": { "shop": [{ "at": 2, "method": "POST", "path": "/orders", "status": 201, "micros": 900, "note": "cold start",
+            "client_ip": "203.0.113.9", "http_version": "HTTP/1.1",
+            "request_headers": [["user-agent", "curl/8"], ["authorization", "[hidden, 14 characters]"]],
+            "response_headers": [["content-type", "application/json"]] }] } });
+    let (_, answer) = api.send(Method::POST, "/v1/node/report", &node, line).await;
+    assert_eq!(answer["watch"], json!(["shop"]));
+    let frame = tokio::time::timeout(std::time::Duration::from_secs(2), body.frame()).await.unwrap().unwrap().unwrap();
+    let text = String::from_utf8(frame.into_data().unwrap().to_vec()).unwrap();
+    assert!(text.starts_with("event: request") && text.contains("\"path\":\"/orders\""), "{text}");
+    assert!(text.contains("\"client_ip\":\"203.0.113.9\"") && text.contains("[\"user-agent\",\"curl/8\"]"), "{text}");
+    drop(body);
+    let quiet = json!({ "cores": 8, "idle_timeout_secs": 60, "apps": [] });
+    assert_eq!(api.send(Method::POST, "/v1/node/report", &node, quiet).await.1["watch"], json!([]), "closed: stopped");
+
+    // Another team sees none of it.
+    let carol = api.user(&admin, "carol@example.com").await;
+    assert_eq!(api.get("/v1/apps/shop/live", &carol).await.0, StatusCode::NOT_FOUND);
+    assert_eq!(api.get("/v1/apps/shop/stats", &carol).await.0, StatusCode::NOT_FOUND);
+    let req = Request::get("/v1/apps/shop/logs/live").header("authorization", format!("Bearer {carol}")).body(Body::empty()).unwrap();
+    assert_eq!(api.router.clone().oneshot(req).await.unwrap().status(), StatusCode::NOT_FOUND);
+}
+
+#[tokio::test]
+async fn nodes_hear_about_deploys_rollbacks_and_removals() {
+    let (api, admin) = setup(1 << 20).await;
+    let (_, n) = api.send(Method::POST, "/v1/nodes", &admin, json!({ "name": "node-1" })).await;
+    let node = n["token"].as_str().unwrap().to_string();
+    let (s, first) = api.get("/v1/node/changes?wait=0", &node).await;
+    assert_eq!((s, first["full"].as_bool()), (StatusCode::OK, Some(true)), "{first}");
+    let epoch = first["epoch"].as_str().unwrap().to_string();
+    let next = |seq: u64| format!("/v1/node/changes?epoch={epoch}&after={seq}&wait=0");
+    let (_, quiet) = api.get(&next(0), &node).await;
+    assert_eq!(quiet["apps"], json!([]));
+
+    let (v1, sha1) = snapshot("feed1");
+    let (v2, sha2) = snapshot("feed2");
+    api.upload("admin", &admin, &sha1, &v1).await;
+    api.upload("admin", &admin, &sha2, &v2).await;
+    api.send(Method::POST, "/v1/apps/shop/deploys", &admin, json!({ "build": sha1 })).await;
+    let (_, c) = api.get(&next(0), &node).await;
+    assert_eq!((c["apps"].clone(), c["full"].as_bool()), (json!(["shop"]), Some(false)));
+    let seq = c["seq"].as_u64().unwrap();
+
+    std::thread::sleep(std::time::Duration::from_millis(1100)); // versions sort by second
+    api.send(Method::POST, "/v1/apps/shop/deploys", &admin, json!({ "build": sha2 })).await;
+    api.send(Method::POST, "/v1/apps/shop/rollback", &admin, json!({})).await;
+    assert_eq!(api.send(Method::DELETE, "/v1/apps/shop/live", &admin, json!({})).await.0, StatusCode::NO_CONTENT);
+    let (_, c) = api.get(&next(seq), &node).await;
+    assert_eq!((c["apps"].clone(), c["seq"].as_u64()), (json!(["shop"]), Some(seq + 3)), "three changes, one app");
+
+    // People can't read the feed.
+    assert_eq!(api.get("/v1/node/changes?wait=0", &admin).await.0, StatusCode::UNAUTHORIZED);
+}
+
+#[tokio::test]
+async fn every_request_is_logged_and_searchable() {
+    let (api, admin) = setup(1 << 20).await;
+    let bob = api.user(&admin, "bob@example.com").await;
+    let (v1, sha1) = snapshot("logs");
+    api.upload("bob", &bob, &sha1, &v1).await;
+    api.send(Method::POST, "/v1/apps/shop/deploys", &bob, json!({ "build": sha1 })).await;
+    let (_, n) = api.send(Method::POST, "/v1/nodes", &admin, json!({ "name": "node-1" })).await;
+    let node = n["token"].as_str().unwrap().to_string();
+
+    let now = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).unwrap().as_millis() as u64;
+    let req = |id: &str, method: &str, path: &str, status: u16| json!({
+        "id": id, "app": "shop", "at": now, "method": method, "path": path, "status": status,
+        "micros": 1200, "note": "", "client_ip": "203.0.113.9", "http_version": "HTTP/1.1", "host": "shop.dod.run",
+        "user_agent": "curl/8", "referer": null, "country": "BD", "request_bytes": null, "response_bytes": 512,
+        "content_type": "application/json"
+    });
+    let report = json!({ "cores": 8, "idle_timeout_secs": 60, "apps": [], "logs": [
+        req("r1", "GET", "/orders?page=2", 200), req("r2", "POST", "/orders", 201),
+        req("r3", "GET", "/nope", 404), req("r4", "GET", "/pay", 503)
+    ] });
+    assert_eq!(api.send(Method::POST, "/v1/node/report", &node, report).await.0, StatusCode::OK);
+
+    let ids = |v: &Value| v["logs"].as_array().unwrap().iter().map(|l| l["id"].as_str().unwrap().to_string()).collect::<Vec<_>>();
+    let (s, page) = api.get("/v1/apps/shop/logs", &bob).await;
+    assert_eq!(s, StatusCode::OK, "{page}");
+    assert_eq!(ids(&page), ["r4", "r3", "r2", "r1"], "newest first");
+    let first = &page["logs"][3];
+    assert_eq!((first["path"].as_str(), first["country"].as_str(), first["node"].as_str()), (Some("/orders?page=2"), Some("BD"), Some("node-1")));
+    assert!(first.get("request_headers").is_none_or(|h| h == &json!([])), "no headers are stored");
+
+    assert_eq!(ids(&api.get("/v1/apps/shop/logs?status=errors", &bob).await.1), ["r4", "r3"]);
+    assert_eq!(ids(&api.get("/v1/apps/shop/logs?status=5xx", &bob).await.1), ["r4"]);
+    assert_eq!(ids(&api.get("/v1/apps/shop/logs?method=post", &bob).await.1), ["r2"]);
+    assert_eq!(ids(&api.get("/v1/apps/shop/logs?search=orders", &bob).await.1), ["r2", "r1"]);
+    let (_, p1) = api.get("/v1/apps/shop/logs?limit=3", &bob).await;
+    assert_eq!(ids(&p1), ["r4", "r3", "r2"]);
+    let next = p1["next"].as_i64().unwrap();
+    let (_, p2) = api.get(&format!("/v1/apps/shop/logs?limit=3&before={next}"), &bob).await;
+    assert_eq!((ids(&p2), p2["next"].clone()), (vec!["r1".to_string()], Value::Null));
+    assert_eq!(api.get("/v1/apps/shop/logs?status=6xx", &bob).await.0, StatusCode::BAD_REQUEST);
+
+    let carol = api.user(&admin, "carol@example.com").await;
+    assert_eq!(api.get("/v1/apps/shop/logs", &carol).await.0, StatusCode::NOT_FOUND);
+}
