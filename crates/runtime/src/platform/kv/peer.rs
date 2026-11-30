@@ -105,7 +105,7 @@ impl Client {
 
 /// Whether a request that failed with `e` may have reached the other node.
 /// Only failures before a connection opened prove it didn't.
-fn may_have_reached(e: &ureq::Error) -> bool {
+pub fn may_have_reached(e: &ureq::Error) -> bool {
     use std::io::ErrorKind;
     use ureq::Timeout;
     match e {
@@ -119,15 +119,16 @@ fn may_have_reached(e: &ureq::Error) -> bool {
     }
 }
 
-/// Answers other nodes' requests on `listener`.
-pub async fn serve(listener: TcpListener, kv: Arc<Kv>, token: String) {
+/// Answers other nodes' requests on `listener`: kv (`/kv/...`) and, with
+/// `objects`, durable objects (`/do/...`).
+pub async fn serve(listener: TcpListener, kv: Arc<Kv>, objects: Option<Arc<crate::platform::objects::Objects>>, token: String) {
     let token = Arc::new(format!("Bearer {token}"));
     loop {
         let Ok((stream, _)) = listener.accept().await else { continue };
-        let (kv, token) = (kv.clone(), token.clone());
+        let (kv, objects, token) = (kv.clone(), objects.clone(), token.clone());
         tokio::spawn(async move {
             let svc = service_fn(move |req: hyper::Request<hyper::body::Incoming>| {
-                let (kv, token) = (kv.clone(), token.clone());
+                let (kv, objects, token) = (kv.clone(), objects.clone(), token.clone());
                 async move {
                     let ok = req.headers().get("authorization").is_some_and(|v| {
                         let v = v.as_bytes();
@@ -137,6 +138,12 @@ pub async fn serve(listener: TcpListener, kv: Arc<Kv>, token: String) {
                         return Ok::<_, hyper::Error>(crate::platform::error(hyper::StatusCode::UNAUTHORIZED, "bad peer token"));
                     }
                     let path = req.uri().path().to_string();
+                    if let (Some(o), true) = (&objects, path.starts_with("/do/")) {
+                        return Ok(crate::platform::objects::peer_http(o, &path, req).await);
+                    }
+                    if let (Some(o), true) = (&objects, path.starts_with("/ws/")) {
+                        return Ok(crate::platform::sockets::peer_tunnel(o, &path, req));
+                    }
                     let Some((app, rest)) = path.strip_prefix("/kv/").and_then(|r| r.split_once('/')) else {
                         return Ok(crate::platform::error(hyper::StatusCode::NOT_FOUND, "no such endpoint"));
                     };
@@ -144,7 +151,7 @@ pub async fn serve(listener: TcpListener, kv: Arc<Kv>, token: String) {
                     Ok(crate::platform::kv_http(kv, app, &rest, None, true, req).await)
                 }
             });
-            if let Err(e) = http1::Builder::new().serve_connection(TokioIo::new(stream), svc).await {
+            if let Err(e) = http1::Builder::new().serve_connection(TokioIo::new(stream), svc).with_upgrades().await {
                 log(Event::Warn, "-", format!("kv peer connection: {e}"));
             }
         });

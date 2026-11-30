@@ -32,7 +32,7 @@ import {
   TableRow,
 } from "@workspace/ui/components/table"
 import { ToggleGroup, ToggleGroupItem } from "@workspace/ui/components/toggle-group"
-import { Bar, BarChart, CartesianGrid, Line, LineChart, XAxis, YAxis } from "recharts"
+import { Bar, BarChart, CartesianGrid, ComposedChart, Line, LineChart, XAxis, YAxis } from "recharts"
 
 import { ApiErrorAlert } from "@/components/api-error"
 
@@ -53,6 +53,19 @@ const statusConfig = {
 const latencyConfig = {
   p95_ms: { label: "p95", color: "var(--chart-1)" },
 } satisfies ChartConfig
+
+const cpuConfig = {
+  cpu_percent: { label: "Average", color: "var(--chart-1)" },
+  cpu_peak_percent: { label: "Peak", color: "var(--chart-4)" },
+} satisfies ChartConfig
+
+const memConfig = {
+  mem_mb: { label: "Average", color: "var(--chart-2)" },
+  mem_peak_mb: { label: "Peak", color: "var(--chart-4)" },
+} satisfies ChartConfig
+
+const mb = (b: number | null | undefined) => (b == null ? null : Math.round((b / 1024 / 1024) * 10) / 10)
+const pct = (v: number | null | undefined) => (v == null ? "-" : `${v < 10 ? v.toFixed(1) : Math.round(v)}%`)
 
 /** `1 ms`, `25 ms`, `2.5 s`: a latency bucket's upper bound. */
 function ms(v: number | null | undefined) {
@@ -137,6 +150,81 @@ function Analytics() {
               </ChartContainer>
             </CardContent>
           </Card>
+
+          <div className="grid gap-6 lg:grid-cols-2">
+            <Card>
+              <CardHeader>
+                <CardTitle>CPU</CardTitle>
+                <CardDescription>
+                  While running, in % of one core (100% = a whole core). Average{" "}
+                  {pct(stats.data.totals.cpu_percent)}, peak {pct(stats.data.totals.cpu_peak_percent)}. Gaps:
+                  the app was asleep.
+                </CardDescription>
+              </CardHeader>
+              <CardContent>
+                <ChartContainer config={cpuConfig} className="aspect-auto h-56 w-full">
+                  {/* Bars, not lines: an app that sleeps between minutes has
+                      lone points, which a line can't show. */}
+                  <ComposedChart data={stats.data.series}>
+                    <CartesianGrid vertical={false} />
+                    <XAxis dataKey="at" tickFormatter={tick} tickLine={false} axisLine={false} minTickGap={32} />
+                    <YAxis tickLine={false} axisLine={false} width={48} unit="%" />
+                    <ChartTooltip content={<ChartTooltipContent labelFormatter={(_, p) => tick(p[0]?.payload?.at ?? 0)} />} />
+                    <ChartLegend content={<ChartLegendContent />} />
+                    <Bar dataKey="cpu_percent" fill="var(--color-cpu_percent)" isAnimationActive={false} />
+                    <Line
+                      dataKey="cpu_peak_percent"
+                      type="monotone"
+                      stroke="var(--color-cpu_peak_percent)"
+                      strokeWidth={1.5}
+                      strokeDasharray="4 3"
+                      dot={{ r: 2 }}
+                      connectNulls={false}
+                      isAnimationActive={false}
+                    />
+                  </ComposedChart>
+                </ChartContainer>
+              </CardContent>
+            </Card>
+
+            <Card>
+              <CardHeader>
+                <CardTitle>Memory</CardTitle>
+                <CardDescription>
+                  While running, all nodes together. Average {mb(stats.data.totals.mem_bytes) ?? "-"} MB, peak{" "}
+                  {mb(stats.data.totals.mem_peak_bytes) ?? "-"} MB. Asleep, it uses none.
+                </CardDescription>
+              </CardHeader>
+              <CardContent>
+                <ChartContainer config={memConfig} className="aspect-auto h-56 w-full">
+                  <ComposedChart
+                    data={stats.data.series.map((p) => ({
+                      at: p.at,
+                      mem_mb: mb(p.mem_bytes),
+                      mem_peak_mb: mb(p.mem_peak_bytes),
+                    }))}
+                  >
+                    <CartesianGrid vertical={false} />
+                    <XAxis dataKey="at" tickFormatter={tick} tickLine={false} axisLine={false} minTickGap={32} />
+                    <YAxis tickLine={false} axisLine={false} width={56} unit=" MB" />
+                    <ChartTooltip content={<ChartTooltipContent labelFormatter={(_, p) => tick(p[0]?.payload?.at ?? 0)} />} />
+                    <ChartLegend content={<ChartLegendContent />} />
+                    <Bar dataKey="mem_mb" fill="var(--color-mem_mb)" isAnimationActive={false} />
+                    <Line
+                      dataKey="mem_peak_mb"
+                      type="monotone"
+                      stroke="var(--color-mem_peak_mb)"
+                      strokeWidth={1.5}
+                      strokeDasharray="4 3"
+                      dot={{ r: 2 }}
+                      connectNulls={false}
+                      isAnimationActive={false}
+                    />
+                  </ComposedChart>
+                </ChartContainer>
+              </CardContent>
+            </Card>
+          </div>
 
           <div className="grid gap-6 lg:grid-cols-5">
             <Card className="lg:col-span-3">

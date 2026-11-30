@@ -10,6 +10,10 @@ import * as zod from 'zod';
 export const StatsTotals = zod.object({
   "cold_starts": zod.int(),
   "cpu_ms": zod.number().nullish().describe('Mean CPU time of requests measured alone, in ms.'),
+  "cpu_peak_percent": zod.number().nullish(),
+  "cpu_percent": zod.number().nullish().describe('CPU of the app\'s processes while they ran, percent of one core: the\naverage and the highest sample. None if it never ran.'),
+  "mem_bytes": zod.int().nullish().describe('Memory of the app\'s processes while they ran, bytes.'),
+  "mem_peak_bytes": zod.int().nullish(),
   "p50_ms": zod.number().nullish().describe('Upper bounds of the percentile\'s latency bucket, in ms; none without\nrequests.'),
   "p95_ms": zod.number().nullish(),
   "p99_ms": zod.number().nullish(),

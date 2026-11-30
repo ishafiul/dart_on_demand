@@ -235,7 +235,7 @@ async fn forwards_to_the_owner() {
     })
     .await
     .unwrap();
-    tokio::spawn(peer::serve(listener, a.clone(), "secret".into()));
+    tokio::spawn(peer::serve(listener, a.clone(), None, "secret".into()));
     let (a2, b2) = (a.clone(), b.clone());
     tokio::task::spawn_blocking(move || {
         put(&a2, "k", "from a");

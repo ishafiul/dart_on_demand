@@ -17,9 +17,13 @@ export const nodeReportAppsItemIdleTimeoutSecsMin = 0;
 
 export const nodeReportAppsItemInFlightMin = 0;
 
+export const nodeReportAppsItemKvWritesMin = 0;
+
 export const nodeReportAppsItemMemBytesMin = 0;
 
 export const nodeReportAppsItemMemLimitBytesMin = 0;
+
+export const nodeReportAppsItemObjectSocketsMinOne = 0;
 
 export const nodeReportAppsItemPidMin = 0;
 
@@ -28,6 +32,8 @@ export const nodeReportAppsItemRequestsMin = 0;
 export const nodeReportAppsItemStartsMin = 0;
 
 export const nodeReportAppsItemUptimeSecsMin = 0;
+
+export const nodeReportAppsItemWsOpenMin = 0;
 
 export const nodeReportCoresMin = 0;
 
@@ -74,15 +80,18 @@ export const NodeReport = zod.object({
   "idle_secs": zod.int().min(nodeReportAppsItemIdleSecsMin).describe('Since its last request ended.'),
   "idle_timeout_secs": zod.int().min(nodeReportAppsItemIdleTimeoutSecsMin).nullish().describe('Its own idle timeout, when running (else the node\'s applies).'),
   "in_flight": zod.int().min(nodeReportAppsItemInFlightMin),
+  "kv_writes": zod.int().min(nodeReportAppsItemKvWritesMin).optional().describe('kv and durable object writes this month in the cells the node knows.'),
   "mem_bytes": zod.int().min(nodeReportAppsItemMemBytesMin).nullish(),
   "mem_limit_bytes": zod.int().min(nodeReportAppsItemMemLimitBytesMin).nullish(),
   "name": zod.string(),
+  "object_sockets": zod.record(zod.string(), zod.int().min(nodeReportAppsItemObjectSocketsMinOne)).optional().describe('Its durable objects\' WebSockets the node holds, per binding.'),
   "pid": zod.int().min(nodeReportAppsItemPidMin).nullish(),
   "requests": zod.int().min(nodeReportAppsItemRequestsMin).describe('Counted since the node started.'),
   "starts": zod.int().min(nodeReportAppsItemStartsMin),
   "state": zod.string().describe('`serving` (requests in flight), `idle` (running, waiting) or `stopped`.'),
   "uptime_secs": zod.int().min(nodeReportAppsItemUptimeSecsMin).nullish(),
-  "version": zod.string().nullish()
+  "version": zod.string().nullish(),
+  "ws_open": zod.int().min(nodeReportAppsItemWsOpenMin).optional().describe('WebSockets the app serves itself, open now on the node.')
 }).describe('One app on one node.')),
   "cores": zod.int().min(nodeReportCoresMin).describe('Cores on the node (CPU % is per core: 200% = two cores).'),
   "idle_timeout_secs": zod.int().min(nodeReportIdleTimeoutSecsMin),
@@ -116,9 +125,13 @@ export const NodeReport = zod.object({
   "minutes": zod.array(zod.object({
   "app": zod.string(),
   "cold_starts": zod.int(),
+  "cpu_centi_max": zod.int().optional(),
+  "cpu_centi_sum": zod.int().optional(),
   "cpu_micros": zod.int(),
   "cpu_samples": zod.int(),
   "latency": zod.array(zod.int()).describe('Requests per latency bucket (`LATENCY_BUCKETS_MS`, plus one slower).'),
+  "mem_max": zod.int().optional(),
+  "mem_sum": zod.int().optional(),
   "minute": zod.int().describe('Unix time of the minute\'s start, in seconds.'),
   "other_paths": zod.int().optional(),
   "paths": zod.record(zod.string(), zod.int()).optional().describe('Requests per path, the busiest 50.'),
@@ -126,7 +139,8 @@ export const NodeReport = zod.object({
   "s2xx": zod.int(),
   "s3xx": zod.int(),
   "s4xx": zod.int(),
-  "s5xx": zod.int()
+  "s5xx": zod.int(),
+  "samples": zod.int().optional().describe('The process sampled while it ran: how many times, the sums and peaks\nof CPU (hundredths of a percent of one core) and memory (bytes).')
 }).describe('One app\'s requests in one minute, from a node.')).optional().describe('Per-minute summaries that finished since the last report.'),
   "requests": zod.record(zod.string(), zod.array(zod.object({
   "app": zod.string().optional(),

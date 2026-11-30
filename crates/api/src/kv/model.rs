@@ -6,13 +6,47 @@ use utoipa::{IntoParams, ToSchema};
 pub struct KvOverview {
     /// The month writes are counted in, UTC: `2026-11`.
     pub month: String,
-    /// Writes (puts and deletes) this month, over all its stores.
+    /// Writes (puts and deletes) this month, over all its stores and durable
+    /// objects.
     pub writes: u64,
     /// Writes allowed per month; none means no limit.
     pub write_limit: Option<u64>,
     /// When the count starts again: `2026-12-01`.
     pub resets_on: String,
     pub stores: Vec<KvStore>,
+    /// Its durable object namespaces.
+    pub objects: Vec<KvObjects>,
+    /// What is open or waiting right now.
+    pub live: KvLive,
+}
+
+/// Right now, over all nodes.
+#[derive(Serialize, ToSchema)]
+pub struct KvLive {
+    /// WebSockets the app serves itself (they keep it awake).
+    pub websockets: u64,
+    /// Its durable objects' WebSockets, held by the nodes (the app can sleep).
+    pub object_websockets: u64,
+    /// Durable object alarms waiting to fire.
+    pub alarms: u64,
+    /// When the next one is due, ms since the epoch.
+    pub next_alarm: Option<u64>,
+}
+
+/// A `[[durable_objects]]` namespace.
+#[derive(Serialize, ToSchema)]
+pub struct KvObjects {
+    pub binding: String,
+    /// In the live version's settings.
+    pub declared: bool,
+    /// Objects with storage in the bucket.
+    pub objects: u64,
+    /// Open WebSockets of these objects.
+    pub websockets: u64,
+    /// Alarms waiting to fire.
+    pub alarms: u64,
+    /// When the next one is due, ms since the epoch.
+    pub next_alarm: Option<u64>,
 }
 
 /// One store (a `[[kv]]` binding).

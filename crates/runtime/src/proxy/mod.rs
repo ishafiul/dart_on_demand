@@ -15,6 +15,7 @@ pub mod body;
 pub mod conn;
 pub mod forward;
 pub mod handler;
+mod ws;
 pub mod reqlog;
 pub mod resolve;
 
@@ -61,7 +62,7 @@ pub fn serve(node: Arc<Node>, listeners: Vec<TcpListener>) {
                 tokio::spawn(async move {
                     let ctx = Arc::new(conn::ConnCtx::from(Some(peer)));
                     let svc = service_fn(move |req| handler::handle(node.clone(), ctx.clone(), req));
-                    let _ = http1::Builder::new().serve_connection(TokioIo::new(stream), svc).await;
+                    let _ = http1::Builder::new().serve_connection(TokioIo::new(stream), svc).with_upgrades().await;
                 });
             }
         });

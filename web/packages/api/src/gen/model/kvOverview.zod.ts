@@ -7,6 +7,22 @@
  */
 import * as zod from 'zod';
 
+export const kvOverviewLiveAlarmsMin = 0;
+
+export const kvOverviewLiveNextAlarmMin = 0;
+
+export const kvOverviewLiveObjectWebsocketsMin = 0;
+
+export const kvOverviewLiveWebsocketsMin = 0;
+
+export const kvOverviewObjectsItemAlarmsMin = 0;
+
+export const kvOverviewObjectsItemNextAlarmMin = 0;
+
+export const kvOverviewObjectsItemObjectsMin = 0;
+
+export const kvOverviewObjectsItemWebsocketsMin = 0;
+
 export const kvOverviewStoresItemBytesMin = 0;
 
 export const kvOverviewStoresItemKeysMin = 0;
@@ -19,7 +35,21 @@ export const kvOverviewWritesMin = 0;
 
 
 export const KvOverview = zod.object({
+  "live": zod.object({
+  "alarms": zod.int().min(kvOverviewLiveAlarmsMin).describe('Durable object alarms waiting to fire.'),
+  "next_alarm": zod.int().min(kvOverviewLiveNextAlarmMin).nullish().describe('When the next one is due, ms since the epoch.'),
+  "object_websockets": zod.int().min(kvOverviewLiveObjectWebsocketsMin).describe('Its durable objects\' WebSockets, held by the nodes (the app can sleep).'),
+  "websockets": zod.int().min(kvOverviewLiveWebsocketsMin).describe('WebSockets the app serves itself (they keep it awake).')
+}).describe('What is open or waiting right now.'),
   "month": zod.string().describe('The month writes are counted in, UTC: `2026-11`.'),
+  "objects": zod.array(zod.object({
+  "alarms": zod.int().min(kvOverviewObjectsItemAlarmsMin).describe('Alarms waiting to fire.'),
+  "binding": zod.string(),
+  "declared": zod.boolean().describe('In the live version\'s settings.'),
+  "next_alarm": zod.int().min(kvOverviewObjectsItemNextAlarmMin).nullish().describe('When the next one is due, ms since the epoch.'),
+  "objects": zod.int().min(kvOverviewObjectsItemObjectsMin).describe('Objects with storage in the bucket.'),
+  "websockets": zod.int().min(kvOverviewObjectsItemWebsocketsMin).describe('Open WebSockets of these objects.')
+}).describe('A `[[durable_objects]]` namespace.')).describe('Its durable object namespaces.'),
   "resets_on": zod.string().describe('When the count starts again: `2026-12-01`.'),
   "stores": zod.array(zod.object({
   "binding": zod.string(),
@@ -30,7 +60,7 @@ export const KvOverview = zod.object({
   "writes": zod.int().min(kvOverviewStoresItemWritesMin).describe('Writes this month.')
 }).describe('One store (a `[[kv]]` binding).')),
   "write_limit": zod.int().min(kvOverviewWriteLimitMin).nullish().describe('Writes allowed per month; none means no limit.'),
-  "writes": zod.int().min(kvOverviewWritesMin).describe('Writes (puts and deletes) this month, over all its stores.')
+  "writes": zod.int().min(kvOverviewWritesMin).describe('Writes (puts and deletes) this month, over all its stores and durable\nobjects.')
 }).describe('An app\'s stores and its writes this month.')
 
 export type KvOverview = zod.input<typeof KvOverview>;

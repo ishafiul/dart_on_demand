@@ -74,6 +74,13 @@ struct AppReport {
     crashes: u64,
     /// Stopped before the idle timeout to free memory.
     early_stops: u64,
+    /// kv and durable object writes this month (UTC) in the cells this node
+    /// knows, against the monthly limit.
+    kv_writes: u64,
+    /// WebSockets the app serves itself, open now.
+    ws_open: u64,
+    /// Its durable objects' WebSockets held by this node, per binding.
+    object_sockets: std::collections::BTreeMap<String, u64>,
 }
 
 pub async fn run(node: Arc<Node>, api: String, token: String) {
@@ -93,6 +100,16 @@ pub async fn run(node: Arc<Node>, api: String, token: String) {
     loop {
         tokio::time::sleep(if recent::any_watched() { WATCHED_EVERY } else { EVERY }).await;
         let apps = node.apps.all();
+        // Reads the cells' counts from disk: off the async threads.
+        let kv_writes: std::collections::HashMap<String, u64> = {
+            let (kv, names) = (node.supervisor.platform.kv.clone(), apps.iter().map(|a| a.name().to_string()).collect::<Vec<_>>());
+            tokio::task::spawn_blocking(move || {
+                let month = crate::platform::kv::month(crate::platform::kv::now_ms());
+                names.into_iter().map(|n| (kv.known_writes(&n, &month, true), n)).map(|(w, n)| (n, w)).collect()
+            })
+            .await
+            .unwrap_or_default()
+        };
         let pids: Vec<Pid> = apps.iter().filter_map(|a| a.instance()).map(|i| Pid::from_u32(i.pid)).collect();
         sys.refresh_processes_specifics(ProcessesToUpdate::Some(&pids), true, kind);
         let report = Report {
@@ -103,6 +120,10 @@ pub async fn run(node: Arc<Node>, api: String, token: String) {
                 .map(|a| {
                     let i = a.instance();
                     let usage = i.as_ref().and_then(|i| sys.process(Pid::from_u32(i.pid)));
+                    // For the CPU and memory charts.
+                    if let Some(p) = usage {
+                        minutes::sample(a.name(), p.cpu_usage(), p.memory());
+                    }
                     let in_flight = a.in_flight();
                     AppReport {
                         name: a.name().to_string(),
@@ -124,6 +145,9 @@ pub async fn run(node: Arc<Node>, api: String, token: String) {
                         starts: a.counters.starts.load(Ordering::Relaxed),
                         crashes: a.counters.crashes.load(Ordering::Relaxed),
                         early_stops: a.counters.early_stops.load(Ordering::Relaxed),
+                        kv_writes: kv_writes.get(a.name()).copied().unwrap_or(0),
+                        ws_open: a.counters.ws_open.load(Ordering::Relaxed),
+                        object_sockets: node.supervisor.platform.objects.sockets.by_binding(a.name()),
                     }
                 })
                 .collect(),

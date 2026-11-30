@@ -10,9 +10,13 @@ import * as zod from 'zod';
 export const MinuteReport = zod.object({
   "app": zod.string(),
   "cold_starts": zod.int(),
+  "cpu_centi_max": zod.int().optional(),
+  "cpu_centi_sum": zod.int().optional(),
   "cpu_micros": zod.int(),
   "cpu_samples": zod.int(),
   "latency": zod.array(zod.int()).describe('Requests per latency bucket (`LATENCY_BUCKETS_MS`, plus one slower).'),
+  "mem_max": zod.int().optional(),
+  "mem_sum": zod.int().optional(),
   "minute": zod.int().describe('Unix time of the minute\'s start, in seconds.'),
   "other_paths": zod.int().optional(),
   "paths": zod.record(zod.string(), zod.int()).optional().describe('Requests per path, the busiest 50.'),
@@ -20,7 +24,8 @@ export const MinuteReport = zod.object({
   "s2xx": zod.int(),
   "s3xx": zod.int(),
   "s4xx": zod.int(),
-  "s5xx": zod.int()
+  "s5xx": zod.int(),
+  "samples": zod.int().optional().describe('The process sampled while it ran: how many times, the sums and peaks\nof CPU (hundredths of a percent of one core) and memory (bytes).')
 }).describe('One app\'s requests in one minute, from a node.')
 
 export type MinuteReport = zod.input<typeof MinuteReport>;

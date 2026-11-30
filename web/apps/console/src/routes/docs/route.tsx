@@ -11,6 +11,7 @@ const pages = [
   { to: "/docs", label: "Overview", exact: true },
   { to: "/docs/runner", label: "How the runner works", exact: false },
   { to: "/docs/kv", label: "Storing data (KV)", exact: false },
+  { to: "/docs/objects", label: "Durable objects", exact: false },
 ] as const
 
 function DocsLayout() {

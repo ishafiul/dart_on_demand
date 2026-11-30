@@ -17,9 +17,13 @@ export const appReportIdleTimeoutSecsMin = 0;
 
 export const appReportInFlightMin = 0;
 
+export const appReportKvWritesMin = 0;
+
 export const appReportMemBytesMin = 0;
 
 export const appReportMemLimitBytesMin = 0;
+
+export const appReportObjectSocketsMinOne = 0;
 
 export const appReportPidMin = 0;
 
@@ -29,6 +33,8 @@ export const appReportStartsMin = 0;
 
 export const appReportUptimeSecsMin = 0;
 
+export const appReportWsOpenMin = 0;
+
 
 export const AppReport = zod.object({
   "cpu_percent": zod.number().nullish().describe('Per core: 100 = one full core.'),
@@ -37,15 +43,18 @@ export const AppReport = zod.object({
   "idle_secs": zod.int().min(appReportIdleSecsMin).describe('Since its last request ended.'),
   "idle_timeout_secs": zod.int().min(appReportIdleTimeoutSecsMin).nullish().describe('Its own idle timeout, when running (else the node\'s applies).'),
   "in_flight": zod.int().min(appReportInFlightMin),
+  "kv_writes": zod.int().min(appReportKvWritesMin).optional().describe('kv and durable object writes this month in the cells the node knows.'),
   "mem_bytes": zod.int().min(appReportMemBytesMin).nullish(),
   "mem_limit_bytes": zod.int().min(appReportMemLimitBytesMin).nullish(),
   "name": zod.string(),
+  "object_sockets": zod.record(zod.string(), zod.int().min(appReportObjectSocketsMinOne)).optional().describe('Its durable objects\' WebSockets the node holds, per binding.'),
   "pid": zod.int().min(appReportPidMin).nullish(),
   "requests": zod.int().min(appReportRequestsMin).describe('Counted since the node started.'),
   "starts": zod.int().min(appReportStartsMin),
   "state": zod.string().describe('`serving` (requests in flight), `idle` (running, waiting) or `stopped`.'),
   "uptime_secs": zod.int().min(appReportUptimeSecsMin).nullish(),
-  "version": zod.string().nullish()
+  "version": zod.string().nullish(),
+  "ws_open": zod.int().min(appReportWsOpenMin).optional().describe('WebSockets the app serves itself, open now on the node.')
 }).describe('One app on one node.')
 
 export type AppReport = zod.input<typeof AppReport>;

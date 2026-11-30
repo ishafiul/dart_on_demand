@@ -2454,6 +2454,12 @@
             "format": "int64",
             "minimum": 0
           },
+          "kv_writes": {
+            "type": "integer",
+            "format": "int64",
+            "description": "kv and durable object writes this month in the cells the node knows.",
+            "minimum": 0
+          },
           "mem_bytes": {
             "type": [
               "integer",
@@ -2472,6 +2478,18 @@
           },
           "name": {
             "type": "string"
+          },
+          "object_sockets": {
+            "type": "object",
+            "description": "Its durable objects' WebSockets the node holds, per binding.",
+            "additionalProperties": {
+              "type": "integer",
+              "format": "int64",
+              "minimum": 0
+            },
+            "propertyNames": {
+              "type": "string"
+            }
           },
           "pid": {
             "type": [
@@ -2509,6 +2527,12 @@
               "string",
               "null"
             ]
+          },
+          "ws_open": {
+            "type": "integer",
+            "format": "int64",
+            "description": "WebSockets the app serves itself, open now on the node.",
+            "minimum": 0
           }
         }
       },
@@ -3013,6 +3037,91 @@
           }
         }
       },
+      "KvLive": {
+        "type": "object",
+        "description": "Right now, over all nodes.",
+        "required": [
+          "websockets",
+          "object_websockets",
+          "alarms"
+        ],
+        "properties": {
+          "alarms": {
+            "type": "integer",
+            "format": "int64",
+            "description": "Durable object alarms waiting to fire.",
+            "minimum": 0
+          },
+          "next_alarm": {
+            "type": [
+              "integer",
+              "null"
+            ],
+            "format": "int64",
+            "description": "When the next one is due, ms since the epoch.",
+            "minimum": 0
+          },
+          "object_websockets": {
+            "type": "integer",
+            "format": "int64",
+            "description": "Its durable objects' WebSockets, held by the nodes (the app can sleep).",
+            "minimum": 0
+          },
+          "websockets": {
+            "type": "integer",
+            "format": "int64",
+            "description": "WebSockets the app serves itself (they keep it awake).",
+            "minimum": 0
+          }
+        }
+      },
+      "KvObjects": {
+        "type": "object",
+        "description": "A `[[durable_objects]]` namespace.",
+        "required": [
+          "binding",
+          "declared",
+          "objects",
+          "websockets",
+          "alarms"
+        ],
+        "properties": {
+          "alarms": {
+            "type": "integer",
+            "format": "int64",
+            "description": "Alarms waiting to fire.",
+            "minimum": 0
+          },
+          "binding": {
+            "type": "string"
+          },
+          "declared": {
+            "type": "boolean",
+            "description": "In the live version's settings."
+          },
+          "next_alarm": {
+            "type": [
+              "integer",
+              "null"
+            ],
+            "format": "int64",
+            "description": "When the next one is due, ms since the epoch.",
+            "minimum": 0
+          },
+          "objects": {
+            "type": "integer",
+            "format": "int64",
+            "description": "Objects with storage in the bucket.",
+            "minimum": 0
+          },
+          "websockets": {
+            "type": "integer",
+            "format": "int64",
+            "description": "Open WebSockets of these objects.",
+            "minimum": 0
+          }
+        }
+      },
       "KvOverview": {
         "type": "object",
         "description": "An app's stores and its writes this month.",
@@ -3020,12 +3129,25 @@
           "month",
           "writes",
           "resets_on",
-          "stores"
+          "stores",
+          "objects",
+          "live"
         ],
         "properties": {
+          "live": {
+            "$ref": "#/components/schemas/KvLive",
+            "description": "What is open or waiting right now."
+          },
           "month": {
             "type": "string",
             "description": "The month writes are counted in, UTC: `2026-11`."
+          },
+          "objects": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/KvObjects"
+            },
+            "description": "Its durable object namespaces."
           },
           "resets_on": {
             "type": "string",
@@ -3049,7 +3171,7 @@
           "writes": {
             "type": "integer",
             "format": "int64",
-            "description": "Writes (puts and deletes) this month, over all its stores.",
+            "description": "Writes (puts and deletes) this month, over all its stores and durable\nobjects.",
             "minimum": 0
           }
         }
@@ -3265,6 +3387,14 @@
             "type": "integer",
             "format": "int64"
           },
+          "cpu_centi_max": {
+            "type": "integer",
+            "format": "int64"
+          },
+          "cpu_centi_sum": {
+            "type": "integer",
+            "format": "int64"
+          },
           "cpu_micros": {
             "type": "integer",
             "format": "int64"
@@ -3280,6 +3410,14 @@
               "format": "int64"
             },
             "description": "Requests per latency bucket (`LATENCY_BUCKETS_MS`, plus one slower)."
+          },
+          "mem_max": {
+            "type": "integer",
+            "format": "int64"
+          },
+          "mem_sum": {
+            "type": "integer",
+            "format": "int64"
           },
           "minute": {
             "type": "integer",
@@ -3320,6 +3458,11 @@
           "s5xx": {
             "type": "integer",
             "format": "int64"
+          },
+          "samples": {
+            "type": "integer",
+            "format": "int64",
+            "description": "The process sampled while it ran: how many times, the sums and peaks\nof CPU (hundredths of a percent of one core) and memory (bytes)."
           }
         }
       },
@@ -3756,6 +3899,36 @@
             "format": "int64",
             "description": "Unix time of the point's start, in seconds."
           },
+          "cpu_peak_percent": {
+            "type": [
+              "number",
+              "null"
+            ],
+            "format": "double"
+          },
+          "cpu_percent": {
+            "type": [
+              "number",
+              "null"
+            ],
+            "format": "double",
+            "description": "CPU in percent of one core, all nodes together, averaged over the\nminutes the app ran in this point; and the highest sample. None\nwhile it slept."
+          },
+          "mem_bytes": {
+            "type": [
+              "integer",
+              "null"
+            ],
+            "format": "int64",
+            "description": "Memory in bytes, all nodes together, the same way."
+          },
+          "mem_peak_bytes": {
+            "type": [
+              "integer",
+              "null"
+            ],
+            "format": "int64"
+          },
           "p95_ms": {
             "type": [
               "number",
@@ -3807,6 +3980,36 @@
             ],
             "format": "double",
             "description": "Mean CPU time of requests measured alone, in ms."
+          },
+          "cpu_peak_percent": {
+            "type": [
+              "number",
+              "null"
+            ],
+            "format": "double"
+          },
+          "cpu_percent": {
+            "type": [
+              "number",
+              "null"
+            ],
+            "format": "double",
+            "description": "CPU of the app's processes while they ran, percent of one core: the\naverage and the highest sample. None if it never ran."
+          },
+          "mem_bytes": {
+            "type": [
+              "integer",
+              "null"
+            ],
+            "format": "int64",
+            "description": "Memory of the app's processes while they ran, bytes."
+          },
+          "mem_peak_bytes": {
+            "type": [
+              "integer",
+              "null"
+            ],
+            "format": "int64"
           },
           "p50_ms": {
             "type": [

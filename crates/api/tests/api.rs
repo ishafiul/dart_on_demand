@@ -578,7 +578,9 @@ async fn nodes_report_what_runs_and_teams_see_it() {
         "requests": { "shop": [{ "at": 1, "method": "GET", "path": "/a", "status": 200, "micros": 400, "note": "" }] },
         "minutes": [{ "app": "shop", "minute": minute, "requests": 100, "s2xx": 97, "s3xx": 0, "s4xx": 2, "s5xx": 1,
                       "cold_starts": 1, "cpu_micros": 5000, "cpu_samples": 10, "latency": latency,
-                      "paths": { "/orders": 70, "/health": 30 }, "other_paths": 0 }]
+                      "paths": { "/orders": 70, "/health": 30 }, "other_paths": 0,
+                      "samples": 30, "cpu_centi_sum": 30 * 1250, "cpu_centi_max": 5000,
+                      "mem_sum": 30 * 40_000_000i64, "mem_max": 60_000_000 }]
     });
     assert_eq!(api.send(Method::POST, "/v1/node/report", &bob, report.clone()).await.0, StatusCode::UNAUTHORIZED);
     let (s, answer) = api.send(Method::POST, "/v1/node/report", &node, report).await;
@@ -594,6 +596,12 @@ async fn nodes_report_what_runs_and_teams_see_it() {
     let t = &stats["totals"];
     assert_eq!((t["requests"].as_i64(), t["s5xx"].as_i64(), t["p50_ms"].as_f64(), t["p99_ms"].as_f64()), (Some(100), Some(1), Some(1.0), Some(50.0)));
     assert_eq!(t["cpu_ms"].as_f64(), Some(0.5));
+    // CPU and memory while it ran: average and peak.
+    assert_eq!((t["cpu_percent"].as_f64(), t["cpu_peak_percent"].as_f64()), (Some(12.5), Some(50.0)));
+    assert_eq!((t["mem_bytes"].as_i64(), t["mem_peak_bytes"].as_i64()), (Some(40_000_000), Some(60_000_000)));
+    let with_usage: Vec<&Value> = stats["series"].as_array().unwrap().iter().filter(|p| !p["cpu_percent"].is_null()).collect();
+    assert_eq!(with_usage.len(), 1, "only the minute it ran");
+    assert_eq!(with_usage[0]["mem_bytes"], 40_000_000);
     assert_eq!(stats["series"].as_array().unwrap().len(), 60);
     assert_eq!(stats["series"].as_array().unwrap().iter().map(|p| p["requests"].as_i64().unwrap()).sum::<i64>(), 100);
     assert_eq!(stats["paths"][0], json!({ "path": "/orders", "requests": 70 }));
@@ -714,7 +722,7 @@ async fn kv_stores_usage_and_keys() {
     let carol = api.user(&admin, "carol@example.com").await;
     let (v1, sha1) = snapshot("kv");
     api.upload("bob", &bob, &sha1, &v1).await;
-    let settings = "[[kv]]\nbinding = \"CACHE\"\n\n[[kv]]\nbinding = \"NOTES\"\n";
+    let settings = "[[kv]]\nbinding = \"CACHE\"\n\n[[kv]]\nbinding = \"NOTES\"\n\n[[durable_objects]]\nbinding = \"COUNTERS\"\n";
     assert_eq!(api.send(Method::POST, "/v1/apps/shop/deploys", &bob, json!({ "build": sha1, "settings": settings })).await.0, StatusCode::CREATED);
 
     // CACHE written the way a node writes it; NOTES never written.
@@ -735,8 +743,21 @@ async fn kv_stores_usage_and_keys() {
     );
     st.put(&LogName { first: 1, last: 1, epoch: 1 }.key(&prefix), &Segment::encode(false, 1, 1, 1, &ops)).unwrap();
 
+    // A durable object's cell: counted as an object, not listed as a store.
+    let obj = cell_prefix("shop", &format!("COUNTERS.{}", "ab".repeat(32)));
+    st.put(&format!("{obj}owner.json"), &serde_json::to_vec(&owner).unwrap()).unwrap();
+    // Its alarm, waiting (and another app's, not counted).
+    st.put(&store::kv::wake_key("shop", "COUNTERS", &"ab".repeat(32), 1_900_000_000_000), b"").unwrap();
+    st.put(&store::kv::wake_key("blog", "COUNTERS", &"cd".repeat(32), 1_800_000_000_000), b"").unwrap();
+
     let (s, o) = api.get("/v1/apps/shop/kv", &bob).await;
     assert_eq!(s, StatusCode::OK, "{o}");
+    assert_eq!(
+        o["objects"],
+        json!([{ "binding": "COUNTERS", "declared": true, "objects": 1, "websockets": 0, "alarms": 1, "next_alarm": 1_900_000_000_000u64 }])
+    );
+    assert_eq!(o["live"], json!({ "websockets": 0, "object_websockets": 0, "alarms": 1, "next_alarm": 1_900_000_000_000u64 }));
+    assert_eq!(o["stores"].as_array().unwrap().len(), 2);
     assert_eq!((o["writes"].as_u64(), o["write_limit"].as_u64()), (Some(7), Some(30_000)));
     assert_eq!(o["stores"][0], json!({ "binding": "CACHE", "declared": true, "keys": 2, "bytes": 43, "writes": 7, "node": "node-1" }));
     assert_eq!(o["stores"][1], json!({ "binding": "NOTES", "declared": true, "keys": 0, "bytes": 0, "writes": 0, "node": null }));
@@ -757,6 +778,16 @@ async fn kv_stores_usage_and_keys() {
     let report = |limit: Value| json!({ "cores": 1, "idle_timeout_secs": 20, "apps": [], "kv": { "write_limit": limit } });
     api.send(Method::POST, "/v1/node/report", &node, report(json!(100))).await;
     assert_eq!(api.get("/v1/apps/shop/kv", &bob).await.1["write_limit"], 100);
+
+    // Writes nodes counted (objects included) win over the stores' own.
+    let app = json!({ "name": "shop", "state": "idle", "in_flight": 0, "idle_secs": 1, "requests": 1, "starts": 1, "crashes": 0, "kv_writes": 12,
+                      "ws_open": 2, "object_sockets": { "COUNTERS": 40 } });
+    let r = json!({ "cores": 1, "idle_timeout_secs": 20, "apps": [app], "kv": { "write_limit": 100 } });
+    api.send(Method::POST, "/v1/node/report", &node, r).await;
+    let o = api.get("/v1/apps/shop/kv", &bob).await.1;
+    assert_eq!(o["writes"], 12);
+    assert_eq!((o["live"]["websockets"].as_u64(), o["live"]["object_websockets"].as_u64()), (Some(2), Some(40)));
+    assert_eq!(o["objects"][0]["websockets"], 40);
     api.send(Method::POST, "/v1/node/report", &node, report(Value::Null)).await;
     assert_eq!(api.get("/v1/apps/shop/kv", &bob).await.1["write_limit"], Value::Null);
 }

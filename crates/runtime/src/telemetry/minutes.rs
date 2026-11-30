@@ -38,6 +38,14 @@ pub struct Minute {
     pub paths: HashMap<String, u64>,
     /// Requests whose path didn't fit in `paths`.
     pub other_paths: u64,
+    /// The process sampled while it ran (every report, 1 to 2 s): how many
+    /// times, and the sums and peaks of CPU (hundredths of a percent of one
+    /// core) and memory (bytes). None while the app sleeps.
+    pub samples: u64,
+    pub cpu_centi_sum: u64,
+    pub cpu_centi_max: u64,
+    pub mem_sum: u64,
+    pub mem_max: u64,
 }
 
 #[derive(Default)]
@@ -55,20 +63,38 @@ fn now_minute() -> u64 {
     SystemTime::now().duration_since(UNIX_EPOCH).map(|d| d.as_secs()).unwrap_or(0) / 60 * 60
 }
 
-/// Counts one finished request of `app`.
-pub fn record(app: &str, path: &str, status: u16, micros: u64, cold: bool, cpu_micros: Option<u64>) {
+/// `app`'s current minute, the last one closed if it's over.
+fn current<'a>(s: &'a mut State, app: &str) -> &'a mut Minute {
     let minute = now_minute();
-    let mut s = state().lock().unwrap();
     if s.open.get(app).is_some_and(|m| m.minute != minute) {
         let old = s.open.remove(app).unwrap();
         s.done.push(old);
     }
-    let m = s.open.entry(app.to_string()).or_insert_with(|| Minute {
+    s.open.entry(app.to_string()).or_insert_with(|| Minute {
         app: app.to_string(),
         minute,
         latency: vec![0; BUCKETS_US.len() + 1],
         ..Minute::default()
-    });
+    })
+}
+
+/// One sample of `app`'s running process: CPU (percent of one core) and
+/// memory (bytes).
+pub fn sample(app: &str, cpu_percent: f32, mem_bytes: u64) {
+    let mut s = state().lock().unwrap();
+    let m = current(&mut s, app);
+    let cpu = (cpu_percent.max(0.0) * 100.0).round() as u64;
+    m.samples += 1;
+    m.cpu_centi_sum += cpu;
+    m.cpu_centi_max = m.cpu_centi_max.max(cpu);
+    m.mem_sum += mem_bytes;
+    m.mem_max = m.mem_max.max(mem_bytes);
+}
+
+/// Counts one finished request of `app`.
+pub fn record(app: &str, path: &str, status: u16, micros: u64, cold: bool, cpu_micros: Option<u64>) {
+    let mut s = state().lock().unwrap();
+    let m = current(&mut s, app);
     m.requests += 1;
     match status {
         200..=299 => m.s2xx += 1,
@@ -144,5 +170,16 @@ mod tests {
         assert_eq!(m.paths.get("/orders"), Some(&2), "the query doesn't count");
         assert_eq!((m.latency[0], m.latency[5], m.latency[11]), (1, 1, 1), "≤1 ms, ≤50 ms, ≤5 s");
         assert!(take_finished().iter().all(|m| m.app != "t_app"), "sent once");
+    }
+
+    #[test]
+    fn samples_cpu_and_memory() {
+        sample("t_sampled", 12.5, 40 << 20);
+        sample("t_sampled", 50.0, 60 << 20);
+        let mut s = state().lock().unwrap();
+        let m = s.open.get_mut("t_sampled").unwrap();
+        assert_eq!((m.samples, m.cpu_centi_sum, m.cpu_centi_max), (2, 6250, 5000));
+        assert_eq!((m.mem_sum, m.mem_max), (100 << 20, 60 << 20));
+        assert_eq!(m.requests, 0, "a minute with samples but no requests");
     }
 }

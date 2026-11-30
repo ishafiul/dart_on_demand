@@ -24,6 +24,13 @@ pub struct Model {
     /// JSON: requests per path (the busiest 50).
     pub paths: String,
     pub other_paths: i64,
+    /// Samples of the running process, and the sums and peaks of CPU
+    /// (hundredths of a percent of one core) and memory (bytes).
+    pub samples: i64,
+    pub cpu_centi_sum: i64,
+    pub cpu_centi_max: i64,
+    pub mem_sum: i64,
+    pub mem_max: i64,
 }
 
 impl ActiveModelBehavior for ActiveModel {}

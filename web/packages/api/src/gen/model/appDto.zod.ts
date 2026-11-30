@@ -31,9 +31,13 @@ export const appDtoRuntimeOneNodesItemOneIdleTimeoutSecsMin = 0;
 
 export const appDtoRuntimeOneNodesItemOneInFlightMin = 0;
 
+export const appDtoRuntimeOneNodesItemOneKvWritesMin = 0;
+
 export const appDtoRuntimeOneNodesItemOneMemBytesMin = 0;
 
 export const appDtoRuntimeOneNodesItemOneMemLimitBytesMin = 0;
+
+export const appDtoRuntimeOneNodesItemOneObjectSocketsMinOne = 0;
 
 export const appDtoRuntimeOneNodesItemOnePidMin = 0;
 
@@ -42,6 +46,8 @@ export const appDtoRuntimeOneNodesItemOneRequestsMin = 0;
 export const appDtoRuntimeOneNodesItemOneStartsMin = 0;
 
 export const appDtoRuntimeOneNodesItemOneUptimeSecsMin = 0;
+
+export const appDtoRuntimeOneNodesItemOneWsOpenMin = 0;
 
 export const appDtoRuntimeOneRequestsMin = 0;
 
@@ -82,15 +88,18 @@ export const AppDto = zod.object({
   "idle_secs": zod.int().min(appDtoRuntimeOneNodesItemOneIdleSecsMin).describe('Since its last request ended.'),
   "idle_timeout_secs": zod.int().min(appDtoRuntimeOneNodesItemOneIdleTimeoutSecsMin).nullish().describe('Its own idle timeout, when running (else the node\'s applies).'),
   "in_flight": zod.int().min(appDtoRuntimeOneNodesItemOneInFlightMin),
+  "kv_writes": zod.int().min(appDtoRuntimeOneNodesItemOneKvWritesMin).optional().describe('kv and durable object writes this month in the cells the node knows.'),
   "mem_bytes": zod.int().min(appDtoRuntimeOneNodesItemOneMemBytesMin).nullish(),
   "mem_limit_bytes": zod.int().min(appDtoRuntimeOneNodesItemOneMemLimitBytesMin).nullish(),
   "name": zod.string(),
+  "object_sockets": zod.record(zod.string(), zod.int().min(appDtoRuntimeOneNodesItemOneObjectSocketsMinOne)).optional().describe('Its durable objects\' WebSockets the node holds, per binding.'),
   "pid": zod.int().min(appDtoRuntimeOneNodesItemOnePidMin).nullish(),
   "requests": zod.int().min(appDtoRuntimeOneNodesItemOneRequestsMin).describe('Counted since the node started.'),
   "starts": zod.int().min(appDtoRuntimeOneNodesItemOneStartsMin),
   "state": zod.string().describe('`serving` (requests in flight), `idle` (running, waiting) or `stopped`.'),
   "uptime_secs": zod.int().min(appDtoRuntimeOneNodesItemOneUptimeSecsMin).nullish(),
-  "version": zod.string().nullish()
+  "version": zod.string().nullish(),
+  "ws_open": zod.int().min(appDtoRuntimeOneNodesItemOneWsOpenMin).optional().describe('WebSockets the app serves itself, open now on the node.')
 }).describe('One app on one node.').and(zod.object({
   "node": zod.string(),
   "reported_at": zod.iso.datetime({"offset":true})

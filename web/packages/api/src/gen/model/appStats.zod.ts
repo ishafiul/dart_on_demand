@@ -15,6 +15,10 @@ export const AppStats = zod.object({
   "range": zod.string().describe('`1h`, `24h` or `7d`.'),
   "series": zod.array(zod.object({
   "at": zod.int().describe('Unix time of the point\'s start, in seconds.'),
+  "cpu_peak_percent": zod.number().nullish(),
+  "cpu_percent": zod.number().nullish().describe('CPU in percent of one core, all nodes together, averaged over the\nminutes the app ran in this point; and the highest sample. None\nwhile it slept.'),
+  "mem_bytes": zod.int().nullish().describe('Memory in bytes, all nodes together, the same way.'),
+  "mem_peak_bytes": zod.int().nullish(),
   "p95_ms": zod.number().nullish(),
   "requests": zod.int(),
   "s2xx": zod.int(),
@@ -26,6 +30,10 @@ export const AppStats = zod.object({
   "totals": zod.object({
   "cold_starts": zod.int(),
   "cpu_ms": zod.number().nullish().describe('Mean CPU time of requests measured alone, in ms.'),
+  "cpu_peak_percent": zod.number().nullish(),
+  "cpu_percent": zod.number().nullish().describe('CPU of the app\'s processes while they ran, percent of one core: the\naverage and the highest sample. None if it never ran.'),
+  "mem_bytes": zod.int().nullish().describe('Memory of the app\'s processes while they ran, bytes.'),
+  "mem_peak_bytes": zod.int().nullish(),
   "p50_ms": zod.number().nullish().describe('Upper bounds of the percentile\'s latency bucket, in ms; none without\nrequests.'),
   "p95_ms": zod.number().nullish(),
   "p99_ms": zod.number().nullish(),

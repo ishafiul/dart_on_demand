@@ -109,6 +109,11 @@ impl Supervisor {
         Ensured::Ready { instance: guard.as_ref().unwrap().instance.clone(), cold, before }
     }
 
+    /// The app's private directory while it runs (its sockets, home, tmp).
+    pub fn app_dir(&self, app: &App) -> std::path::PathBuf {
+        self.socket_dir.join(format!("a{}", app.id))
+    }
+
     /// How long `spec`'s app may sit idle before it stops.
     pub fn idle_timeout_for(&self, spec: &AppSpec) -> Duration {
         spec.idle_timeout.unwrap_or(self.idle_timeout)
@@ -172,11 +177,11 @@ impl Supervisor {
 
     async fn start(&self, app: &App, spec: AppSpec) -> Result<Running, String> {
         // Private directory: a<id>/{s.sock, home/, tmp/}, fresh for each start.
-        let dir = self.socket_dir.join(format!("a{}", app.id));
+        let dir = self.app_dir(app);
         let _ = std::fs::remove_dir_all(&dir);
         std::fs::create_dir_all(&dir).map_err(|e| format!("create {}: {e}", dir.display()))?;
         let dir_guard = DirGuard(dir.clone());
-        let platform = self.platform.serve(app.name(), &spec.kv, &dir.join(crate::launcher::PLATFORM_SOCKET))?;
+        let platform = self.platform.serve(app.name(), &spec.kv, &spec.objects, &dir.join(crate::launcher::PLATFORM_SOCKET))?;
         let target = match spec.listen {
             Listen::Socket => Target::Unix(dir.join("s.sock")),
             Listen::Port => Target::free_port()?,

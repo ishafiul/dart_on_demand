@@ -17,6 +17,9 @@
 //! app used its writes for the month, 503 not reachable right now (try again).
 
 pub mod kv;
+pub mod alarms;
+pub mod objects;
+pub mod sockets;
 
 use std::path::Path;
 use std::sync::Arc;
@@ -40,6 +43,7 @@ use kv::{Action, Kv, KvConfig, KvError, Outcome};
 /// The node's storage, shared by every app's socket.
 pub struct Platform {
     pub kv: Arc<Kv>,
+    pub objects: Arc<objects::Objects>,
 }
 
 /// Stops an app's platform socket when the app stops.
@@ -75,12 +79,14 @@ impl Platform {
             },
             store.clone(),
         )?;
+        let objects = Arc::new(objects::Objects::new(kv.clone(), cfg.peer_token.clone()));
+        objects.start();
         if let Some(listen) = &cfg.peer_listen {
             let token = cfg.peer_token.clone().ok_or("RUNTIME_PEER_LISTEN needs RUNTIME_PEER_TOKEN")?;
             let l = std::net::TcpListener::bind(listen).map_err(|e| format!("RUNTIME_PEER_LISTEN={listen}: {e}"))?;
             l.set_nonblocking(true).map_err(|e| e.to_string())?;
             let l = tokio::net::TcpListener::from_std(l).map_err(|e| e.to_string())?;
-            tokio::spawn(kv::peer::serve(l, kv.clone(), token));
+            tokio::spawn(kv::peer::serve(l, kv.clone(), Some(objects.clone()), token));
         }
         log(Event::Info, "-", format!("kv: node {node}, data in {}", store.describe()));
         cont(format!(
@@ -98,29 +104,37 @@ impl Platform {
                 _ => "off (single node)".into(),
             }
         ));
-        Ok(Arc::new(Platform { kv }))
+        Ok(Arc::new(Platform { kv, objects }))
     }
 
-    /// Serves `app`'s socket at `path` until the returned guard drops.
-    pub fn serve(self: &Arc<Self>, app: &str, kv: &[String], path: &Path) -> Result<Serving, String> {
+    /// Serves `app`'s socket at `path` until the returned guard drops: its
+    /// `kv` bindings and its durable `objects` bindings.
+    pub fn serve(self: &Arc<Self>, app: &str, kv: &[String], objects: &[String], path: &Path) -> Result<Serving, String> {
         let _ = std::fs::remove_file(path);
         let listener = UnixListener::bind(path).map_err(|e| format!("platform socket {}: {e}", path.display()))?;
         self.kv.declare(app, kv);
         let app: Arc<str> = app.into();
         let allowed: Arc<[String]> = kv.into();
+        let declared: Arc<[String]> = objects.into();
         let store = self.kv.clone();
+        let objs = self.objects.clone();
         Ok(Serving(tokio::spawn(async move {
             loop {
                 let Ok((stream, _)) = listener.accept().await else { continue };
-                let (store, app, allowed) = (store.clone(), app.clone(), allowed.clone());
+                let (store, objs, app, allowed, declared) =
+                    (store.clone(), objs.clone(), app.clone(), allowed.clone(), declared.clone());
                 tokio::spawn(async move {
                     let svc = service_fn(move |req: Request<Incoming>| {
-                        let (store, app, allowed) = (store.clone(), app.clone(), allowed.clone());
+                        let (store, objs, app, allowed, declared) =
+                            (store.clone(), objs.clone(), app.clone(), allowed.clone(), declared.clone());
                         async move {
                             let path = req.uri().path().to_string();
-                            let r = match path.strip_prefix("/kv/") {
-                                Some(rest) => kv_http(store, app.to_string(), rest, Some(&allowed), false, req).await,
-                                None => error(StatusCode::NOT_FOUND, &format!("no such endpoint: {path}")),
+                            let r = if let Some(rest) = path.strip_prefix("/kv/") {
+                                kv_http(store, app.to_string(), rest, Some(&allowed), false, req).await
+                            } else if path.starts_with("/do/") || path.starts_with("/objects/") {
+                                objects::app_http(&objs, &app, &declared, &path, req).await
+                            } else {
+                                error(StatusCode::NOT_FOUND, &format!("no such endpoint: {path}"))
                             };
                             Ok::<_, hyper::Error>(r)
                         }

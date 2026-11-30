@@ -7,7 +7,7 @@ pub struct Migrator;
 #[async_trait::async_trait]
 impl MigratorTrait for Migrator {
     fn migrations() -> Vec<Box<dyn MigrationTrait>> {
-        vec![Box::new(M0001Accounts), Box::new(M0002Secrets), Box::new(M0003BrowserLogin), Box::new(M0004AppMinutes), Box::new(M0005RequestLogs)]
+        vec![Box::new(M0001Accounts), Box::new(M0002Secrets), Box::new(M0003BrowserLogin), Box::new(M0004AppMinutes), Box::new(M0005RequestLogs), Box::new(M0006AppUsage)]
     }
 }
 
@@ -347,5 +347,34 @@ impl MigrationTrait for M0005RequestLogs {
 
     async fn down(&self, m: &SchemaManager) -> Result<(), DbErr> {
         m.drop_table(Table::drop().table("request_logs").to_owned()).await
+    }
+}
+
+/// CPU and memory of each app per minute, sampled while it runs.
+pub struct M0006AppUsage;
+
+impl MigrationName for M0006AppUsage {
+    fn name(&self) -> &str {
+        "m0006_app_usage"
+    }
+}
+
+const USAGE_COLUMNS: [&str; 5] = ["samples", "cpu_centi_sum", "cpu_centi_max", "mem_sum", "mem_max"];
+
+#[async_trait::async_trait]
+impl MigrationTrait for M0006AppUsage {
+    async fn up(&self, m: &SchemaManager) -> Result<(), DbErr> {
+        // One column per statement: SQLite adds one at a time.
+        for c in USAGE_COLUMNS {
+            m.alter_table(Table::alter().table("app_minutes").add_column(big_integer(c).default(0)).to_owned()).await?;
+        }
+        Ok(())
+    }
+
+    async fn down(&self, m: &SchemaManager) -> Result<(), DbErr> {
+        for c in USAGE_COLUMNS {
+            m.alter_table(Table::alter().table("app_minutes").drop_column(c).to_owned()).await?;
+        }
+        Ok(())
     }
 }
