@@ -29,9 +29,13 @@ export const appLiveNodesItemOneIdleTimeoutSecsMin = 0;
 
 export const appLiveNodesItemOneInFlightMin = 0;
 
+export const appLiveNodesItemOneKvWritesMin = 0;
+
 export const appLiveNodesItemOneMemBytesMin = 0;
 
 export const appLiveNodesItemOneMemLimitBytesMin = 0;
+
+export const appLiveNodesItemOneObjectSocketsMinOne = 0;
 
 export const appLiveNodesItemOnePidMin = 0;
 
@@ -40,6 +44,8 @@ export const appLiveNodesItemOneRequestsMin = 0;
 export const appLiveNodesItemOneStartsMin = 0;
 
 export const appLiveNodesItemOneUptimeSecsMin = 0;
+
+export const appLiveNodesItemOneWsOpenMin = 0;
 
 export const appLiveRequestsMin = 0;
 
@@ -65,15 +71,18 @@ export const AppLive = zod.object({
   "idle_secs": zod.int().min(appLiveNodesItemOneIdleSecsMin).describe('Since its last request ended.'),
   "idle_timeout_secs": zod.int().min(appLiveNodesItemOneIdleTimeoutSecsMin).nullish().describe('Its own idle timeout, when running (else the node\'s applies).'),
   "in_flight": zod.int().min(appLiveNodesItemOneInFlightMin),
+  "kv_writes": zod.int().min(appLiveNodesItemOneKvWritesMin).optional().describe('kv and durable object writes this month in the cells the node knows.'),
   "mem_bytes": zod.int().min(appLiveNodesItemOneMemBytesMin).nullish(),
   "mem_limit_bytes": zod.int().min(appLiveNodesItemOneMemLimitBytesMin).nullish(),
   "name": zod.string(),
+  "object_sockets": zod.record(zod.string(), zod.int().min(appLiveNodesItemOneObjectSocketsMinOne)).optional().describe('Its durable objects\' WebSockets the node holds, per binding.'),
   "pid": zod.int().min(appLiveNodesItemOnePidMin).nullish(),
   "requests": zod.int().min(appLiveNodesItemOneRequestsMin).describe('Counted since the node started.'),
   "starts": zod.int().min(appLiveNodesItemOneStartsMin),
   "state": zod.string().describe('`serving` (requests in flight), `idle` (running, waiting) or `stopped`.'),
   "uptime_secs": zod.int().min(appLiveNodesItemOneUptimeSecsMin).nullish(),
-  "version": zod.string().nullish()
+  "version": zod.string().nullish(),
+  "ws_open": zod.int().min(appLiveNodesItemOneWsOpenMin).optional().describe('WebSockets the app serves itself, open now on the node.')
 }).describe('One app on one node.').and(zod.object({
   "node": zod.string(),
   "reported_at": zod.iso.datetime({"offset":true})

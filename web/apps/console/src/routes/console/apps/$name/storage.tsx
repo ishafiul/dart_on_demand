@@ -1,7 +1,7 @@
 import { useState } from "react"
 import { Link, createFileRoute } from "@tanstack/react-router"
 import { useKvKeys, useKvOverview, useKvValue } from "@workspace/api/endpoints/kv"
-import type { KvOverview, KvStore } from "@workspace/api/model"
+import type { KvLive, KvObjects, KvOverview, KvStore } from "@workspace/api/model"
 import { Alert, AlertDescription, AlertTitle } from "@workspace/ui/components/alert"
 import { Badge } from "@workspace/ui/components/badge"
 import { Button } from "@workspace/ui/components/button"
@@ -55,8 +55,10 @@ function Storage() {
   return (
     <div className="flex flex-col gap-6">
       <Usage kv={kv.data} />
+      {(kv.data.objects.length > 0 || kv.data.live.websockets > 0) && <Live live={kv.data.live} />}
+      {kv.data.objects.length > 0 && <Objects namespaces={kv.data.objects} />}
       {stores.length === 0 ? (
-        <NoStores />
+        kv.data.objects.length === 0 && <NoStores />
       ) : (
         <>
           <Stores stores={stores} picked={store?.binding} onPick={setPicked} />
@@ -103,12 +105,107 @@ function Usage({ kv }: { kv: KvOverview }) {
         </PanelStats>
       </Panel>
       <p className="text-sm text-muted-foreground">
-        A save or a delete is one write. Reads are free and not counted.{" "}
+        A save or a delete is one write, in a store or a durable object. Reads are free and not
+        counted.{" "}
         <Link to="/docs/kv" hash="limit" className="underline underline-offset-4">
           About the limit
         </Link>
       </p>
     </div>
+  )
+}
+
+/** `in 4 min`, `in 2 h`, `due now` for a time in ms. */
+function due(ms: number) {
+  const secs = Math.round((ms - Date.now()) / 1000)
+  if (secs <= 0) return "due now"
+  if (secs < 60) return `in ${secs} s`
+  if (secs < 3600) return `in ${Math.round(secs / 60)} min`
+  if (secs < 86400) return `in ${Math.round(secs / 3600)} h`
+  return new Date(ms).toLocaleDateString()
+}
+
+/** Open sockets and waiting alarms, refreshed with the page. */
+function Live({ live }: { live: KvLive }) {
+  return (
+    <div className="flex flex-col gap-2">
+      <Panel>
+        <PanelStats>
+          <PanelStat label="Object WebSockets (app can sleep)">
+            <PanelValue>{count(live.object_websockets)}</PanelValue>
+          </PanelStat>
+          <PanelStat label="App's own WebSockets (keep it awake)">
+            <PanelValue tone={live.websockets > 0 ? "warning" : "default"}>{count(live.websockets)}</PanelValue>
+          </PanelStat>
+          <PanelStat label="Alarms waiting">
+            <PanelValue>{count(live.alarms)}</PanelValue>
+          </PanelStat>
+          <PanelStat label="Next alarm">
+            <PanelValue>{live.next_alarm != null ? due(live.next_alarm) : "-"}</PanelValue>
+          </PanelStat>
+        </PanelStats>
+      </Panel>
+      <p className="text-sm text-muted-foreground">
+        Sockets handed to durable objects are held by the node, so the app sleeps between messages.
+        Sockets the app serves itself keep it running while they're open.{" "}
+        <Link to="/docs/objects" hash="websockets" className="underline underline-offset-4">
+          About WebSockets
+        </Link>
+      </p>
+    </div>
+  )
+}
+
+function Objects({ namespaces }: { namespaces: Array<KvObjects> }) {
+  return (
+    <Card>
+      <CardHeader>
+        <CardTitle>Durable objects</CardTitle>
+        <CardDescription>
+          The app's <code className="font-mono">[[durable_objects]]</code> namespaces. Each object
+          has its own storage and runs on one node at a time.
+        </CardDescription>
+      </CardHeader>
+      <CardContent>
+        <Table>
+          <TableHeader>
+            <TableRow>
+              <TableHead>Namespace</TableHead>
+              <TableHead>Objects</TableHead>
+              <TableHead>Open WebSockets</TableHead>
+              <TableHead>Alarms waiting</TableHead>
+              <TableHead>Next alarm</TableHead>
+            </TableRow>
+          </TableHeader>
+          <TableBody>
+            {namespaces.map((n) => (
+              <TableRow key={n.binding}>
+                <TableCell>
+                  <div className="flex items-center gap-2">
+                    <span className="font-mono">{n.binding}</span>
+                    {!n.declared && <Badge variant="outline">not in settings</Badge>}
+                  </div>
+                </TableCell>
+                <TableCell>
+                  <span className="tabular-nums">{count(n.objects)}</span>
+                </TableCell>
+                <TableCell>
+                  <span className="tabular-nums">{count(n.websockets)}</span>
+                </TableCell>
+                <TableCell>
+                  <span className="tabular-nums">{count(n.alarms)}</span>
+                </TableCell>
+                <TableCell>
+                  <span className="text-muted-foreground">
+                    {n.next_alarm != null ? due(n.next_alarm) : "-"}
+                  </span>
+                </TableCell>
+              </TableRow>
+            ))}
+          </TableBody>
+        </Table>
+      </CardContent>
+    </Card>
   )
 }
 

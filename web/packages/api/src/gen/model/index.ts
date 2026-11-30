@@ -44,6 +44,8 @@ export * from './inviteInfo.zod';
 export * from './kvKey.zod';
 export * from './kvKeyPage.zod';
 export * from './kvKeysParams.zod';
+export * from './kvLive.zod';
+export * from './kvObjects.zod';
 export * from './kvOverview.zod';
 export * from './kvStore.zod';
 export * from './kvValue.zod';

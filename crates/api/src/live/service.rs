@@ -97,6 +97,27 @@ impl LiveService {
         Ok(self.watched())
     }
 
+    /// The most kv writes this month any node reported for `app` (each
+    /// counts the cells it knows; an app's cells are normally all on one).
+    pub fn kv_writes(&self, app: &str) -> Option<u64> {
+        self.seen.read().unwrap().get(app).and_then(|nodes| nodes.values().map(|s| s.app.kv_writes).max())
+    }
+
+    /// Open WebSockets of `app` over all nodes: those the app serves itself,
+    /// and its objects' per binding (each socket is on one node).
+    pub fn sockets(&self, app: &str) -> (u64, std::collections::BTreeMap<String, u64>) {
+        let seen = self.seen.read().unwrap();
+        let mut own = 0;
+        let mut objects = std::collections::BTreeMap::new();
+        for s in seen.get(app).map(|n| n.values().collect::<Vec<_>>()).unwrap_or_default() {
+            own += s.app.ws_open;
+            for (b, n) in &s.app.object_sockets {
+                *objects.entry(b.clone()).or_insert(0) += n;
+            }
+        }
+        (own, objects)
+    }
+
     /// The kv write limit nodes use: None if no node reported one yet,
     /// Some(None) for no limit.
     pub fn kv_write_limit(&self) -> Option<Option<u64>> {
@@ -125,6 +146,11 @@ impl LiveService {
             latency: Set(serde_json::to_string(&m.latency).unwrap_or_default()),
             paths: Set(serde_json::to_string(&m.paths).unwrap_or_default()),
             other_paths: Set(m.other_paths),
+            samples: Set(m.samples),
+            cpu_centi_sum: Set(m.cpu_centi_sum),
+            cpu_centi_max: Set(m.cpu_centi_max),
+            mem_sum: Set(m.mem_sum),
+            mem_max: Set(m.mem_max),
             ..Default::default()
         }
         .insert(&self.db)
@@ -383,11 +409,33 @@ fn add(into: &mut Vec<i64>, from: &[i64]) {
     }
 }
 
+/// CPU and memory of one minute, all nodes together.
+#[derive(Default, Clone, Copy)]
+struct Usage {
+    /// Hundredths of a percent, bytes: averages summed over nodes.
+    cpu: f64,
+    mem: f64,
+    cpu_peak: i64,
+    mem_peak: i64,
+}
+
 fn summarize(range: &str, start: i64, end: i64, step: i64, rows: &[app_minute::Model]) -> AppStats {
     let n = ((end - start) / step) as usize;
     let mut series: Vec<(StatsPoint, Vec<i64>)> = (0..n)
         .map(|i| {
-            let p = StatsPoint { at: start + i as i64 * step, requests: 0, s2xx: 0, s3xx: 0, s4xx: 0, s5xx: 0, p95_ms: None };
+            let p = StatsPoint {
+                at: start + i as i64 * step,
+                requests: 0,
+                s2xx: 0,
+                s3xx: 0,
+                s4xx: 0,
+                s5xx: 0,
+                p95_ms: None,
+                cpu_percent: None,
+                cpu_peak_percent: None,
+                mem_bytes: None,
+                mem_peak_bytes: None,
+            };
             (p, Vec::new())
         })
         .collect();
@@ -396,8 +444,17 @@ fn summarize(range: &str, start: i64, end: i64, step: i64, rows: &[app_minute::M
     let (mut cpu, mut cpu_n) = (0i64, 0i64);
     let mut paths: HashMap<String, i64> = HashMap::new();
     let mut nodes = HashSet::new();
+    // Per minute, the nodes' usage added up (each node runs its own process).
+    let mut usage: std::collections::BTreeMap<i64, Usage> = std::collections::BTreeMap::new();
     for r in rows {
         nodes.insert(&r.node);
+        if r.samples > 0 {
+            let u = usage.entry(r.minute).or_default();
+            u.cpu += r.cpu_centi_sum as f64 / r.samples as f64;
+            u.mem += r.mem_sum as f64 / r.samples as f64;
+            u.cpu_peak += r.cpu_centi_max;
+            u.mem_peak += r.mem_max;
+        }
         let lat: Vec<i64> = serde_json::from_str(&r.latency).unwrap_or_default();
         let ps: HashMap<String, i64> = serde_json::from_str(&r.paths).unwrap_or_default();
         if let Some((p, h)) = series.get_mut(((r.minute - start) / step) as usize) {
@@ -420,6 +477,27 @@ fn summarize(range: &str, start: i64, end: i64, step: i64, rows: &[app_minute::M
         for (path, c) in ps {
             *paths.entry(path).or_default() += c;
         }
+    }
+    // Each point: the average of the minutes the app ran, and the peak.
+    let mut per_point: HashMap<usize, Vec<Usage>> = HashMap::new();
+    for (minute, u) in &usage {
+        per_point.entry(((minute - start) / step) as usize).or_default().push(*u);
+    }
+    let avg = |us: &[Usage], f: fn(&Usage) -> f64| us.iter().map(f).sum::<f64>() / us.len() as f64;
+    for (i, us) in &per_point {
+        if let Some((p, _)) = series.get_mut(*i) {
+            p.cpu_percent = Some(avg(us, |u| u.cpu) / 100.0);
+            p.cpu_peak_percent = us.iter().map(|u| u.cpu_peak).max().map(|c| c as f64 / 100.0);
+            p.mem_bytes = Some(avg(us, |u| u.mem) as i64);
+            p.mem_peak_bytes = us.iter().map(|u| u.mem_peak).max();
+        }
+    }
+    let all: Vec<Usage> = usage.values().copied().collect();
+    if !all.is_empty() {
+        totals.cpu_percent = Some(avg(&all, |u| u.cpu) / 100.0);
+        totals.cpu_peak_percent = all.iter().map(|u| u.cpu_peak).max().map(|c| c as f64 / 100.0);
+        totals.mem_bytes = Some(avg(&all, |u| u.mem) as i64);
+        totals.mem_peak_bytes = all.iter().map(|u| u.mem_peak).max();
     }
     totals.p50_ms = percentile(&hist, 0.50);
     totals.p95_ms = percentile(&hist, 0.95);

@@ -230,8 +230,12 @@ stop   shop  pid 65180, idle 20s, ran 2m14s, stopped in 3.3ms
       </P>
       <H3>Can my app do work in the background?</H3>
       <P>
-        Only while it's awake. Timers and background jobs stop when the app sleeps, so don't rely on
-        them for scheduled work.
+        Only while it's awake: timers and background jobs stop when the app sleeps. For work at a set
+        time, use a{" "}
+        <Link to="/docs/objects" hash="alarms" className="underline underline-offset-4">
+          durable object's alarm
+        </Link>
+        : it wakes the app when it's due.
       </P>
       <H3>How many apps fit on one server?</H3>
       <P>

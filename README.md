@@ -66,7 +66,7 @@ Relic (the web server inside Serverpod) runs on the socket too: wrap `bindApp()`
 await app.run(() async => IOAdapter(await bindApp())); // was: await app.serve()
 ```
 
-See `examples/relic_hello` (routes, path parameters, JSON, POST, middleware). No SDK is needed either: `examples/relic_plain` is the same app on plain `dart:io`, which can serve the runtime's socket itself (`HttpServer.bind(InternetAddress(APP_SOCKET, type: InternetAddressType.unix), 0)`), with its own SIGTERM handling and a `PORT` fallback. No settings file needed. WebSockets don't work yet: the runtime doesn't pass connection upgrades through.
+See `examples/relic_hello` (routes, path parameters, JSON, POST, middleware). No SDK is needed either: `examples/relic_plain` is the same app on plain `dart:io`, which can serve the runtime's socket itself (`HttpServer.bind(InternetAddress(APP_SOCKET, type: InternetAddressType.unix), 0)`), with its own SIGTERM handling and a `PORT` fallback. No settings file needed. WebSockets work too: the node passes the upgrade through (see WebSockets below).
 
 Put it in `examples/myapp/` and run `./build.sh`. Plain `dart compile aot-snapshot` refuses
 packages with build hooks (rust_http has one), so `build.sh` runs the two steps it would run
@@ -128,7 +128,7 @@ await cache.delete('user:1');
 ```
 
 - **Limits:** keys are 1 to 512 bytes, values up to 1 MB, and expiry (`ttl`) is at least 1 second. Up to 1,000 keys per list page.
-- **In the console:** an app's Storage tab shows its writes this month against the limit, its stores (keys, size, which node serves each), and lets you browse keys and read values. The deploy service reads them from the bucket, read-only, so it works while the app is asleep.
+- **In the console:** an app's Storage tab shows its writes this month against the limit, its stores (keys, size, which node serves each), and lets you browse keys and read values. It also shows its durable objects per namespace, their open WebSockets (reported by the nodes) and waiting alarms (from the wake entries), and how many sockets the app serves itself, which keep it awake. The deploy service reads them from the bucket, read-only, so it works while the app is asleep.
 - **Writes per month:** each app may make 30,000 writes (puts and deletes, over all its stores) per calendar month, UTC. After that, writes get 429 until the 1st, and reads keep working. Writes are what cost bucket requests; reads come from the node's disk and are free. `RUNTIME_KV_WRITE_LIMIT` changes it (`none`: no limit). The count is kept with each store, so it survives restarts and moves between nodes.
 - **Durable:** a write is in the bucket before `put` returns, so no acknowledged write is lost if the node dies, disk and all. Writes waiting at the same time go up together, so they add up: through a shelf app on an M4 Mac with the local RustFS, one connection writes in about 5 ms, 32 connections about 6,000 writes per second, 128 about 12,000; reads come from the node's disk, about 24,000 per second.
 - **Always current:** one node answers for each store, so a read always sees the latest write, from any node.
@@ -180,6 +180,79 @@ The bucket must support conditional writes (`If-None-Match` and `If-Match` on PU
 | `RUNTIME_PEER_TOKEN` | | the same secret on every node; forwarded requests carry it |
 
 Forwarded requests are plain HTTP: keep the peer port on a private network or VPN. A node's id is kept in `RUNTIME_DATA/node-id`. Not yet: copies on a second node (so writes don't wait for the bucket), and moving busy cells to balance load.
+
+## Durable objects
+
+A durable object is a piece of the app with its own storage, like one chat room or one counter, that runs on exactly one node at a time. Two requests can't both read 41 and write 42: counts are exact without locks. Declare a namespace and register its class:
+
+```toml
+[[durable_objects]]
+binding = "COUNTERS"
+```
+
+```dart
+class Counter extends DurableObject {
+  Counter(super.state);
+
+  @override
+  ObjectResponse fetch(ObjectRequest request) {
+    final n = (storage.get<int>('n') ?? 0) + 1;   // storage is in memory: no await
+    storage.put('n', n);                          // saved before the response leaves
+    return ObjectResponse.json({'count': n});
+  }
+}
+
+void main() async {
+  DurableObjects.register('COUNTERS', Counter.new);
+  // ...start the server as usual; then, from any handler:
+  final res = await DurableObjectNamespace('COUNTERS').getByName('room-1').fetch('/inc', method: 'POST');
+}
+```
+
+- **Storage:** each object is a kv cell (`kv/cells/<app>/<BINDING>.<id>/`), so it has the same owner, epochs, log, snapshots, takeover and monthly write limit as a KV store. `getByName` derives the id from the name (SHA-256), so a name reaches the same object from every node.
+- **Code runs on the owner:** a call goes to the app's node, which forwards it (at most once) to the owner node. That node starts the app if needed and delivers the request on the app's object socket (`DOD_OBJECT_SOCKET`), served by `dod_platform`.
+- **Synchronous storage:** an activation loads the object's data into memory, so `get`/`put` never wait, and a read and the write after it can't be interleaved with another request. Each turn's writes are saved as one atomic batch. While one batch is on its way, later ones join the next (one busy counter: about 4,300 exact increments per second through a shelf app with the local RustFS).
+- **Output gate:** the response waits until the object's writes are saved. `state.blockConcurrencyWhile` holds other requests across `await`s.
+- **Fencing:** each delivery names the cell's epoch. Saves from an older activation get 409, and the SDK drops that instance; the next request starts the object again from its storage.
+- **Locally** (`dart run`), objects run in the process with storage in memory. Example: `examples/shelf_do` (a counter and a guestbook per name).
+- **Alarms:** `storage.setAlarm(time)` wakes the object at that time (its `alarm()` handler), even if the app sleeps, the object moves or its node stops. The alarm is in the object's log, and before `setAlarm` is acknowledged a wake entry is written to the bucket (`kv/alarms/<app>@<BINDING>@<id>@<time>`). Each node keeps timers for the alarms it knows and lists the wake entries once a minute, so an alarm whose node died fires on another. The owner fires it once, and a failing handler is retried with backoff, up to 6 times.
+- **Not yet:** objects larger than memory (an activation loads the whole object).
+
+## WebSockets
+
+The node passes WebSocket upgrades through. An app that serves a socket itself (`dart:io`'s `WebSocketTransformer`, shelf_web_socket) just works. The socket lives in the app, so the app stays awake while it is open.
+
+For many quiet connections (chat, notifications, live documents), hand the socket to a durable object instead. The **node** then holds it, and the app sleeps between messages (hibernation):
+
+```dart
+// In the app: answer the upgrade by naming the object (any status).
+router.get('/chat/<room>', (Request r, String room) =>
+    Response(200, headers: rooms.getByName(room).webSocketHandoff()));
+
+// In the object:
+class Room extends DurableObject {
+  Room(super.state);
+
+  @override
+  ObjectResponse fetch(ObjectRequest r) =>
+      state.acceptWebSocket(r, tags: ['user:${r.uri.queryParameters['user']}'], attachment: {'joined': '...'});
+
+  @override
+  void webSocketMessage(HibernatableWebSocket ws, Object message) {
+    for (final other in state.getWebSockets()) {
+      other.send('$message');
+    }
+  }
+}
+```
+
+- **Hibernation is the default** for object sockets. The runner on the object's owner node holds each connection, answers pings without waking anything, and for each message or close starts the app if it's asleep and calls `webSocketMessage` / `webSocketClose`. Measured on an M4 Mac: 1,000 open sockets added about 18 MB to the runner (about 18 KB each) with the app asleep, and a message after the app slept reached all 1,000 in 38 ms, including the app's start.
+- **What persists:** a socket's tags and a small attachment (`serializeAttachment`, at most 2 KB) are kept by the runner, so a woken object finds its sockets with `getWebSockets()`. Messages the object sends leave after its writes are saved (the output gate).
+- **Several nodes:** the socket is held on the object's owner node. A browser connected to another node is relayed there over the peer link.
+- **When sockets close:** if the object moves (its node crashes, fences itself, or is drained), its sockets close with 1012 and clients reconnect. A node shutting down closes them with 1001. They stay open across app restarts and deploys, since the runner holds them, and a cell with open sockets is never let go for being idle.
+- **Limits:** 1 MB per message, 10 tags of up to 256 bytes per socket, 100,000 object sockets per node.
+- **Locally** (`dart run`), alarms run on timers in the process. WebSockets to objects need a node.
+- Example: `examples/shelf_do` (`/chat/<room>?user=ada` over WebSocket, `POST /remind/<name>?in=5` for an alarm).
 
 ## Deploying with `dod`
 
@@ -373,7 +446,7 @@ Not done yet: compare-and-swap for two deploys of one app at the same moment, cl
 | `RUNTIME_PUBLIC_URL` | `http://{app}.localhost:<RUNTIME_PORT>`: where apps are reached from outside, e.g. `https://{app}.dod.run`. Each app gets its own address in `APP_URL`, `APP_HOST`, `APP_PUBLIC_PORT` and `APP_SCHEME` |
 | `RUNTIME_APPS` | `./apps` (when no bucket is set) |
 | `RUNTIME_BUCKET` | none; `s3://<bucket>` (with `S3_ENDPOINT` and `AWS_*` keys), a directory or `file://`: serve apps deployed with `dod` instead of `apps/` |
-| `RUNTIME_DATA` | `./.data/node`: this node's copy of the kv stores it owns, and its id |
+| `RUNTIME_DATA` | `./.data/node`: this node's copy of the kv stores and durable objects it owns, and its id |
 | `RUNTIME_CACHE` | `./.cache/builds`: local copies of builds from the bucket (unused ones are removed after 7 days) |
 | `RUNTIME_DEPLOY_POLL` | 1 s: how often the whole bucket is re-read for deploys, only on a node without a deploy service (with `RUNTIME_API`, the service tells the node) |
 | `RUNTIME_AOT_BIN` | `$DART_SDK/bin/dartaotruntime` (set by `run.sh`) |
@@ -418,7 +491,7 @@ binding = "CACHE"
 Sections (`[env]`, `[[kv]]`) go after the plain keys: in TOML, a key written after a section header belongs to that section, so `idle_timeout` below `[[kv]]` is read as a field of the store and refused.
 
 On every platform:
-- **Clean environment.** The app gets only `APP_SOCKET` (or `PORT`), `DOD_PLATFORM_SOCKET`, `APP_NAME`, `APP_URL`, `APP_HOST`, `APP_PUBLIC_PORT`, `APP_SCHEME`, `HOME`, `TMPDIR`, `PATH`, `RUST_HTTP_LIB` and its own `[env]`, never the runtime's environment.
+- **Clean environment.** The app gets only `APP_SOCKET` (or `PORT`), `DOD_PLATFORM_SOCKET`, `DOD_OBJECT_SOCKET`, `APP_NAME`, `APP_URL`, `APP_HOST`, `APP_PUBLIC_PORT`, `APP_SCHEME`, `HOME`, `TMPDIR`, `PATH`, `RUST_HTTP_LIB` and its own `[env]`, never the runtime's environment.
 - **Private directory.** Its working directory, `HOME` and `TMPDIR` are a fresh private folder, removed when the process stops.
 - **Limits** on open files (`RLIMIT_NOFILE`), and no core dumps.
 - **Memory limit.** An app over its memory limit is killed and restarts on the next request (`limit` in the log).

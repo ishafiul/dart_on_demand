@@ -42,6 +42,17 @@ function DocsHome() {
           </CardHeader>
         </Card>
       </Link>
+      <Link to="/docs/objects" className="mt-4 block">
+        <Card>
+          <CardHeader>
+            <CardTitle>Durable objects</CardTitle>
+            <CardDescription>
+              A small piece of your app with its own data, like one chat room or one counter. It
+              runs in one place at a time, so it can count exactly.
+            </CardDescription>
+          </CardHeader>
+        </Card>
+      </Link>
     </>
   )
 }

@@ -61,6 +61,18 @@ pub struct MinuteReport {
     pub paths: HashMap<String, i64>,
     #[serde(default)]
     pub other_paths: i64,
+    /// The process sampled while it ran: how many times, the sums and peaks
+    /// of CPU (hundredths of a percent of one core) and memory (bytes).
+    #[serde(default)]
+    pub samples: i64,
+    #[serde(default)]
+    pub cpu_centi_sum: i64,
+    #[serde(default)]
+    pub cpu_centi_max: i64,
+    #[serde(default)]
+    pub mem_sum: i64,
+    #[serde(default)]
+    pub mem_max: i64,
 }
 
 /// The answer to a node's report.
@@ -99,6 +111,13 @@ pub struct StatsTotals {
     pub p99_ms: Option<f64>,
     /// Mean CPU time of requests measured alone, in ms.
     pub cpu_ms: Option<f64>,
+    /// CPU of the app's processes while they ran, percent of one core: the
+    /// average and the highest sample. None if it never ran.
+    pub cpu_percent: Option<f64>,
+    pub cpu_peak_percent: Option<f64>,
+    /// Memory of the app's processes while they ran, bytes.
+    pub mem_bytes: Option<i64>,
+    pub mem_peak_bytes: Option<i64>,
 }
 
 #[derive(Serialize, ToSchema)]
@@ -111,6 +130,14 @@ pub struct StatsPoint {
     pub s4xx: i64,
     pub s5xx: i64,
     pub p95_ms: Option<f64>,
+    /// CPU in percent of one core, all nodes together, averaged over the
+    /// minutes the app ran in this point; and the highest sample. None
+    /// while it slept.
+    pub cpu_percent: Option<f64>,
+    pub cpu_peak_percent: Option<f64>,
+    /// Memory in bytes, all nodes together, the same way.
+    pub mem_bytes: Option<i64>,
+    pub mem_peak_bytes: Option<i64>,
 }
 
 #[derive(Serialize, ToSchema)]
@@ -145,6 +172,15 @@ pub struct AppReport {
     /// Stopped before the idle timeout to free memory for other apps.
     #[serde(default)]
     pub early_stops: u64,
+    /// kv and durable object writes this month in the cells the node knows.
+    #[serde(default)]
+    pub kv_writes: u64,
+    /// WebSockets the app serves itself, open now on the node.
+    #[serde(default)]
+    pub ws_open: u64,
+    /// Its durable objects' WebSockets the node holds, per binding.
+    #[serde(default)]
+    pub object_sockets: std::collections::BTreeMap<String, u64>,
 }
 
 /// One finished request: Cloudflare-style request fields. Headers come only

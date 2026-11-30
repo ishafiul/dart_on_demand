@@ -17,9 +17,13 @@ export const nodeAppOneIdleTimeoutSecsMin = 0;
 
 export const nodeAppOneInFlightMin = 0;
 
+export const nodeAppOneKvWritesMin = 0;
+
 export const nodeAppOneMemBytesMin = 0;
 
 export const nodeAppOneMemLimitBytesMin = 0;
+
+export const nodeAppOneObjectSocketsMinOne = 0;
 
 export const nodeAppOnePidMin = 0;
 
@@ -29,6 +33,8 @@ export const nodeAppOneStartsMin = 0;
 
 export const nodeAppOneUptimeSecsMin = 0;
 
+export const nodeAppOneWsOpenMin = 0;
+
 
 export const NodeApp = zod.object({
   "cpu_percent": zod.number().nullish().describe('Per core: 100 = one full core.'),
@@ -37,15 +43,18 @@ export const NodeApp = zod.object({
   "idle_secs": zod.int().min(nodeAppOneIdleSecsMin).describe('Since its last request ended.'),
   "idle_timeout_secs": zod.int().min(nodeAppOneIdleTimeoutSecsMin).nullish().describe('Its own idle timeout, when running (else the node\'s applies).'),
   "in_flight": zod.int().min(nodeAppOneInFlightMin),
+  "kv_writes": zod.int().min(nodeAppOneKvWritesMin).optional().describe('kv and durable object writes this month in the cells the node knows.'),
   "mem_bytes": zod.int().min(nodeAppOneMemBytesMin).nullish(),
   "mem_limit_bytes": zod.int().min(nodeAppOneMemLimitBytesMin).nullish(),
   "name": zod.string(),
+  "object_sockets": zod.record(zod.string(), zod.int().min(nodeAppOneObjectSocketsMinOne)).optional().describe('Its durable objects\' WebSockets the node holds, per binding.'),
   "pid": zod.int().min(nodeAppOnePidMin).nullish(),
   "requests": zod.int().min(nodeAppOneRequestsMin).describe('Counted since the node started.'),
   "starts": zod.int().min(nodeAppOneStartsMin),
   "state": zod.string().describe('`serving` (requests in flight), `idle` (running, waiting) or `stopped`.'),
   "uptime_secs": zod.int().min(nodeAppOneUptimeSecsMin).nullish(),
-  "version": zod.string().nullish()
+  "version": zod.string().nullish(),
+  "ws_open": zod.int().min(nodeAppOneWsOpenMin).optional().describe('WebSockets the app serves itself, open now on the node.')
 }).describe('One app on one node.').and(zod.object({
   "node": zod.string(),
   "reported_at": zod.iso.datetime({"offset":true})

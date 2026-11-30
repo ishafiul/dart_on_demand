@@ -1,4 +1,4 @@
-/// Storage for apps run on DOD, reached on the app's private platform
+/// Storage and durable objects for apps run on DOD, reached on the app's private platform
 /// socket (`DOD_PLATFORM_SOCKET`). Plain `dart:io`: works with shelf, Relic,
 /// Dart Frog, Serverpod or no framework at all.
 ///
@@ -13,3 +13,17 @@
 library;
 
 export 'src/kv.dart' show Kv, KvException, KvKey, KvPage;
+export 'src/objects.dart'
+    show
+        AlarmInfo,
+        DurableObject,
+        DurableObjectException,
+        DurableObjectFactory,
+        DurableObjectNamespace,
+        DurableObjectState,
+        DurableObjectStorage,
+        DurableObjectStub,
+        DurableObjects,
+        HibernatableWebSocket,
+        ObjectRequest,
+        ObjectResponse;

@@ -41,6 +41,8 @@ pub struct AppSpec {
     pub idle_timeout: Option<std::time::Duration>,
     /// Its `[[kv]]` bindings.
     pub kv: Vec<String>,
+    /// Its `[[durable_objects]]` bindings.
+    pub objects: Vec<String>,
 }
 
 /// What the catalog currently says about an app, without loading it.

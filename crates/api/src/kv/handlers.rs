@@ -20,7 +20,7 @@ pub fn router() -> OpenApiRouter<AppState> {
 async fn kv_overview(me: AuthUser, State(s): State<AppState>, Path(name): Path<String>) -> ApiResult<Json<KvOverview>> {
     me.require(Scope::AppsRead)?;
     s.apps.access(&me, &name).await?;
-    Ok(Json(s.kv.overview(&name, s.live.kv_write_limit()).await?))
+    Ok(Json(s.kv.overview(&name, s.live.kv_write_limit(), s.live.kv_writes(&name), s.live.sockets(&name)).await?))
 }
 
 /// A page of a store's keys, in order.

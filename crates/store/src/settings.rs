@@ -27,6 +27,7 @@ pub const RESERVED_ENV: &[&str] = &[
     "PATH",
     "RUST_HTTP_LIB",
     "DOD_PLATFORM_SOCKET",
+    "DOD_OBJECT_SOCKET",
 ];
 
 /// Runtime variables a settings value may use as `${NAME}`.
@@ -106,6 +107,9 @@ pub enum Listen {
 /// [[kv]]              # a key-value store the app reaches by this name
 /// binding = "CACHE"
 ///
+/// [[durable_objects]] # objects, each with its own storage; the app registers
+/// binding = "COUNTERS" # their class: DurableObjects.register('COUNTERS', Counter.new)
+///
 /// [env]
 /// DATABASE_URL = "postgres://..."
 /// # "${NAME}" in a value becomes a runtime variable, for servers that read it
@@ -131,6 +135,17 @@ pub struct AppFile {
     pub env: BTreeMap<String, String>,
     #[serde(default)]
     pub kv: Vec<KvBinding>,
+    #[serde(default)]
+    pub durable_objects: Vec<ObjectBinding>,
+}
+
+/// `[[durable_objects]]`: a namespace of durable objects. The app registers
+/// the class that runs them under the same name.
+#[derive(Deserialize, Debug)]
+#[serde(deny_unknown_fields)]
+pub struct ObjectBinding {
+    /// `DurableObjectNamespace('COUNTERS')`, `DurableObjects.register('COUNTERS', ...)`.
+    pub binding: String,
 }
 
 /// `[[kv]]`: a key-value store, private to the app.
@@ -161,6 +176,8 @@ pub struct Settings {
     pub idle_timeout: Option<Duration>,
     /// Its `[[kv]]` binding names.
     pub kv: Vec<String>,
+    /// Its `[[durable_objects]]` binding names.
+    pub objects: Vec<String>,
 }
 
 /// Settings text (empty for none) over `defaults`.
@@ -201,7 +218,20 @@ pub fn parse_settings(text: &str, defaults: &Limits) -> Result<Settings, String>
         }
         kv.push(b.binding);
     }
-    Ok(Settings { limits, env: file.env, listen, args: file.args, idle_timeout, kv })
+    let mut objects: Vec<String> = Vec::new();
+    for o in file.durable_objects {
+        if !valid_binding(&o.binding) {
+            return Err(format!(
+                "durable_objects binding {:?}: use upper case letters, digits and _, like \"COUNTERS\"",
+                o.binding
+            ));
+        }
+        if objects.contains(&o.binding) {
+            return Err(format!("durable_objects binding {:?} is declared twice", o.binding));
+        }
+        objects.push(o.binding);
+    }
+    Ok(Settings { limits, env: file.env, listen, args: file.args, idle_timeout, kv, objects })
 }
 
 /// A size in a settings file: `"256MB"`, `"1.5GB"`, `"none"`, or bytes.
@@ -277,6 +307,16 @@ mod tests {
         assert!(parse_settings("[[kv]]\nbinding = \"2X\"\n", &Limits::default()).is_err());
         assert!(parse_settings("[[kv]]\nbinding = \"A\"\n[[kv]]\nbinding = \"A\"\n", &Limits::default()).is_err());
         assert!(parse_settings("[[kv]]\nname = \"A\"\n", &Limits::default()).is_err());
+    }
+
+    #[test]
+    fn durable_object_bindings() {
+        let text = "[[durable_objects]]\nbinding = \"COUNTERS\"\n";
+        assert_eq!(parse_settings(text, &Limits::default()).unwrap().objects, ["COUNTERS"]);
+        let bad = |t: &str| parse_settings(t, &Limits::default()).is_err();
+        assert!(bad("[[durable_objects]]\nbinding = \"counters\"\n"));
+        assert!(bad("[[durable_objects]]\nbinding = \"C\"\nclass = \"Counter\"\n"));
+        assert!(bad(&format!("{text}{text}")));
     }
 
     #[test]

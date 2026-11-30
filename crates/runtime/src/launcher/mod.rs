@@ -79,6 +79,9 @@ pub enum Sandbox {
 /// Runs `dartaotruntime <artifact>`, confined as configured.
 /// The platform socket's name in an app's directory (`DOD_PLATFORM_SOCKET`).
 pub const PLATFORM_SOCKET: &str = "p.sock";
+/// Where the app serves its durable objects (`DOD_OBJECT_SOCKET`); the app
+/// listens on it, the node connects.
+pub const OBJECT_SOCKET: &str = "o.sock";
 
 pub struct DartAot {
     pub aot_runtime: PathBuf,
@@ -142,6 +145,7 @@ impl DartAot {
         };
         set("HOME", &ctx.dir.join("home"));
         set("DOD_PLATFORM_SOCKET", &ctx.dir.join(PLATFORM_SOCKET));
+        set("DOD_OBJECT_SOCKET", &ctx.dir.join(OBJECT_SOCKET));
         set("TMPDIR", &ctx.dir.join("tmp"));
         if let Some(lib) = &self.rust_http_lib {
             set("RUST_HTTP_LIB", lib);

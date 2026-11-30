@@ -28,6 +28,15 @@ fn content_type(h: &hyper::HeaderMap) -> Option<String> {
 
 pub async fn handle(node: Arc<Node>, ctx: Arc<ConnCtx>, req: Request<Incoming>) -> Result<Response<RespBody>, Infallible> {
     let mut rl = ReqLog::new(node.cfg.req_log, &req, ctx.peer);
+    if super::ws::is_websocket(&req) {
+        let (app, resp) = match super::ws::handle(&node, &ctx, req, &mut rl).await {
+            Ok(ok) => ok,
+            Err(fail) => fail,
+        };
+        rl.status = resp.status().as_u16();
+        rl.write(&app);
+        return Ok(resp.map(Either::Left));
+    }
     match route(&node, &ctx, req, &mut rl).await {
         Ok(ok) => {
             rl.status = ok.parts.status.as_u16();
@@ -68,9 +77,9 @@ struct Forwarded {
 }
 
 /// An error response, and the app label for its log line.
-type Fail = (String, Response<Full<Bytes>>);
+pub(super) type Fail = (String, Response<Full<Bytes>>);
 
-fn not_found(node: &Node, name: &str) -> Response<Full<Bytes>> {
+pub(super) fn not_found(node: &Node, name: &str) -> Response<Full<Bytes>> {
     text(
         StatusCode::NOT_FOUND,
         match node.cfg.bucket {
@@ -148,7 +157,7 @@ async fn route(node: &Node, ctx: &ConnCtx, req: Request<Incoming>, rl: &mut ReqL
 
 /// Enters a running instance: lock-free if one runs, else via the supervisor
 /// (start, or restart after a crash). `force_check` skips the fast path.
-async fn enter(node: &Node, app: &Arc<App>, force_check: bool, rl: &mut ReqLog) -> Result<(Arc<Instance>, bool, usize), Fail> {
+pub(super) async fn enter(node: &Node, app: &Arc<App>, force_check: bool, rl: &mut ReqLog) -> Result<(Arc<Instance>, bool, usize), Fail> {
     if !force_check {
         if let Some((i, before)) = app.try_enter() {
             return Ok((i, false, before));

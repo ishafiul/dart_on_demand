@@ -57,6 +57,8 @@ pub struct Counters {
     pub started_reqs: AtomicU64,
     /// Stopped before its idle timeout to free memory for other apps.
     pub early_stops: AtomicU64,
+    /// WebSockets the app serves itself, open now.
+    pub ws_open: AtomicU64,
 }
 
 pub struct App {

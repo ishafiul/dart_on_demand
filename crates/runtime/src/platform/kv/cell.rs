@@ -85,6 +85,10 @@ fn apply(
                 meta.insert(count_key(month).as_str(), *n)?;
                 continue;
             }
+            Op::Alarm(at) => {
+                meta.insert("alarm", *at)?;
+                continue;
+            }
             Op::Put(k, ..) | Op::Delete(k) => k,
         };
         if let Some(old) = data.remove(key.as_slice())? {
@@ -228,10 +232,14 @@ pub fn ship_once(db: &Database, store: &dyn BlobStore, prefix: &str, epoch: u64,
     Ok(Some((last, seg.len())))
 }
 
+/// A key and its value.
+pub type Pair = (Vec<u8>, Vec<u8>);
+
 type Reply = mpsc::SyncSender<Result<(), KvError>>;
 
 enum Job {
-    Write(Op, Reply),
+    /// Writes committed together (one request's, or one object turn's).
+    Write(Vec<Op>, Reply),
     Stop,
 }
 
@@ -264,6 +272,7 @@ pub struct Cell {
     threads: Mutex<Vec<JoinHandle<()>>>,
     pub last_used: AtomicU64,
     pub path: PathBuf,
+    pins: std::sync::atomic::AtomicUsize,
 }
 
 pub struct Opened {
@@ -301,7 +310,7 @@ impl Cell {
             std::thread::Builder::new().name("kv-writer".into()).spawn(move || write_loop(&w, rx)).expect("spawn kv-writer"),
             std::thread::Builder::new().name("kv-shipper".into()).spawn(move || ship_loop(s)).expect("spawn kv-shipper"),
         ];
-        Arc::new(Cell { shared, jobs, threads: Mutex::new(threads), last_used: AtomicU64::new(now_ms()), path: o.path })
+        Arc::new(Cell { shared, jobs, threads: Mutex::new(threads), last_used: AtomicU64::new(now_ms()), path: o.path, pins: Default::default() })
     }
 
     pub fn epoch(&self) -> u64 {
@@ -320,10 +329,69 @@ impl Cell {
     }
 
     pub fn write(&self, op: Op) -> Result<(), KvError> {
+        self.write_all(vec![op])
+    }
+
+    /// Writes that land together or not at all: one transaction.
+    pub fn write_all(&self, ops: Vec<Op>) -> Result<(), KvError> {
         self.touch()?;
+        if ops.is_empty() {
+            return Ok(());
+        }
         let (tx, rx) = mpsc::sync_channel(1);
-        self.jobs.send(Job::Write(op, tx)).map_err(|_| KvError::moved())?;
+        self.jobs.send(Job::Write(ops, tx)).map_err(|_| KvError::moved())?;
         rx.recv().map_err(|_| KvError::moved())?
+    }
+
+    /// Counts as a use, so an idle cell isn't let go while it's busy.
+    pub fn mark_used(&self) {
+        self.last_used.store(now_ms(), Ordering::Relaxed);
+    }
+
+    /// Keeps the cell here while something depends on this node having it
+    /// (a durable object's open WebSockets): it isn't let go when idle.
+    pub fn pin(&self) {
+        self.pins.fetch_add(1, Ordering::SeqCst);
+    }
+
+    pub fn unpin(&self) {
+        let _ = self.pins.try_update(Ordering::SeqCst, Ordering::SeqCst, |n| n.checked_sub(1));
+    }
+
+    /// Closed (let go, moved, or the node fenced itself).
+    pub fn is_closed(&self) -> bool {
+        self.shared.stopping.load(Ordering::SeqCst)
+    }
+
+    pub fn pinned(&self) -> bool {
+        self.pins.load(Ordering::SeqCst) > 0
+    }
+
+    /// The durable object's alarm, ms since the epoch.
+    pub fn alarm(&self) -> Option<u64> {
+        let read = || -> Result<u64, redb::Error> {
+            let r = self.shared.db.begin_read()?;
+            let m = r.open_table(META)?;
+            let at = m.get("alarm")?.map_or(0, |v| v.value());
+            Ok(at)
+        };
+        read().ok().filter(|at| *at != 0)
+    }
+
+    /// Every live key and value (for loading a durable object).
+    pub fn all(&self) -> Result<Vec<Pair>, KvError> {
+        self.touch()?;
+        let r = self.shared.db.begin_read().map_err(err)?;
+        let t = r.open_table(DATA).map_err(err)?;
+        let now = now_ms();
+        let mut out = Vec::new();
+        for item in t.iter().map_err(err)? {
+            let (k, v) = item.map_err(err)?;
+            if live(v.value(), now) {
+                out.push((k.value().to_vec(), v.value()[8..].to_vec()));
+            }
+        }
+        Ok(out)
     }
 
     pub fn get(&self, key: &[u8]) -> Result<Option<Entry>, KvError> {
@@ -521,10 +589,13 @@ impl Shared {
             let t = r.open_table(DATA).map_err(|e| e.to_string())?;
             let now = now_ms();
             let mut ops = Vec::new();
-            // This month's count travels in the snapshot too.
+            // This month's count and the alarm travel in the snapshot too.
             let month = super::month(now);
             if let Some(n) = meta.get(count_key(&month).as_str()).map_err(|e| e.to_string())? {
                 ops.push(Op::Count(month, n.value()));
+            }
+            if let Some(at) = meta.get("alarm").map_err(|e| e.to_string())?.filter(|a| a.value() != 0) {
+                ops.push(Op::Alarm(at.value()));
             }
             for item in t.iter().map_err(|e| e.to_string())? {
                 let (k, v) = item.map_err(|e| e.to_string())?;
@@ -564,13 +635,13 @@ fn write_loop(s: &Shared, jobs: mpsc::Receiver<Job>) {
         let mut stop = false;
         for job in std::iter::once(first).chain(std::iter::from_fn(|| jobs.try_recv().ok())).take(MAX_BATCH) {
             match job {
-                Job::Write(op, reply) => batch.push((op, reply)),
+                Job::Write(ops, reply) => batch.push((ops, reply)),
                 Job::Stop => stop = true,
             }
         }
         if !batch.is_empty() {
             let result = if s.lease.valid() {
-                let ops: Vec<Op> = batch.iter().map(|(op, _)| op.clone()).collect();
+                let ops: Vec<Op> = batch.iter().flat_map(|(ops, _)| ops.iter().cloned()).collect();
                 s.commit(&ops)
             } else {
                 Err(KvError::unavailable(s.lease.unavailable()))

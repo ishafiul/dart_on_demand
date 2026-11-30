@@ -414,6 +414,7 @@ impl Catalog for BucketCatalog {
             args: s.args,
             idle_timeout: s.idle_timeout,
             kv: s.kv,
+            objects: s.objects,
             version,
         }))
     }

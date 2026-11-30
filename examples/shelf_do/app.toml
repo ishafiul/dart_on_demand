@@ -1,0 +1,18 @@
+# A plain shelf server on PORT: no runtime SDK.
+listen = "port"
+
+# Counters: one object per name, each with its own storage. The app registers
+# the class with DurableObjects.register('COUNTERS', Counter.new).
+[[durable_objects]]
+binding = "COUNTERS"
+
+[[durable_objects]]
+binding = "GUESTBOOKS"
+
+# A chat room per name (WebSockets the node holds while the app sleeps).
+[[durable_objects]]
+binding = "ROOMS"
+
+# Reminders that fire at a set time (alarms).
+[[durable_objects]]
+binding = "REMINDERS"

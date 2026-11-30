@@ -19,6 +19,7 @@ import { Route as ConsoleIndexRouteImport } from './routes/console/index'
 import { Route as ConsoleTokensRouteImport } from './routes/console/tokens'
 import { Route as DocsIndexRouteImport } from './routes/docs/index'
 import { Route as DocsKvRouteImport } from './routes/docs/kv'
+import { Route as DocsObjectsRouteImport } from './routes/docs/objects'
 import { Route as DocsRunnerRouteImport } from './routes/docs/runner'
 import { Route as ConsoleAppsNameRouteRouteImport } from './routes/console/apps/$name/route'
 import { Route as ConsoleAppsNameIndexRouteImport } from './routes/console/apps/$name/index'
@@ -77,6 +78,11 @@ const DocsKvRoute = DocsKvRouteImport.update({
   path: '/kv',
   getParentRoute: () => DocsRouteRoute,
 } as any)
+const DocsObjectsRoute = DocsObjectsRouteImport.update({
+  id: '/objects',
+  path: '/objects',
+  getParentRoute: () => DocsRouteRoute,
+} as any)
 const DocsRunnerRoute = DocsRunnerRouteImport.update({
   id: '/runner',
   path: '/runner',
@@ -123,6 +129,7 @@ export interface FileRoutesByFullPath {
   '/setup': typeof SetupRoute
   '/console/tokens': typeof ConsoleTokensRoute
   '/docs/kv': typeof DocsKvRoute
+  '/docs/objects': typeof DocsObjectsRoute
   '/docs/runner': typeof DocsRunnerRoute
   '/console/': typeof ConsoleIndexRoute
   '/docs/': typeof DocsIndexRoute
@@ -140,6 +147,7 @@ export interface FileRoutesByTo {
   '/setup': typeof SetupRoute
   '/console/tokens': typeof ConsoleTokensRoute
   '/docs/kv': typeof DocsKvRoute
+  '/docs/objects': typeof DocsObjectsRoute
   '/docs/runner': typeof DocsRunnerRoute
   '/console': typeof ConsoleIndexRoute
   '/docs': typeof DocsIndexRoute
@@ -159,6 +167,7 @@ export interface FileRoutesById {
   '/setup': typeof SetupRoute
   '/console/tokens': typeof ConsoleTokensRoute
   '/docs/kv': typeof DocsKvRoute
+  '/docs/objects': typeof DocsObjectsRoute
   '/docs/runner': typeof DocsRunnerRoute
   '/console/': typeof ConsoleIndexRoute
   '/docs/': typeof DocsIndexRoute
@@ -180,6 +189,7 @@ export interface FileRouteTypes {
     | '/setup'
     | '/console/tokens'
     | '/docs/kv'
+    | '/docs/objects'
     | '/docs/runner'
     | '/console/'
     | '/docs/'
@@ -197,6 +207,7 @@ export interface FileRouteTypes {
     | '/setup'
     | '/console/tokens'
     | '/docs/kv'
+    | '/docs/objects'
     | '/docs/runner'
     | '/console'
     | '/docs'
@@ -215,6 +226,7 @@ export interface FileRouteTypes {
     | '/setup'
     | '/console/tokens'
     | '/docs/kv'
+    | '/docs/objects'
     | '/docs/runner'
     | '/console/'
     | '/docs/'
@@ -307,6 +319,13 @@ declare module '@tanstack/react-router' {
       preLoaderRoute: typeof DocsKvRouteImport
       parentRoute: typeof DocsRouteRoute
     }
+    '/docs/objects': {
+      id: '/docs/objects'
+      path: '/objects'
+      fullPath: '/docs/objects'
+      preLoaderRoute: typeof DocsObjectsRouteImport
+      parentRoute: typeof DocsRouteRoute
+    }
     '/docs/runner': {
       id: '/docs/runner'
       path: '/runner'
@@ -396,12 +415,14 @@ const ConsoleRouteRouteWithChildren = ConsoleRouteRoute._addFileChildren(
 
 interface DocsRouteRouteChildren {
   DocsKvRoute: typeof DocsKvRoute
+  DocsObjectsRoute: typeof DocsObjectsRoute
   DocsRunnerRoute: typeof DocsRunnerRoute
   DocsIndexRoute: typeof DocsIndexRoute
 }
 
 const DocsRouteRouteChildren: DocsRouteRouteChildren = {
   DocsKvRoute: DocsKvRoute,
+  DocsObjectsRoute: DocsObjectsRoute,
   DocsRunnerRoute: DocsRunnerRoute,
   DocsIndexRoute: DocsIndexRoute,
 }

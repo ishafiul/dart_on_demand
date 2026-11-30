@@ -194,7 +194,7 @@ impl Action {
 }
 
 /// Where a cell is served.
-enum Place {
+pub enum Place {
     Here(Arc<Cell>),
     /// Another node, at this address.
     There(String),
@@ -259,6 +259,26 @@ impl Kv {
         &self.cfg.node
     }
 
+    /// Where other nodes reach this one, if they can.
+    pub fn addr(&self) -> Option<&str> {
+        self.cfg.addr.as_deref()
+    }
+
+    /// The bucket (for durable objects' wake entries).
+    pub fn store(&self) -> &Arc<dyn BlobStore> {
+        &self.store
+    }
+
+    /// The cell if it is open here.
+    pub fn open_cell(&self, app: &str, cell: &str) -> Option<Arc<Cell>> {
+        let slot = self.slots.lock().unwrap().get(&(app.to_string(), cell.to_string())).cloned()?;
+        let st = slot.state.lock().unwrap();
+        match &*st {
+            State::Open(c) => Some(c.clone()),
+            _ => None,
+        }
+    }
+
     fn slot(&self, app: &str, binding: &str) -> Arc<Slot> {
         self.slots
             .lock()
@@ -281,7 +301,7 @@ impl Kv {
             let r = match self.locate(&slot, forwarded)? {
                 Place::Here(cell) => {
                     if matches!(action, Action::Put(..) | Action::Delete(_)) {
-                        self.check_limit(app)?;
+                        self.check_limit(app, 1)?;
                     }
                     run(&cell, action.clone())
                 }
@@ -354,6 +374,40 @@ impl Kv {
         Err(KvError::unavailable("could not claim the cell: other nodes kept claiming it"))
     }
 
+    /// Where `app`'s `cell` is served: here (claimed if nobody has it) or on
+    /// the node that owns it. For durable objects, whose requests run on the
+    /// owner.
+    pub fn place(&self, app: &str, cell: &str, forwarded: bool) -> Result<Place, KvError> {
+        let slot = self.slot(app, cell);
+        let p = self.locate(&slot, forwarded)?;
+        if let Place::Here(c) = &p {
+            c.mark_used();
+        }
+        Ok(p)
+    }
+
+    /// The cell, if this node serves it at `epoch`. A durable object's
+    /// storage calls must reach the very activation that runs it: after a
+    /// move (another epoch), they get 409 and the object starts over.
+    pub fn local(&self, app: &str, cell: &str, epoch: u64) -> Result<Arc<Cell>, KvError> {
+        let slot = self.slots.lock().unwrap().get(&(app.to_string(), cell.to_string())).cloned();
+        let open = slot.and_then(|s| match &*s.state.lock().unwrap() {
+            State::Open(c) if c.epoch() == epoch => Some(c.clone()),
+            _ => None,
+        });
+        open.ok_or_else(|| KvError { status: 409, msg: format!("{cell} moved (it is no longer at epoch {epoch} here)") })
+    }
+
+    /// Forgets where another node's cell was, after that node failed.
+    pub fn forget_place(&self, app: &str, cell: &str) {
+        if let Some(s) = self.slots.lock().unwrap().get(&(app.to_string(), cell.to_string())) {
+            let mut st = s.state.lock().unwrap();
+            if matches!(*st, State::Elsewhere { .. }) {
+                *st = State::Closed;
+            }
+        }
+    }
+
     /// Records `app`'s bindings (when it starts), so its write count covers
     /// all of them.
     pub fn declare(&self, app: &str, bindings: &[String]) {
@@ -361,11 +415,12 @@ impl Kv {
     }
 
     /// Refuses a write once `app` has used its writes for the month.
-    fn check_limit(&self, app: &str) -> Result<(), KvError> {
+    /// Refuses `n` more writes once `app` would go over its month's limit.
+    pub fn check_limit(&self, app: &str, n: u64) -> Result<(), KvError> {
         let Some(limit) = self.cfg.write_limit else { return Ok(()) };
         let now = now_ms();
         let used = self.writes(app, &month(now));
-        if used < limit {
+        if used + n <= limit {
             return Ok(());
         }
         Err(KvError::limited(format!(
@@ -383,15 +438,21 @@ impl Kv {
         // Declared bindings this node knows nothing about yet: open them
         // here (they belong with the app), which brings their counts.
         let declared = self.declared.lock().unwrap().get(app).cloned().unwrap_or_default();
-        let scan = declared.is_empty();
-        for b in declared {
+        for b in &declared {
             let known = self.slots.lock().unwrap().contains_key(&(app.to_string(), b.clone()))
                 || self.counts.lock().unwrap().contains_key(&(app.to_string(), b.clone()))
-                || self.path(app, &b).exists();
+                || self.path(app, b).exists();
             if !known {
-                let _ = self.locate(&self.slot(app, &b), false);
+                let _ = self.locate(&self.slot(app, b), false);
             }
         }
+        self.known_writes(app, month, declared.is_empty())
+    }
+
+    /// Writes `app` made in `month` over the cells this node knows, without
+    /// claiming any (for reports). `scan`: also read cell files here that no
+    /// request touched since the node started.
+    pub fn known_writes(&self, app: &str, month: &str, scan: bool) -> u64 {
         let slots: Vec<Arc<Slot>> = self.slots.lock().unwrap().values().filter(|s| s.app == app).cloned().collect();
         let mut seen = std::collections::HashSet::new();
         let mut total = 0;
@@ -583,7 +644,7 @@ impl Kv {
                     continue;
                 }
                 let idle = now.saturating_sub(cell.last_used.load(std::sync::atomic::Ordering::Relaxed));
-                if idle >= self.cfg.release_after.as_millis() as u64 {
+                if idle >= self.cfg.release_after.as_millis() as u64 && !cell.pinned() {
                     drop(cell);
                     self.release(&s, Duration::from_secs(5));
                 } else if ticks.is_multiple_of(60) {

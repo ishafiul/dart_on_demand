@@ -9,6 +9,10 @@ import * as zod from 'zod';
 
 export const StatsPoint = zod.object({
   "at": zod.int().describe('Unix time of the point\'s start, in seconds.'),
+  "cpu_peak_percent": zod.number().nullish(),
+  "cpu_percent": zod.number().nullish().describe('CPU in percent of one core, all nodes together, averaged over the\nminutes the app ran in this point; and the highest sample. None\nwhile it slept.'),
+  "mem_bytes": zod.int().nullish().describe('Memory in bytes, all nodes together, the same way.'),
+  "mem_peak_bytes": zod.int().nullish(),
   "p95_ms": zod.number().nullish(),
   "requests": zod.int(),
   "s2xx": zod.int(),

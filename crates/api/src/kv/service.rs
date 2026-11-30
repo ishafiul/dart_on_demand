@@ -6,7 +6,7 @@ use store::blob::BlobStore;
 use store::bucket::Bucket;
 use store::kv::{self, View};
 
-use super::model::{KeysQuery, KvKey, KvKeyPage, KvOverview, KvStore, KvValue};
+use super::model::{KeysQuery, KvKey, KvKeyPage, KvLive, KvObjects, KvOverview, KvStore, KvValue};
 use crate::error::{blocking, ApiError, ApiResult};
 
 /// Writes allowed per app per month when no node has said otherwise (the
@@ -39,6 +39,8 @@ struct Read {
 struct SettingsFile {
     #[serde(default)]
     kv: Vec<Binding>,
+    #[serde(default)]
+    durable_objects: Vec<Binding>,
 }
 
 #[derive(Deserialize)]
@@ -75,14 +77,13 @@ impl KvService {
         self.bucket.store.clone()
     }
 
-    /// The live version's `[[kv]]` bindings.
-    async fn declared(&self, app: &str) -> ApiResult<Vec<String>> {
+    /// The live version's `[[kv]]` and `[[durable_objects]]` bindings.
+    async fn declared(&self, app: &str) -> ApiResult<(Vec<String>, Vec<String>)> {
         let (b, a) = (self.bucket.clone(), app.to_string());
         let current = blocking(move || b.current(&a)).await?;
-        Ok(current
-            .and_then(|m| toml::from_str::<SettingsFile>(&m.settings).ok())
-            .map(|f| f.kv.into_iter().map(|b| b.binding).collect())
-            .unwrap_or_default())
+        let f = current.and_then(|m| toml::from_str::<SettingsFile>(&m.settings).ok()).unwrap_or_default();
+        let names = |v: Vec<Binding>| v.into_iter().map(|b| b.binding).collect();
+        Ok((names(f.kv), names(f.durable_objects)))
     }
 
     /// A store's contents; None if it was never written.
@@ -117,15 +118,68 @@ impl KvService {
         .await
     }
 
-    pub async fn overview(&self, app: &str, write_limit: Option<Option<u64>>) -> ApiResult<KvOverview> {
+    /// `reported`: the writes nodes counted this month (they include
+    /// durable objects, which aren't read here).
+    /// `sockets`: open WebSockets the nodes reported (the app's own, and its
+    /// objects' per binding).
+    pub async fn overview(
+        &self,
+        app: &str,
+        write_limit: Option<Option<u64>>,
+        reported: Option<u64>,
+        sockets: (u64, std::collections::BTreeMap<String, u64>),
+    ) -> ApiResult<KvOverview> {
         let now = now_ms();
         let (y, m) = year_month(now);
         let month = format!("{y}-{m:02}");
         let resets_on = if m == 12 { format!("{}-01-01", y + 1) } else { format!("{y}-{:02}-01", m + 1) };
 
-        let declared = self.declared(app).await?;
+        let (declared, declared_objects) = self.declared(app).await?;
         let (st, a) = (self.store(), app.to_string());
-        let mut names = blocking(move || kv::bindings(&*st, &a)).await?;
+        let cells = blocking(move || kv::bindings(&*st, &a)).await?;
+        // Pending alarms: one wake entry each, named with the due time.
+        let (st, a) = (self.store(), app.to_string());
+        let wakes: Vec<(String, u64)> = blocking(move || {
+            Ok(st.children(kv::ALARMS)?.iter().filter_map(|n| kv::parse_wake(n)).filter(|w| w.0 == a).map(|w| (w.1, w.3)).collect())
+        })
+        .await?;
+
+        // Object cells are `<BINDING>.<id>`; stores have no dot.
+        let mut per_namespace: std::collections::BTreeMap<String, u64> =
+            declared_objects.iter().map(|b| (b.clone(), 0)).collect();
+        let mut names = Vec::new();
+        for c in cells {
+            match c.split_once('.') {
+                Some((ns, _)) => *per_namespace.entry(ns.to_string()).or_default() += 1,
+                None => names.push(c),
+            }
+        }
+        for (b, _) in &wakes {
+            per_namespace.entry(b.clone()).or_default();
+        }
+        for b in sockets.1.keys() {
+            per_namespace.entry(b.clone()).or_default();
+        }
+        let objects: Vec<KvObjects> = per_namespace
+            .into_iter()
+            .map(|(binding, objects)| {
+                let due: Vec<u64> = wakes.iter().filter(|w| w.0 == binding).map(|w| w.1).collect();
+                KvObjects {
+                    declared: declared_objects.contains(&binding),
+                    websockets: sockets.1.get(&binding).copied().unwrap_or(0),
+                    alarms: due.len() as u64,
+                    next_alarm: due.iter().min().copied(),
+                    binding,
+                    objects,
+                }
+            })
+            .collect();
+        let now_live = KvLive {
+            websockets: sockets.0,
+            object_websockets: sockets.1.values().sum(),
+            alarms: wakes.len() as u64,
+            next_alarm: wakes.iter().map(|w| w.1).min(),
+        };
         names.extend(declared.iter().cloned());
         names.sort();
         names.dedup();
@@ -149,8 +203,11 @@ impl KvService {
             };
             stores.push(KvStore { declared: declared.contains(&b), binding: b, keys, bytes, writes, node });
         }
+        let in_stores: u64 = stores.iter().map(|s| s.writes).sum();
         Ok(KvOverview {
-            writes: stores.iter().map(|s| s.writes).sum(),
+            writes: in_stores.max(reported.unwrap_or(0)),
+            objects,
+            live: now_live,
             write_limit: write_limit.unwrap_or(Some(DEFAULT_WRITE_LIMIT)),
             month,
             resets_on,
@@ -239,13 +296,13 @@ mod tests {
         let dir = tempfile::tempdir().unwrap();
         let kv = KvService::new(bucket(dir.path()));
 
-        let o = kv.overview("shop", Some(Some(30_000))).await.unwrap();
+        let o = kv.overview("shop", Some(Some(30_000)), None, Default::default()).await.unwrap();
         assert_eq!((o.writes, o.write_limit), (5, Some(30_000)));
         assert_eq!(o.stores.len(), 1);
         let s = &o.stores[0];
         assert_eq!((s.binding.as_str(), s.keys, s.writes, s.node.as_deref(), s.declared), ("CACHE", 3, 5, Some("n1"), false));
         // No node reported yet: the default.
-        assert_eq!(kv.overview("shop", None).await.unwrap().write_limit, Some(DEFAULT_WRITE_LIMIT));
+        assert_eq!(kv.overview("shop", None, None, Default::default()).await.unwrap().write_limit, Some(DEFAULT_WRITE_LIMIT));
 
         let page = kv.keys("shop", "CACHE", KeysQuery { prefix: Some("user:".into()), cursor: None, limit: Some(2) }).await.unwrap();
         assert_eq!(page.keys.iter().map(|k| k.name.as_str()).collect::<Vec<_>>(), ["user:1", "user:2"]);
@@ -260,7 +317,7 @@ mod tests {
         assert!(kv.value("shop", "CACHE", "old").await.is_err()); // expired
         assert!(kv.value("shop", "CACHE", "nope").await.is_err());
         // An app without stores.
-        assert!(kv.overview("blog", None).await.unwrap().stores.is_empty());
+        assert!(kv.overview("blog", None, None, Default::default()).await.unwrap().stores.is_empty());
     }
 
     #[test]

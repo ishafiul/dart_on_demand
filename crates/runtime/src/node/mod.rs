@@ -5,6 +5,7 @@
 //! load (the numbers in [`stats`]) to a control plane; a router in front would
 //! send each app's traffic to a node that runs it, or ask one to start it.
 
+pub mod objects;
 pub mod report;
 pub mod stats;
 
@@ -78,6 +79,7 @@ pub async fn run(mut cfg: Config) -> Result<(), String> {
     cfg.socket_dir = std::fs::canonicalize(&cfg.socket_dir).map_err(|e| format!("{}: {e}", cfg.socket_dir.display()))?;
     let listeners = proxy::bind(&cfg).await?;
     let node = Arc::new(Node::new(cfg)?);
+    node.supervisor.platform.objects.set_deliver(Arc::new(objects::Delivery(Arc::downgrade(&node))));
     banner(&node);
 
     tokio::spawn({
@@ -99,6 +101,8 @@ pub async fn run(mut cfg: Config) -> Result<(), String> {
     log::blank();
     log(Event::Info, "-", "shutting down");
     node.supervisor.shutdown(&node.apps).await;
+    // Durable objects' WebSockets: clients reconnect to whoever runs them next.
+    node.supervisor.platform.objects.sockets.close_all(1001, "the server is restarting");
     // Ship what's left and let other nodes have the cells right away.
     let kv = node.supervisor.platform.kv.clone();
     let _ = tokio::task::spawn_blocking(move || kv.close_all()).await;
