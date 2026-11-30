@@ -21,7 +21,7 @@ use store::bucket::{sha256_file, Bucket, Built, Manifest};
 use store::settings::parse_settings;
 
 use super::secrets::SecretsClient;
-use super::{AppSpec, Catalog, Limits, Revision};
+use super::{AppSpec, Catalog, Limits, Removals, Revision};
 use crate::telemetry::log::{log, Event};
 
 /// The node's view of a bucket.
@@ -36,6 +36,10 @@ pub struct BucketCatalog {
     index: RwLock<HashMap<String, Manifest>>,
     /// Where apps with secrets get them; None if this node has no access.
     secrets: Option<SecretsClient>,
+    /// Told when apps are removed.
+    removals: std::sync::OnceLock<Arc<dyn Removals>>,
+    /// The whole bucket was read at least once.
+    loaded: std::sync::atomic::AtomicBool,
 }
 
 static TMP_SEQ: AtomicU64 = AtomicU64::new(0);
@@ -60,7 +64,16 @@ impl BucketCatalog {
         std::fs::create_dir_all(&cache).map_err(|e| format!("cache {}: {e}", cache.display()))?;
         let cache = std::fs::canonicalize(&cache).map_err(|e| format!("cache {}: {e}", cache.display()))?;
         let c =
-            Arc::new(BucketCatalog { bucket: Bucket::new(store), cache, defaults, node, index: RwLock::default(), secrets });
+            Arc::new(BucketCatalog {
+                bucket: Bucket::new(store),
+                cache,
+                defaults,
+                node,
+                index: RwLock::default(),
+                secrets,
+                removals: Default::default(),
+                loaded: Default::default(),
+            });
         // The bucket server may come up after the node: start anyway, the poller retries.
         if let Err(e) = c.refresh(false) {
             log(Event::Warn, "-", format!("{e}; retrying every poll"));
@@ -68,9 +81,35 @@ impl BucketCatalog {
         Ok(c)
     }
 
+    /// Who to tell when apps are removed. Once the bucket was read, it hears
+    /// which apps exist now.
+    pub fn set_removals(&self, r: Arc<dyn Removals>) {
+        if self.removals.set(r).is_ok() && self.loaded.load(Ordering::SeqCst) {
+            self.removals.get().unwrap().keep_only(&self.names());
+        }
+    }
+
     /// Re-reads every app's `current.json`. With `report`, logs what changed.
     pub fn refresh(&self, report: bool) -> Result<(), String> {
         let next: HashMap<String, Manifest> = self.bucket.live()?.into_iter().map(|m| (m.app.clone(), m)).collect();
+        let first = !self.loaded.swap(true, Ordering::SeqCst);
+        let removed: Vec<String> = {
+            let index = self.index.read().unwrap();
+            index.keys().filter(|a| !next.contains_key(*a)).cloned().collect()
+        };
+        let live: Vec<String> = next.keys().cloned().collect();
+        self.update(next, report);
+        if let Some(r) = self.removals.get() {
+            if first {
+                r.keep_only(&live);
+            } else if !removed.is_empty() {
+                r.removed(&removed);
+            }
+        }
+        Ok(())
+    }
+
+    fn update(&self, next: HashMap<String, Manifest>, report: bool) {
         let mut index = self.index.write().unwrap();
         if report {
             for (app, m) in &next {
@@ -88,7 +127,6 @@ impl BucketCatalog {
             }
         }
         *index = next;
-        Ok(())
     }
 
     /// Re-reads only these apps' `current.json`, as the deploy service named
@@ -98,6 +136,7 @@ impl BucketCatalog {
         for app in apps {
             read.push((app.clone(), self.bucket.current(app)?));
         }
+        let mut gone = Vec::new();
         let mut index = self.index.write().unwrap();
         for (app, m) in read {
             match (index.get(&app), m) {
@@ -116,9 +155,14 @@ impl BucketCatalog {
                 (Some(_), None) => {
                     log(Event::Info, &app, "removed from the bucket");
                     index.remove(&app);
+                    gone.push(app);
                 }
                 (None, None) => {}
             }
+        }
+        drop(index);
+        if let (Some(r), false) = (self.removals.get(), gone.is_empty()) {
+            r.removed(&gone);
         }
         Ok(())
     }
@@ -369,6 +413,7 @@ impl Catalog for BucketCatalog {
             listen: s.listen,
             args: s.args,
             idle_timeout: s.idle_timeout,
+            kv: s.kv,
             version,
         }))
     }
@@ -451,6 +496,42 @@ mod tests {
         assert!(!cached(&d1.manifest).exists(), "old and not live: removed");
         assert!(cached(&d2.manifest).exists(), "live: kept however old");
         assert!(!root.join("cache/.tmp-1-1").exists(), "a partial download: removed");
+        let _ = std::fs::remove_dir_all(&root);
+    }
+
+    /// What a catalog said about removed apps.
+    #[derive(Default)]
+    struct Heard(std::sync::Mutex<Vec<String>>);
+
+    impl Removals for Heard {
+        fn removed(&self, apps: &[String]) {
+            self.0.lock().unwrap().push(format!("removed {}", apps.join(",")));
+        }
+        fn keep_only(&self, live: &[String]) {
+            let mut live = live.to_vec();
+            live.sort();
+            self.0.lock().unwrap().push(format!("keep {}", live.join(",")));
+        }
+    }
+
+    #[test]
+    fn tells_which_apps_were_removed() {
+        let (b, root) = setup("removals");
+        let v1 = snapshot(&root, "v1.aot", b"one");
+        b.deploy("shop", &v1, "").unwrap();
+        b.deploy("chat", &v1, "").unwrap();
+        let node = Built { dart: String::new(), target: String::new() };
+        let c = BucketCatalog::open(b.store.clone(), root.join("cache"), Limits::default(), node, None).unwrap();
+        let heard = Arc::new(Heard::default());
+        c.set_removals(heard.clone());
+        // Already read: it hears what exists, so data of apps removed while
+        // the node was down can go.
+        b.remove("chat").unwrap();
+        c.refresh_apps(&["chat".to_string()]).unwrap();
+        b.deploy("blog", &v1, "").unwrap();
+        b.remove("shop").unwrap();
+        c.refresh(false).unwrap();
+        assert_eq!(*heard.0.lock().unwrap(), ["keep chat,shop", "removed chat", "removed shop"]);
         let _ = std::fs::remove_dir_all(&root);
     }
 

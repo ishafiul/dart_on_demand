@@ -1,0 +1,8 @@
+name: dod_platform
+description: Storage for apps run on DOD (key-value now). Works with any framework, and in memory when run locally.
+version: 0.0.1
+publish_to: none
+environment:
+  sdk: ^3.6.0
+dev_dependencies:
+  test: ^1.25.0

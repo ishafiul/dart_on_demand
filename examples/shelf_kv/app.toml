@@ -1,0 +1,9 @@
+# A plain shelf server on PORT: no runtime SDK.
+listen = "port"
+
+# Two stores; the app reaches them as Kv('NOTES') and Kv('CACHE').
+[[kv]]
+binding = "NOTES"
+
+[[kv]]
+binding = "CACHE"

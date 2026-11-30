@@ -12,6 +12,7 @@ pub mod config;
 pub mod db;
 pub mod entity;
 pub mod error;
+pub mod kv;
 pub mod live;
 pub mod login;
 pub mod nodes;

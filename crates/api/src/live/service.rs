@@ -35,6 +35,8 @@ pub struct LiveService {
     watchers: Arc<Mutex<HashMap<String, broadcast::Sender<RequestDto>>>>,
     pruned: Arc<Mutex<Option<DateTime<Utc>>>>,
     apps: AppService,
+    /// The kv write limit the last reporting node uses.
+    kv_limit: Arc<Mutex<Option<Option<u64>>>>,
 }
 
 /// One console watching an app's live logs. Dropping it (the page closed,
@@ -57,13 +59,16 @@ impl Drop for Watching {
 
 impl LiveService {
     pub fn new(db: DatabaseConnection, apps: AppService) -> LiveService {
-        LiveService { db, seen: Default::default(), watchers: Default::default(), pruned: Default::default(), apps }
+        LiveService { db, seen: Default::default(), watchers: Default::default(), pruned: Default::default(), apps, kv_limit: Default::default() }
     }
 
     /// Keeps a node's report; answers with the apps whose live logs are
     /// watched.
     pub async fn ingest(&self, node: &str, r: NodeReport) -> ApiResult<Vec<String>> {
         let now = Utc::now();
+        if let Some(kv) = &r.kv {
+            *self.kv_limit.lock().unwrap() = Some(kv.write_limit);
+        }
         {
             let mut s = self.seen.write().unwrap();
             for a in r.apps {
@@ -90,6 +95,12 @@ impl LiveService {
         self.store_logs(node, r.logs).await?;
         self.prune(now).await?;
         Ok(self.watched())
+    }
+
+    /// The kv write limit nodes use: None if no node reported one yet,
+    /// Some(None) for no limit.
+    pub fn kv_write_limit(&self) -> Option<Option<u64>> {
+        *self.kv_limit.lock().unwrap()
     }
 
     fn watched(&self) -> Vec<String> {

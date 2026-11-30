@@ -44,6 +44,7 @@ impl Catalog for DirCatalog {
             listen: s.listen,
             args: s.args,
             idle_timeout: s.idle_timeout,
+            kv: s.kv,
             version: None,
         }))
     }

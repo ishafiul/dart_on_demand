@@ -93,6 +93,7 @@ function AppLayout() {
             { to: "/console/apps/$name", label: "Overview", exact: true },
             { to: "/console/apps/$name/analytics", label: "Analytics", exact: false },
             { to: "/console/apps/$name/logs", label: "Logs", exact: false },
+            { to: "/console/apps/$name/storage", label: "Storage", exact: false },
             { to: "/console/apps/$name/env", label: "Env & secrets", exact: false },
           ] as const
         ).map((t) => (

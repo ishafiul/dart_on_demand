@@ -19,6 +19,21 @@ pub struct Config {
     pub bucket: Option<String>,
     /// Local copies of builds from the bucket.
     pub cache_dir: PathBuf,
+    /// RUNTIME_DATA: what apps store (kv).
+    pub data_dir: PathBuf,
+    /// Where other nodes send kv requests for cells this node owns.
+    pub peer_listen: Option<String>,
+    /// How other nodes reach `peer_listen`: `http://10.0.0.2:8091`.
+    pub peer_url: Option<String>,
+    /// Shared by all nodes.
+    pub peer_token: Option<String>,
+    pub kv_durability: crate::platform::kv::Durability,
+    /// Where kv data goes, if not `bucket`.
+    pub kv_bucket: Option<String>,
+    /// An unused kv cell is let go after this long.
+    pub kv_release: Duration,
+    /// Most kv writes per app per calendar month; None: no limit.
+    pub kv_write_limit: Option<u64>,
     /// How often the bucket is checked for deploys.
     pub deploy_poll: Duration,
     /// RUNTIME_API: the deploy service, for apps with secrets.
@@ -161,6 +176,23 @@ impl Config {
             network: env_bool("RUNTIME_NETWORK", true)?,
             subprocess: env_bool("RUNTIME_SUBPROCESS", false)?,
         };
+        let kv_durability = match std::env::var("RUNTIME_KV_DURABILITY").as_deref() {
+            Ok("bucket") | Err(_) => crate::platform::kv::Durability::Bucket,
+            Ok("local") => crate::platform::kv::Durability::Local,
+            Ok(v) => return Err(format!("RUNTIME_KV_DURABILITY={v:?} is not bucket|local")),
+        };
+        let nonempty = |n: &str| std::env::var(n).ok().filter(|v| !v.is_empty());
+        let peer_listen = nonempty("RUNTIME_PEER_LISTEN");
+        let peer_url = match (&peer_listen, nonempty("RUNTIME_PEER_URL")) {
+            (_, Some(u)) => Some(u.trim_end_matches('/').to_string()),
+            (Some(l), None) if !l.starts_with("0.0.0.0") && !l.starts_with("[::]") => Some(format!("http://{l}")),
+            (Some(l), None) => return Err(format!("RUNTIME_PEER_LISTEN={l} listens on every address: set RUNTIME_PEER_URL to the one other nodes use")),
+            (None, None) => None,
+        };
+        let peer_token = nonempty("RUNTIME_PEER_TOKEN");
+        if peer_listen.is_some() && peer_token.is_none() {
+            return Err("RUNTIME_PEER_LISTEN needs RUNTIME_PEER_TOKEN (the same on every node)".into());
+        }
         let port = env_parse("RUNTIME_PORT", 8080);
         let public_url = match std::env::var("RUNTIME_PUBLIC_URL").ok().filter(|v| !v.is_empty()) {
             Some(v) => AppUrls::parse(&v).map_err(|e| format!("RUNTIME_PUBLIC_URL={e}"))?,
@@ -173,6 +205,18 @@ impl Config {
             apps_dir: std::env::var("RUNTIME_APPS").map(PathBuf::from).unwrap_or_else(|_| PathBuf::from("./apps")),
             bucket: std::env::var("RUNTIME_BUCKET").ok().filter(|b| !b.is_empty()),
             cache_dir: std::env::var("RUNTIME_CACHE").map(PathBuf::from).unwrap_or_else(|_| PathBuf::from("./.cache/builds")),
+            data_dir: std::env::var("RUNTIME_DATA").map(PathBuf::from).unwrap_or_else(|_| PathBuf::from("./.data/node")),
+            peer_listen,
+            peer_url,
+            peer_token,
+            kv_durability,
+            kv_bucket: nonempty("RUNTIME_KV_BUCKET"),
+            kv_release: env_secs("RUNTIME_KV_RELEASE", 300.0),
+            kv_write_limit: match nonempty("RUNTIME_KV_WRITE_LIMIT").as_deref() {
+                None => Some(30_000),
+                Some("none") => None,
+                Some(v) => Some(v.parse().map_err(|_| format!("RUNTIME_KV_WRITE_LIMIT={v:?} is not a number or none"))?),
+            },
             deploy_poll: env_secs("RUNTIME_DEPLOY_POLL", 1.0),
             api: std::env::var("RUNTIME_API").ok().filter(|v| !v.is_empty()),
             node_token: std::env::var("RUNTIME_NODE_TOKEN").ok().filter(|v| !v.is_empty()),

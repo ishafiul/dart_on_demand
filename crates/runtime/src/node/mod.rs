@@ -15,6 +15,7 @@ use crate::catalog::secrets::SecretsClient;
 use crate::catalog::{BucketCatalog, Catalog, DirCatalog};
 use crate::config::Config;
 use crate::launcher::{DartAot, Launcher};
+use crate::platform::Platform;
 use crate::proxy;
 use crate::telemetry::log::{self, cont, log, Event};
 
@@ -26,6 +27,7 @@ pub struct Node {
 
 impl Node {
     pub fn new(cfg: Config) -> Result<Node, String> {
+        let platform = Platform::open(&cfg)?;
         let catalog: Arc<dyn Catalog> = match &cfg.bucket {
             Some(url) => {
                 // dartaotruntime is <sdk>/bin/dartaotruntime; the SDK has a `version` file.
@@ -46,6 +48,7 @@ impl Node {
                     node,
                     secrets,
                 )?;
+                c.set_removals(platform.clone());
                 c.watch(cfg.deploy_poll);
                 c
             }
@@ -55,6 +58,7 @@ impl Node {
         let supervisor = Supervisor {
             launcher,
             catalog: catalog.clone(),
+            platform,
             socket_dir: cfg.socket_dir.clone(),
             startup_timeout: cfg.startup_timeout,
             stop_grace: cfg.stop_grace,
@@ -95,6 +99,9 @@ pub async fn run(mut cfg: Config) -> Result<(), String> {
     log::blank();
     log(Event::Info, "-", "shutting down");
     node.supervisor.shutdown(&node.apps).await;
+    // Ship what's left and let other nodes have the cells right away.
+    let kv = node.supervisor.platform.kv.clone();
+    let _ = tokio::task::spawn_blocking(move || kv.close_all()).await;
     log::flush();
     Ok(())
 }

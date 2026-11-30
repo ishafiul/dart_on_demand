@@ -10,7 +10,7 @@ use utoipa_axum::router::OpenApiRouter;
 use utoipa_scalar::{Scalar, Servable};
 
 use crate::state::AppState;
-use crate::{apps, live, login, nodes, secrets, teams, tokens, users};
+use crate::{apps, kv, live, login, nodes, secrets, teams, tokens, users};
 
 #[derive(OpenApi)]
 #[openapi(
@@ -24,6 +24,7 @@ use crate::{apps, live, login, nodes, secrets, teams, tokens, users};
         (name = "builds", description = "Uploaded AOT builds"),
         (name = "apps", description = "Deploys, versions, rollback"),
         (name = "env", description = "App secrets: write-only, encrypted"),
+        (name = "kv", description = "Apps' key-value stores: usage, keys and values (read-only)"),
         (name = "nodes", description = "Runtime nodes and what they fetch"),
     )
 )]
@@ -54,7 +55,8 @@ fn routes() -> OpenApiRouter<AppState> {
         .merge(secrets::router())
         .merge(nodes::router())
         .merge(login::console_router())
-        .merge(live::router());
+        .merge(live::router())
+        .merge(kv::router());
     OpenApiRouter::with_openapi(ApiDoc::openapi()).nest("/v1", v1).merge(login::oauth_router())
 }
 

@@ -25,6 +25,7 @@ pub struct AppState {
     pub secrets: SecretService,
     pub login: LoginService,
     pub live: crate::live::LiveService,
+    pub kv: crate::kv::KvService,
 }
 
 impl AppState {
@@ -42,7 +43,9 @@ impl AppState {
     ) -> AppState {
         let teams = TeamService::new(db.clone());
         let login = LoginService::new(db.clone(), public_url.to_string());
-        let apps = AppService::new(db.clone(), Arc::new(bucket), teams.clone(), tmp_dir, max_build, app_url);
+        let bucket = Arc::new(bucket);
+        let kv = crate::kv::KvService::new(bucket.clone());
+        let apps = AppService::new(db.clone(), bucket, teams.clone(), tmp_dir, max_build, app_url);
         AppState {
             users: UserService::new(db.clone(), login.clone()),
             login,
@@ -52,6 +55,7 @@ impl AppState {
             live: crate::live::LiveService::new(db, apps.clone()),
             apps,
             teams,
+            kv,
         }
     }
 }

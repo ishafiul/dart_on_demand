@@ -22,7 +22,12 @@ export function SiteHeader() {
         <Logo />
         <nav className="flex items-center gap-1">
           <Button asChild variant="ghost" className="hidden sm:inline-flex">
-            <a href="#how">How it works</a>
+            <Link to="/" hash="how">
+              How it works
+            </Link>
+          </Button>
+          <Button asChild variant="ghost">
+            <Link to="/docs">Docs</Link>
           </Button>
           <ThemeToggle />
           {!landingOnly && (

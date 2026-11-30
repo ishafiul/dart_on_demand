@@ -15,6 +15,7 @@ use super::app::{App, DirGuard, Instance, Running};
 use super::registry::Registry;
 use crate::catalog::{AppSpec, Catalog, Listen, Revision};
 use crate::launcher::{LaunchCtx, Launcher};
+use crate::platform::Platform;
 use crate::telemetry::format::{mb, ms};
 use crate::telemetry::log::{log, Event};
 use crate::telemetry::procstat::sample;
@@ -23,6 +24,8 @@ use crate::upstream::{Pool, Target};
 pub struct Supervisor {
     pub launcher: Box<dyn Launcher>,
     pub catalog: Arc<dyn Catalog>,
+    /// Storage apps reach on their platform socket.
+    pub platform: Arc<Platform>,
     pub socket_dir: PathBuf,
     pub startup_timeout: Duration,
     pub stop_grace: Duration,
@@ -173,6 +176,7 @@ impl Supervisor {
         let _ = std::fs::remove_dir_all(&dir);
         std::fs::create_dir_all(&dir).map_err(|e| format!("create {}: {e}", dir.display()))?;
         let dir_guard = DirGuard(dir.clone());
+        let platform = self.platform.serve(app.name(), &spec.kv, &dir.join(crate::launcher::PLATFORM_SOCKET))?;
         let target = match spec.listen {
             Listen::Socket => Target::Unix(dir.join("s.sock")),
             Listen::Port => Target::free_port()?,
@@ -215,7 +219,7 @@ impl Supervisor {
         let version = spec.version.as_deref().map(|v| format!("version {v}, ")).unwrap_or_default();
         log(Event::Start, app.name(), format!("{version}pid {pid}{port}, ready in {}{}", ms(t0.elapsed()), limits_note(&spec)));
         let instance = Arc::new(Instance { pid, started: Instant::now(), pool, spec: Arc::new(spec) });
-        Ok(Running { child, instance, cgroup: spawned.cgroup, _dir: dir_guard })
+        Ok(Running { child, instance, cgroup: spawned.cgroup, _platform: platform, _dir: dir_guard })
     }
 
     /// SIGTERM, then SIGKILL after the grace period. The app must be closed.

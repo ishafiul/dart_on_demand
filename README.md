@@ -105,6 +105,82 @@ SERVERPOD_API_SERVER_PUBLIC_SCHEME = "${APP_SCHEME}"
 
 Leave the Insights and web server ports unset: only the API port is served. Run database migrations separately (`--apply-migrations`), not on every cold start. Future calls run only while the app is awake. Serverpod's SQLite needs a native library that `dod` builds leave out (build hooks), so use Postgres. A working project is in `examples/serverpod_hello`.
 
+## Storing data (KV)
+
+An app stops when idle, so anything it keeps in memory is gone on the next cold start. For state that must last, such as sessions, caches and settings, the node gives each app key-value stores. Declare them in the app's settings:
+
+```toml
+[[kv]]
+binding = "CACHE"
+```
+
+and use them with the `dod_platform` package (`dod_platform/`, plain `dart:io`, so it works the same in shelf, Relic, Dart Frog, Serverpod or no framework):
+
+```dart
+import 'package:dod_platform/dod_platform.dart';
+
+final cache = Kv('CACHE');
+await cache.put('user:1', 'Ada', ttl: const Duration(minutes: 10));
+await cache.get('user:1');                    // 'Ada', or null
+await cache.putJson('cart:7', {'items': [3]});
+await cache.list(prefix: 'user:');            // a page of keys; .cursor for the next
+await cache.delete('user:1');
+```
+
+- **Limits:** keys are 1 to 512 bytes, values up to 1 MB, and expiry (`ttl`) is at least 1 second. Up to 1,000 keys per list page.
+- **In the console:** an app's Storage tab shows its writes this month against the limit, its stores (keys, size, which node serves each), and lets you browse keys and read values. The deploy service reads them from the bucket, read-only, so it works while the app is asleep.
+- **Writes per month:** each app may make 30,000 writes (puts and deletes, over all its stores) per calendar month, UTC. After that, writes get 429 until the 1st, and reads keep working. Writes are what cost bucket requests; reads come from the node's disk and are free. `RUNTIME_KV_WRITE_LIMIT` changes it (`none`: no limit). The count is kept with each store, so it survives restarts and moves between nodes.
+- **Durable:** a write is in the bucket before `put` returns, so no acknowledged write is lost if the node dies, disk and all. Writes waiting at the same time go up together, so they add up: through a shelf app on an M4 Mac with the local RustFS, one connection writes in about 5 ms, 32 connections about 6,000 writes per second, 128 about 12,000; reads come from the node's disk, about 24,000 per second.
+- **Always current:** one node answers for each store, so a read always sees the latest write, from any node.
+- **Private:** each app reaches its stores on its own Unix socket (`DOD_PLATFORM_SOCKET`, in its private directory). The node knows whose socket it is, so there are no credentials to leak, and an app can't reach another app's data, or a binding its settings don't declare. When an app is removed, its data is deleted.
+- **Local development:** without `DOD_PLATFORM_SOCKET` (`dart run`, tests), `Kv` keeps data in memory and says so once on stderr. `Kv.inMemory('CACHE')` does that explicitly, for tests.
+- **Not for exact counters:** two requests that read, change and write the same key can overwrite each other.
+
+The socket speaks plain HTTP, for other languages or a quick look:
+
+```
+GET    /kv/CACHE/<key>              200 value (x-expires-at: ms since the epoch), or 404
+PUT    /kv/CACHE/<key>?ttl=<secs>   204
+DELETE /kv/CACHE/<key>              204
+GET    /kv/CACHE?prefix=&cursor=&limit=   {"keys":[{"name","expires_at"}],"cursor"}
+```
+
+Keys are percent-encoded in the path. Errors are JSON `{"error": "..."}`: 400 a bad key or ttl, 403 a binding the settings don't declare, 413 a value over 1 MB, 429 the app's writes for the month are used up, 503 the store can't be reached right now (the bucket is down, or its node is being replaced); try again. A write forwarded to a node that stopped answering midway also gets 503, and isn't sent again: that node may have saved it, and sending it later could overwrite a newer write.
+
+Examples: `examples/shelf_kv` (a shelf server without the SDK) and `/greeting` in `examples/dart_frog_hello` (Dart Frog's `provider<Kv>`).
+
+### Where the data is
+
+Each store (one app's binding) is a **cell**: a [redb](https://www.redb.org) file on the node that owns it, in `RUNTIME_DATA/cells/`, plus its history in the bucket. The node serves reads from its file. Every commit is also uploaded as a log segment, and now and then a snapshot replaces the segments before it:
+
+```
+kv/nodes/<node>.json                         each node's lease: alive until, address
+kv/cells/<app>/<BINDING>/owner.json          which node owns the cell, and since which write
+kv/cells/<app>/<BINDING>/log/<first>-<last>-<epoch>
+kv/cells/<app>/<BINDING>/snap/<write>-<epoch>
+```
+
+The nodes agree through the bucket alone, using conditional writes ("write only if unchanged"), so there is no database or coordinator to run:
+
+- **Owning.** The first node to need a cell claims it by writing `owner.json` on the condition that nobody changed it meanwhile; if two try at once, one wins. Each claim gets the next *epoch* number, and `owner.json` records which writes each epoch may make.
+- **Forwarding.** A node that gets a request for a cell owned by another node passes it on (`RUNTIME_PEER_*`, below), so an app can run on any node.
+- **Taking over.** Every node renews its lease in the bucket every 2 seconds, for 10 seconds. A node that can't renew for 7 seconds stops answering for its cells. Once the lease has run out, the next node that needs a cell rebuilds it from the bucket and claims it with the next epoch. Anything the old node uploads afterwards carries the old epoch and is ignored. A crashed node's stores come back in about 10 seconds, with every acknowledged write.
+- **Moving.** A cell unused for 5 minutes (`RUNTIME_KV_RELEASE`) is let go, its writes all in the bucket, and moves to the next node that needs it, usually where its app now runs. A node that stops cleanly lets go of all of them.
+
+The bucket must support conditional writes (`If-None-Match` and `If-Match` on PUT): RustFS (tested here), Cloudflare R2 and AWS S3 do; Hetzner Object Storage does not. `cargo test -p store --test s3_conditional -- --ignored` checks yours. A directory bucket works for a single node.
+
+| Variable | Default | |
+|---|---|---|
+| `RUNTIME_KV_BUCKET` | `RUNTIME_BUCKET`, else `RUNTIME_DATA/bucket` | where kv data goes |
+| `RUNTIME_KV_DURABILITY` | `bucket` | `local`: a write counts once it is on this node's disk, and reaches the bucket moments later. A node that dies along with its disk loses its last writes |
+| `RUNTIME_KV_RELEASE` | `300` | seconds before an unused cell is let go |
+| `RUNTIME_KV_WRITE_LIMIT` | `30000` | writes per app per calendar month (UTC); `none` for no limit |
+| `RUNTIME_PEER_LISTEN` | off | where this node takes requests forwarded by other nodes, like `0.0.0.0:8091` |
+| `RUNTIME_PEER_URL` | `http://<RUNTIME_PEER_LISTEN>` | how other nodes reach it (needed when listening on `0.0.0.0`) |
+| `RUNTIME_PEER_TOKEN` | | the same secret on every node; forwarded requests carry it |
+
+Forwarded requests are plain HTTP: keep the peer port on a private network or VPN. A node's id is kept in `RUNTIME_DATA/node-id`. Not yet: copies on a second node (so writes don't wait for the bucket), and moving busy cells to balance load.
+
 ## Deploying with `dod`
 
 Serving `apps/` is for development. To deploy, point the node at a **bucket** and upload builds with `dod`, a separate CLI. `dod` always goes through the deploy service (`api`, below): you need an account and `dod login`, and every app belongs to a team. The service holds the bucket's keys, so users only get a token.
@@ -297,6 +373,7 @@ Not done yet: compare-and-swap for two deploys of one app at the same moment, cl
 | `RUNTIME_PUBLIC_URL` | `http://{app}.localhost:<RUNTIME_PORT>`: where apps are reached from outside, e.g. `https://{app}.dod.run`. Each app gets its own address in `APP_URL`, `APP_HOST`, `APP_PUBLIC_PORT` and `APP_SCHEME` |
 | `RUNTIME_APPS` | `./apps` (when no bucket is set) |
 | `RUNTIME_BUCKET` | none; `s3://<bucket>` (with `S3_ENDPOINT` and `AWS_*` keys), a directory or `file://`: serve apps deployed with `dod` instead of `apps/` |
+| `RUNTIME_DATA` | `./.data/node`: this node's copy of the kv stores it owns, and its id |
 | `RUNTIME_CACHE` | `./.cache/builds`: local copies of builds from the bucket (unused ones are removed after 7 days) |
 | `RUNTIME_DEPLOY_POLL` | 1 s: how often the whole bucket is re-read for deploys, only on a node without a deploy service (with `RUNTIME_API`, the service tells the node) |
 | `RUNTIME_AOT_BIN` | `$DART_SDK/bin/dartaotruntime` (set by `run.sh`) |
@@ -333,10 +410,15 @@ idle_timeout = 120   # seconds without requests before it stops, 5 to 600
 
 [env]                # the app's own environment
 DATABASE_URL = "postgres://..."
+
+[[kv]]               # a key-value store (see Storing data)
+binding = "CACHE"
 ```
 
+Sections (`[env]`, `[[kv]]`) go after the plain keys: in TOML, a key written after a section header belongs to that section, so `idle_timeout` below `[[kv]]` is read as a field of the store and refused.
+
 On every platform:
-- **Clean environment.** The app gets only `APP_SOCKET` (or `PORT`), `APP_NAME`, `APP_URL`, `APP_HOST`, `APP_PUBLIC_PORT`, `APP_SCHEME`, `HOME`, `TMPDIR`, `PATH`, `RUST_HTTP_LIB` and its own `[env]`, never the runtime's environment.
+- **Clean environment.** The app gets only `APP_SOCKET` (or `PORT`), `DOD_PLATFORM_SOCKET`, `APP_NAME`, `APP_URL`, `APP_HOST`, `APP_PUBLIC_PORT`, `APP_SCHEME`, `HOME`, `TMPDIR`, `PATH`, `RUST_HTTP_LIB` and its own `[env]`, never the runtime's environment.
 - **Private directory.** Its working directory, `HOME` and `TMPDIR` are a fresh private folder, removed when the process stops.
 - **Limits** on open files (`RLIMIT_NOFILE`), and no core dumps.
 - **Memory limit.** An app over its memory limit is killed and restarts on the next request (`limit` in the log).

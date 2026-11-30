@@ -34,6 +34,17 @@ pub trait BlobStore: Send + Sync {
     /// "folders" alike, like an S3 listing with `delimiter=/`. Sorted.
     fn children(&self, prefix: &str) -> Result<Vec<String>, String>;
     fn delete(&self, key: &str) -> Result<(), String>;
+    /// Deletes many objects; on S3, a thousand per request.
+    fn delete_many(&self, keys: &[String]) -> Result<(), String> {
+        keys.iter().try_for_each(|k| self.delete(k))
+    }
+    /// An object and its version tag (an ETag), or None if it doesn't exist.
+    fn get_tagged(&self, key: &str) -> Result<Option<(Vec<u8>, String)>, String>;
+    /// Writes `data` only if the object is still at version `expect` (None:
+    /// only if it doesn't exist). Ok(Some(new tag)) if written, Ok(None) if
+    /// someone else wrote or created it first. This is what lets nodes agree
+    /// without talking to each other: the bucket picks one winner.
+    fn put_if(&self, key: &str, data: &[u8], expect: Option<&str>) -> Result<Option<String>, String>;
     /// Before the first write: creates the bucket if it doesn't exist.
     fn prepare(&self) -> Result<(), String> {
         Ok(())

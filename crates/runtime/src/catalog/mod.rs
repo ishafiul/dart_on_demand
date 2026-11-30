@@ -39,6 +39,8 @@ pub struct AppSpec {
     pub version: Option<String>,
     /// Its own idle timeout (settings `idle_timeout`); None: the node's.
     pub idle_timeout: Option<std::time::Duration>,
+    /// Its `[[kv]]` bindings.
+    pub kv: Vec<String>,
 }
 
 /// What the catalog currently says about an app, without loading it.
@@ -50,6 +52,14 @@ pub enum Revision {
     Missing,
     /// The version now deployed.
     Is(String),
+}
+
+/// Told which apps were removed, so what they stored goes too.
+pub trait Removals: Send + Sync {
+    fn removed(&self, apps: &[String]);
+    /// The apps that exist, on the first full read: data of any other app is
+    /// left from one removed while the node was down.
+    fn keep_only(&self, live: &[String]);
 }
 
 pub trait Catalog: Send + Sync {

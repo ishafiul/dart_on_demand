@@ -372,6 +372,205 @@
         ]
       }
     },
+    "/v1/apps/{name}/kv": {
+      "get": {
+        "tags": [
+          "kv"
+        ],
+        "summary": "An app's key-value stores, and its writes this month against its limit.",
+        "operationId": "kv_overview",
+        "parameters": [
+          {
+            "name": "name",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "OK",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/KvOverview"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "Not found",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "token": []
+          }
+        ]
+      }
+    },
+    "/v1/apps/{name}/kv/{binding}/keys": {
+      "get": {
+        "tags": [
+          "kv"
+        ],
+        "summary": "A page of a store's keys, in order.",
+        "operationId": "kv_keys",
+        "parameters": [
+          {
+            "name": "name",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "binding",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "prefix",
+            "in": "query",
+            "description": "Only keys starting with this.",
+            "required": false,
+            "schema": {
+              "type": [
+                "string",
+                "null"
+              ]
+            }
+          },
+          {
+            "name": "cursor",
+            "in": "query",
+            "description": "The `cursor` of the previous page.",
+            "required": false,
+            "schema": {
+              "type": [
+                "string",
+                "null"
+              ]
+            }
+          },
+          {
+            "name": "limit",
+            "in": "query",
+            "description": "Keys per page, 1 to 1000 (default 100).",
+            "required": false,
+            "schema": {
+              "type": [
+                "integer",
+                "null"
+              ],
+              "minimum": 0
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "OK",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/KvKeyPage"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "Not found",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "token": []
+          }
+        ]
+      }
+    },
+    "/v1/apps/{name}/kv/{binding}/value": {
+      "get": {
+        "tags": [
+          "kv"
+        ],
+        "summary": "One value, to read. Values are shown, never changed, from here.",
+        "operationId": "kv_value",
+        "parameters": [
+          {
+            "name": "name",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "binding",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "key",
+            "in": "query",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "OK",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/KvValue"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "No such key",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "token": []
+          }
+        ]
+      }
+    },
     "/v1/apps/{name}/live": {
       "get": {
         "tags": [
@@ -2766,6 +2965,185 @@
           }
         }
       },
+      "KvKey": {
+        "type": "object",
+        "required": [
+          "name",
+          "size"
+        ],
+        "properties": {
+          "expires_at": {
+            "type": [
+              "integer",
+              "null"
+            ],
+            "format": "int64",
+            "description": "When it expires, ms since the epoch; none if it doesn't.",
+            "minimum": 0
+          },
+          "name": {
+            "type": "string"
+          },
+          "size": {
+            "type": "integer",
+            "format": "int64",
+            "description": "The value's size in bytes.",
+            "minimum": 0
+          }
+        }
+      },
+      "KvKeyPage": {
+        "type": "object",
+        "required": [
+          "keys"
+        ],
+        "properties": {
+          "cursor": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "Where the next page starts; none on the last page."
+          },
+          "keys": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/KvKey"
+            }
+          }
+        }
+      },
+      "KvOverview": {
+        "type": "object",
+        "description": "An app's stores and its writes this month.",
+        "required": [
+          "month",
+          "writes",
+          "resets_on",
+          "stores"
+        ],
+        "properties": {
+          "month": {
+            "type": "string",
+            "description": "The month writes are counted in, UTC: `2026-11`."
+          },
+          "resets_on": {
+            "type": "string",
+            "description": "When the count starts again: `2026-12-01`."
+          },
+          "stores": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/KvStore"
+            }
+          },
+          "write_limit": {
+            "type": [
+              "integer",
+              "null"
+            ],
+            "format": "int64",
+            "description": "Writes allowed per month; none means no limit.",
+            "minimum": 0
+          },
+          "writes": {
+            "type": "integer",
+            "format": "int64",
+            "description": "Writes (puts and deletes) this month, over all its stores.",
+            "minimum": 0
+          }
+        }
+      },
+      "KvStore": {
+        "type": "object",
+        "description": "One store (a `[[kv]]` binding).",
+        "required": [
+          "binding",
+          "declared",
+          "keys",
+          "bytes",
+          "writes"
+        ],
+        "properties": {
+          "binding": {
+            "type": "string"
+          },
+          "bytes": {
+            "type": "integer",
+            "format": "int64",
+            "description": "Keys and values together.",
+            "minimum": 0
+          },
+          "declared": {
+            "type": "boolean",
+            "description": "In the live version's settings. A store that isn't still has its\ndata, but the app can't reach it."
+          },
+          "keys": {
+            "type": "integer",
+            "format": "int64",
+            "description": "Keys, not counting expired ones.",
+            "minimum": 0
+          },
+          "node": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "The node serving it now; none while no node has it."
+          },
+          "writes": {
+            "type": "integer",
+            "format": "int64",
+            "description": "Writes this month.",
+            "minimum": 0
+          }
+        }
+      },
+      "KvValue": {
+        "type": "object",
+        "description": "A value, for reading in the console.",
+        "required": [
+          "key",
+          "size",
+          "truncated"
+        ],
+        "properties": {
+          "expires_at": {
+            "type": [
+              "integer",
+              "null"
+            ],
+            "format": "int64",
+            "minimum": 0
+          },
+          "hex": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "Its first bytes in hex, if it isn't text."
+          },
+          "key": {
+            "type": "string"
+          },
+          "size": {
+            "type": "integer",
+            "format": "int64",
+            "minimum": 0
+          },
+          "text": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "The value as text, if it is UTF-8 (up to 64 KB of it)."
+          },
+          "truncated": {
+            "type": "boolean",
+            "description": "Only the start is shown."
+          }
+        }
+      },
       "LogPage": {
         "type": "object",
         "description": "A page of the request log, newest first.",
@@ -3020,6 +3398,21 @@
           }
         }
       },
+      "NodeKv": {
+        "type": "object",
+        "description": "A node's kv settings.",
+        "properties": {
+          "write_limit": {
+            "type": [
+              "integer",
+              "null"
+            ],
+            "format": "int64",
+            "description": "Writes allowed per app per month; none means no limit.",
+            "minimum": 0
+          }
+        }
+      },
       "NodeReport": {
         "type": "object",
         "description": "`POST /v1/node/report`: what a node sees now.",
@@ -3045,6 +3438,17 @@
             "type": "integer",
             "format": "int64",
             "minimum": 0
+          },
+          "kv": {
+            "oneOf": [
+              {
+                "$ref": "#/components/schemas/NodeKv",
+                "description": "The node's kv settings; absent from nodes older than kv."
+              },
+              {
+                "type": "null"
+              }
+            ]
           },
           "logs": {
             "type": "array",
@@ -3685,6 +4089,10 @@
     {
       "name": "env",
       "description": "App secrets: write-only, encrypted"
+    },
+    {
+      "name": "kv",
+      "description": "Apps' key-value stores: usage, keys and values (read-only)"
     },
     {
       "name": "nodes",

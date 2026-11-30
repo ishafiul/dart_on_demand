@@ -1,0 +1,673 @@
+//! Key-value storage for apps' `[[kv]]` bindings, kept in the bucket and
+//! served by whichever node owns each one.
+//!
+//! Each binding of each app is a **cell**: a redb file on the node that owns
+//! it, which answers every read and write for it (so reads are never stale).
+//! Every commit is also shipped to the bucket as a log segment (see
+//! `log.rs`), so any node can rebuild the cell from there. Nodes agree on
+//! owners through conditional writes in the bucket (see `owner.rs`), with no
+//! other coordination:
+//!
+//! - A request on a node that doesn't own the cell is forwarded to the one
+//!   that does (`peer.rs`).
+//! - If the owner's lease has run out (it crashed, or lost the bucket), the
+//!   next node that needs the cell takes it over: it rebuilds it from the
+//!   bucket and claims it with the next epoch.
+//! - A cell nobody used for a while is let go (its writes are all in the
+//!   bucket), so it moves to whichever node next needs it, which is usually
+//!   where its app now runs.
+
+pub mod cell;
+/// The format of a cell in the bucket, shared with the deploy service.
+pub use store::kv as log;
+pub mod owner;
+pub mod peer;
+
+use std::collections::HashMap;
+use std::path::PathBuf;
+use std::sync::{Arc, Mutex};
+use std::time::{Duration, SystemTime, UNIX_EPOCH};
+
+use store::blob::BlobStore;
+
+use crate::telemetry::log::{log as say, Event};
+use cell::{Cell, Opened};
+use log::{plan, valid_snap, LogName, Op, Segment, SnapName};
+use owner::{Lease, Owner};
+
+/// Longest key, in bytes.
+pub const MAX_KEY: usize = 512;
+/// Largest value, in bytes.
+pub const MAX_VALUE: usize = 1 << 20;
+/// Most keys in one list page.
+pub const MAX_LIST: usize = 1000;
+/// Shortest expiry.
+pub const MIN_TTL: Duration = Duration::from_secs(1);
+
+pub fn now_ms() -> u64 {
+    SystemTime::now().duration_since(UNIX_EPOCH).map(|d| d.as_millis() as u64).unwrap_or(0)
+}
+
+/// The UTC year and month of `ms`.
+fn year_month(ms: u64) -> (i64, u32) {
+    // Days to a civil date (Howard Hinnant's algorithm).
+    let z = (ms / 86_400_000) as i64 + 719_468;
+    let era = z.div_euclid(146_097);
+    let doe = z - era * 146_097;
+    let yoe = (doe - doe / 1460 + doe / 36_524 - doe / 146_096) / 365;
+    let doy = doe - (365 * yoe + yoe / 4 - yoe / 100);
+    let mp = (5 * doy + 2) / 153;
+    let m = if mp < 10 { mp + 3 } else { mp - 9 } as u32;
+    (yoe + era * 400 + i64::from(m <= 2), m)
+}
+
+/// `2026-11`: the month writes are counted in (UTC).
+pub fn month(ms: u64) -> String {
+    let (y, m) = year_month(ms);
+    format!("{y}-{m:02}")
+}
+
+/// `2026-12-01`: when the count starts again.
+fn next_month(ms: u64) -> String {
+    let (y, m) = year_month(ms);
+    if m == 12 { format!("{}-01-01", y + 1) } else { format!("{y}-{:02}-01", m + 1) }
+}
+
+/// When a write counts as done.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub enum Durability {
+    /// Once it is in the bucket: no acknowledged write is lost if the node
+    /// dies. Writes take a bucket round trip (many share one).
+    Bucket,
+    /// Once it is on this node's disk; it reaches the bucket moments later.
+    /// Faster, but a node that dies with its disk loses its last writes.
+    Local,
+}
+
+pub struct KvConfig {
+    /// Where cells live on this node.
+    pub dir: PathBuf,
+    pub node: String,
+    /// Where other nodes reach this one, if they can.
+    pub addr: Option<String>,
+    /// Shared by the nodes, to forward requests to each other.
+    pub peer_token: Option<String>,
+    pub durability: Durability,
+    /// Let a cell go after this long unused.
+    pub release_after: Duration,
+    /// Most writes (puts and deletes) an app may make in a calendar month,
+    /// over all its bindings. None: no limit.
+    pub write_limit: Option<u64>,
+}
+
+/// A refused request, with its HTTP status.
+#[derive(Debug, Clone, PartialEq)]
+pub struct KvError {
+    pub status: u16,
+    pub msg: String,
+}
+
+impl std::fmt::Display for KvError {
+    fn fmt(&self, f: &mut std::fmt::Formatter) -> std::fmt::Result {
+        write!(f, "{} {}", self.status, self.msg)
+    }
+}
+
+/// Status for "ask again": the cell moved while the request was on its way.
+pub const MOVED: u16 = 421;
+
+impl KvError {
+    pub fn bad(msg: impl Into<String>) -> KvError {
+        KvError { status: 400, msg: msg.into() }
+    }
+    pub fn internal(msg: impl Into<String>) -> KvError {
+        KvError { status: 500, msg: msg.into() }
+    }
+    pub fn unavailable(msg: impl Into<String>) -> KvError {
+        KvError { status: 503, msg: msg.into() }
+    }
+    pub fn limited(msg: impl Into<String>) -> KvError {
+        KvError { status: 429, msg: msg.into() }
+    }
+    pub fn moved() -> KvError {
+        KvError { status: MOVED, msg: "this node no longer has the cell".into() }
+    }
+}
+
+/// A stored value.
+#[derive(Debug, Clone, PartialEq)]
+pub struct Entry {
+    pub value: Vec<u8>,
+    /// ms since the epoch.
+    pub expires_at: Option<u64>,
+}
+
+#[derive(Debug, Clone, PartialEq, serde::Serialize, serde::Deserialize)]
+pub struct KeyInfo {
+    pub name: String,
+    pub expires_at: Option<u64>,
+}
+
+#[derive(Debug, Clone, PartialEq, serde::Serialize, serde::Deserialize)]
+pub struct Page {
+    pub keys: Vec<KeyInfo>,
+    pub cursor: Option<String>,
+}
+
+#[derive(Debug, Clone, PartialEq)]
+pub enum Action {
+    Get(String),
+    Put(String, Vec<u8>, Option<Duration>),
+    Delete(String),
+    List { prefix: String, cursor: Option<String>, limit: usize },
+}
+
+#[derive(Debug, PartialEq)]
+pub enum Outcome {
+    Value(Option<Entry>),
+    Done,
+    Page(Page),
+}
+
+pub fn check_key(key: &str) -> Result<(), KvError> {
+    match key.len() {
+        0 => Err(KvError::bad("empty key")),
+        n if n > MAX_KEY => Err(KvError::bad(format!("key is {n} bytes, over the {MAX_KEY} byte limit"))),
+        _ => Ok(()),
+    }
+}
+
+impl Action {
+    fn check(&self) -> Result<(), KvError> {
+        match self {
+            Action::Get(k) | Action::Delete(k) => check_key(k),
+            Action::Put(k, v, _) => {
+                check_key(k)?;
+                if v.len() > MAX_VALUE {
+                    return Err(KvError { status: 413, msg: format!("value is {} bytes, over the {MAX_VALUE} byte limit", v.len()) });
+                }
+                Ok(())
+            }
+            Action::List { .. } => Ok(()),
+        }
+    }
+}
+
+/// Where a cell is served.
+enum Place {
+    Here(Arc<Cell>),
+    /// Another node, at this address.
+    There(String),
+}
+
+enum State {
+    Closed,
+    Open(Arc<Cell>),
+    /// Owned by a live node elsewhere, as of `checked` (ms).
+    Elsewhere { addr: Option<String>, checked: u64 },
+}
+
+/// One cell's state here. Its lock is held while claiming, so a cell is
+/// claimed once however many requests arrive together.
+struct Slot {
+    app: String,
+    binding: String,
+    state: Mutex<State>,
+}
+
+/// How long to trust that a cell is on another node before asking the
+/// bucket again.
+const ELSEWHERE_FOR: u64 = 2_000;
+
+pub struct Kv {
+    cfg: KvConfig,
+    store: Arc<dyn BlobStore>,
+    pub lease: Arc<Lease>,
+    slots: Mutex<HashMap<(String, String), Arc<Slot>>>,
+    peers: peer::Client,
+    /// Write counts of cells not open here: (app, binding) -> (month, n).
+    counts: Mutex<HashMap<(String, String), (String, u64)>>,
+    /// Each app's bindings, from its settings, for counting its writes.
+    declared: Mutex<HashMap<String, Vec<String>>>,
+}
+
+fn cell_prefix(app: &str, binding: &str) -> String {
+    format!("kv/cells/{app}/{binding}/")
+}
+
+impl Kv {
+    /// Starts this node's lease (waiting for the bucket once, briefly) and
+    /// the background upkeep.
+    pub fn open(cfg: KvConfig, store: Arc<dyn BlobStore>) -> Result<Arc<Kv>, String> {
+        std::fs::create_dir_all(&cfg.dir).map_err(|e| format!("{}: {e}", cfg.dir.display()))?;
+        let lease = Lease::new(cfg.node.clone(), cfg.addr.clone(), store.clone());
+        if let Err(e) = lease.renew() {
+            say(Event::Warn, "-", format!("kv: cannot reach the bucket yet, kv waits for it: {e}"));
+        }
+        lease.keep();
+        let peers = peer::Client::new(cfg.peer_token.clone());
+        let kv = Arc::new(Kv { cfg, store, lease, slots: Mutex::new(HashMap::new()), peers,
+            counts: Mutex::new(HashMap::new()),
+            declared: Mutex::new(HashMap::new()),
+        });
+        let k = kv.clone();
+        std::thread::Builder::new().name("kv-upkeep".into()).spawn(move || k.upkeep()).map_err(|e| e.to_string())?;
+        Ok(kv)
+    }
+
+    pub fn node(&self) -> &str {
+        &self.cfg.node
+    }
+
+    fn slot(&self, app: &str, binding: &str) -> Arc<Slot> {
+        self.slots
+            .lock()
+            .unwrap()
+            .entry((app.to_string(), binding.to_string()))
+            .or_insert_with(|| {
+                Arc::new(Slot { app: app.to_string(), binding: binding.to_string(), state: Mutex::new(State::Closed) })
+            })
+            .clone()
+    }
+
+    /// Runs one request for `app`'s `binding`, here or on the owner.
+    /// `forwarded`: it came from another node, so it is answered here or
+    /// not at all.
+    pub fn call(&self, app: &str, binding: &str, action: Action, forwarded: bool) -> Result<Outcome, KvError> {
+        action.check()?;
+        let slot = self.slot(app, binding);
+        let mut last = KvError::moved();
+        for _ in 0..3 {
+            let r = match self.locate(&slot, forwarded)? {
+                Place::Here(cell) => {
+                    if matches!(action, Action::Put(..) | Action::Delete(_)) {
+                        self.check_limit(app)?;
+                    }
+                    run(&cell, action.clone())
+                }
+                Place::There(addr) => self.peers.call(&addr, app, binding, &action),
+            };
+            match r {
+                Err(e) if e.status == MOVED && !forwarded => {
+                    // It moved: forget where it was and look again.
+                    let mut st = slot.state.lock().unwrap();
+                    if !matches!(*st, State::Open(_)) {
+                        *st = State::Closed;
+                    }
+                    last = e;
+                }
+                Err(e) => {
+                    // A node that didn't answer may be gone: look it up
+                    // again next time instead of trusting the cached place.
+                    let mut st = slot.state.lock().unwrap();
+                    if matches!(*st, State::Elsewhere { .. }) {
+                        *st = State::Closed;
+                    }
+                    return Err(e);
+                }
+                ok => return ok,
+            }
+        }
+        Err(KvError::unavailable(format!("the cell kept moving: {}", last.msg)))
+    }
+
+    fn locate(&self, slot: &Slot, forwarded: bool) -> Result<Place, KvError> {
+        let mut st = slot.state.lock().unwrap();
+        match &*st {
+            State::Open(c) => return Ok(Place::Here(c.clone())),
+            State::Elsewhere { addr, checked, .. } if !forwarded && now_ms() < checked + ELSEWHERE_FOR => {
+                return self.there(addr.clone(), slot);
+            }
+            _ => {}
+        }
+        if !self.lease.valid() {
+            return Err(KvError::unavailable(self.lease.unavailable()));
+        }
+        let prefix = cell_prefix(&slot.app, &slot.binding);
+        for _ in 0..5 {
+            let rec = owner::read(&*self.store, &prefix).map_err(KvError::unavailable)?;
+            if let Some((o, _)) = &rec {
+                if !o.node.is_empty() && o.node != self.cfg.node {
+                    if let Some(l) = owner::alive(&*self.store, &o.node).map_err(KvError::unavailable)? {
+                        if forwarded {
+                            return Err(KvError::moved());
+                        }
+                        if l.addr.is_none() || self.cfg.peer_token.is_none() {
+                            let left = l.expires_at.saturating_sub(now_ms()).div_ceil(1000);
+                            return Err(KvError::unavailable(format!(
+                                "{} of {} is held by node {}, which this node can't reach (set RUNTIME_PEER_LISTEN, RUNTIME_PEER_URL and RUNTIME_PEER_TOKEN on both). If that node stopped, this one takes over in {left}s",
+                                slot.binding, slot.app, o.node
+                            )));
+                        }
+                        *st = State::Elsewhere { addr: l.addr.clone(), checked: now_ms() };
+                        return self.there(l.addr, slot);
+                    }
+                    say(Event::Info, &slot.app, format!("kv: taking over {} from node {} (its lease ran out)", slot.binding, o.node));
+                }
+            }
+            if let Some(cell) = self.claim(slot, &prefix, rec)? {
+                *st = State::Open(cell.clone());
+                return Ok(Place::Here(cell));
+            }
+            // Another node claimed it first: look again.
+        }
+        Err(KvError::unavailable("could not claim the cell: other nodes kept claiming it"))
+    }
+
+    /// Records `app`'s bindings (when it starts), so its write count covers
+    /// all of them.
+    pub fn declare(&self, app: &str, bindings: &[String]) {
+        self.declared.lock().unwrap().insert(app.to_string(), bindings.to_vec());
+    }
+
+    /// Refuses a write once `app` has used its writes for the month.
+    fn check_limit(&self, app: &str) -> Result<(), KvError> {
+        let Some(limit) = self.cfg.write_limit else { return Ok(()) };
+        let now = now_ms();
+        let used = self.writes(app, &month(now));
+        if used < limit {
+            return Ok(());
+        }
+        Err(KvError::limited(format!(
+            "{app} has used its {limit} kv writes for {} (UTC). Writes work again on {}. Reads still work.",
+            month(now),
+            next_month(now)
+        )))
+    }
+
+    /// Writes `app` made in `month`, over the cells this node has: open
+    /// ones count live, others from the last count seen (or their file
+    /// here). An app's cells normally live on the node that runs it; one
+    /// owned elsewhere counts as of when it was last here.
+    pub fn writes(&self, app: &str, month: &str) -> u64 {
+        // Declared bindings this node knows nothing about yet: open them
+        // here (they belong with the app), which brings their counts.
+        let declared = self.declared.lock().unwrap().get(app).cloned().unwrap_or_default();
+        let scan = declared.is_empty();
+        for b in declared {
+            let known = self.slots.lock().unwrap().contains_key(&(app.to_string(), b.clone()))
+                || self.counts.lock().unwrap().contains_key(&(app.to_string(), b.clone()))
+                || self.path(app, &b).exists();
+            if !known {
+                let _ = self.locate(&self.slot(app, &b), false);
+            }
+        }
+        let slots: Vec<Arc<Slot>> = self.slots.lock().unwrap().values().filter(|s| s.app == app).cloned().collect();
+        let mut seen = std::collections::HashSet::new();
+        let mut total = 0;
+        for s in &slots {
+            seen.insert(s.binding.clone());
+            let open = match s.state.try_lock() {
+                Ok(st) => match &*st {
+                    State::Open(c) => Some(c.clone()),
+                    _ => None,
+                },
+                Err(_) => None,
+            };
+            total += match open {
+                Some(c) => c.writes(month),
+                None => self.counted(app, &s.binding, month),
+            };
+        }
+        // Cells with a file here that no request has touched since start
+        // (only needed when the app's bindings aren't known).
+        let dir = if scan { std::fs::read_dir(self.cfg.dir.join(app)).ok() } else { None };
+        if let Some(dir) = dir {
+            for e in dir.flatten() {
+                let name = e.file_name().to_string_lossy().into_owned();
+                if let Some(b) = name.strip_suffix(".redb").filter(|b| !seen.contains(*b)) {
+                    total += self.counted(app, b, month);
+                }
+            }
+        }
+        total
+    }
+
+    /// A closed cell's count: remembered, or read once from its file.
+    fn counted(&self, app: &str, binding: &str, month: &str) -> u64 {
+        let key = (app.to_string(), binding.to_string());
+        if let Some((m, n)) = self.counts.lock().unwrap().get(&key) {
+            return if m == month { *n } else { 0 };
+        }
+        let n = redb::Database::open(self.path(app, binding)).map(|db| cell::month_writes(&db, month)).unwrap_or(0);
+        self.counts.lock().unwrap().insert(key, (month.to_string(), n));
+        n
+    }
+
+    /// Keeps a closing cell's count for [`Kv::writes`].
+    fn remember(&self, slot: &Slot, cell: &Cell) {
+        let m = month(now_ms());
+        let n = cell.writes(&m);
+        self.counts.lock().unwrap().insert((slot.app.clone(), slot.binding.clone()), (m, n));
+    }
+
+    fn there(&self, addr: Option<String>, slot: &Slot) -> Result<Place, KvError> {
+        match addr {
+            Some(a) if self.cfg.peer_token.is_some() => Ok(Place::There(a)),
+            _ => Err(KvError::unavailable(format!(
+                "{} of {} is on another node, and the nodes can't reach each other (set RUNTIME_PEER_LISTEN, RUNTIME_PEER_URL and RUNTIME_PEER_TOKEN)",
+                slot.binding, slot.app
+            ))),
+        }
+    }
+
+    fn path(&self, app: &str, binding: &str) -> PathBuf {
+        self.cfg.dir.join(app).join(format!("{binding}.redb"))
+    }
+
+    /// Rebuilds the cell from the bucket (on top of the local copy when it
+    /// can) and claims it. Ok(None) if another node claimed it first.
+    fn claim(&self, slot: &Slot, prefix: &str, rec: Option<(Owner, String)>) -> Result<Option<Arc<Cell>>, KvError> {
+        let unavailable = KvError::unavailable;
+        let path = self.path(&slot.app, &slot.binding);
+        let db = cell::open_db(&path)?;
+        let mut local = cell::local_state(&db)?;
+        let (prev, tag) = match &rec {
+            Some((o, t)) => (Some(o), Some(t.as_str())),
+            None => (None, None),
+        };
+        let history = prev.map(|o| o.history.clone()).unwrap_or_default();
+
+        // Our own writes from before a restart, not yet uploaded: they're
+        // ours to upload while the record still names us at that epoch.
+        if local.unshipped > 0 && prev.is_some_and(|o| o.node == self.cfg.node && o.epoch == local.epoch) {
+            while cell::ship_once(&db, &*self.store, prefix, local.epoch, true).map_err(unavailable)?.is_some() {}
+            local = cell::local_state(&db)?;
+        }
+        let trusted = local.unshipped == 0
+            && ((local.txid == 0 && local.epoch == 0) || valid_snap(&history, &SnapName { txid: local.txid, epoch: local.epoch }));
+
+        let names = |dir: &str| self.store.children(&format!("{prefix}{dir}/")).map_err(unavailable);
+        let logs: Vec<LogName> = names("log")?.iter().filter_map(|n| LogName::parse(n)).collect();
+        let snaps: Vec<SnapName> = names("snap")?.iter().filter_map(|n| SnapName::parse(n)).collect();
+        let p = plan(&history, &snaps, &logs, trusted.then_some(local.txid)).map_err(unavailable)?;
+
+        let fetch = |key: String| -> Result<Segment, KvError> {
+            let b = self.store.get(&key).map_err(unavailable)?.ok_or_else(|| unavailable(format!("{key} vanished (compacted meanwhile?)")))?;
+            Segment::decode(&b).map_err(|e| KvError::internal(format!("{key}: {e}")))
+        };
+        let mut segments = Vec::new();
+        if let Some(s) = p.snapshot {
+            segments.push(fetch(s.key(prefix))?);
+        }
+        for l in &p.logs {
+            segments.push(fetch(l.key(prefix))?);
+        }
+
+        // Epochs before the newest snapshot no longer matter, even when
+        // this claim caught up without reading it.
+        let newest = snaps.iter().filter(|s| valid_snap(&history, s)).max().map(|s| (s.txid, s.epoch));
+        let next = owner::claimed(prev, &self.cfg.node, p.last + 1, newest);
+        if !owner::write(&*self.store, prefix, &next, tag).map_err(unavailable)? {
+            return Ok(None);
+        }
+        let fresh = !p.incremental;
+        let replayed = segments.len();
+        cell::rebuild(&db, fresh, &segments, p.last, next.epoch)?;
+        if replayed > 0 || fresh && p.last > 0 {
+            say(
+                Event::Info,
+                &slot.app,
+                format!("kv: {} rebuilt from the bucket up to write {} ({replayed} segments)", slot.binding, p.last),
+            );
+        }
+        Ok(Some(Cell::start(
+            Opened {
+                db,
+                path,
+                prefix: prefix.to_string(),
+                name: slot.app.clone(),
+                epoch: next.epoch,
+                logs_since_snap: p.logs.len() as u64,
+            },
+            self.store.clone(),
+            self.lease.clone(),
+            self.cfg.durability,
+        )))
+    }
+
+    /// Closes a cell here and, if all its writes are in the bucket, lets
+    /// other nodes take it without waiting for this node's lease.
+    fn release(&self, slot: &Slot, wait: Duration) {
+        let mut st = slot.state.lock().unwrap();
+        let State::Open(cell) = std::mem::replace(&mut *st, State::Closed) else { return };
+        let shipped = cell.close(wait);
+        self.remember(slot, &cell);
+        let epoch = cell.epoch();
+        drop(cell);
+        if !shipped || !self.lease.valid() {
+            return;
+        }
+        let prefix = cell_prefix(&slot.app, &slot.binding);
+        match owner::read(&*self.store, &prefix) {
+            Ok(Some((o, tag))) if o.node == self.cfg.node && o.epoch == epoch => {
+                let free = Owner { node: String::new(), ..o };
+                if let Err(e) = owner::write(&*self.store, &prefix, &free, Some(&tag)) {
+                    say(Event::Warn, &slot.app, format!("kv: letting {} go: {e}", slot.binding));
+                }
+            }
+            Ok(_) => {}
+            Err(e) => say(Event::Warn, &slot.app, format!("kv: letting {} go: {e}", slot.binding)),
+        }
+    }
+
+    /// Closes every cell, letting go of those whose writes are all in the
+    /// bucket. On shutdown.
+    pub fn close_all(&self) {
+        let slots: Vec<Arc<Slot>> = self.slots.lock().unwrap().values().cloned().collect();
+        for s in slots {
+            self.release(&s, Duration::from_secs(5));
+        }
+    }
+
+    fn upkeep(&self) {
+        let mut ticks = 0u64;
+        loop {
+            std::thread::sleep(Duration::from_secs(1));
+            ticks += 1;
+            let slots: Vec<Arc<Slot>> = self.slots.lock().unwrap().values().cloned().collect();
+            let fenced = !self.lease.valid();
+            let now = now_ms();
+            for s in slots {
+                let open = match &*s.state.lock().unwrap() {
+                    State::Open(c) => Some(c.clone()),
+                    _ => None,
+                };
+                let Some(cell) = open else { continue };
+                if fenced {
+                    // Another node may take it soon: stop now.
+                    let mut st = s.state.lock().unwrap();
+                    *st = State::Closed;
+                    cell.close(Duration::ZERO);
+                    self.remember(&s, &cell);
+                    continue;
+                }
+                let idle = now.saturating_sub(cell.last_used.load(std::sync::atomic::Ordering::Relaxed));
+                if idle >= self.cfg.release_after.as_millis() as u64 {
+                    drop(cell);
+                    self.release(&s, Duration::from_secs(5));
+                } else if ticks.is_multiple_of(60) {
+                    if let Err(e) = cell.sweep(10_000) {
+                        say(Event::Warn, &s.app, format!("kv sweep: {}", e.msg));
+                    }
+                }
+            }
+        }
+    }
+
+    /// Deletes everything `app` stored, here and in the bucket.
+    pub fn remove_app(&self, app: &str) -> Result<(), String> {
+        let slots: Vec<Arc<Slot>> = {
+            let mut all = self.slots.lock().unwrap();
+            let mine: Vec<_> = all.keys().filter(|(a, _)| a == app).cloned().collect();
+            mine.into_iter().filter_map(|k| all.remove(&k)).collect()
+        };
+        for s in slots {
+            if let State::Open(c) = std::mem::replace(&mut *s.state.lock().unwrap(), State::Closed) {
+                c.close(Duration::ZERO);
+            }
+        }
+        self.counts.lock().unwrap().retain(|(a, _), _| a != app);
+        let dir = self.cfg.dir.join(app);
+        if dir.exists() {
+            std::fs::remove_dir_all(&dir).map_err(|e| format!("{}: {e}", dir.display()))?;
+        }
+        delete_tree(&*self.store, &format!("kv/cells/{app}/"))?;
+        self.store.delete(&format!("kv/cells/{app}"))
+    }
+
+    /// Apps with data here or in the bucket.
+    pub fn apps(&self) -> Result<Vec<String>, String> {
+        let mut apps: Vec<String> = std::fs::read_dir(&self.cfg.dir)
+            .map(|d| d.flatten().filter(|e| e.path().is_dir()).filter_map(|e| e.file_name().into_string().ok()).collect())
+            .unwrap_or_default();
+        apps.extend(self.store.children("kv/cells/")?);
+        apps.sort();
+        apps.dedup();
+        Ok(apps)
+    }
+}
+
+fn run(cell: &Cell, action: Action) -> Result<Outcome, KvError> {
+    match action {
+        Action::Get(k) => cell.get(k.as_bytes()).map(Outcome::Value),
+        Action::Put(k, v, ttl) => {
+            let at = ttl.map_or(0, |t| now_ms() + t.max(MIN_TTL).as_millis() as u64);
+            cell.write(Op::Put(k.into_bytes(), at, v)).map(|_| Outcome::Done)
+        }
+        Action::Delete(k) => cell.write(Op::Delete(k.into_bytes())).map(|_| Outcome::Done),
+        Action::List { prefix, cursor, limit } => cell.list(&prefix, cursor.as_deref(), limit).map(Outcome::Page),
+    }
+}
+
+fn delete_tree(store: &dyn BlobStore, prefix: &str) -> Result<(), String> {
+    for name in store.children(prefix)? {
+        let key = format!("{prefix}{name}");
+        delete_tree(store, &format!("{key}/"))?;
+        store.delete(&key)?;
+    }
+    Ok(())
+}
+
+/// This node's id, kept in `dir/node-id` so it survives restarts (and its
+/// cells are still its own).
+pub fn node_id(dir: &std::path::Path) -> Result<String, String> {
+    let path = dir.join("node-id");
+    if let Ok(id) = std::fs::read_to_string(&path) {
+        let id = id.trim().to_string();
+        if store::valid_name(&id) {
+            return Ok(id);
+        }
+    }
+    use std::hash::{BuildHasher, Hasher};
+    let mut h = std::collections::hash_map::RandomState::new().build_hasher();
+    h.write_u128(SystemTime::now().duration_since(UNIX_EPOCH).unwrap_or_default().as_nanos());
+    h.write_u32(std::process::id());
+    let id = format!("n{:012x}", h.finish() & 0xffff_ffff_ffff);
+    std::fs::create_dir_all(dir).map_err(|e| format!("{}: {e}", dir.display()))?;
+    std::fs::write(&path, &id).map_err(|e| format!("{}: {e}", path.display()))?;
+    Ok(id)
+}
+
+#[cfg(test)]
+mod tests;
