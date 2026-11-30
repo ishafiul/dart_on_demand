@@ -11,9 +11,16 @@
 import { Route as rootRouteImport } from './routes/__root'
 import { Route as IndexRouteImport } from './routes/index'
 import { Route as ConsoleRouteRouteImport } from './routes/console/route'
+import { Route as LoginRouteImport } from './routes/login'
 import { Route as RequestInviteRouteImport } from './routes/request-invite'
+import { Route as SetupRouteImport } from './routes/setup'
 import { Route as ConsoleIndexRouteImport } from './routes/console/index'
-import { Route as ConsoleAppsNameRouteImport } from './routes/console/apps/$name'
+import { Route as ConsoleTokensRouteImport } from './routes/console/tokens'
+import { Route as ConsoleAppsNameRouteRouteImport } from './routes/console/apps/$name/route'
+import { Route as ConsoleAppsNameIndexRouteImport } from './routes/console/apps/$name/index'
+import { Route as ConsoleAppsNameAnalyticsRouteImport } from './routes/console/apps/$name/analytics'
+import { Route as ConsoleAppsNameEnvRouteImport } from './routes/console/apps/$name/env'
+import { Route as ConsoleAppsNameLogsRouteImport } from './routes/console/apps/$name/logs'
 
 const IndexRoute = IndexRouteImport.update({
   id: '/',
@@ -25,9 +32,19 @@ const ConsoleRouteRoute = ConsoleRouteRouteImport.update({
   path: '/console',
   getParentRoute: () => rootRouteImport,
 } as any)
+const LoginRoute = LoginRouteImport.update({
+  id: '/login',
+  path: '/login',
+  getParentRoute: () => rootRouteImport,
+} as any)
 const RequestInviteRoute = RequestInviteRouteImport.update({
   id: '/request-invite',
   path: '/request-invite',
+  getParentRoute: () => rootRouteImport,
+} as any)
+const SetupRoute = SetupRouteImport.update({
+  id: '/setup',
+  path: '/setup',
   getParentRoute: () => rootRouteImport,
 } as any)
 const ConsoleIndexRoute = ConsoleIndexRouteImport.update({
@@ -35,52 +52,128 @@ const ConsoleIndexRoute = ConsoleIndexRouteImport.update({
   path: '/',
   getParentRoute: () => ConsoleRouteRoute,
 } as any)
-const ConsoleAppsNameRoute = ConsoleAppsNameRouteImport.update({
+const ConsoleTokensRoute = ConsoleTokensRouteImport.update({
+  id: '/tokens',
+  path: '/tokens',
+  getParentRoute: () => ConsoleRouteRoute,
+} as any)
+const ConsoleAppsNameRouteRoute = ConsoleAppsNameRouteRouteImport.update({
   id: '/apps/$name',
   path: '/apps/$name',
   getParentRoute: () => ConsoleRouteRoute,
+} as any)
+const ConsoleAppsNameIndexRoute = ConsoleAppsNameIndexRouteImport.update({
+  id: '/',
+  path: '/',
+  getParentRoute: () => ConsoleAppsNameRouteRoute,
+} as any)
+const ConsoleAppsNameAnalyticsRoute =
+  ConsoleAppsNameAnalyticsRouteImport.update({
+    id: '/analytics',
+    path: '/analytics',
+    getParentRoute: () => ConsoleAppsNameRouteRoute,
+  } as any)
+const ConsoleAppsNameEnvRoute = ConsoleAppsNameEnvRouteImport.update({
+  id: '/env',
+  path: '/env',
+  getParentRoute: () => ConsoleAppsNameRouteRoute,
+} as any)
+const ConsoleAppsNameLogsRoute = ConsoleAppsNameLogsRouteImport.update({
+  id: '/logs',
+  path: '/logs',
+  getParentRoute: () => ConsoleAppsNameRouteRoute,
 } as any)
 
 export interface FileRoutesByFullPath {
   '/': typeof IndexRoute
   '/console': typeof ConsoleRouteRouteWithChildren
+  '/login': typeof LoginRoute
   '/request-invite': typeof RequestInviteRoute
+  '/setup': typeof SetupRoute
+  '/console/tokens': typeof ConsoleTokensRoute
   '/console/': typeof ConsoleIndexRoute
-  '/console/apps/$name': typeof ConsoleAppsNameRoute
+  '/console/apps/$name': typeof ConsoleAppsNameRouteRouteWithChildren
+  '/console/apps/$name/analytics': typeof ConsoleAppsNameAnalyticsRoute
+  '/console/apps/$name/env': typeof ConsoleAppsNameEnvRoute
+  '/console/apps/$name/logs': typeof ConsoleAppsNameLogsRoute
+  '/console/apps/$name/': typeof ConsoleAppsNameIndexRoute
 }
 export interface FileRoutesByTo {
   '/': typeof IndexRoute
+  '/login': typeof LoginRoute
   '/request-invite': typeof RequestInviteRoute
+  '/setup': typeof SetupRoute
+  '/console/tokens': typeof ConsoleTokensRoute
   '/console': typeof ConsoleIndexRoute
-  '/console/apps/$name': typeof ConsoleAppsNameRoute
+  '/console/apps/$name/analytics': typeof ConsoleAppsNameAnalyticsRoute
+  '/console/apps/$name/env': typeof ConsoleAppsNameEnvRoute
+  '/console/apps/$name/logs': typeof ConsoleAppsNameLogsRoute
+  '/console/apps/$name': typeof ConsoleAppsNameIndexRoute
 }
 export interface FileRoutesById {
   __root__: typeof rootRouteImport
   '/': typeof IndexRoute
   '/console': typeof ConsoleRouteRouteWithChildren
+  '/login': typeof LoginRoute
   '/request-invite': typeof RequestInviteRoute
+  '/setup': typeof SetupRoute
+  '/console/tokens': typeof ConsoleTokensRoute
   '/console/': typeof ConsoleIndexRoute
-  '/console/apps/$name': typeof ConsoleAppsNameRoute
+  '/console/apps/$name': typeof ConsoleAppsNameRouteRouteWithChildren
+  '/console/apps/$name/analytics': typeof ConsoleAppsNameAnalyticsRoute
+  '/console/apps/$name/env': typeof ConsoleAppsNameEnvRoute
+  '/console/apps/$name/logs': typeof ConsoleAppsNameLogsRoute
+  '/console/apps/$name/': typeof ConsoleAppsNameIndexRoute
 }
 export interface FileRouteTypes {
   fileRoutesByFullPath: FileRoutesByFullPath
   fullPaths:
-    '/' | '/console' | '/request-invite' | '/console/' | '/console/apps/$name'
+    | '/'
+    | '/console'
+    | '/login'
+    | '/request-invite'
+    | '/setup'
+    | '/console/tokens'
+    | '/console/'
+    | '/console/apps/$name'
+    | '/console/apps/$name/analytics'
+    | '/console/apps/$name/env'
+    | '/console/apps/$name/logs'
+    | '/console/apps/$name/'
   fileRoutesByTo: FileRoutesByTo
-  to: '/' | '/request-invite' | '/console' | '/console/apps/$name'
+  to:
+    | '/'
+    | '/login'
+    | '/request-invite'
+    | '/setup'
+    | '/console/tokens'
+    | '/console'
+    | '/console/apps/$name/analytics'
+    | '/console/apps/$name/env'
+    | '/console/apps/$name/logs'
+    | '/console/apps/$name'
   id:
     | '__root__'
     | '/'
     | '/console'
+    | '/login'
     | '/request-invite'
+    | '/setup'
+    | '/console/tokens'
     | '/console/'
     | '/console/apps/$name'
+    | '/console/apps/$name/analytics'
+    | '/console/apps/$name/env'
+    | '/console/apps/$name/logs'
+    | '/console/apps/$name/'
   fileRoutesById: FileRoutesById
 }
 export interface RootRouteChildren {
   IndexRoute: typeof IndexRoute
   ConsoleRouteRoute: typeof ConsoleRouteRouteWithChildren
+  LoginRoute: typeof LoginRoute
   RequestInviteRoute: typeof RequestInviteRoute
+  SetupRoute: typeof SetupRoute
 }
 
 declare module '@tanstack/react-router' {
@@ -99,11 +192,25 @@ declare module '@tanstack/react-router' {
       preLoaderRoute: typeof ConsoleRouteRouteImport
       parentRoute: typeof rootRouteImport
     }
+    '/login': {
+      id: '/login'
+      path: '/login'
+      fullPath: '/login'
+      preLoaderRoute: typeof LoginRouteImport
+      parentRoute: typeof rootRouteImport
+    }
     '/request-invite': {
       id: '/request-invite'
       path: '/request-invite'
       fullPath: '/request-invite'
       preLoaderRoute: typeof RequestInviteRouteImport
+      parentRoute: typeof rootRouteImport
+    }
+    '/setup': {
+      id: '/setup'
+      path: '/setup'
+      fullPath: '/setup'
+      preLoaderRoute: typeof SetupRouteImport
       parentRoute: typeof rootRouteImport
     }
     '/console/': {
@@ -113,24 +220,78 @@ declare module '@tanstack/react-router' {
       preLoaderRoute: typeof ConsoleIndexRouteImport
       parentRoute: typeof ConsoleRouteRoute
     }
+    '/console/tokens': {
+      id: '/console/tokens'
+      path: '/tokens'
+      fullPath: '/console/tokens'
+      preLoaderRoute: typeof ConsoleTokensRouteImport
+      parentRoute: typeof ConsoleRouteRoute
+    }
     '/console/apps/$name': {
       id: '/console/apps/$name'
       path: '/apps/$name'
       fullPath: '/console/apps/$name'
-      preLoaderRoute: typeof ConsoleAppsNameRouteImport
+      preLoaderRoute: typeof ConsoleAppsNameRouteRouteImport
       parentRoute: typeof ConsoleRouteRoute
+    }
+    '/console/apps/$name/': {
+      id: '/console/apps/$name/'
+      path: '/'
+      fullPath: '/console/apps/$name/'
+      preLoaderRoute: typeof ConsoleAppsNameIndexRouteImport
+      parentRoute: typeof ConsoleAppsNameRouteRoute
+    }
+    '/console/apps/$name/analytics': {
+      id: '/console/apps/$name/analytics'
+      path: '/analytics'
+      fullPath: '/console/apps/$name/analytics'
+      preLoaderRoute: typeof ConsoleAppsNameAnalyticsRouteImport
+      parentRoute: typeof ConsoleAppsNameRouteRoute
+    }
+    '/console/apps/$name/env': {
+      id: '/console/apps/$name/env'
+      path: '/env'
+      fullPath: '/console/apps/$name/env'
+      preLoaderRoute: typeof ConsoleAppsNameEnvRouteImport
+      parentRoute: typeof ConsoleAppsNameRouteRoute
+    }
+    '/console/apps/$name/logs': {
+      id: '/console/apps/$name/logs'
+      path: '/logs'
+      fullPath: '/console/apps/$name/logs'
+      preLoaderRoute: typeof ConsoleAppsNameLogsRouteImport
+      parentRoute: typeof ConsoleAppsNameRouteRoute
     }
   }
 }
 
+interface ConsoleAppsNameRouteRouteChildren {
+  ConsoleAppsNameAnalyticsRoute: typeof ConsoleAppsNameAnalyticsRoute
+  ConsoleAppsNameEnvRoute: typeof ConsoleAppsNameEnvRoute
+  ConsoleAppsNameLogsRoute: typeof ConsoleAppsNameLogsRoute
+  ConsoleAppsNameIndexRoute: typeof ConsoleAppsNameIndexRoute
+}
+
+const ConsoleAppsNameRouteRouteChildren: ConsoleAppsNameRouteRouteChildren = {
+  ConsoleAppsNameAnalyticsRoute: ConsoleAppsNameAnalyticsRoute,
+  ConsoleAppsNameEnvRoute: ConsoleAppsNameEnvRoute,
+  ConsoleAppsNameLogsRoute: ConsoleAppsNameLogsRoute,
+  ConsoleAppsNameIndexRoute: ConsoleAppsNameIndexRoute,
+}
+
+const ConsoleAppsNameRouteRouteWithChildren =
+  ConsoleAppsNameRouteRoute._addFileChildren(ConsoleAppsNameRouteRouteChildren)
+
 interface ConsoleRouteRouteChildren {
+  ConsoleTokensRoute: typeof ConsoleTokensRoute
   ConsoleIndexRoute: typeof ConsoleIndexRoute
-  ConsoleAppsNameRoute: typeof ConsoleAppsNameRoute
+  ConsoleAppsNameRouteRoute: typeof ConsoleAppsNameRouteRouteWithChildren
 }
 
 const ConsoleRouteRouteChildren: ConsoleRouteRouteChildren = {
+  ConsoleTokensRoute: ConsoleTokensRoute,
   ConsoleIndexRoute: ConsoleIndexRoute,
-  ConsoleAppsNameRoute: ConsoleAppsNameRoute,
+  ConsoleAppsNameRouteRoute: ConsoleAppsNameRouteRouteWithChildren,
 }
 
 const ConsoleRouteRouteWithChildren = ConsoleRouteRoute._addFileChildren(
@@ -140,7 +301,9 @@ const ConsoleRouteRouteWithChildren = ConsoleRouteRoute._addFileChildren(
 const rootRouteChildren: RootRouteChildren = {
   IndexRoute: IndexRoute,
   ConsoleRouteRoute: ConsoleRouteRouteWithChildren,
+  LoginRoute: LoginRoute,
   RequestInviteRoute: RequestInviteRoute,
+  SetupRoute: SetupRoute,
 }
 export const routeTree = rootRouteImport
   ._addFileChildren(rootRouteChildren)

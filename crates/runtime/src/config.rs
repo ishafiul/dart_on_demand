@@ -29,7 +29,13 @@ pub struct Config {
     pub socket_dir: PathBuf,
     /// `dartaotruntime`, which runs `.aot` snapshots.
     pub aot_runtime: PathBuf,
+    /// How long an app runs without requests before it stops, unless its
+    /// settings say otherwise.
     pub idle_timeout: Duration,
+    /// RUNTIME_APPS_MEMORY: how much memory all app processes together may
+    /// use. Over it, idle apps stop before their timeout, the least recently
+    /// used first. None: no budget.
+    pub apps_memory: Option<u64>,
     pub startup_timeout: Duration,
     pub request_timeout: Duration,
     pub stop_grace: Duration,
@@ -100,6 +106,24 @@ fn env_opt<T: std::str::FromStr>(name: &str, default: Option<T>) -> Result<Optio
     }
 }
 
+/// `"6GB"`, `"75%"` (of this machine's memory) or `"none"`; default 75%.
+fn apps_memory() -> Result<Option<u64>, String> {
+    let v = std::env::var("RUNTIME_APPS_MEMORY").unwrap_or_else(|_| "75%".into());
+    let total = || {
+        let mut sys = sysinfo::System::new();
+        sys.refresh_memory();
+        Some(sys.total_memory()).filter(|&t| t > 0)
+    };
+    match v.trim().strip_suffix('%') {
+        Some(p) => {
+            let p: f64 = p.trim().parse().ok().filter(|p| *p > 0.0 && *p <= 100.0)
+                .ok_or(format!("RUNTIME_APPS_MEMORY={v:?} is not a percentage from 1 to 100"))?;
+            Ok(total().map(|t| (t as f64 * p / 100.0) as u64))
+        }
+        None => parse_size(&v).map_err(|e| format!("RUNTIME_APPS_MEMORY: {e}")),
+    }
+}
+
 fn find_aot_runtime() -> Option<PathBuf> {
     if let Ok(p) = std::env::var("RUNTIME_AOT_BIN") {
         return Some(PathBuf::from(p));
@@ -155,7 +179,8 @@ impl Config {
             // Short path: Unix socket paths are limited to ~104 bytes on macOS.
             socket_dir: PathBuf::from(format!("/tmp/runtime-{}", std::process::id())),
             aot_runtime,
-            idle_timeout: env_secs("RUNTIME_IDLE_TIMEOUT", 60.0),
+            idle_timeout: env_secs("RUNTIME_IDLE_TIMEOUT", 20.0),
+            apps_memory: apps_memory()?,
             startup_timeout: env_secs("RUNTIME_STARTUP_TIMEOUT", 10.0),
             request_timeout: env_secs("RUNTIME_REQUEST_TIMEOUT", 30.0),
             stop_grace: env_secs("RUNTIME_STOP_GRACE", 5.0),

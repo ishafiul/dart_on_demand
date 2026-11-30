@@ -7,7 +7,7 @@ pub struct Migrator;
 #[async_trait::async_trait]
 impl MigratorTrait for Migrator {
     fn migrations() -> Vec<Box<dyn MigrationTrait>> {
-        vec![Box::new(M0001Accounts), Box::new(M0002Secrets), Box::new(M0003BrowserLogin)]
+        vec![Box::new(M0001Accounts), Box::new(M0002Secrets), Box::new(M0003BrowserLogin), Box::new(M0004AppMinutes), Box::new(M0005RequestLogs)]
     }
 }
 
@@ -257,5 +257,95 @@ impl MigrationTrait for M0003BrowserLogin {
         }
         m.alter_table(Table::alter().table("tokens").drop_column("scopes").to_owned()).await?;
         m.alter_table(Table::alter().table("users").drop_column("password_hash").to_owned()).await
+    }
+}
+
+/// Per-minute request summaries from the nodes, for the console's analytics.
+pub struct M0004AppMinutes;
+
+impl MigrationName for M0004AppMinutes {
+    fn name(&self) -> &str {
+        "m0004_app_minutes"
+    }
+}
+
+#[async_trait::async_trait]
+impl MigrationTrait for M0004AppMinutes {
+    async fn up(&self, m: &SchemaManager) -> Result<(), DbErr> {
+        m.create_table(
+            Table::create()
+                .table("app_minutes")
+                .col(big_pk_auto("id"))
+                .col(string("app"))
+                .col(string("node"))
+                .col(big_integer("minute"))
+                .col(big_integer("requests"))
+                .col(big_integer("s2xx"))
+                .col(big_integer("s3xx"))
+                .col(big_integer("s4xx"))
+                .col(big_integer("s5xx"))
+                .col(big_integer("cold_starts"))
+                .col(big_integer("cpu_micros"))
+                .col(big_integer("cpu_samples"))
+                .col(text("latency"))
+                .col(text("paths"))
+                .col(big_integer("other_paths"))
+                .to_owned(),
+        )
+        .await?;
+        m.create_index(Index::create().name("app_minutes_app_minute").table("app_minutes").col("app").col("minute").to_owned())
+            .await
+    }
+
+    async fn down(&self, m: &SchemaManager) -> Result<(), DbErr> {
+        m.drop_table(Table::drop().table("app_minutes").to_owned()).await
+    }
+}
+
+/// The request log: every request, without headers, for 7 days.
+pub struct M0005RequestLogs;
+
+impl MigrationName for M0005RequestLogs {
+    fn name(&self) -> &str {
+        "m0005_request_logs"
+    }
+}
+
+#[async_trait::async_trait]
+impl MigrationTrait for M0005RequestLogs {
+    async fn up(&self, m: &SchemaManager) -> Result<(), DbErr> {
+        m.create_table(
+            Table::create()
+                .table("request_logs")
+                .col(big_pk_auto("id"))
+                .col(string("request_id"))
+                .col(string("app"))
+                .col(string("node"))
+                .col(big_integer("at"))
+                .col(string("method"))
+                .col(text("path"))
+                .col(integer("status"))
+                .col(big_integer("micros"))
+                .col(big_integer_null("cpu_micros"))
+                .col(big_integer_null("mem_bytes"))
+                .col(string("note"))
+                .col(string_null("client_ip"))
+                .col(string_null("http_version"))
+                .col(string_null("host"))
+                .col(text_null("user_agent"))
+                .col(text_null("referer"))
+                .col(string_null("country"))
+                .col(big_integer_null("request_bytes"))
+                .col(big_integer("response_bytes"))
+                .col(string_null("content_type"))
+                .to_owned(),
+        )
+        .await?;
+        m.create_index(Index::create().name("request_logs_app_id").table("request_logs").col("app").col("id").to_owned()).await?;
+        m.create_index(Index::create().name("request_logs_at").table("request_logs").col("at").to_owned()).await
+    }
+
+    async fn down(&self, m: &SchemaManager) -> Result<(), DbErr> {
+        m.drop_table(Table::drop().table("request_logs").to_owned()).await
     }
 }

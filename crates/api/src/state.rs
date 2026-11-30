@@ -24,6 +24,7 @@ pub struct AppState {
     pub nodes: NodeService,
     pub secrets: SecretService,
     pub login: LoginService,
+    pub live: crate::live::LiveService,
 }
 
 impl AppState {
@@ -47,7 +48,8 @@ impl AppState {
             login,
             tokens: TokenService::new(db.clone()),
             nodes: NodeService::new(db.clone()),
-            secrets: SecretService::new(db, master, apps.clone()),
+            secrets: SecretService::new(db.clone(), master, apps.clone()),
+            live: crate::live::LiveService::new(db, apps.clone()),
             apps,
             teams,
         }

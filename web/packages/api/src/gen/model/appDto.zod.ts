@@ -9,6 +9,48 @@ import * as zod from 'zod';
 
 export const appDtoLiveOneSizeMin = 0;
 
+export const appDtoRuntimeOneCrashesMin = 0;
+
+export const appDtoRuntimeOneEarlyStopsMin = 0;
+
+export const appDtoRuntimeOneIdleSecsMin = 0;
+
+export const appDtoRuntimeOneInFlightMin = 0;
+
+export const appDtoRuntimeOneMemBytesMin = 0;
+
+export const appDtoRuntimeOneMemLimitBytesMin = 0;
+
+export const appDtoRuntimeOneNodesItemOneCrashesMin = 0;
+
+export const appDtoRuntimeOneNodesItemOneEarlyStopsMin = 0;
+
+export const appDtoRuntimeOneNodesItemOneIdleSecsMin = 0;
+
+export const appDtoRuntimeOneNodesItemOneIdleTimeoutSecsMin = 0;
+
+export const appDtoRuntimeOneNodesItemOneInFlightMin = 0;
+
+export const appDtoRuntimeOneNodesItemOneMemBytesMin = 0;
+
+export const appDtoRuntimeOneNodesItemOneMemLimitBytesMin = 0;
+
+export const appDtoRuntimeOneNodesItemOnePidMin = 0;
+
+export const appDtoRuntimeOneNodesItemOneRequestsMin = 0;
+
+export const appDtoRuntimeOneNodesItemOneStartsMin = 0;
+
+export const appDtoRuntimeOneNodesItemOneUptimeSecsMin = 0;
+
+export const appDtoRuntimeOneRequestsMin = 0;
+
+export const appDtoRuntimeOneStartsMin = 0;
+
+export const appDtoRuntimeOneStopsInSecsMin = 0;
+
+export const appDtoRuntimeOneUptimeSecsMin = 0;
+
 
 export const AppDto = zod.object({
   "live": zod.union([zod.object({
@@ -25,7 +67,43 @@ export const AppDto = zod.object({
   "version": zod.string()
 }).describe('What\'s serving now; none if the app was removed.'),zod.null()]).optional(),
   "name": zod.string(),
-  "team": zod.string()
+  "runtime": zod.union([zod.object({
+  "cpu_percent": zod.number().nullish().describe('CPU over all its processes; per core (100 = one core).'),
+  "crashes": zod.int().min(appDtoRuntimeOneCrashesMin),
+  "early_stops": zod.int().min(appDtoRuntimeOneEarlyStopsMin).describe('Stopped before the idle timeout to free memory for other apps.'),
+  "idle_secs": zod.int().min(appDtoRuntimeOneIdleSecsMin).nullish().describe('Seconds since its last request ended (the least over the nodes).'),
+  "in_flight": zod.int().min(appDtoRuntimeOneInFlightMin),
+  "mem_bytes": zod.int().min(appDtoRuntimeOneMemBytesMin).nullish(),
+  "mem_limit_bytes": zod.int().min(appDtoRuntimeOneMemLimitBytesMin).nullish(),
+  "nodes": zod.array(zod.object({
+  "cpu_percent": zod.number().nullish().describe('Per core: 100 = one full core.'),
+  "crashes": zod.int().min(appDtoRuntimeOneNodesItemOneCrashesMin),
+  "early_stops": zod.int().min(appDtoRuntimeOneNodesItemOneEarlyStopsMin).optional().describe('Stopped before the idle timeout to free memory for other apps.'),
+  "idle_secs": zod.int().min(appDtoRuntimeOneNodesItemOneIdleSecsMin).describe('Since its last request ended.'),
+  "idle_timeout_secs": zod.int().min(appDtoRuntimeOneNodesItemOneIdleTimeoutSecsMin).nullish().describe('Its own idle timeout, when running (else the node\'s applies).'),
+  "in_flight": zod.int().min(appDtoRuntimeOneNodesItemOneInFlightMin),
+  "mem_bytes": zod.int().min(appDtoRuntimeOneNodesItemOneMemBytesMin).nullish(),
+  "mem_limit_bytes": zod.int().min(appDtoRuntimeOneNodesItemOneMemLimitBytesMin).nullish(),
+  "name": zod.string(),
+  "pid": zod.int().min(appDtoRuntimeOneNodesItemOnePidMin).nullish(),
+  "requests": zod.int().min(appDtoRuntimeOneNodesItemOneRequestsMin).describe('Counted since the node started.'),
+  "starts": zod.int().min(appDtoRuntimeOneNodesItemOneStartsMin),
+  "state": zod.string().describe('`serving` (requests in flight), `idle` (running, waiting) or `stopped`.'),
+  "uptime_secs": zod.int().min(appDtoRuntimeOneNodesItemOneUptimeSecsMin).nullish(),
+  "version": zod.string().nullish()
+}).describe('One app on one node.').and(zod.object({
+  "node": zod.string(),
+  "reported_at": zod.iso.datetime({"offset":true})
+})).describe('The app on one node.')).describe('Each node that reported it.'),
+  "reported_at": zod.iso.datetime({"offset":true}).nullish().describe('The newest report.'),
+  "requests": zod.int().min(appDtoRuntimeOneRequestsMin),
+  "starts": zod.int().min(appDtoRuntimeOneStartsMin),
+  "state": zod.string().describe('`serving`, `idle`, `stopped`, or `unknown` when no node reported it\nlately.'),
+  "stops_in_secs": zod.int().min(appDtoRuntimeOneStopsInSecsMin).nullish().describe('When it stops if nothing comes, in seconds; for idle apps.'),
+  "uptime_secs": zod.int().min(appDtoRuntimeOneUptimeSecsMin).nullish()
+}).describe('What the nodes report now: serving, idle or stopped, CPU, memory.'),zod.null()]).optional(),
+  "team": zod.string(),
+  "url": zod.string().nullish().describe('Where it\'s reached, when the service knows (`API_APP_URL`).')
 })
 
 export type AppDto = zod.input<typeof AppDto>;

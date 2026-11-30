@@ -12,8 +12,10 @@ export function setupApi() {
       ? ((typeof process === "undefined" ? undefined : process.env.API_URL) ??
         "http://127.0.0.1:8100")
       : "",
-    // Signing in to the console comes next; until then requests have no token.
-    token: () => undefined,
+    // The console signs in with the API's session cookie, which the browser
+    // sends to this origin on its own. A request that changes something must
+    // also carry this header, which another site can't add.
+    headers: { "x-dod-console": "1" },
   })
 }
 

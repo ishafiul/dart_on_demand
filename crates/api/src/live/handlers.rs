@@ -1,0 +1,144 @@
+use std::convert::Infallible;
+use std::time::Duration;
+
+use axum::extract::{Path, Query, State};
+use axum::response::sse::{Event, KeepAlive, Sse};
+use axum::Json;
+use futures_util::stream::{self, Stream};
+use serde::Deserialize;
+use tokio::sync::broadcast::error::RecvError;
+use utoipa::IntoParams;
+use utoipa_axum::router::OpenApiRouter;
+use utoipa_axum::routes;
+
+use super::model::{AppLive, AppStats, LogPage, NodeReport, ReportAnswer};
+use super::service::LogQuery;
+use crate::auth::scope::Scope;
+use crate::auth::{AuthNode, AuthUser};
+use crate::changes::Changes;
+use crate::error::{ApiResult, ErrorBody};
+use crate::state::AppState;
+
+pub fn router() -> OpenApiRouter<AppState> {
+    OpenApiRouter::new()
+        .routes(routes!(report))
+        .routes(routes!(changes))
+        .routes(routes!(app_live))
+        .routes(routes!(app_stats))
+        .routes(routes!(app_logs))
+        .routes(routes!(app_log_history))
+}
+
+/// For nodes (node token): what the node sees now, sent every few seconds.
+/// The answer names the apps whose live logs someone is watching.
+#[utoipa::path(post, path = "/node/report", tag = "nodes", security(("node_token" = [])), request_body = NodeReport,
+    responses((status = 200, description = "Kept", body = ReportAnswer), (status = 401, description = "Not a node token", body = ErrorBody)))]
+async fn report(node: AuthNode, State(s): State<AppState>, Json(r): Json<NodeReport>) -> ApiResult<Json<ReportAnswer>> {
+    Ok(Json(ReportAnswer { watch: s.live.ingest(&node.node.name, r).await? }))
+}
+
+#[derive(Deserialize, IntoParams)]
+struct After {
+    /// The `epoch` of your last answer; none on the first call.
+    epoch: Option<String>,
+    /// The `seq` of your last answer; none on the first call.
+    after: Option<u64>,
+    /// Seconds to wait for a change (default 25, at most 50).
+    wait: Option<u64>,
+}
+
+/// For nodes (node token): which apps' live version or env changed since
+/// `after`. Waits up to `wait` seconds for one, so a node hears about a
+/// deploy at once without re-reading the bucket. `full` means re-read the
+/// whole bucket.
+#[utoipa::path(get, path = "/node/changes", tag = "nodes", security(("node_token" = [])), params(After),
+    responses((status = 200, description = "OK", body = Changes), (status = 401, description = "Not a node token", body = ErrorBody)))]
+async fn changes(_node: AuthNode, State(s): State<AppState>, Query(q): Query<After>) -> Json<Changes> {
+    let wait = Duration::from_secs(q.wait.unwrap_or(25).min(50));
+    Json(s.apps.changes().wait(q.epoch.as_deref(), q.after, wait).await)
+}
+
+/// An app's state on the nodes now: serving, idle or stopped, with CPU,
+/// memory and counts.
+#[utoipa::path(get, path = "/apps/{name}/live", tag = "apps", security(("token" = [])), params(("name" = String, Path)),
+    responses((status = 200, description = "OK", body = AppLive), (status = 404, description = "Not found", body = ErrorBody)))]
+async fn app_live(me: AuthUser, State(s): State<AppState>, Path(name): Path<String>) -> ApiResult<Json<AppLive>> {
+    me.require(Scope::AppsRead)?;
+    Ok(Json(s.live.app(&me, &name).await?))
+}
+
+#[derive(Deserialize, IntoParams)]
+struct Range {
+    /// `1h` (default), `24h` or `7d`.
+    range: Option<String>,
+}
+
+/// An app's requests over a time range: totals, a series for charts, and
+/// the busiest paths. From per-minute summaries, kept 7 days.
+#[utoipa::path(get, path = "/apps/{name}/stats", tag = "apps", security(("token" = [])), params(("name" = String, Path), Range),
+    responses((status = 200, description = "OK", body = AppStats), (status = 404, description = "Not found", body = ErrorBody)))]
+async fn app_stats(
+    me: AuthUser,
+    State(s): State<AppState>,
+    Path(name): Path<String>,
+    Query(q): Query<Range>,
+) -> ApiResult<Json<AppStats>> {
+    me.require(Scope::AppsRead)?;
+    Ok(Json(s.live.stats(&me, &name, q.range.as_deref().unwrap_or("1h")).await?))
+}
+
+#[derive(Deserialize, IntoParams)]
+struct LogParams {
+    /// The `next` of the previous page: older entries.
+    before: Option<i64>,
+    /// At most this many (default 50, at most 200).
+    limit: Option<u64>,
+    /// `2xx`, `3xx`, `4xx`, `5xx` or `errors`.
+    status: Option<String>,
+    /// `GET`, `POST`, ...
+    method: Option<String>,
+    /// Text the path (with its query) contains.
+    search: Option<String>,
+}
+
+/// The request log: every request (no headers), newest first, kept 7 days.
+#[utoipa::path(get, path = "/apps/{name}/logs", tag = "apps", security(("token" = [])), params(("name" = String, Path), LogParams),
+    responses((status = 200, description = "OK", body = LogPage), (status = 400, description = "A filter is invalid", body = ErrorBody),
+        (status = 404, description = "Not found", body = ErrorBody)))]
+async fn app_log_history(
+    me: AuthUser,
+    State(s): State<AppState>,
+    Path(name): Path<String>,
+    Query(p): Query<LogParams>,
+) -> ApiResult<Json<LogPage>> {
+    me.require(Scope::AppsRead)?;
+    let q = LogQuery { before: p.before, limit: p.limit.unwrap_or(50), status: p.status, method: p.method, search: p.search };
+    Ok(Json(s.live.logs(&me, &name, q).await?))
+}
+
+/// Live logs: the app's requests as they finish, as server-sent events
+/// (`request` events with a `RequestDto`). Nodes send them only while
+/// someone is connected; closing the connection stops them.
+#[utoipa::path(get, path = "/apps/{name}/logs/live", tag = "apps", security(("token" = [])), params(("name" = String, Path)),
+    responses((status = 200, description = "A text/event-stream of `request` events", content_type = "text/event-stream"),
+        (status = 404, description = "Not found", body = ErrorBody)))]
+async fn app_logs(
+    me: AuthUser,
+    State(s): State<AppState>,
+    Path(name): Path<String>,
+) -> ApiResult<Sse<impl Stream<Item = Result<Event, Infallible>>>> {
+    me.require(Scope::AppsRead)?;
+    let watching = s.live.watch(&me, &name).await?;
+    // The stream owns `watching`: when the client goes, it's dropped, and
+    // the nodes stop sending this app's requests.
+    let events = stream::unfold(watching, |mut w| async move {
+        let e = match w.rx.recv().await {
+            Ok(r) => Event::default().event("request").json_data(&r).unwrap_or_default(),
+            // The watcher fell behind and missed `n` requests.
+            Err(RecvError::Lagged(n)) => Event::default().event("skipped").data(n.to_string()),
+            Err(RecvError::Closed) => return None,
+        };
+        Some((Ok(e), w))
+    });
+    Ok(Sse::new(events).keep_alive(KeepAlive::new().interval(Duration::from_secs(15))))
+}

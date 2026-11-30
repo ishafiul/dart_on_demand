@@ -1,4 +1,4 @@
-use axum::extract::{Query, State};
+use axum::extract::{Path, Query, State};
 use axum::http::{header, HeaderValue, StatusCode};
 use axum::response::{IntoResponse, Redirect, Response};
 use axum::routing::get;
@@ -7,7 +7,9 @@ use serde::Deserialize;
 use utoipa_axum::router::OpenApiRouter;
 use utoipa_axum::routes;
 
-use super::model::{Authorize, Consent, CsrfForm, LoginForm, SetupForm, TokenRequest, TokenResponse};
+use super::model::{
+    AcceptInvite, Authorize, Consent, CsrfForm, InviteInfo, LoginForm, SetupForm, SignIn, TokenRequest, TokenResponse,
+};
 use super::pages::{self, urlencode};
 use super::service::LoginService;
 use super::session::{self, MaybeSession};
@@ -27,6 +29,50 @@ pub fn web_router() -> Router<AppState> {
 /// The token endpoint `dod login` calls.
 pub fn oauth_router() -> OpenApiRouter<AppState> {
     OpenApiRouter::new().routes(routes!(token))
+}
+
+/// The console's sign-in, sign-out and invite endpoints (under `/v1`).
+pub fn console_router() -> OpenApiRouter<AppState> {
+    OpenApiRouter::new().routes(routes!(sign_in, sign_out)).routes(routes!(get_invite, accept_invite))
+}
+
+/// Sign in to the console: sets the session cookie (12 hours).
+#[utoipa::path(post, path = "/session", tag = "session", request_body = SignIn,
+    responses((status = 204, description = "Signed in"), (status = 401, description = "Wrong email or password", body = ErrorBody)))]
+async fn sign_in(State(st): State<AppState>, Json(req): Json<SignIn>) -> ApiResult<Response> {
+    let u = st.login.password_login(&req.email, &req.password).await?;
+    let (raw, _) = st.login.new_session(u.id).await?;
+    Ok(with_cookie(StatusCode::NO_CONTENT.into_response(), session::set(&raw, st.login.secure_cookies())))
+}
+
+/// Sign out of the console: ends the session and clears its cookie.
+#[utoipa::path(delete, path = "/session", tag = "session",
+    responses((status = 204, description = "Signed out"), (status = 403, description = "Missing the x-dod-console header", body = ErrorBody)))]
+async fn sign_out(State(st): State<AppState>, s: MaybeSession, headers: axum::http::HeaderMap) -> ApiResult<Response> {
+    if !headers.contains_key(crate::auth::CONSOLE_HEADER) {
+        return Err(ApiError::Forbidden(format!("signing out needs the {} header", crate::auth::CONSOLE_HEADER)));
+    }
+    if let Some(raw) = &s.raw {
+        st.login.end_session(raw).await?;
+    }
+    Ok(with_cookie(StatusCode::NO_CONTENT.into_response(), session::clear(st.login.secure_cookies())))
+}
+
+/// The account an invite link is for, while it's unused and unexpired.
+#[utoipa::path(get, path = "/invites/{code}", tag = "session", params(("code" = String, Path)),
+    responses((status = 200, description = "OK", body = InviteInfo), (status = 404, description = "Invalid, used or expired", body = ErrorBody)))]
+async fn get_invite(State(st): State<AppState>, Path(code): Path<String>) -> ApiResult<Json<InviteInfo>> {
+    Ok(Json(InviteInfo { email: st.login.invite_user(&code).await?.email }))
+}
+
+/// Accept an invite: set the password, then sign in to the console.
+#[utoipa::path(post, path = "/invites/{code}", tag = "session", params(("code" = String, Path)), request_body = AcceptInvite,
+    responses((status = 204, description = "Password set, signed in"), (status = 400, description = "The password is too weak", body = ErrorBody),
+        (status = 404, description = "Invalid, used or expired", body = ErrorBody)))]
+async fn accept_invite(State(st): State<AppState>, Path(code): Path<String>, Json(req): Json<AcceptInvite>) -> ApiResult<Response> {
+    let u = st.login.accept_invite(&code, &req.password).await?;
+    let (raw, _) = st.login.new_session(u.id).await?;
+    Ok(with_cookie(StatusCode::NO_CONTENT.into_response(), session::set(&raw, st.login.secure_cookies())))
 }
 
 /// Only paths on this site, so `next` can't send people elsewhere.

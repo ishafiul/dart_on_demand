@@ -18,7 +18,7 @@ pub mod model;
 mod pages;
 pub mod repo;
 mod service;
-mod session;
+pub(crate) mod session;
 
-pub use handlers::{oauth_router, web_router};
+pub use handlers::{console_router, oauth_router, web_router};
 pub use service::LoginService;

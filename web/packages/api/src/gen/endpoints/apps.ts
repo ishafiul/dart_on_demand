@@ -30,12 +30,17 @@ import type {
 
 import {
   AppDto,
+  AppLive,
+  AppStats,
   DeployResult,
   EventDto,
+  LogPage,
   RollbackResult,
   VersionDto
 } from '../model';
 import type {
+  AppLogHistoryParams,
+  AppStatsParams,
   DeployRequest,
   ErrorBody,
   RollbackRequest
@@ -621,6 +626,187 @@ export function useListEventsSuspense<TData = Awaited<ReturnType<typeof listEven
 
 
 
+export const getAppLiveUrl = (name: string,) => {
+
+
+
+
+  return `/v1/apps/${name}/live`
+}
+
+/**
+ * @summary An app's state on the nodes now: serving, idle or stopped, with CPU,
+memory and counts.
+ */
+export const appLive = async (name: string, options?: Parameters<typeof apiFetch>[1]): Promise<AppLive> => {
+
+  return apiFetch<AppLive>(getAppLiveUrl(name),
+  {
+    ...options,
+    method: 'GET'
+
+    ,
+    schema: AppLive
+  }
+);}
+
+
+
+
+
+export const getAppLiveQueryKey = (name: string,) => {
+    return [
+    `/v1/apps/${name}/live`
+    ] as const;
+    }
+
+
+export const getAppLiveQueryOptions = <TData = Awaited<ReturnType<typeof appLive>>, TError = ErrorType<ErrorBody>>(name: string, options?: { query?:Partial<UseQueryOptions<Awaited<ReturnType<typeof appLive>>, TError, TData>>, request?: SecondParameter<typeof apiFetch>}
+) => {
+
+const {query: queryOptions, request: requestOptions} = options ?? {};
+
+  const queryKey =  queryOptions?.queryKey ?? getAppLiveQueryKey(name);
+
+
+
+    const queryFn: QueryFunction<Awaited<ReturnType<typeof appLive>>> = ({ signal }) => appLive(name, { signal, ...requestOptions });
+
+
+
+
+
+   return  { queryKey, queryFn, enabled: name !== null && name !== undefined, ...queryOptions} as UseQueryOptions<Awaited<ReturnType<typeof appLive>>, TError, TData> & { queryKey: DataTag<QueryKey, TData, TError> }
+}
+
+export type AppLiveQueryResult = NonNullable<Awaited<ReturnType<typeof appLive>>>
+export type AppLiveQueryError = ErrorType<ErrorBody>
+
+
+/**
+ * @summary An app's state on the nodes now: serving, idle or stopped, with CPU,
+memory and counts.
+ */
+export function useAppLive<TData = Awaited<ReturnType<typeof appLive>>, TError = ErrorType<ErrorBody>>(
+ name: string, options: { query:Partial<UseQueryOptions<Awaited<ReturnType<typeof appLive>>, TError, TData>> & Pick<
+        DefinedInitialDataOptions<
+          Awaited<ReturnType<typeof appLive>>,
+          TError,
+          Awaited<ReturnType<typeof appLive>>
+        > , 'initialData'
+      >, request?: SecondParameter<typeof apiFetch>}
+ , queryClient?: QueryClient
+  ):  DefinedUseQueryResult<TData, TError> & { queryKey: DataTag<QueryKey, TData, TError> }
+/**
+ * @summary An app's state on the nodes now: serving, idle or stopped, with CPU,
+memory and counts.
+ */
+export function useAppLive<TData = Awaited<ReturnType<typeof appLive>>, TError = ErrorType<ErrorBody>>(
+ name: string, options?: { query?:Partial<UseQueryOptions<Awaited<ReturnType<typeof appLive>>, TError, TData>> & Pick<
+        UndefinedInitialDataOptions<
+          Awaited<ReturnType<typeof appLive>>,
+          TError,
+          Awaited<ReturnType<typeof appLive>>
+        > , 'initialData'
+      >, request?: SecondParameter<typeof apiFetch>}
+ , queryClient?: QueryClient
+  ):  UseQueryResult<TData, TError> & { queryKey: DataTag<QueryKey, TData, TError> }
+/**
+ * @summary An app's state on the nodes now: serving, idle or stopped, with CPU,
+memory and counts.
+ */
+export function useAppLive<TData = Awaited<ReturnType<typeof appLive>>, TError = ErrorType<ErrorBody>>(
+ name: string, options?: { query?:Partial<UseQueryOptions<Awaited<ReturnType<typeof appLive>>, TError, TData>>, request?: SecondParameter<typeof apiFetch>}
+ , queryClient?: QueryClient
+  ):  UseQueryResult<TData, TError> & { queryKey: DataTag<QueryKey, TData, TError> }
+/**
+ * @summary An app's state on the nodes now: serving, idle or stopped, with CPU,
+memory and counts.
+ */
+export function useAppLive<TData = Awaited<ReturnType<typeof appLive>>, TError = ErrorType<ErrorBody>>(
+ name: string, options?: { query?:Partial<UseQueryOptions<Awaited<ReturnType<typeof appLive>>, TError, TData>>, request?: SecondParameter<typeof apiFetch>}
+ , queryClient?: QueryClient
+ ):  UseQueryResult<TData, TError> & { queryKey: DataTag<QueryKey, TData, TError> } {
+
+  const queryOptions = getAppLiveQueryOptions(name,options)
+
+  const query = useQuery(queryOptions, queryClient) as  UseQueryResult<TData, TError> & { queryKey: DataTag<QueryKey, TData, TError> };
+
+  return withQueryKey(query, queryOptions.queryKey);
+}
+
+
+
+
+
+
+export const getAppLiveSuspenseQueryOptions = <TData = Awaited<ReturnType<typeof appLive>>, TError = ErrorType<ErrorBody>>(name: string, options?: { query?:Partial<UseSuspenseQueryOptions<Awaited<ReturnType<typeof appLive>>, TError, TData>>, request?: SecondParameter<typeof apiFetch>}
+) => {
+
+const {query: queryOptions, request: requestOptions} = options ?? {};
+
+  const queryKey =  queryOptions?.queryKey ?? getAppLiveQueryKey(name);
+
+
+
+    const queryFn: QueryFunction<Awaited<ReturnType<typeof appLive>>> = ({ signal }) => appLive(name, { signal, ...requestOptions });
+
+
+
+
+
+   return  queryOptionsBuilder({ queryKey, ...queryOptions, queryFn: queryOptions?.queryFn ?? queryFn}) as UseSuspenseQueryOptions<Awaited<ReturnType<typeof appLive>>, TError, TData> & { queryKey: DataTag<QueryKey, TData, TError> } & { throwOnError?: ((this: never, error: TError) => boolean) & { readonly __inferenceOnly: never } }
+}
+
+export type AppLiveSuspenseQueryResult = NonNullable<Awaited<ReturnType<typeof appLive>>>
+export type AppLiveSuspenseQueryError = ErrorType<ErrorBody>
+
+
+/**
+ * @summary An app's state on the nodes now: serving, idle or stopped, with CPU,
+memory and counts.
+ */
+export function useAppLiveSuspense<TData = Awaited<ReturnType<typeof appLive>>, TError = ErrorType<ErrorBody>>(
+ name: string, options: { query:Partial<UseSuspenseQueryOptions<Awaited<ReturnType<typeof appLive>>, TError, TData>>, request?: SecondParameter<typeof apiFetch>}
+ , queryClient?: QueryClient
+  ):  UseSuspenseQueryResult<TData, TError> & { queryKey: DataTag<QueryKey, TData, TError> }
+/**
+ * @summary An app's state on the nodes now: serving, idle or stopped, with CPU,
+memory and counts.
+ */
+export function useAppLiveSuspense<TData = Awaited<ReturnType<typeof appLive>>, TError = ErrorType<ErrorBody>>(
+ name: string, options?: { query?:Partial<UseSuspenseQueryOptions<Awaited<ReturnType<typeof appLive>>, TError, TData>>, request?: SecondParameter<typeof apiFetch>}
+ , queryClient?: QueryClient
+  ):  UseSuspenseQueryResult<TData, TError> & { queryKey: DataTag<QueryKey, TData, TError> }
+/**
+ * @summary An app's state on the nodes now: serving, idle or stopped, with CPU,
+memory and counts.
+ */
+export function useAppLiveSuspense<TData = Awaited<ReturnType<typeof appLive>>, TError = ErrorType<ErrorBody>>(
+ name: string, options?: { query?:Partial<UseSuspenseQueryOptions<Awaited<ReturnType<typeof appLive>>, TError, TData>>, request?: SecondParameter<typeof apiFetch>}
+ , queryClient?: QueryClient
+  ):  UseSuspenseQueryResult<TData, TError> & { queryKey: DataTag<QueryKey, TData, TError> }
+/**
+ * @summary An app's state on the nodes now: serving, idle or stopped, with CPU,
+memory and counts.
+ */
+export function useAppLiveSuspense<TData = Awaited<ReturnType<typeof appLive>>, TError = ErrorType<ErrorBody>>(
+ name: string, options?: { query?:Partial<UseSuspenseQueryOptions<Awaited<ReturnType<typeof appLive>>, TError, TData>>, request?: SecondParameter<typeof apiFetch>}
+ , queryClient?: QueryClient
+ ):  UseSuspenseQueryResult<TData, TError> & { queryKey: DataTag<QueryKey, TData, TError> } {
+
+  const queryOptions = getAppLiveSuspenseQueryOptions(name,options)
+
+  const query = useSuspenseQuery(queryOptions, queryClient) as  UseSuspenseQueryResult<TData, TError> & { queryKey: DataTag<QueryKey, TData, TError> };
+
+  return withQueryKey(query, queryOptions.queryKey);
+}
+
+
+
+
+
+
 export const getRemoveUrl = (name: string,) => {
 
 
@@ -696,7 +882,372 @@ export const useRemove = <TError = ErrorType<ErrorBody>,
       > => {
       return useMutation(getRemoveMutationOptions(options), queryClient);
     }
-    export const getRollbackUrl = (name: string,) => {
+    export const getAppLogHistoryUrl = (name: string,
+    params?: AppLogHistoryParams,) => {
+  const normalizedParams = new URLSearchParams();
+
+  Object.entries(params || {}).forEach(([key, value]) => {
+
+    if (value !== undefined) {
+      normalizedParams.append(key, value === null ? 'null' : String(value))
+    }
+  });
+
+  const stringifiedParams = normalizedParams.toString();
+
+  return stringifiedParams.length > 0 ? `/v1/apps/${name}/logs?${stringifiedParams}` : `/v1/apps/${name}/logs`
+}
+
+/**
+ * @summary The request log: every request (no headers), newest first, kept 7 days.
+ */
+export const appLogHistory = async (name: string,
+    params?: AppLogHistoryParams, options?: Parameters<typeof apiFetch>[1]): Promise<LogPage> => {
+
+  return apiFetch<LogPage>(getAppLogHistoryUrl(name,params),
+  {
+    ...options,
+    method: 'GET'
+
+    ,
+    schema: LogPage
+  }
+);}
+
+
+
+
+
+export const getAppLogHistoryQueryKey = (name: string,
+    params?: AppLogHistoryParams,) => {
+    return [
+    `/v1/apps/${name}/logs`, ...(params ? [params] : [])
+    ] as const;
+    }
+
+
+export const getAppLogHistoryQueryOptions = <TData = Awaited<ReturnType<typeof appLogHistory>>, TError = ErrorType<ErrorBody>>(name: string,
+    params?: AppLogHistoryParams, options?: { query?:Partial<UseQueryOptions<Awaited<ReturnType<typeof appLogHistory>>, TError, TData>>, request?: SecondParameter<typeof apiFetch>}
+) => {
+
+const {query: queryOptions, request: requestOptions} = options ?? {};
+
+  const queryKey =  queryOptions?.queryKey ?? getAppLogHistoryQueryKey(name,params);
+
+
+
+    const queryFn: QueryFunction<Awaited<ReturnType<typeof appLogHistory>>> = ({ signal }) => appLogHistory(name,params, { signal, ...requestOptions });
+
+
+
+
+
+   return  { queryKey, queryFn, enabled: name !== null && name !== undefined, ...queryOptions} as UseQueryOptions<Awaited<ReturnType<typeof appLogHistory>>, TError, TData> & { queryKey: DataTag<QueryKey, TData, TError> }
+}
+
+export type AppLogHistoryQueryResult = NonNullable<Awaited<ReturnType<typeof appLogHistory>>>
+export type AppLogHistoryQueryError = ErrorType<ErrorBody>
+
+
+/** @summary The request log: every request (no headers), newest first, kept 7 days. */
+export function useAppLogHistory<TData = Awaited<ReturnType<typeof appLogHistory>>, TError = ErrorType<ErrorBody>>(
+ name: string,
+    params: undefined |  AppLogHistoryParams, options: { query:Partial<UseQueryOptions<Awaited<ReturnType<typeof appLogHistory>>, TError, TData>> & Pick<
+        DefinedInitialDataOptions<
+          Awaited<ReturnType<typeof appLogHistory>>,
+          TError,
+          Awaited<ReturnType<typeof appLogHistory>>
+        > , 'initialData'
+      >, request?: SecondParameter<typeof apiFetch>}
+ , queryClient?: QueryClient
+  ):  DefinedUseQueryResult<TData, TError> & { queryKey: DataTag<QueryKey, TData, TError> }
+/** @summary The request log: every request (no headers), newest first, kept 7 days. */
+export function useAppLogHistory<TData = Awaited<ReturnType<typeof appLogHistory>>, TError = ErrorType<ErrorBody>>(
+ name: string,
+    params?: AppLogHistoryParams, options?: { query?:Partial<UseQueryOptions<Awaited<ReturnType<typeof appLogHistory>>, TError, TData>> & Pick<
+        UndefinedInitialDataOptions<
+          Awaited<ReturnType<typeof appLogHistory>>,
+          TError,
+          Awaited<ReturnType<typeof appLogHistory>>
+        > , 'initialData'
+      >, request?: SecondParameter<typeof apiFetch>}
+ , queryClient?: QueryClient
+  ):  UseQueryResult<TData, TError> & { queryKey: DataTag<QueryKey, TData, TError> }
+/** @summary The request log: every request (no headers), newest first, kept 7 days. */
+export function useAppLogHistory<TData = Awaited<ReturnType<typeof appLogHistory>>, TError = ErrorType<ErrorBody>>(
+ name: string,
+    params?: AppLogHistoryParams, options?: { query?:Partial<UseQueryOptions<Awaited<ReturnType<typeof appLogHistory>>, TError, TData>>, request?: SecondParameter<typeof apiFetch>}
+ , queryClient?: QueryClient
+  ):  UseQueryResult<TData, TError> & { queryKey: DataTag<QueryKey, TData, TError> }
+/** @summary The request log: every request (no headers), newest first, kept 7 days. */
+export function useAppLogHistory<TData = Awaited<ReturnType<typeof appLogHistory>>, TError = ErrorType<ErrorBody>>(
+ name: string,
+    params?: AppLogHistoryParams, options?: { query?:Partial<UseQueryOptions<Awaited<ReturnType<typeof appLogHistory>>, TError, TData>>, request?: SecondParameter<typeof apiFetch>}
+ , queryClient?: QueryClient
+ ):  UseQueryResult<TData, TError> & { queryKey: DataTag<QueryKey, TData, TError> } {
+
+  const queryOptions = getAppLogHistoryQueryOptions(name,params,options)
+
+  const query = useQuery(queryOptions, queryClient) as  UseQueryResult<TData, TError> & { queryKey: DataTag<QueryKey, TData, TError> };
+
+  return withQueryKey(query, queryOptions.queryKey);
+}
+
+
+
+
+
+
+export const getAppLogHistorySuspenseQueryOptions = <TData = Awaited<ReturnType<typeof appLogHistory>>, TError = ErrorType<ErrorBody>>(name: string,
+    params?: AppLogHistoryParams, options?: { query?:Partial<UseSuspenseQueryOptions<Awaited<ReturnType<typeof appLogHistory>>, TError, TData>>, request?: SecondParameter<typeof apiFetch>}
+) => {
+
+const {query: queryOptions, request: requestOptions} = options ?? {};
+
+  const queryKey =  queryOptions?.queryKey ?? getAppLogHistoryQueryKey(name,params);
+
+
+
+    const queryFn: QueryFunction<Awaited<ReturnType<typeof appLogHistory>>> = ({ signal }) => appLogHistory(name,params, { signal, ...requestOptions });
+
+
+
+
+
+   return  queryOptionsBuilder({ queryKey, ...queryOptions, queryFn: queryOptions?.queryFn ?? queryFn}) as UseSuspenseQueryOptions<Awaited<ReturnType<typeof appLogHistory>>, TError, TData> & { queryKey: DataTag<QueryKey, TData, TError> } & { throwOnError?: ((this: never, error: TError) => boolean) & { readonly __inferenceOnly: never } }
+}
+
+export type AppLogHistorySuspenseQueryResult = NonNullable<Awaited<ReturnType<typeof appLogHistory>>>
+export type AppLogHistorySuspenseQueryError = ErrorType<ErrorBody>
+
+
+/** @summary The request log: every request (no headers), newest first, kept 7 days. */
+export function useAppLogHistorySuspense<TData = Awaited<ReturnType<typeof appLogHistory>>, TError = ErrorType<ErrorBody>>(
+ name: string,
+    params: undefined |  AppLogHistoryParams, options: { query:Partial<UseSuspenseQueryOptions<Awaited<ReturnType<typeof appLogHistory>>, TError, TData>>, request?: SecondParameter<typeof apiFetch>}
+ , queryClient?: QueryClient
+  ):  UseSuspenseQueryResult<TData, TError> & { queryKey: DataTag<QueryKey, TData, TError> }
+/** @summary The request log: every request (no headers), newest first, kept 7 days. */
+export function useAppLogHistorySuspense<TData = Awaited<ReturnType<typeof appLogHistory>>, TError = ErrorType<ErrorBody>>(
+ name: string,
+    params?: AppLogHistoryParams, options?: { query?:Partial<UseSuspenseQueryOptions<Awaited<ReturnType<typeof appLogHistory>>, TError, TData>>, request?: SecondParameter<typeof apiFetch>}
+ , queryClient?: QueryClient
+  ):  UseSuspenseQueryResult<TData, TError> & { queryKey: DataTag<QueryKey, TData, TError> }
+/** @summary The request log: every request (no headers), newest first, kept 7 days. */
+export function useAppLogHistorySuspense<TData = Awaited<ReturnType<typeof appLogHistory>>, TError = ErrorType<ErrorBody>>(
+ name: string,
+    params?: AppLogHistoryParams, options?: { query?:Partial<UseSuspenseQueryOptions<Awaited<ReturnType<typeof appLogHistory>>, TError, TData>>, request?: SecondParameter<typeof apiFetch>}
+ , queryClient?: QueryClient
+  ):  UseSuspenseQueryResult<TData, TError> & { queryKey: DataTag<QueryKey, TData, TError> }
+/** @summary The request log: every request (no headers), newest first, kept 7 days. */
+export function useAppLogHistorySuspense<TData = Awaited<ReturnType<typeof appLogHistory>>, TError = ErrorType<ErrorBody>>(
+ name: string,
+    params?: AppLogHistoryParams, options?: { query?:Partial<UseSuspenseQueryOptions<Awaited<ReturnType<typeof appLogHistory>>, TError, TData>>, request?: SecondParameter<typeof apiFetch>}
+ , queryClient?: QueryClient
+ ):  UseSuspenseQueryResult<TData, TError> & { queryKey: DataTag<QueryKey, TData, TError> } {
+
+  const queryOptions = getAppLogHistorySuspenseQueryOptions(name,params,options)
+
+  const query = useSuspenseQuery(queryOptions, queryClient) as  UseSuspenseQueryResult<TData, TError> & { queryKey: DataTag<QueryKey, TData, TError> };
+
+  return withQueryKey(query, queryOptions.queryKey);
+}
+
+
+
+
+
+
+export const getAppLogsUrl = (name: string,) => {
+
+
+
+
+  return `/v1/apps/${name}/logs/live`
+}
+
+/**
+ * @summary Live logs: the app's requests as they finish, as server-sent events
+(`request` events with a `RequestDto`). Nodes send them only while
+someone is connected; closing the connection stops them.
+ */
+export const appLogs = async (name: string, options?: Parameters<typeof apiFetch>[1]): Promise<unknown> => {
+
+  return apiFetch<unknown>(getAppLogsUrl(name),
+  {
+    ...options,
+    method: 'GET'
+
+
+  }
+);}
+
+
+
+
+
+export const getAppLogsQueryKey = (name: string,) => {
+    return [
+    `/v1/apps/${name}/logs/live`
+    ] as const;
+    }
+
+
+export const getAppLogsQueryOptions = <TData = Awaited<ReturnType<typeof appLogs>>, TError = ErrorType<ErrorBody>>(name: string, options?: { query?:Partial<UseQueryOptions<Awaited<ReturnType<typeof appLogs>>, TError, TData>>, request?: SecondParameter<typeof apiFetch>}
+) => {
+
+const {query: queryOptions, request: requestOptions} = options ?? {};
+
+  const queryKey =  queryOptions?.queryKey ?? getAppLogsQueryKey(name);
+
+
+
+    const queryFn: QueryFunction<Awaited<ReturnType<typeof appLogs>>> = ({ signal }) => appLogs(name, { signal, ...requestOptions });
+
+
+
+
+
+   return  { queryKey, queryFn, enabled: name !== null && name !== undefined, ...queryOptions} as UseQueryOptions<Awaited<ReturnType<typeof appLogs>>, TError, TData> & { queryKey: DataTag<QueryKey, TData, TError> }
+}
+
+export type AppLogsQueryResult = NonNullable<Awaited<ReturnType<typeof appLogs>>>
+export type AppLogsQueryError = ErrorType<ErrorBody>
+
+
+/**
+ * @summary Live logs: the app's requests as they finish, as server-sent events
+(`request` events with a `RequestDto`). Nodes send them only while
+someone is connected; closing the connection stops them.
+ */
+export function useAppLogs<TData = Awaited<ReturnType<typeof appLogs>>, TError = ErrorType<ErrorBody>>(
+ name: string, options: { query:Partial<UseQueryOptions<Awaited<ReturnType<typeof appLogs>>, TError, TData>> & Pick<
+        DefinedInitialDataOptions<
+          Awaited<ReturnType<typeof appLogs>>,
+          TError,
+          Awaited<ReturnType<typeof appLogs>>
+        > , 'initialData'
+      >, request?: SecondParameter<typeof apiFetch>}
+ , queryClient?: QueryClient
+  ):  DefinedUseQueryResult<TData, TError> & { queryKey: DataTag<QueryKey, TData, TError> }
+/**
+ * @summary Live logs: the app's requests as they finish, as server-sent events
+(`request` events with a `RequestDto`). Nodes send them only while
+someone is connected; closing the connection stops them.
+ */
+export function useAppLogs<TData = Awaited<ReturnType<typeof appLogs>>, TError = ErrorType<ErrorBody>>(
+ name: string, options?: { query?:Partial<UseQueryOptions<Awaited<ReturnType<typeof appLogs>>, TError, TData>> & Pick<
+        UndefinedInitialDataOptions<
+          Awaited<ReturnType<typeof appLogs>>,
+          TError,
+          Awaited<ReturnType<typeof appLogs>>
+        > , 'initialData'
+      >, request?: SecondParameter<typeof apiFetch>}
+ , queryClient?: QueryClient
+  ):  UseQueryResult<TData, TError> & { queryKey: DataTag<QueryKey, TData, TError> }
+/**
+ * @summary Live logs: the app's requests as they finish, as server-sent events
+(`request` events with a `RequestDto`). Nodes send them only while
+someone is connected; closing the connection stops them.
+ */
+export function useAppLogs<TData = Awaited<ReturnType<typeof appLogs>>, TError = ErrorType<ErrorBody>>(
+ name: string, options?: { query?:Partial<UseQueryOptions<Awaited<ReturnType<typeof appLogs>>, TError, TData>>, request?: SecondParameter<typeof apiFetch>}
+ , queryClient?: QueryClient
+  ):  UseQueryResult<TData, TError> & { queryKey: DataTag<QueryKey, TData, TError> }
+/**
+ * @summary Live logs: the app's requests as they finish, as server-sent events
+(`request` events with a `RequestDto`). Nodes send them only while
+someone is connected; closing the connection stops them.
+ */
+export function useAppLogs<TData = Awaited<ReturnType<typeof appLogs>>, TError = ErrorType<ErrorBody>>(
+ name: string, options?: { query?:Partial<UseQueryOptions<Awaited<ReturnType<typeof appLogs>>, TError, TData>>, request?: SecondParameter<typeof apiFetch>}
+ , queryClient?: QueryClient
+ ):  UseQueryResult<TData, TError> & { queryKey: DataTag<QueryKey, TData, TError> } {
+
+  const queryOptions = getAppLogsQueryOptions(name,options)
+
+  const query = useQuery(queryOptions, queryClient) as  UseQueryResult<TData, TError> & { queryKey: DataTag<QueryKey, TData, TError> };
+
+  return withQueryKey(query, queryOptions.queryKey);
+}
+
+
+
+
+
+
+export const getAppLogsSuspenseQueryOptions = <TData = Awaited<ReturnType<typeof appLogs>>, TError = ErrorType<ErrorBody>>(name: string, options?: { query?:Partial<UseSuspenseQueryOptions<Awaited<ReturnType<typeof appLogs>>, TError, TData>>, request?: SecondParameter<typeof apiFetch>}
+) => {
+
+const {query: queryOptions, request: requestOptions} = options ?? {};
+
+  const queryKey =  queryOptions?.queryKey ?? getAppLogsQueryKey(name);
+
+
+
+    const queryFn: QueryFunction<Awaited<ReturnType<typeof appLogs>>> = ({ signal }) => appLogs(name, { signal, ...requestOptions });
+
+
+
+
+
+   return  queryOptionsBuilder({ queryKey, ...queryOptions, queryFn: queryOptions?.queryFn ?? queryFn}) as UseSuspenseQueryOptions<Awaited<ReturnType<typeof appLogs>>, TError, TData> & { queryKey: DataTag<QueryKey, TData, TError> } & { throwOnError?: ((this: never, error: TError) => boolean) & { readonly __inferenceOnly: never } }
+}
+
+export type AppLogsSuspenseQueryResult = NonNullable<Awaited<ReturnType<typeof appLogs>>>
+export type AppLogsSuspenseQueryError = ErrorType<ErrorBody>
+
+
+/**
+ * @summary Live logs: the app's requests as they finish, as server-sent events
+(`request` events with a `RequestDto`). Nodes send them only while
+someone is connected; closing the connection stops them.
+ */
+export function useAppLogsSuspense<TData = Awaited<ReturnType<typeof appLogs>>, TError = ErrorType<ErrorBody>>(
+ name: string, options: { query:Partial<UseSuspenseQueryOptions<Awaited<ReturnType<typeof appLogs>>, TError, TData>>, request?: SecondParameter<typeof apiFetch>}
+ , queryClient?: QueryClient
+  ):  UseSuspenseQueryResult<TData, TError> & { queryKey: DataTag<QueryKey, TData, TError> }
+/**
+ * @summary Live logs: the app's requests as they finish, as server-sent events
+(`request` events with a `RequestDto`). Nodes send them only while
+someone is connected; closing the connection stops them.
+ */
+export function useAppLogsSuspense<TData = Awaited<ReturnType<typeof appLogs>>, TError = ErrorType<ErrorBody>>(
+ name: string, options?: { query?:Partial<UseSuspenseQueryOptions<Awaited<ReturnType<typeof appLogs>>, TError, TData>>, request?: SecondParameter<typeof apiFetch>}
+ , queryClient?: QueryClient
+  ):  UseSuspenseQueryResult<TData, TError> & { queryKey: DataTag<QueryKey, TData, TError> }
+/**
+ * @summary Live logs: the app's requests as they finish, as server-sent events
+(`request` events with a `RequestDto`). Nodes send them only while
+someone is connected; closing the connection stops them.
+ */
+export function useAppLogsSuspense<TData = Awaited<ReturnType<typeof appLogs>>, TError = ErrorType<ErrorBody>>(
+ name: string, options?: { query?:Partial<UseSuspenseQueryOptions<Awaited<ReturnType<typeof appLogs>>, TError, TData>>, request?: SecondParameter<typeof apiFetch>}
+ , queryClient?: QueryClient
+  ):  UseSuspenseQueryResult<TData, TError> & { queryKey: DataTag<QueryKey, TData, TError> }
+/**
+ * @summary Live logs: the app's requests as they finish, as server-sent events
+(`request` events with a `RequestDto`). Nodes send them only while
+someone is connected; closing the connection stops them.
+ */
+export function useAppLogsSuspense<TData = Awaited<ReturnType<typeof appLogs>>, TError = ErrorType<ErrorBody>>(
+ name: string, options?: { query?:Partial<UseSuspenseQueryOptions<Awaited<ReturnType<typeof appLogs>>, TError, TData>>, request?: SecondParameter<typeof apiFetch>}
+ , queryClient?: QueryClient
+ ):  UseSuspenseQueryResult<TData, TError> & { queryKey: DataTag<QueryKey, TData, TError> } {
+
+  const queryOptions = getAppLogsSuspenseQueryOptions(name,options)
+
+  const query = useSuspenseQuery(queryOptions, queryClient) as  UseSuspenseQueryResult<TData, TError> & { queryKey: DataTag<QueryKey, TData, TError> };
+
+  return withQueryKey(query, queryOptions.queryKey);
+}
+
+
+
+
+
+
+export const getRollbackUrl = (name: string,) => {
 
 
 
@@ -769,7 +1320,208 @@ export const useRollback = <TError = ErrorType<ErrorBody>,
       > => {
       return useMutation(getRollbackMutationOptions(options), queryClient);
     }
-    export const getListVersionsUrl = (name: string,) => {
+    export const getAppStatsUrl = (name: string,
+    params?: AppStatsParams,) => {
+  const normalizedParams = new URLSearchParams();
+
+  Object.entries(params || {}).forEach(([key, value]) => {
+
+    if (value !== undefined) {
+      normalizedParams.append(key, value === null ? 'null' : String(value))
+    }
+  });
+
+  const stringifiedParams = normalizedParams.toString();
+
+  return stringifiedParams.length > 0 ? `/v1/apps/${name}/stats?${stringifiedParams}` : `/v1/apps/${name}/stats`
+}
+
+/**
+ * @summary An app's requests over a time range: totals, a series for charts, and
+the busiest paths. From per-minute summaries, kept 7 days.
+ */
+export const appStats = async (name: string,
+    params?: AppStatsParams, options?: Parameters<typeof apiFetch>[1]): Promise<AppStats> => {
+
+  return apiFetch<AppStats>(getAppStatsUrl(name,params),
+  {
+    ...options,
+    method: 'GET'
+
+    ,
+    schema: AppStats
+  }
+);}
+
+
+
+
+
+export const getAppStatsQueryKey = (name: string,
+    params?: AppStatsParams,) => {
+    return [
+    `/v1/apps/${name}/stats`, ...(params ? [params] : [])
+    ] as const;
+    }
+
+
+export const getAppStatsQueryOptions = <TData = Awaited<ReturnType<typeof appStats>>, TError = ErrorType<ErrorBody>>(name: string,
+    params?: AppStatsParams, options?: { query?:Partial<UseQueryOptions<Awaited<ReturnType<typeof appStats>>, TError, TData>>, request?: SecondParameter<typeof apiFetch>}
+) => {
+
+const {query: queryOptions, request: requestOptions} = options ?? {};
+
+  const queryKey =  queryOptions?.queryKey ?? getAppStatsQueryKey(name,params);
+
+
+
+    const queryFn: QueryFunction<Awaited<ReturnType<typeof appStats>>> = ({ signal }) => appStats(name,params, { signal, ...requestOptions });
+
+
+
+
+
+   return  { queryKey, queryFn, enabled: name !== null && name !== undefined, ...queryOptions} as UseQueryOptions<Awaited<ReturnType<typeof appStats>>, TError, TData> & { queryKey: DataTag<QueryKey, TData, TError> }
+}
+
+export type AppStatsQueryResult = NonNullable<Awaited<ReturnType<typeof appStats>>>
+export type AppStatsQueryError = ErrorType<ErrorBody>
+
+
+/**
+ * @summary An app's requests over a time range: totals, a series for charts, and
+the busiest paths. From per-minute summaries, kept 7 days.
+ */
+export function useAppStats<TData = Awaited<ReturnType<typeof appStats>>, TError = ErrorType<ErrorBody>>(
+ name: string,
+    params: undefined |  AppStatsParams, options: { query:Partial<UseQueryOptions<Awaited<ReturnType<typeof appStats>>, TError, TData>> & Pick<
+        DefinedInitialDataOptions<
+          Awaited<ReturnType<typeof appStats>>,
+          TError,
+          Awaited<ReturnType<typeof appStats>>
+        > , 'initialData'
+      >, request?: SecondParameter<typeof apiFetch>}
+ , queryClient?: QueryClient
+  ):  DefinedUseQueryResult<TData, TError> & { queryKey: DataTag<QueryKey, TData, TError> }
+/**
+ * @summary An app's requests over a time range: totals, a series for charts, and
+the busiest paths. From per-minute summaries, kept 7 days.
+ */
+export function useAppStats<TData = Awaited<ReturnType<typeof appStats>>, TError = ErrorType<ErrorBody>>(
+ name: string,
+    params?: AppStatsParams, options?: { query?:Partial<UseQueryOptions<Awaited<ReturnType<typeof appStats>>, TError, TData>> & Pick<
+        UndefinedInitialDataOptions<
+          Awaited<ReturnType<typeof appStats>>,
+          TError,
+          Awaited<ReturnType<typeof appStats>>
+        > , 'initialData'
+      >, request?: SecondParameter<typeof apiFetch>}
+ , queryClient?: QueryClient
+  ):  UseQueryResult<TData, TError> & { queryKey: DataTag<QueryKey, TData, TError> }
+/**
+ * @summary An app's requests over a time range: totals, a series for charts, and
+the busiest paths. From per-minute summaries, kept 7 days.
+ */
+export function useAppStats<TData = Awaited<ReturnType<typeof appStats>>, TError = ErrorType<ErrorBody>>(
+ name: string,
+    params?: AppStatsParams, options?: { query?:Partial<UseQueryOptions<Awaited<ReturnType<typeof appStats>>, TError, TData>>, request?: SecondParameter<typeof apiFetch>}
+ , queryClient?: QueryClient
+  ):  UseQueryResult<TData, TError> & { queryKey: DataTag<QueryKey, TData, TError> }
+/**
+ * @summary An app's requests over a time range: totals, a series for charts, and
+the busiest paths. From per-minute summaries, kept 7 days.
+ */
+export function useAppStats<TData = Awaited<ReturnType<typeof appStats>>, TError = ErrorType<ErrorBody>>(
+ name: string,
+    params?: AppStatsParams, options?: { query?:Partial<UseQueryOptions<Awaited<ReturnType<typeof appStats>>, TError, TData>>, request?: SecondParameter<typeof apiFetch>}
+ , queryClient?: QueryClient
+ ):  UseQueryResult<TData, TError> & { queryKey: DataTag<QueryKey, TData, TError> } {
+
+  const queryOptions = getAppStatsQueryOptions(name,params,options)
+
+  const query = useQuery(queryOptions, queryClient) as  UseQueryResult<TData, TError> & { queryKey: DataTag<QueryKey, TData, TError> };
+
+  return withQueryKey(query, queryOptions.queryKey);
+}
+
+
+
+
+
+
+export const getAppStatsSuspenseQueryOptions = <TData = Awaited<ReturnType<typeof appStats>>, TError = ErrorType<ErrorBody>>(name: string,
+    params?: AppStatsParams, options?: { query?:Partial<UseSuspenseQueryOptions<Awaited<ReturnType<typeof appStats>>, TError, TData>>, request?: SecondParameter<typeof apiFetch>}
+) => {
+
+const {query: queryOptions, request: requestOptions} = options ?? {};
+
+  const queryKey =  queryOptions?.queryKey ?? getAppStatsQueryKey(name,params);
+
+
+
+    const queryFn: QueryFunction<Awaited<ReturnType<typeof appStats>>> = ({ signal }) => appStats(name,params, { signal, ...requestOptions });
+
+
+
+
+
+   return  queryOptionsBuilder({ queryKey, ...queryOptions, queryFn: queryOptions?.queryFn ?? queryFn}) as UseSuspenseQueryOptions<Awaited<ReturnType<typeof appStats>>, TError, TData> & { queryKey: DataTag<QueryKey, TData, TError> } & { throwOnError?: ((this: never, error: TError) => boolean) & { readonly __inferenceOnly: never } }
+}
+
+export type AppStatsSuspenseQueryResult = NonNullable<Awaited<ReturnType<typeof appStats>>>
+export type AppStatsSuspenseQueryError = ErrorType<ErrorBody>
+
+
+/**
+ * @summary An app's requests over a time range: totals, a series for charts, and
+the busiest paths. From per-minute summaries, kept 7 days.
+ */
+export function useAppStatsSuspense<TData = Awaited<ReturnType<typeof appStats>>, TError = ErrorType<ErrorBody>>(
+ name: string,
+    params: undefined |  AppStatsParams, options: { query:Partial<UseSuspenseQueryOptions<Awaited<ReturnType<typeof appStats>>, TError, TData>>, request?: SecondParameter<typeof apiFetch>}
+ , queryClient?: QueryClient
+  ):  UseSuspenseQueryResult<TData, TError> & { queryKey: DataTag<QueryKey, TData, TError> }
+/**
+ * @summary An app's requests over a time range: totals, a series for charts, and
+the busiest paths. From per-minute summaries, kept 7 days.
+ */
+export function useAppStatsSuspense<TData = Awaited<ReturnType<typeof appStats>>, TError = ErrorType<ErrorBody>>(
+ name: string,
+    params?: AppStatsParams, options?: { query?:Partial<UseSuspenseQueryOptions<Awaited<ReturnType<typeof appStats>>, TError, TData>>, request?: SecondParameter<typeof apiFetch>}
+ , queryClient?: QueryClient
+  ):  UseSuspenseQueryResult<TData, TError> & { queryKey: DataTag<QueryKey, TData, TError> }
+/**
+ * @summary An app's requests over a time range: totals, a series for charts, and
+the busiest paths. From per-minute summaries, kept 7 days.
+ */
+export function useAppStatsSuspense<TData = Awaited<ReturnType<typeof appStats>>, TError = ErrorType<ErrorBody>>(
+ name: string,
+    params?: AppStatsParams, options?: { query?:Partial<UseSuspenseQueryOptions<Awaited<ReturnType<typeof appStats>>, TError, TData>>, request?: SecondParameter<typeof apiFetch>}
+ , queryClient?: QueryClient
+  ):  UseSuspenseQueryResult<TData, TError> & { queryKey: DataTag<QueryKey, TData, TError> }
+/**
+ * @summary An app's requests over a time range: totals, a series for charts, and
+the busiest paths. From per-minute summaries, kept 7 days.
+ */
+export function useAppStatsSuspense<TData = Awaited<ReturnType<typeof appStats>>, TError = ErrorType<ErrorBody>>(
+ name: string,
+    params?: AppStatsParams, options?: { query?:Partial<UseSuspenseQueryOptions<Awaited<ReturnType<typeof appStats>>, TError, TData>>, request?: SecondParameter<typeof apiFetch>}
+ , queryClient?: QueryClient
+ ):  UseSuspenseQueryResult<TData, TError> & { queryKey: DataTag<QueryKey, TData, TError> } {
+
+  const queryOptions = getAppStatsSuspenseQueryOptions(name,params,options)
+
+  const query = useSuspenseQuery(queryOptions, queryClient) as  UseSuspenseQueryResult<TData, TError> & { queryKey: DataTag<QueryKey, TData, TError> };
+
+  return withQueryKey(query, queryOptions.queryKey);
+}
+
+
+
+
+
+
+export const getListVersionsUrl = (name: string,) => {
 
 
 

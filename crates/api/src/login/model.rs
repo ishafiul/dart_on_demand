@@ -46,6 +46,25 @@ pub struct SetupForm {
     pub confirm: String,
 }
 
+/// `POST /v1/session`: sign in to the console.
+#[derive(Deserialize, ToSchema)]
+pub struct SignIn {
+    pub email: String,
+    pub password: String,
+}
+
+/// An invite link's account, for the console's setup page.
+#[derive(Serialize, ToSchema)]
+pub struct InviteInfo {
+    pub email: String,
+}
+
+/// `POST /v1/invites/{code}`: the password to set.
+#[derive(Deserialize, ToSchema)]
+pub struct AcceptInvite {
+    pub password: String,
+}
+
 #[derive(Deserialize)]
 pub struct CsrfForm {
     pub csrf: String,

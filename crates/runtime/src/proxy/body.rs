@@ -52,8 +52,14 @@ impl Body for AppBody {
 
     fn poll_frame(mut self: Pin<&mut Self>, cx: &mut Context<'_>) -> Poll<Option<Result<Frame<Bytes>, hyper::Error>>> {
         let r = Pin::new(&mut self.inner).poll_frame(cx);
-        if let Poll::Ready(None) = r {
-            self.ended = true;
+        match &r {
+            Poll::Ready(None) => self.ended = true,
+            Poll::Ready(Some(Ok(f))) => {
+                if let Some(d) = f.data_ref() {
+                    self.log.response_bytes += d.len() as u64;
+                }
+            }
+            _ => {}
         }
         r
     }

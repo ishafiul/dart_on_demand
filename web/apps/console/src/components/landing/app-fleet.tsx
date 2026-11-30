@@ -25,7 +25,7 @@ const APPS = [
 ] as const
 
 const MAX_MB = 64
-/** Shorter than the real idle timeout (60 s), so the demo shows apps sleeping. */
+/** Shorter than the real idle timeout (20 s), so the demo shows apps sleeping. */
 const IDLE_MS = 3200
 
 type App = {

@@ -7,7 +7,7 @@ use utoipa_axum::routes;
 use super::model::{CreateToken, CreatedToken, TokenDto};
 use crate::auth::scope::Scope;
 use crate::auth::AuthUser;
-use crate::error::{ApiResult, ErrorBody};
+use crate::error::{ApiError, ApiResult, ErrorBody};
 use crate::state::AppState;
 
 pub fn router() -> OpenApiRouter<AppState> {
@@ -40,6 +40,9 @@ async fn create_token(
 #[utoipa::path(delete, path = "/tokens/current", tag = "tokens", security(("token" = [])),
     responses((status = 204, description = "Done, no content"), (status = 401, description = "Not signed in, or the token is invalid", body = ErrorBody)))]
 async fn revoke_current(me: AuthUser, State(s): State<AppState>) -> ApiResult<StatusCode> {
+    if me.is_session() {
+        return Err(ApiError::BadRequest("this is a console session, not a token: sign out instead".into()));
+    }
     s.tokens.revoke(&me, me.token_id).await?;
     Ok(StatusCode::NO_CONTENT)
 }

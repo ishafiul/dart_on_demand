@@ -55,11 +55,11 @@ pub fn serve(node: Arc<Node>, listeners: Vec<TcpListener>) {
         let node = node.clone();
         tokio::spawn(async move {
             loop {
-                let Ok((stream, _)) = listener.accept().await else { continue };
+                let Ok((stream, peer)) = listener.accept().await else { continue };
                 let _ = stream.set_nodelay(true);
                 let node = node.clone();
                 tokio::spawn(async move {
-                    let ctx = Arc::new(conn::ConnCtx::new());
+                    let ctx = Arc::new(conn::ConnCtx::from(Some(peer)));
                     let svc = service_fn(move |req| handler::handle(node.clone(), ctx.clone(), req));
                     let _ = http1::Builder::new().serve_connection(TokioIo::new(stream), svc).await;
                 });

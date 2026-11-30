@@ -107,10 +107,7 @@ Leave the Insights and web server ports unset: only the API port is served. Run 
 
 ## Deploying with `dod`
 
-Serving `apps/` is for development. To deploy, point the node at a **bucket** and upload builds with `dod`, a separate CLI. `dod` reaches the bucket in one of two ways:
-
-- **Through the deploy service** (`api`, below), after `dod login`. The service holds the bucket's keys, so users only get a token. This is the normal way.
-- **Directly**, with the bucket's own keys: `--bucket`, or `RUNTIME_BUCKET` from `.env` when you're not signed in. This is for operators on the server, and for recovery.
+Serving `apps/` is for development. To deploy, point the node at a **bucket** and upload builds with `dod`, a separate CLI. `dod` always goes through the deploy service (`api`, below): you need an account and `dod login`, and every app belongs to a team. The service holds the bucket's keys, so users only get a token.
 
 Locally the bucket is [RustFS](https://github.com/rustfs/rustfs), an S3-compatible object store, in a container:
 
@@ -118,8 +115,10 @@ Locally the bucket is [RustFS](https://github.com/rustfs/rustfs), an S3-compatib
 cp .env.example .env                  # once: bucket, S3 endpoint, credentials (set a real secret)
 docker compose up -d                  # RustFS: S3 API on 127.0.0.1:9000, console on 127.0.0.1:9001
 ./run.sh                              # a node serving the bucket (reads .env)
+./target/release/api                  # the deploy service (see below for the first account)
 
 cargo install --path crates/cli       # puts dod on PATH (with asdf, then: asdf reshim rust)
+dod login                             # opens the browser to sign in
 
 cd examples/shelf_hello && dod deploy # build this Dart project, upload it, make it live
 dod deploy examples/hello --name greet
@@ -139,9 +138,12 @@ dod remove hello                      # take it offline; versions stay for rollb
 What happens:
 
 - A deploy stores the build once by its SHA-256 (`builds/<sha>.aot`), writes the version (build + settings) to `apps/<name>/versions/<v>.json`, then replaces `apps/<name>/current.json`. That last write is the switch. Deploying the same build again uploads nothing.
-- The node keeps every app's live version in memory and checks the bucket every `RUNTIME_DEPLOY_POLL` (1 s); requests never touch the bucket. A new app is served within a poll, without a restart.
+- The node keeps every app's live version in memory; requests never touch the bucket. A new app is served without a restart.
+- **How a node hears about deploys:** with a deploy service (`RUNTIME_API` and `RUNTIME_NODE_TOKEN`), the node keeps one request open to it (`GET /v1/node/changes`, held up to 25 s). Every deploy, rollback, removal and env change goes through the service, so it answers at once with the apps that changed, and the node reads only their `current.json`. That's one bucket read per change, and the new version is live within milliseconds. As a safety net the node re-reads the whole bucket every 5 minutes, and every 30 s while the service can't be reached. Without a deploy service, it re-reads the whole bucket every `RUNTIME_DEPLOY_POLL`.
+- **Why it matters for R2 or S3:** a whole-bucket read is one listing plus one read per app, and each is a billed request. Every second with 100 apps that's about 260 million requests a month (about $97 on R2). Waiting for changes stays inside R2's free allowance.
 - When a running app's version changes, the node stops sending it new requests, lets the ones in flight finish, stops it, and starts the new version (in the test below: 3 ms to drain and stop, 22–29 ms to start). Requests that arrive meanwhile wait for the new process instead of failing. A removed app is stopped the same way.
-- On a cold start the node downloads the build into `RUNTIME_CACHE` (by hash) and checks its SHA-256; a build changed in the bucket is refused. After that, starts use the local copy. Measured with RustFS: first request 75 ms with the download, 41 ms from the cache.
+- **Builds live on the node's disk** in `RUNTIME_CACHE`, named by hash. As soon as the node hears of a deploy, it downloads the new build and checks its SHA-256 (a build changed in the bucket is refused). So the first request after a deploy doesn't wait for a download, and no cold start reads the bucket: the node already knows each app's live version. A cold start only downloads when the build isn't there yet (for example, right after the node starts, or an app it hasn't seen). Measured with RustFS: 75 ms with a download, 41 ms from disk.
+- **The cache cleans itself:** once an hour it removes builds that aren't live and weren't used for 7 days (a rollback to one downloads it again), and leftover partial downloads. Live builds are always kept.
 - If the bucket server is down, running apps keep serving their last known version and the node logs one warning, then one line when it's back. A node can also start before the bucket exists (it's created on the first `dod deploy`).
 - `dod deploy` refuses a file that isn't an AOT snapshot, bad app names, and invalid settings (unknown keys, reserved env vars), before uploading anything. `dod versions` shows settings keys but never env values.
 
@@ -160,6 +162,8 @@ Nodes don't change: they keep reading the bucket.
 ```sh
 cargo build --release -p api
 ./target/release/api user add you@example.com --admin   # on the server: the first admin; prints a link to set a password
+./target/release/api user password you@example.com      # or set it here (typed without echo, or from stdin)
+./target/release/api app adopt you                      # give a team the apps already in the bucket with no owner
 ./target/release/api                                    # serve on API_ADDR (127.0.0.1:8100); docs at /docs
 
 dod login --api http://127.0.0.1:8100   # opens the browser: sign in, allow access, done
@@ -191,7 +195,7 @@ In a project folder these use the app from `pubspec.yaml`; elsewhere pass `--app
 
 How it works:
 - **Storage:** each value is encrypted with AES-256-GCM under a per-app key, and that key is encrypted with the service's master key (`API_SECRET_KEY`, or a key file made on first start). Each ciphertext is tied to its app and name, so rows can't be swapped around in the database. A copy of the database alone reveals nothing. **Back up the key file**: without it the secrets can't be read.
-- **The bucket never holds values.** A change bumps the app's secrets revision, and only that number goes into `current.json`. Nodes see the new revision on their next poll, let requests in progress finish, and restart the app on the same build with the new values (about 30 ms). Rollbacks don't roll secrets back.
+- **The bucket never holds values.** A change bumps the app's secrets revision, and only that number goes into `current.json`. Nodes hear about the new revision at once (or on their next check without a deploy service), let requests in progress finish, and restart the app on the same build with the new values (about 30 ms). Rollbacks don't roll secrets back.
 - **Getting the values to the app:** when a node starts an app that has secrets, it fetches them from the service with its node token. The values stay in memory and are never written to disk or logs. If the service is down, running apps keep going, and a new start fails with a clear error.
 - **Node tokens** (`dodn_...`) come from `api node add <name>` on the server, or `dod node add <name>` as an admin. They can only fetch env, and user tokens can't fetch env. Revoke one with `dod node remove <name>`.
 
@@ -239,15 +243,29 @@ This is OAuth 2 with PKCE and a loopback redirect, which is what `gh`, `gcloud` 
 | `tokens:write` | create and revoke tokens |
 | `admin` | accounts and nodes (only offered to admins) |
 
+**Inviting people** (invite-only): an admin's token with the `admin` scope creates the account, and the response has the link to send them:
+
+```sh
+curl -X POST https://deploy.example.com/v1/users \
+  -H "authorization: Bearer $DOD_TOKEN" -H 'content-type: application/json' \
+  -d '{"email": "bob@example.com"}'
+# {"user": {...}, "team": "bob", "setup_url": "https://.../setup?code=...", "token": "dod_..."}
+```
+
+`setup_url` opens the console's page to set a password (it works once, for 7 days). `POST /v1/users/{email}/invite` makes a new link. `dod user add` does the same from the CLI.
+
+**The console** (`web/apps/console`) signs in with email and password and shows only your teams' apps: versions and roll back, env & secrets, and tokens. It uses a session cookie (HttpOnly, SameSite=Lax, 12 hours) for the API at the same origin. A request that changes something must also carry the `x-dod-console` header, which another site can't send (the API allows no cross-origin requests). Serve the console and the API at one origin: `/v1/*` and `/oauth/*` go to the API, everything else to the console. Set `API_PUBLIC_URL` to that origin, so invite links open the console's `/setup` page and `dod login` signs in on the console's `/login` page. In development, `pnpm dev` in `web/apps/console` does this on port 3000 (`API_URL` is the API).
+
 **Other ways to sign in:**
 - **No browser on the machine** (SSH, CI): `dod login --token dod_…`, `--paste`, or `DOD_API` and `DOD_TOKEN`.
 - **A narrower token**, for example for CI: `POST /v1/tokens` with `"scopes": "apps:read apps:deploy"`. A token can never have more scopes than the token that made it.
 
 How it works:
 - **Accounts:** an admin adds each account. It gets a personal team and an invite link (good for 7 days) to set a password. The first admin is added on the server with `api user add`, which also prints a token for a machine without a browser.
+- **Your apps:** lists (`dod apps`, the console) show your teams' apps only, admins included. Admins can still open any app by name.
 - **Tokens:** a token is `dod_` and 48 hex digits. Only its SHA-256 is stored, and the list shows just the first characters. `dod login` saves it in `~/.config/dod/config.toml`, readable only by you.
 - **Who can do what:** teams own apps. Members deploy, roll back and remove. Owners also manage members, and the last owner can't leave. Admins act as owners of every team.
-- **Claiming a name:** the first deploy of a name gives it to that team. A name already in the bucket (deployed directly by an operator) can only be claimed by an admin.
+- **Claiming a name:** the first deploy of a name gives it to that team. A name already in the bucket with no owner can only be claimed by an admin, or given to a team with `api app adopt`.
 - **What gets refused:**
   - a wrong hash or size
   - a file that isn't an AOT snapshot
@@ -279,10 +297,11 @@ Not done yet: compare-and-swap for two deploys of one app at the same moment, cl
 | `RUNTIME_PUBLIC_URL` | `http://{app}.localhost:<RUNTIME_PORT>`: where apps are reached from outside, e.g. `https://{app}.dod.run`. Each app gets its own address in `APP_URL`, `APP_HOST`, `APP_PUBLIC_PORT` and `APP_SCHEME` |
 | `RUNTIME_APPS` | `./apps` (when no bucket is set) |
 | `RUNTIME_BUCKET` | none; `s3://<bucket>` (with `S3_ENDPOINT` and `AWS_*` keys), a directory or `file://`: serve apps deployed with `dod` instead of `apps/` |
-| `RUNTIME_CACHE` | `./.cache/builds`: local copies of builds from the bucket |
-| `RUNTIME_DEPLOY_POLL` | 1 s: how often the bucket is checked for deploys |
+| `RUNTIME_CACHE` | `./.cache/builds`: local copies of builds from the bucket (unused ones are removed after 7 days) |
+| `RUNTIME_DEPLOY_POLL` | 1 s: how often the whole bucket is re-read for deploys, only on a node without a deploy service (with `RUNTIME_API`, the service tells the node) |
 | `RUNTIME_AOT_BIN` | `$DART_SDK/bin/dartaotruntime` (set by `run.sh`) |
-| `RUNTIME_IDLE_TIMEOUT` | 60 s |
+| `RUNTIME_IDLE_TIMEOUT` | 20 s: how long an app runs without requests before it stops; an app can set its own `idle_timeout` |
+| `RUNTIME_APPS_MEMORY` | `75%` of the machine's memory; or a size like `6GB`, or `none`: how much all apps together may use. Over it, idle apps stop before their timeout, the least recently used first |
 | `RUNTIME_STARTUP_TIMEOUT` | 10 s |
 | `RUNTIME_REQUEST_TIMEOUT` | 30 s |
 | `RUNTIME_STOP_GRACE` | 5 s (SIGTERM, then SIGKILL) |
@@ -309,6 +328,8 @@ open_files = 1024
 processes = 32
 network = true       # outbound connections (Postgres, APIs)
 subprocess = false   # running other programs
+idle_timeout = 120   # seconds without requests before it stops, 5 to 600
+                     # (default RUNTIME_IDLE_TIMEOUT); for apps with a costly warm-up
 
 [env]                # the app's own environment
 DATABASE_URL = "postgres://..."
@@ -319,6 +340,7 @@ On every platform:
 - **Private directory.** Its working directory, `HOME` and `TMPDIR` are a fresh private folder, removed when the process stops.
 - **Limits** on open files (`RLIMIT_NOFILE`), and no core dumps.
 - **Memory limit.** An app over its memory limit is killed and restarts on the next request (`limit` in the log).
+- **Shared memory budget.** When all apps together go over `RUNTIME_APPS_MEMORY`, or a cold start would take them over it, idle apps stop early, the least recently used first: `stop  hello  pid 79546, idle 3s, stopped early to make room for shop: apps would use 46.6MB of their 35.0MB memory`. An app idle for less than a second, or with requests in flight, is never stopped this way. A start isn't refused when nothing can stop; it is logged as a warning.
 
 The sandbox adds:
 

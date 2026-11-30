@@ -37,6 +37,8 @@ pub struct AppSpec {
     pub args: Vec<String>,
     /// The deployed version, for catalogs that have versions.
     pub version: Option<String>,
+    /// Its own idle timeout (settings `idle_timeout`); None: the node's.
+    pub idle_timeout: Option<std::time::Duration>,
 }
 
 /// What the catalog currently says about an app, without loading it.

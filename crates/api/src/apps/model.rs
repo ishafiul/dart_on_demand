@@ -15,6 +15,10 @@ pub struct AppDto {
     pub team: String,
     /// What's serving now; none if the app was removed.
     pub live: Option<VersionDto>,
+    /// Where it's reached, when the service knows (`API_APP_URL`).
+    pub url: Option<String>,
+    /// What the nodes report now: serving, idle or stopped, CPU, memory.
+    pub runtime: Option<crate::live::model::AppLive>,
 }
 
 /// One deployed version. Env values are never returned, only their names.

@@ -1,14 +1,10 @@
 //! `dod`: deploy and manage apps. Runtime nodes serving the bucket pick up
 //! changes within a poll.
 //!
-//! Two ways to reach the bucket:
-//! - **the deploy service** (`crates/api`), after `dod login`: it holds the
-//!   bucket's keys and checks who may do what ([`remote`]).
-//! - **the bucket itself**, with `--bucket` (or `RUNTIME_BUCKET` when not
-//!   signed in): for operators on the server, with the bucket's own keys.
-//!
-//! Neither talks to a node, so deploys work the same with one node or many,
-//! and while nodes are down. `dod deploy` in a Dart project folder builds it
+//! Everything goes through the deploy service (`crates/api`), after
+//! `dod login`: it holds the bucket's keys, checks who may do what, and keeps
+//! each app in its owner's team ([`remote`]). It doesn't talk to a node, so
+//! deploys work the same with one node or many, and while nodes are down. `dod deploy` in a Dart project folder builds it
 //! ([`build`]) first.
 
 mod browser;
@@ -17,23 +13,17 @@ mod login;
 mod remote;
 
 use std::path::{Path, PathBuf};
-use std::time::{Duration, SystemTime, UNIX_EPOCH};
+use std::time::Duration;
 
 use clap::{Parser, Subcommand};
 
-use store::blob;
-use store::bucket::{Bucket, Built, Manifest};
+use store::bucket::Built;
 
 use remote::Client;
 
 #[derive(Parser)]
 #[command(name = "dod", version, about = "Deploy and manage apps for the runtime", long_about = None)]
 struct Cli {
-    /// Write to this bucket directly instead of through the deploy service:
-    /// s3://<bucket>, a path or file:// (the runtime's RUNTIME_BUCKET). Used
-    /// by default from RUNTIME_BUCKET when you're not signed in.
-    #[arg(long, global = true, value_name = "URL")]
-    bucket: Option<String>,
     #[command(subcommand)]
     cmd: Cmd,
 }
@@ -201,33 +191,10 @@ enum UserCmd {
     Invite { email: String },
 }
 
-/// Where commands go.
-enum Backend {
-    Api(Client),
-    Bucket(Bucket),
-}
-
-/// `--bucket` wins; then the saved login; then RUNTIME_BUCKET.
-fn backend(flag: Option<&str>) -> Result<Backend, String> {
-    if let Some(url) = flag {
-        return Ok(Backend::Bucket(Bucket::new(blob::open(url)?)));
-    }
-    if let Some(l) = login::load() {
-        return Ok(Backend::Api(Client::new(&l.api, &l.token)));
-    }
-    match std::env::var("RUNTIME_BUCKET").ok().filter(|v| !v.is_empty()) {
-        Some(url) => Ok(Backend::Bucket(Bucket::new(blob::open(&url)?))),
-        None => Err("not signed in: run `dod login --api <url>` with a token from your admin \
-                     (on the server itself, --bucket writes to the bucket directly)"
-            .into()),
-    }
-}
-
-fn api(b: Backend) -> Result<Client, String> {
-    match b {
-        Backend::Api(c) => Ok(c),
-        Backend::Bucket(_) => Err("this needs the deploy service: run `dod login --api <url>`".into()),
-    }
+/// The deploy service, as the signed-in user.
+fn client() -> Result<Client, String> {
+    let l = login::load().ok_or("not signed in: run `dod login` (deploys need an account)")?;
+    Ok(Client::new(&l.api, &l.token))
 }
 
 fn main() {
@@ -235,13 +202,13 @@ fn main() {
     // folder is also where the repo's Dart SDK is (.cache/dart-sdk).
     let env_dir = dotenvy::dotenv().ok().and_then(|p| p.parent().map(Path::to_path_buf));
     let args = Cli::parse();
-    if let Err(e) = run(args.bucket.as_deref(), args.cmd, env_dir.as_deref()) {
+    if let Err(e) = run(args.cmd, env_dir.as_deref()) {
         eprintln!("dod: {e}");
         std::process::exit(1);
     }
 }
 
-fn run(bucket: Option<&str>, cmd: Cmd, env_dir: Option<&Path>) -> Result<(), String> {
+fn run(cmd: Cmd, env_dir: Option<&Path>) -> Result<(), String> {
     match cmd {
         Cmd::Build { path, entry } => {
             let project = build::Project::open(&path.unwrap_or_else(|| ".".into()), entry.as_deref())?;
@@ -265,7 +232,7 @@ fn run(bucket: Option<&str>, cmd: Cmd, env_dir: Option<&Path>) -> Result<(), Str
             Ok(())
         }
         Cmd::Deploy { path, name, entry, settings, no_settings, team } => {
-            let backend = backend(bucket)?;
+            let c = client()?; // before building: without an account there's nothing to deploy to
             let path = path.unwrap_or_else(|| ".".into());
             let is_aot = path.extension().is_some_and(|e| e == "aot");
             let (app, aot, built, default_settings) = if is_aot {
@@ -286,54 +253,24 @@ fn run(bucket: Option<&str>, cmd: Cmd, env_dir: Option<&Path>) -> Result<(), Str
                 (Some(p), _) => Some(p),
                 (None, _) => Some(default_settings).filter(|p| p.is_file()),
             };
-            match backend {
-                Backend::Bucket(b) => {
-                    if team.is_some() {
-                        return Err("--team is for the deploy service; the bucket has no teams".into());
-                    }
-                    deploy(&b, &app, &aot, settings, &built)
-                }
-                Backend::Api(c) => deploy_api(&c, &app, &aot, settings, &built, team),
-            }
+            deploy_api(&c, &app, &aot, settings, &built, team)
         }
-        Cmd::Apps => match backend(bucket)? {
-            Backend::Bucket(b) => apps(&b),
-            Backend::Api(c) => apps_api(&c),
-        },
-        Cmd::Versions { app } => match backend(bucket)? {
-            Backend::Bucket(b) => versions(&b, &app),
-            Backend::Api(c) => versions_api(&c, &app),
-        },
+        Cmd::Apps => apps_api(&client()?),
+        Cmd::Versions { app } => versions_api(&client()?, &app),
         Cmd::Rollback { app, version } => {
-            let (to, from) = match backend(bucket)? {
-                Backend::Bucket(b) => {
-                    let (from, to) = b.rollback(&app, version.as_deref(), None)?;
-                    (to.version, from.map(|m| m.version))
-                }
-                Backend::Api(c) => {
-                    let r = c.rollback(&app, version.as_deref())?;
-                    (r.version, r.previous)
-                }
-            };
-            let was = from.map(|v| format!(" (was {v})")).unwrap_or_default();
-            println!("{app}: version {to} is live again{was}");
+            let r = client()?.rollback(&app, version.as_deref())?;
+            let was = r.previous.map(|v| format!(" (was {v})")).unwrap_or_default();
+            println!("{app}: version {} is live again{was}", r.version);
             Ok(())
         }
         Cmd::Remove { app } => {
-            match backend(bucket)? {
-                Backend::Bucket(b) => {
-                    if !b.remove(&app)? {
-                        return Err(format!("{app} is not deployed"));
-                    }
-                }
-                Backend::Api(c) => c.remove(&app)?,
-            }
+            client()?.remove(&app)?;
             println!("{app}: removed. Running nodes stop it within a poll; `dod rollback {app}` brings it back.");
             Ok(())
         }
-        Cmd::History { app } => history(&api(backend(bucket)?)?, &app),
+        Cmd::History { app } => history(&client()?, &app),
         Cmd::Whoami => {
-            let c = api(backend(bucket)?)?;
+            let c = client()?;
             let me = c.me()?;
             println!("{}{} on {}", me.email, if me.admin { " (admin)" } else { "" }, c.describe());
             let teams: Vec<_> = me.teams.iter().map(|t| format!("{} ({})", t.name, t.role)).collect();
@@ -341,11 +278,11 @@ fn run(bucket: Option<&str>, cmd: Cmd, env_dir: Option<&Path>) -> Result<(), Str
             println!("permissions: {}", if me.scopes.is_empty() { "your account only".into() } else { me.scopes.join(", ") });
             Ok(())
         }
-        Cmd::Env(cmd) => env(&api(backend(bucket)?)?, cmd),
-        Cmd::Node(cmd) => nodes(&api(backend(bucket)?)?, cmd),
-        Cmd::Token(cmd) => tokens(&api(backend(bucket)?)?, cmd),
-        Cmd::Team(cmd) => teams(&api(backend(bucket)?)?, cmd),
-        Cmd::User(cmd) => users(&api(backend(bucket)?)?, cmd),
+        Cmd::Env(cmd) => env(&client()?, cmd),
+        Cmd::Node(cmd) => nodes(&client()?, cmd),
+        Cmd::Token(cmd) => tokens(&client()?, cmd),
+        Cmd::Team(cmd) => teams(&client()?, cmd),
+        Cmd::User(cmd) => users(&client()?, cmd),
     }
 }
 
@@ -639,92 +576,6 @@ fn users(c: &Client, cmd: UserCmd) -> Result<(), String> {
 fn since(t: chrono::DateTime<chrono::Utc>) -> String {
     let secs = (chrono::Utc::now() - t).num_seconds().max(0) as u64;
     format!("{} ago", dur(Duration::from_secs(secs)))
-}
-
-fn deploy(b: &Bucket, app: &str, aot: &Path, settings_file: Option<PathBuf>, built: &Built) -> Result<(), String> {
-    let text = match &settings_file {
-        Some(p) => std::fs::read_to_string(p).map_err(|e| format!("{}: {e}", p.display()))?,
-        None => String::new(),
-    };
-    let d = b.deploy_built(app, aot, &text, built).map_err(|e| match &settings_file {
-        Some(p) if e.starts_with("settings:") => format!("{}: {}", p.display(), &e["settings: ".len()..]),
-        _ => e,
-    })?;
-    let m = &d.manifest;
-    let build = &m.build[..12];
-    if d.uploaded {
-        println!("uploaded build {build} ({})", mb(m.size));
-    } else {
-        println!("build {build} is already in the bucket");
-    }
-    match &settings_file {
-        Some(p) => println!("settings from {}", p.display()),
-        None => println!("default settings"),
-    }
-    match &d.previous {
-        Some(p) if p.version == m.version => println!("{app}: version {} was already live", m.version),
-        Some(p) => println!("{app}: version {} is live (was {})", m.version, p.version),
-        None => println!("{app}: version {} is live (first deploy)", m.version),
-    }
-    // The nodes' address pattern, when it's in the same .env.
-    if let Some(urls) = std::env::var("RUNTIME_PUBLIC_URL").ok().and_then(|v| store::url::AppUrls::parse(&v).ok()) {
-        println!("  {}", urls.for_app(app).url);
-    }
-    Ok(())
-}
-
-fn apps(b: &Bucket) -> Result<(), String> {
-    let names = b.apps()?;
-    if names.is_empty() {
-        println!("no apps in {}. Deploy one: run `dod deploy` in a Dart project folder", b.store.describe());
-        return Ok(());
-    }
-    println!("{:<20} {:<13} {:>8}  DEPLOYED", "APP", "VERSION", "SIZE");
-    for name in names {
-        if let Some(m) = b.current(&name)? {
-            println!("{:<20} {:<13} {:>8}  {}", name, m.version, mb(m.size), ago(&m));
-        }
-    }
-    Ok(())
-}
-
-fn versions(b: &Bucket, app: &str) -> Result<(), String> {
-    let all = b.versions(app)?;
-    if all.is_empty() {
-        return Err(format!("{app} was never deployed"));
-    }
-    let live = b.current(app)?.map(|m| m.version);
-    println!("  {:<13} {:>8}  {:<14} {:<13} SETTINGS", "VERSION", "SIZE", "DEPLOYED", "BUILD");
-    for m in &all {
-        let mark = if live.as_deref() == Some(m.version.as_str()) { "*" } else { " " };
-        let settings = summary(&m.settings);
-        println!("{mark} {:<13} {:>8}  {:<14} {:<13} {settings}", m.version, mb(m.size), ago(m), &m.build[..12]);
-    }
-    if live.is_none() {
-        println!("(removed: no version is live; `dod rollback {app}` makes the newest one live)");
-    }
-    Ok(())
-}
-
-fn ago(m: &Manifest) -> String {
-    let now = SystemTime::now().duration_since(UNIX_EPOCH).map(|d| d.as_secs()).unwrap_or(0);
-    format!("{} ago", dur(Duration::from_secs(now.saturating_sub(m.deployed_at))))
-}
-
-/// `memory, cpu, env: DATABASE_URL` — keys only, never values (env may hold secrets).
-fn summary(settings: &str) -> String {
-    let Ok(t) = settings.parse::<toml::Table>() else { return "-".into() };
-    let mut parts: Vec<String> = t.keys().filter(|k| *k != "env").cloned().collect();
-    if let Some(toml::Value::Table(env)) = t.get("env") {
-        if !env.is_empty() {
-            parts.push(format!("env: {}", env.keys().cloned().collect::<Vec<_>>().join(" ")));
-        }
-    }
-    if parts.is_empty() {
-        "defaults".into()
-    } else {
-        parts.join(", ")
-    }
 }
 
 /// `14.2MB`

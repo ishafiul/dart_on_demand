@@ -26,13 +26,20 @@ pub struct Supervisor {
     pub socket_dir: PathBuf,
     pub startup_timeout: Duration,
     pub stop_grace: Duration,
+    /// For apps whose settings don't set their own.
     pub idle_timeout: Duration,
+    /// All app processes together; over it, idle apps stop early.
+    pub apps_memory: Option<u64>,
     /// How long a move to a new version waits for requests in flight.
     pub drain_timeout: Duration,
     pub pool_max_idle: usize,
     /// Set by `shutdown`: no app starts again while the node stops.
     pub stopping: AtomicBool,
 }
+
+/// An app idle for less than this is never stopped early: its next
+/// request is likely on its way.
+const EARLY_STOP_MIN_IDLE: Duration = Duration::from_secs(1);
 
 pub enum Ensured {
     /// Entered (counted in flight). `before`: requests already in flight.
@@ -47,7 +54,7 @@ pub enum Ensured {
 impl Supervisor {
     /// Slow path for a request: detect a crashed process, start one if needed,
     /// and enter it. Concurrent cold requests wait here and share one start.
-    pub async fn ensure_running(&self, app: &App) -> Ensured {
+    pub async fn ensure_running(&self, app: &App, registry: &Registry) -> Ensured {
         // Checked before and after the lock: shutdown holds it while it drains.
         if self.stopping.load(Ordering::SeqCst) {
             return Ensured::Stopping;
@@ -77,6 +84,12 @@ impl Supervisor {
                     return Ensured::Failed(e);
                 }
             };
+            let need = app.last_rss.load(Ordering::Relaxed);
+            if !self.make_room(registry, Some((app.name(), need))).await {
+                if let Some(budget) = self.apps_memory {
+                    log(Event::Warn, app.name(), format!("starting over the {} apps memory budget: no app is idle to stop", mb(budget)));
+                }
+            }
             match self.start(app, spec).await {
                 Ok(r) => {
                     app.open(r.instance.clone());
@@ -91,6 +104,59 @@ impl Supervisor {
         // Enter while holding the lock, so the reaper cannot stop it in between.
         let before = app.enter_locked();
         Ensured::Ready { instance: guard.as_ref().unwrap().instance.clone(), cold, before }
+    }
+
+    /// How long `spec`'s app may sit idle before it stops.
+    pub fn idle_timeout_for(&self, spec: &AppSpec) -> Duration {
+        spec.idle_timeout.unwrap_or(self.idle_timeout)
+    }
+
+    /// Keeps the apps under their memory budget, with room for `starting`
+    /// (its name and the memory it used last time): stops idle apps, least
+    /// recently used first, before their timeout. False if they still don't
+    /// fit. Locks only apps it can get at once, so two cold starts never wait
+    /// on each other.
+    async fn make_room(&self, registry: &Registry, starting: Option<(&str, u64)>) -> bool {
+        let Some(budget) = self.apps_memory else { return true };
+        let need = starting.map_or(0, |(_, n)| n);
+        let mut running: Vec<(Arc<App>, u64)> = registry
+            .all()
+            .into_iter()
+            .filter_map(|a| {
+                let rss = sample(a.instance()?.pid)?.rss;
+                a.last_rss.store(rss, Ordering::Relaxed);
+                Some((a, rss))
+            })
+            .collect();
+        let mut used: u64 = running.iter().map(|(_, rss)| rss).sum();
+        if used + need <= budget {
+            return true;
+        }
+        running.retain(|(a, _)| a.in_flight() == 0 && a.idle_for() >= EARLY_STOP_MIN_IDLE);
+        running.sort_by_key(|(a, _)| std::cmp::Reverse(a.idle_for()));
+        for (app, rss) in running {
+            if used + need <= budget {
+                break;
+            }
+            let Ok(mut guard) = app.proc.try_lock() else { continue };
+            if guard.is_none() || !app.close_if_idle() {
+                continue; // stopped meanwhile, or a request came in
+            }
+            let r = guard.take().unwrap();
+            let idle = app.idle_for().as_secs_f64();
+            let why = match starting {
+                Some((name, _)) => format!(
+                    "idle {idle:.0}s, stopped early to make room for {name}: apps would use {} of their {} memory",
+                    mb(used + need),
+                    mb(budget)
+                ),
+                None => format!("idle {idle:.0}s, stopped early: apps use {} of their {} memory", mb(used), mb(budget)),
+            };
+            self.stop(&app, r, &why).await;
+            app.counters.early_stops.fetch_add(1, Ordering::Relaxed);
+            used = used.saturating_sub(rss);
+        }
+        used + need <= budget
     }
 
     fn crashed(app: &App, guard: &mut Option<Running>) {
@@ -228,11 +294,12 @@ impl Supervisor {
                     _ => {}
                 }
                 let idle = app.idle_for();
-                if idle >= self.idle_timeout && app.close_if_idle() {
+                if idle >= self.idle_timeout_for(&r.instance.spec) && app.close_if_idle() {
                     let r = guard.take().unwrap();
                     self.stop(&app, r, &format!("idle {:.0}s", idle.as_secs_f64())).await;
                 }
             }
+            self.make_room(registry, None).await;
         }
     }
 

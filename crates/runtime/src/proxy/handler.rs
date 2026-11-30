@@ -20,11 +20,21 @@ use crate::apps::{App, Instance};
 use crate::node::Node;
 use crate::telemetry::procstat::sample;
 
+/// `application/json`, without parameters such as `; charset=utf-8`.
+fn content_type(h: &hyper::HeaderMap) -> Option<String> {
+    let v = h.get(hyper::header::CONTENT_TYPE)?.to_str().ok()?;
+    Some(v.split(';').next().unwrap_or(v).trim().chars().take(100).collect())
+}
+
 pub async fn handle(node: Arc<Node>, ctx: Arc<ConnCtx>, req: Request<Incoming>) -> Result<Response<RespBody>, Infallible> {
-    let mut rl = ReqLog::new(node.cfg.req_log, &req);
+    let mut rl = ReqLog::new(node.cfg.req_log, &req, ctx.peer);
     match route(&node, &ctx, req, &mut rl).await {
         Ok(ok) => {
             rl.status = ok.parts.status.as_u16();
+            rl.content_type = content_type(&ok.parts.headers);
+            if let Some(h) = rl.headers.as_mut() {
+                h.response = crate::telemetry::recent::headers(&ok.parts.headers);
+            }
             let body = AppBody {
                 inner: ok.body,
                 ended: false,
@@ -37,6 +47,11 @@ pub async fn handle(node: Arc<Node>, ctx: Arc<ConnCtx>, req: Request<Incoming>) 
         }
         Err((app, resp)) => {
             rl.status = resp.status().as_u16();
+            rl.content_type = content_type(resp.headers());
+            rl.response_bytes = hyper::body::Body::size_hint(resp.body()).exact().unwrap_or(0);
+            if let Some(h) = rl.headers.as_mut() {
+                h.response = crate::telemetry::recent::headers(resp.headers());
+            }
             rl.write(&app);
             Ok(resp.map(Either::Left))
         }
@@ -87,6 +102,7 @@ async fn route(node: &Node, ctx: &ConnCtx, req: Request<Incoming>, rl: &mut ReqL
         return Err((name.to_string(), not_found(node, name)));
     };
     app.counters.requests.fetch_add(1, Ordering::Relaxed);
+    rl.known = true;
 
     let deadline = tokio::time::Instant::now() + node.cfg.request_timeout;
     let mut req = req;
@@ -97,6 +113,7 @@ async fn route(node: &Node, ctx: &ConnCtx, req: Request<Incoming>, rl: &mut ReqL
         measure(rl, &app, &instance, before);
         if cold {
             rl.note = "cold start".into();
+            rl.cold = true;
         }
 
         match tokio::time::timeout_at(deadline, forward(ctx, &instance, req)).await {
@@ -137,7 +154,7 @@ async fn enter(node: &Node, app: &Arc<App>, force_check: bool, rl: &mut ReqLog) 
             return Ok((i, false, before));
         }
     }
-    match node.supervisor.ensure_running(app).await {
+    match node.supervisor.ensure_running(app, &node.apps).await {
         Ensured::Ready { instance, cold, before } => Ok((instance, cold, before)),
         Ensured::Gone => {
             node.apps.forget(app);

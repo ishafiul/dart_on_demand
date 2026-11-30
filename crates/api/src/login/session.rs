@@ -17,7 +17,7 @@ pub struct MaybeSession {
     pub current: Option<(session::Model, user::Model)>,
 }
 
-fn cookie(parts: &Parts, name: &str) -> Option<String> {
+pub fn cookie(parts: &Parts, name: &str) -> Option<String> {
     parts.headers.get_all(header::COOKIE).iter().filter_map(|v| v.to_str().ok()).find_map(|v| {
         v.split(';').find_map(|kv| {
             let (k, val) = kv.trim().split_once('=')?;

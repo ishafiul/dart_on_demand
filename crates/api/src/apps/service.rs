@@ -10,6 +10,8 @@ use store::bucket::{is_sha256, Bucket, Built, Manifest};
 use store::valid_name;
 use store::settings::{parse_settings, Limits};
 use store::url::AppUrls;
+
+use crate::changes::ChangeFeed;
 use tokio::io::AsyncWriteExt;
 use tokio::sync::OwnedMutexGuard;
 
@@ -33,6 +35,8 @@ pub struct AppService {
     app_url: Option<AppUrls>,
     /// One deploy, rollback or remove at a time per app.
     locks: Arc<Mutex<HashMap<String, Arc<tokio::sync::Mutex<()>>>>>,
+    /// Tells nodes about every change to what's live.
+    changes: Arc<ChangeFeed>,
 }
 
 fn check_name(name: &str) -> ApiResult<()> {
@@ -60,7 +64,12 @@ impl AppService {
         max_build: u64,
         app_url: Option<AppUrls>,
     ) -> AppService {
-        AppService { db, bucket, teams, tmp_dir, max_build, app_url, locks: Default::default() }
+        AppService { db, bucket, teams, tmp_dir, max_build, app_url, locks: Default::default(), changes: Default::default() }
+    }
+
+    /// What nodes wait on (`GET /v1/node/changes`).
+    pub fn changes(&self) -> &ChangeFeed {
+        &self.changes
     }
 
     pub(crate) fn bucket(&self) -> Arc<Bucket> {
@@ -88,15 +97,49 @@ impl AppService {
         blocking(move || b.current(&n)).await
     }
 
+    /// Where `name` is reached, if the service knows its address pattern.
+    fn url_of(&self, name: &str) -> Option<String> {
+        self.app_url.as_ref().map(|u| u.for_app(name).url)
+    }
+
+    /// Gives `team` the apps in the bucket that no team owns yet (deployed
+    /// straight to the bucket, before accounts): all of them, or `names`.
+    /// From the server itself (`api app adopt`). Returns the names adopted.
+    pub async fn adopt(&self, team: &str, names: Vec<String>) -> ApiResult<Vec<String>> {
+        let t = teams::repo::by_name(&self.db, team).await?.ok_or_else(|| ApiError::NotFound(format!("no team {team}")))?;
+        let b = self.bucket.clone();
+        let in_bucket = blocking(move || b.apps()).await?;
+        let wanted = if names.is_empty() { in_bucket.clone() } else { names };
+        let mut adopted = Vec::new();
+        for name in wanted {
+            if !in_bucket.contains(&name) {
+                return Err(ApiError::NotFound(format!("{name} is not in the bucket")));
+            }
+            if let Some(a) = repo::by_name(&self.db, &name).await? {
+                if a.team_id != t.id {
+                    return Err(ApiError::Conflict(format!("{name} already belongs to another team")));
+                }
+                continue;
+            }
+            repo::insert(&self.db, &name, t.id).await?;
+            let e = Event { user_id: None, team_id: Some(t.id), app: Some(&name), action: "app.adopt", detail: team.to_string() };
+            audit::record(&self.db, e).await?;
+            adopted.push(name);
+        }
+        Ok(adopted)
+    }
+
+    /// The apps of your teams. Admins too: they can open any app by name,
+    /// but their list shows only their own.
     pub async fn list(&self, me: &AuthUser) -> ApiResult<Vec<AppDto>> {
         let mine = teams::repo::for_user(&self.db, me.id()).await?;
-        let scope = (!me.user.admin).then(|| mine.iter().map(|(t, _)| t.id).collect());
-        let apps = repo::list(&self.db, scope).await?;
+        let apps = repo::list(&self.db, mine.iter().map(|(t, _)| t.id).collect()).await?;
         let mut out = Vec::with_capacity(apps.len());
         for a in apps {
             let team = teams::repo::by_id(&self.db, a.team_id).await?.map(|t| t.name).unwrap_or_default();
             let live = self.current(&a.name).await?.map(|m| VersionDto::of(&m, true));
-            out.push(AppDto { name: a.name, team, live });
+            let url = self.url_of(&a.name);
+            out.push(AppDto { name: a.name, team, live, url, runtime: None });
         }
         Ok(out)
     }
@@ -104,7 +147,8 @@ impl AppService {
     pub async fn get(&self, me: &AuthUser, name: &str) -> ApiResult<AppDto> {
         let (a, t) = self.access(me, name).await?;
         let live = self.current(&a.name).await?.map(|m| VersionDto::of(&m, true));
-        Ok(AppDto { name: a.name, team: t.name, live })
+        let url = self.url_of(&a.name);
+        Ok(AppDto { name: a.name, team: t.name, live, url, runtime: None })
     }
 
     pub async fn versions(&self, me: &AuthUser, name: &str) -> ApiResult<Vec<VersionDto>> {
@@ -222,6 +266,7 @@ impl AppService {
         let (sha, size) = (build.sha256.clone(), build.size as u64);
         let secrets = existing.as_ref().map_or(0, |a| a.secrets_rev as u64);
         let d = blocking(move || b.publish(&n, &sha, size, &settings, &built, Some(secrets))).await?;
+        self.changes.changed(name);
         if existing.is_none() {
             repo::insert(&self.db, name, team.id).await?;
         }
@@ -232,7 +277,7 @@ impl AppService {
         };
         audit::record(&self.db, Event { user_id: Some(me.id()), team_id: Some(team.id), app: Some(name), action: "deploy", detail })
             .await?;
-        let url = self.app_url.as_ref().map(|u| u.for_app(name).url);
+        let url = self.url_of(name);
         Ok(DeployResult { app: name.into(), team: team.name, version: d.manifest.version, previous, created: existing.is_none(), url })
     }
 
@@ -257,6 +302,7 @@ impl AppService {
         // Secrets don't roll back: the app keeps its current ones.
         let secrets = app.secrets_rev as u64;
         blocking(move || b.rollback(&n, Some(&v), Some(secrets))).await?;
+        self.changes.changed(name);
         let detail = match &cur {
             Some(p) => format!("{version} (was {p})"),
             None => version.clone(),
@@ -274,6 +320,7 @@ impl AppService {
         if !blocking(move || b.remove(&n)).await? {
             return Err(ApiError::Conflict(format!("{name} is not live")));
         }
+        self.changes.changed(name);
         let e = Event { user_id: Some(me.id()), team_id: Some(team.id), app: Some(name), action: "remove", detail: String::new() };
         audit::record(&self.db, e).await?;
         Ok(())
