@@ -16,14 +16,21 @@ use super::session::{self, MaybeSession};
 use crate::error::{ApiError, ApiResult, ErrorBody};
 use crate::state::AppState;
 
-/// The browser pages (not part of the API document).
+/// The browser pages (not part of the API document): a plain sign-in,
+/// invite and consent flow for when the console isn't served.
 pub fn web_router() -> Router<AppState> {
     Router::new()
         .route("/", get(home))
         .route("/login", get(login_page).post(login))
         .route("/logout", axum::routing::post(logout))
         .route("/setup", get(setup_page).post(setup))
-        .route("/oauth/authorize", get(authorize).post(consent))
+        .merge(consent_router())
+}
+
+/// Only `dod login`'s consent page. With the console served, it has the
+/// sign-in and invite pages, and sends people back here after signing in.
+pub fn consent_router() -> Router<AppState> {
+    Router::new().route("/oauth/authorize", get(authorize).post(consent))
 }
 
 /// The token endpoint `dod login` calls.

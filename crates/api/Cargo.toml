@@ -29,7 +29,8 @@ tempfile = "3.27.0"
 thiserror = "2.0.21"
 tokio = { version = "1", features = ["full"] }
 toml = "0.9"
-tower-http = { version = "0.7.1", features = ["trace", "limit"] }
+tower = { version = "0.5.3", features = ["util"] }
+tower-http = { version = "0.7.1", features = ["trace", "limit", "fs"] }
 tracing = "0.1.44"
 tracing-subscriber = { version = "0.3.23", features = ["env-filter"] }
 utoipa = { version = "6.0.0", features = ["axum_extras", "chrono"] }
@@ -39,4 +40,3 @@ utoipa-scalar = { version = "0.4.0", features = ["axum"] }
 [dev-dependencies]
 base64 = "0.23.1"
 http-body-util = "0.1.5"
-tower = { version = "0.5.3", features = ["util"] }

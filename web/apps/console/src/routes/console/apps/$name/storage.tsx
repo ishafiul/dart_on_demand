@@ -1,5 +1,5 @@
 import { useState } from "react"
-import { Link, createFileRoute } from "@tanstack/react-router"
+import { createFileRoute } from "@tanstack/react-router"
 import { useKvKeys, useKvOverview, useKvValue } from "@workspace/api/endpoints/kv"
 import type { KvLive, KvObjects, KvOverview, KvStore } from "@workspace/api/model"
 import { Alert, AlertDescription, AlertTitle } from "@workspace/ui/components/alert"
@@ -35,6 +35,7 @@ import { Terminal } from "@workspace/ui/components/terminal"
 import { CircleAlert, Search } from "lucide-react"
 
 import { ApiErrorAlert } from "@/components/api-error"
+import { docsUrl } from "@/lib/docs"
 import { bytes, count } from "@/lib/format"
 
 export const Route = createFileRoute("/console/apps/$name/storage")({
@@ -107,9 +108,9 @@ function Usage({ kv }: { kv: KvOverview }) {
       <p className="text-sm text-muted-foreground">
         A save or a delete is one write, in a store or a durable object. Reads are free and not
         counted.{" "}
-        <Link to="/docs/kv" hash="limit" className="underline underline-offset-4">
+        <a href={docsUrl("kvLimit")} className="underline underline-offset-4">
           About the limit
-        </Link>
+        </a>
       </p>
     </div>
   )
@@ -148,9 +149,9 @@ function Live({ live }: { live: KvLive }) {
       <p className="text-sm text-muted-foreground">
         Sockets handed to durable objects are held by the node, so the app sleeps between messages.
         Sockets the app serves itself keep it running while they're open.{" "}
-        <Link to="/docs/objects" hash="websockets" className="underline underline-offset-4">
+        <a href={docsUrl("websockets")} className="underline underline-offset-4">
           About WebSockets
-        </Link>
+        </a>
       </p>
     </div>
   )
@@ -440,9 +441,9 @@ function NoStores() {
           <Terminal size="auto">
             <pre>{`[[kv]]\nbinding = "CACHE"`}</pre>
           </Terminal>
-          <Link to="/docs/kv" className="text-sm underline underline-offset-4">
+          <a href={docsUrl("kv")} className="text-sm underline underline-offset-4">
             How to use it
-          </Link>
+          </a>
         </div>
       </CardContent>
     </Card>

@@ -156,10 +156,14 @@ async fn run(cmd: Cmd) -> Result<(), String> {
             println!("  bucket   {describe}");
             println!("  database {}", cfg.database_url);
             println!("  secrets  key from {key_from}");
+            match &cfg.console_dir {
+                Some(d) => println!("  console  {} (at {})", d.display(), cfg.public_url),
+                None => println!("  console  not served (API_CONSOLE_DIR is unset): plain sign-in pages"),
+            }
             if users == 0 {
                 println!("  no users yet: add the first admin with `api user add you@example.com --admin`");
             }
-            let app = api::app::router(state);
+            let app = api::app::with_console(state, cfg.console_dir.as_deref());
             axum::serve(listener, app)
                 .with_graceful_shutdown(async {
                     let _ = tokio::signal::ctrl_c().await;

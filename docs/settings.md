@@ -1,0 +1,31 @@
+# Settings
+
+Every setting is an environment variable. On a server installed with `install.sh`, they're in `/etc/dod/dod.env` (restart with `systemctl restart dod-api dod-node`).
+
+| Var | Default |
+|---|---|
+| `RUNTIME_PORT` | `8080` (on 127.0.0.1 and ::1) |
+| `RUNTIME_LISTEN` | one exact address instead, e.g. `0.0.0.0:8080` |
+| `RUNTIME_PUBLIC_URL` | `http://{app}.localhost:<RUNTIME_PORT>`: where apps are reached from outside, e.g. `https://{app}.dod.run`. Each app gets its own address in `APP_URL`, `APP_HOST`, `APP_PUBLIC_PORT` and `APP_SCHEME` |
+| `RUNTIME_APPS` | `./apps` (when no bucket is set) |
+| `RUNTIME_BUCKET` | none; `s3://<bucket>` (with `S3_ENDPOINT` and `AWS_*` keys), a directory or `file://`: serve apps deployed with `dod` instead of `apps/` |
+| `RUNTIME_DATA` | `./.data/node`: this node's copy of the kv stores and durable objects it owns, and its id |
+| `RUNTIME_CACHE` | `./.cache/builds`: local copies of builds from the bucket (unused ones are removed after 7 days) |
+| `RUNTIME_DEPLOY_POLL` | 1 s: how often the whole bucket is re-read for deploys, only on a node without a deploy service (with `RUNTIME_API`, the service tells the node) |
+| `RUNTIME_AOT_BIN` | `$DART_SDK/bin/dartaotruntime` (set by `run.sh`) |
+| `RUNTIME_IDLE_TIMEOUT` | 20 s: how long an app runs without requests before it stops; an app can set its own `idle_timeout` |
+| `RUNTIME_APPS_MEMORY` | `75%` of the machine's memory; or a size like `6GB`, or `none`: how much all apps together may use. Over it, idle apps stop before their timeout, the least recently used first |
+| `RUNTIME_STARTUP_TIMEOUT` | 10 s |
+| `RUNTIME_REQUEST_TIMEOUT` | 30 s |
+| `RUNTIME_STOP_GRACE` | 5 s (SIGTERM, then SIGKILL) |
+| `RUNTIME_STATS_INTERVAL` | 5 s |
+| `RUNTIME_REQ_LOG` | `all`; or `errors` (status >= 400 only), `off` |
+| `RUNTIME_POOL_MAX_IDLE` | 256 spare kept-alive connections per app process |
+| `RUNTIME_SANDBOX` | `auto` (best available); `required` (refuse to start without one); `none` |
+| `RUNTIME_MEMORY` | `512MB` per app; `none` |
+| `RUNTIME_CPU` | none; e.g. `0.5` cores (Linux cgroups) |
+| `RUNTIME_OPEN_FILES` | 4096 |
+| `RUNTIME_PROCESSES` | 512 processes + threads (Linux cgroups) |
+| `RUNTIME_NETWORK` | `true`: apps may connect out |
+| `RUNTIME_SUBPROCESS` | `false`: apps may not run other programs |
+| `RUNTIME_CGROUP` | Linux: the cgroup v2 directory to manage; default: the runtime's own |

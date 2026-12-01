@@ -1,8 +1,8 @@
 import type { CloudflareConfig } from "cf/config"
 
-// The public site on Cloudflare Workers. `pnpm deploy:site` builds with
-// VITE_SITE=landing, which serves only the landing page (src/lib/site.ts),
-// then deploys the build output with Wrangler (its login, no wrangler config).
+// The public site on Cloudflare Workers. `pnpm deploy:site` builds it with
+// `cf build`, then deploys the output with Wrangler (its login, no wrangler
+// config).
 // Keep the name and compatibility date in that script in step with these.
 export default {
   worker: {

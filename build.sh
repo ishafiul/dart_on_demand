@@ -1,6 +1,7 @@
 #!/usr/bin/env bash
 # Build the runtime and compile every examples/<name> into apps/<name>.aot.
 # Also fetches Dart and the prebuilt rust_http library into .cache/ when missing.
+# BUILD_EXAMPLES=0 skips the examples (install.sh: a server deploys with dod).
 set -euo pipefail
 cd "$(dirname "$0")"
 source ./env.sh
@@ -14,6 +15,8 @@ if [[ ! -x "$DART" ]]; then
   (cd "$CACHE" && unzip -q sdk.zip && rm sdk.zip)
 fi
 "$DART" --version
+
+sha256() { if command -v sha256sum >/dev/null; then sha256sum "$1"; else shasum -a 256 "$1"; fi | cut -d' ' -f1; }
 
 cargo build --release --workspace   # target/release/runtime (the node), dod (the CLI) and api (the deploy service)
 
@@ -37,7 +40,7 @@ aot() { # <package dir> <out.aot>
   rm -f "$dill"
 }
 mkdir -p apps
-for dir in examples/*/; do
+[[ "${BUILD_EXAMPLES:-1}" == 0 ]] || for dir in examples/*/; do
   name=$(basename "$dir")
   # Workspaces (serverpod_hello) and Dart Frog projects build with `dod build`.
   [[ -f "$dir/bin/server.dart" ]] || { echo "skipping $name (no bin/server.dart)"; continue; }
@@ -57,12 +60,12 @@ if [[ ! -f "$RUST_HTTP_LIB" || "$RUST_HTTP_LIB" == "$CACHE/lib/"* ]]; then
   asset="$OS-$ARCH-librust_http.$LIB_EXT"
   sha=$(sed -n "s/.*'$asset': '\([0-9a-f]*\)'.*/\1/p" "$manifest")
   [[ -n "$tag" && -n "$sha" ]] || { echo "no prebuilt rust_http for $asset in $manifest" >&2; exit 1; }
-  have=$( [[ -f "$RUST_HTTP_LIB" ]] && shasum -a 256 "$RUST_HTTP_LIB" | cut -d' ' -f1 || true)
+  have=$( [[ -f "$RUST_HTTP_LIB" ]] && sha256 "$RUST_HTTP_LIB" || true)
   if [[ "$have" != "$sha" ]]; then
     echo "downloading rust_http library $tag/$asset"
     mkdir -p "$(dirname "$RUST_HTTP_LIB")"
     curl -fsSL -o "$RUST_HTTP_LIB.part" "https://github.com/ishafiul/dart_orpc/releases/download/$tag/$asset"
-    got=$(shasum -a 256 "$RUST_HTTP_LIB.part" | cut -d' ' -f1)
+    got=$(sha256 "$RUST_HTTP_LIB.part")
     [[ "$got" == "$sha" ]] || { rm -f "$RUST_HTTP_LIB.part"; echo "SHA-256 mismatch for $asset" >&2; exit 1; }
     mv "$RUST_HTTP_LIB.part" "$RUST_HTTP_LIB"
   fi

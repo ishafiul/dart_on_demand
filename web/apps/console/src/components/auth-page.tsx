@@ -7,7 +7,7 @@ import {
   CardTitle,
 } from "@workspace/ui/components/card"
 
-import { Logo } from "@/components/site-header"
+import { Logo } from "@/components/logo"
 import { ThemeToggle } from "@/components/theme-toggle"
 
 /** A centered card for sign-in and invite pages. */

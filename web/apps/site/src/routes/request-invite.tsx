@@ -10,7 +10,6 @@ import {
 } from "@workspace/ui/components/card"
 
 import { Logo } from "@/components/site-header"
-import { landingOnly } from "@/lib/site"
 
 export const Route = createFileRoute("/request-invite")({
   head: () => ({ meta: [{ title: "Request an invite · Dart on Demand" }] }),
@@ -40,11 +39,6 @@ function RequestInvite() {
             <Button asChild variant="outline">
               <Link to="/">Back to the home page</Link>
             </Button>
-            {!landingOnly && (
-              <Button asChild variant="ghost">
-                <Link to="/console">I have an account</Link>
-              </Button>
-            )}
           </div>
         </CardFooter>
       </Card>

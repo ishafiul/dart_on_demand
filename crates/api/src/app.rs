@@ -1,8 +1,15 @@
 //! The router: every feature's routes under `/v1`, the OpenAPI document at
 //! `/openapi.json` and its docs at `/docs`.
 
+use std::path::Path;
+
+use axum::extract::Request;
+use axum::http::StatusCode;
+use axum::response::IntoResponse;
 use axum::routing::get;
 use axum::{Json, Router};
+use tower::ServiceExt;
+use tower_http::services::{ServeDir, ServeFile};
 use tower_http::trace::TraceLayer;
 use utoipa::openapi::security::{Http, HttpAuthScheme, SecurityScheme};
 use utoipa::{Modify, OpenApi};
@@ -60,14 +67,45 @@ fn routes() -> OpenApiRouter<AppState> {
     OpenApiRouter::with_openapi(ApiDoc::openapi()).nest("/v1", v1).merge(login::oauth_router())
 }
 
+/// The service with its own plain sign-in pages, no console.
 pub fn router(state: AppState) -> Router {
+    with_console(state, None)
+}
+
+/// The service, and the console's built files (`web/apps/console`'s
+/// `dist/client`) when `console` is given: every path that isn't the API's
+/// is a file from there, or the console's page (`_shell.html`), which
+/// routes in the browser. The console then has the sign-in and invite
+/// pages, so the service's own are left out.
+pub fn with_console(state: AppState, console: Option<&Path>) -> Router {
     let (router, api) = routes().split_for_parts();
     let spec = api.clone();
-    router
+    let router = router
         .route("/health", get(|| async { "ok" }))
         .route("/openapi.json", get(move || async move { Json(spec) }))
-        .merge(Scalar::with_url("/docs", api))
-        .merge(login::web_router())
-        .layer(TraceLayer::new_for_http())
-        .with_state(state)
+        .merge(Scalar::with_url("/docs", api));
+    let router = match console {
+        None => router.merge(login::web_router()),
+        Some(dir) => {
+            let files = ServeDir::new(dir).fallback(ServeFile::new(dir.join(SHELL)));
+            router.merge(login::consent_router()).fallback(move |req: Request| {
+                let files = files.clone();
+                async move {
+                    // A mistyped API path is a 404, not the console's page.
+                    let p = req.uri().path();
+                    if p == "/v1" || p.starts_with("/v1/") || p.starts_with("/oauth/") {
+                        return StatusCode::NOT_FOUND.into_response();
+                    }
+                    match files.oneshot(req).await {
+                        Ok(res) => res.into_response(),
+                        Err(never) => match never {},
+                    }
+                }
+            })
+        }
+    };
+    router.layer(TraceLayer::new_for_http()).with_state(state)
 }
+
+/// The console's page for every route it has, from its SPA build.
+pub const SHELL: &str = "_shell.html";

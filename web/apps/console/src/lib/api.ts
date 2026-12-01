@@ -1,17 +1,13 @@
 import { ApiError, configureApi } from "@workspace/api/fetcher"
 
 /**
- * Where generated API hooks send requests. In the browser: this origin
- * (Vite proxies /v1 to API_URL in dev; a reverse proxy does in production).
- * During SSR: API_URL directly. Cloudflare Workers have no `process`
- * (the landing page there makes no API calls), so it's read defensively.
+ * Where generated API hooks send requests: this origin. The console is
+ * served by the API itself in production; in development Vite proxies
+ * /v1 and /oauth to API_URL.
  */
 export function setupApi() {
   configureApi({
-    baseUrl: import.meta.env.SSR
-      ? ((typeof process === "undefined" ? undefined : process.env.API_URL) ??
-        "http://127.0.0.1:8100")
-      : "",
+    baseUrl: "",
     // The console signs in with the API's session cookie, which the browser
     // sends to this origin on its own. A request that changes something must
     // also carry this header, which another site can't add.

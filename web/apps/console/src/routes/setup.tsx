@@ -3,7 +3,6 @@ import { useQueryClient } from "@tanstack/react-query"
 import {
   Link,
   createFileRoute,
-  redirect,
   useNavigate,
 } from "@tanstack/react-router"
 import {
@@ -23,7 +22,6 @@ import { Skeleton } from "@workspace/ui/components/skeleton"
 import { CircleAlert } from "lucide-react"
 
 import { AuthPage } from "@/components/auth-page"
-import { landingOnly } from "@/lib/site"
 
 const MIN_PASSWORD = 10
 
@@ -31,9 +29,6 @@ export const Route = createFileRoute("/setup")({
   validateSearch: (s: Record<string, unknown>) => ({
     code: typeof s.code === "string" ? s.code : "",
   }),
-  beforeLoad: () => {
-    if (landingOnly) throw redirect({ to: "/" })
-  },
   head: () => ({ meta: [{ title: "Set your password · Dart on Demand" }] }),
   component: Setup,
 })
