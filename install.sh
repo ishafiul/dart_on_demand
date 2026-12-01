@@ -27,6 +27,13 @@
 #   --listen ADDR         the address both services listen on [DOD_LISTEN]
 #                         default 127.0.0.1 (put a proxy or tunnel in front);
 #                         0.0.0.0 serves on every interface, without HTTPS
+#   --public-ip IP        this server's public IPv4 address [DOD_PUBLIC_IP]
+#                         (found on its own; used with --listen 0.0.0.0)
+#
+# No domain yet? Install with --listen 0.0.0.0 and no URLs: the console is at
+# http://<server ip>:8100 and apps at http://<app>.<server ip>.sslip.io:8080
+# (sslip.io turns those names into your IP, no DNS setup). Plain HTTP, for
+# trying it out; add a domain later in /etc/dod/dod.env.
 #   --branch NAME         the git branch to build [DOD_BRANCH], default main
 #   --repo URL            the git repository [DOD_REPO]
 #   --src DIR             build this source tree instead of cloning (development)
@@ -50,6 +57,7 @@ ADMIN_EMAIL="${DOD_ADMIN_EMAIL:-}"
 PUBLIC_URL="${DOD_PUBLIC_URL:-}"
 APPS_URL="${DOD_APPS_URL:-}"
 LISTEN="${DOD_LISTEN:-127.0.0.1}"
+PUBLIC_IP="${DOD_PUBLIC_IP:-}"
 SRC_DIR=""
 UNINSTALL=0
 PURGE=0
@@ -71,6 +79,7 @@ while [[ $# -gt 0 ]]; do
     --public-url) PUBLIC_URL="${2:?}"; shift 2 ;;
     --apps-url) APPS_URL="${2:?}"; shift 2 ;;
     --listen) LISTEN="${2:?}"; shift 2 ;;
+    --public-ip) PUBLIC_IP="${2:?}"; shift 2 ;;
     --branch) BRANCH="${2:?}"; shift 2 ;;
     --repo) REPO="${2:?}"; shift 2 ;;
     --src) SRC_DIR="${2:?}"; shift 2 ;;
@@ -95,6 +104,8 @@ case "$(uname -m)" in
   *) die "unsupported CPU: $(uname -m) (x86_64 and arm64 are)" ;;
 esac
 [[ -z "$APPS_URL" || "$APPS_URL" == *"{app}"* ]] || die "--apps-url needs {app} in it, like https://{app}.example.com"
+is_ipv4() { [[ "$1" =~ ^([0-9]{1,3}\.){3}[0-9]{1,3}$ ]]; }
+[[ -z "$PUBLIC_IP" ]] || is_ipv4 "$PUBLIC_IP" || die "--public-ip wants an IPv4 address, like 203.0.113.5"
 
 # --- uninstall --------------------------------------------------------------
 
@@ -225,9 +236,25 @@ install -d -m 750 -o root -g "$SERVICE_USER" "$ETC"
 FIRST_INSTALL=0
 [[ -f "$DATA/api.db" ]] || FIRST_INSTALL=1
 
+# This server's public IPv4 address. On a cloud server the machine's own
+# address is usually a private one (10.x), so ask Cloudflare's trace page
+# what address our requests come from, and fall back to the local one.
+public_ip() {
+  local ip
+  ip="$(curl -4 -fsS --max-time 5 https://1.1.1.1/cdn-cgi/trace 2>/dev/null | sed -n 's/^ip=//p')"
+  is_ipv4 "$ip" || ip="$(hostname -I 2>/dev/null | tr ' ' '\n' | grep -E '^([0-9]{1,3}\.){3}[0-9]{1,3}$' | head -1)"
+  is_ipv4 "$ip" && echo "$ip"
+}
+
 if [[ ! -f "$ETC/dod.env" ]]; then
   host="$LISTEN"
-  if [[ "$LISTEN" == 0.0.0.0 ]]; then host="$(hostname -I 2>/dev/null | awk '{print $1}')"; host="${host:-127.0.0.1}"; fi
+  if [[ "$LISTEN" == 0.0.0.0 ]]; then
+    [[ -n "$PUBLIC_IP" ]] || PUBLIC_IP="$(public_ip || true)"
+    host="${PUBLIC_IP:-127.0.0.1}"
+    # No domain: sslip.io resolves <app>.<ip>.sslip.io to <ip>, and the node
+    # takes the app's name from the first part of the address.
+    if [[ -z "$APPS_URL" && -n "$PUBLIC_IP" ]]; then APPS_URL="http://{app}.$PUBLIC_IP.sslip.io:$NODE_PORT"; fi
+  fi
   PUBLIC_URL="${PUBLIC_URL:-http://$host:$API_PORT}"
   say "Writing $ETC/dod.env"
   {
@@ -417,6 +444,13 @@ elif [[ "$FIRST_INSTALL" == 1 ]]; then
 fi
 echo "  More users:   sudo dod-server user add bob@example.com   (or dod user add, as an admin)"
 echo "  Update:       run this installer again"
+if [[ "$apps_at" == *.sslip.io:* ]]; then
+  echo
+  echo "  No domain yet, so apps use sslip.io, which turns <app>.<ip>.sslip.io into"
+  echo "  this server's address with no DNS setup. It's plain HTTP, for trying it out:"
+  echo "  open ports $API_PORT and $NODE_PORT in your firewall, and add a domain and HTTPS"
+  echo "  before real use (docs/install.md)."
+fi
 if [[ "$LISTEN" == 127.0.0.1 ]]; then
   echo
   echo "  Both services listen on 127.0.0.1 only. Put HTTPS in front (Caddy, nginx or"

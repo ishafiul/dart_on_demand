@@ -91,7 +91,11 @@ curl -fsSL https://raw.githubusercontent.com/ishafiul/dart_on_demand/main/instal
   --apps-url 'https://{app}.example.com'
 ```
 
-It installs everything, starts the services and prints a link to set your admin password. Then, on your computer:
+It installs everything, starts the services and prints a link to set your admin password.
+
+**No domain yet?** Run it with just `--listen 0.0.0.0`. The console is then at `http://<server ip>:8100` and apps at `http://<app>.<server ip>.sslip.io:8080`, with no DNS setup. See [No domain yet](docs/install.md#no-domain-yet).
+
+Then, on your computer:
 
 ```sh
 dod login --api https://deploy.example.com
