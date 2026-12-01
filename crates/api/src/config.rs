@@ -10,6 +10,7 @@
 //! | `API_TMP` | system temp dir | where uploads are staged |
 //! | `API_SECRET_KEY` | from `API_SECRET_KEY_FILE` | 64 hex digits: the master key for app secrets |
 //! | `API_SECRET_KEY_FILE` | `.data/secret.key` | made on first start if `API_SECRET_KEY` isn't set; back it up |
+//! | `API_CONSOLE_DIR` | none | the console's built files (`web/apps/console/dist/client`), served at this origin |
 
 use std::net::SocketAddr;
 use std::path::PathBuf;
@@ -27,6 +28,8 @@ pub struct Config {
     /// `API_SECRET_KEY`, if set.
     pub secret_key: Option<String>,
     pub secret_key_file: PathBuf,
+    /// `API_CONSOLE_DIR`: the console's built files, if it's served here.
+    pub console_dir: Option<PathBuf>,
 }
 
 fn var(name: &str) -> Option<String> {
@@ -54,6 +57,19 @@ impl Config {
             tmp_dir: var("API_TMP").map(PathBuf::from).unwrap_or_else(std::env::temp_dir),
             secret_key: var("API_SECRET_KEY"),
             secret_key_file: var("API_SECRET_KEY_FILE").unwrap_or_else(|| ".data/secret.key".into()).into(),
+            console_dir: var("API_CONSOLE_DIR")
+                .map(|d| {
+                    let d = PathBuf::from(d);
+                    match d.join(crate::app::SHELL).is_file() {
+                        true => Ok(d),
+                        false => Err(format!(
+                            "API_CONSOLE_DIR={}: no {} there (build web/apps/console and point at its dist/client)",
+                            d.display(),
+                            crate::app::SHELL
+                        )),
+                    }
+                })
+                .transpose()?,
         })
     }
 }

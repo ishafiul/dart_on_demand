@@ -791,3 +791,40 @@ async fn kv_stores_usage_and_keys() {
     api.send(Method::POST, "/v1/node/report", &node, report(Value::Null)).await;
     assert_eq!(api.get("/v1/apps/shop/kv", &bob).await.1["write_limit"], Value::Null);
 }
+
+#[tokio::test]
+async fn serves_the_console_at_its_own_origin() {
+    // Given: the console's build next to the service
+    let dir = tempfile::tempdir().unwrap();
+    let console = dir.path().join("console");
+    std::fs::create_dir_all(console.join("assets")).unwrap();
+    std::fs::write(console.join(api::app::SHELL), "<!doctype html>console shell").unwrap();
+    std::fs::write(console.join("assets/app.js"), "console.log(1)").unwrap();
+    let store: Arc<dyn BlobStore> = Arc::new(FsStore::open(&dir.path().join("bucket")).unwrap());
+    let db = api::db::open("sqlite::memory:").await.unwrap();
+    let master = api::secrets::crypto::MasterKey::from_hex(&"5e".repeat(32)).unwrap();
+    let state = AppState::new(db, Bucket::new(store), master, dir.path().to_path_buf(), 1 << 20, "http://deploy.test", None);
+    let router = api::app::with_console(state, Some(&console));
+    let get = |path: &'static str| {
+        let router = router.clone();
+        async move {
+            let resp = router.oneshot(Request::get(path).body(Body::empty()).unwrap()).await.unwrap();
+            let status = resp.status();
+            let body = resp.into_body().collect().await.unwrap().to_bytes();
+            (status, String::from_utf8_lossy(&body).into_owned())
+        }
+    };
+
+    // Then: its files, and its page for every route it has
+    assert_eq!(get("/assets/app.js").await, (StatusCode::OK, "console.log(1)".into()));
+    for path in ["/", "/login", "/setup?code=x", "/console/apps/shop"] {
+        assert_eq!(get(path).await, (StatusCode::OK, "<!doctype html>console shell".into()), "{path}");
+    }
+
+    // Then: the API keeps its paths, and a wrong API path isn't the console
+    assert_eq!(get("/health").await, (StatusCode::OK, "ok".into()));
+    assert_eq!(get("/v1/me").await.0, StatusCode::UNAUTHORIZED);
+    assert_eq!(get("/v1/nope").await.0, StatusCode::NOT_FOUND);
+    assert_eq!(get("/oauth/nope").await.0, StatusCode::NOT_FOUND);
+    assert_ne!(get("/oauth/authorize").await.1, "<!doctype html>console shell");
+}

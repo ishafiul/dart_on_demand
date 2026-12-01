@@ -20,5 +20,5 @@ pub mod repo;
 mod service;
 pub(crate) mod session;
 
-pub use handlers::{console_router, oauth_router, web_router};
+pub use handlers::{consent_router, console_router, oauth_router, web_router};
 pub use service::LoginService;
