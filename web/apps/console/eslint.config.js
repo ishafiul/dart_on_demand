@@ -36,6 +36,6 @@ export default [
   },
   designSystem,
   {
-    ignores: ["eslint.config.js", ".prettierrc", "src/routeTree.gen.ts", ".output/**", ".tanstack/**", ".cloudflare/**", "cloudflare.config.ts"],
+    ignores: ["eslint.config.js", ".prettierrc", "src/routeTree.gen.ts", ".output/**", ".tanstack/**"],
   },
 ]

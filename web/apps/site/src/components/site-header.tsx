@@ -2,7 +2,6 @@ import { Link } from "@tanstack/react-router"
 import { Button } from "@workspace/ui/components/button"
 
 import { ThemeToggle } from "@/components/theme-toggle"
-import { landingOnly } from "@/lib/site"
 
 export function Logo() {
   return (
@@ -30,11 +29,6 @@ export function SiteHeader() {
             <Link to="/docs">Docs</Link>
           </Button>
           <ThemeToggle />
-          {!landingOnly && (
-            <Button asChild variant="ghost" className="hidden sm:inline-flex">
-              <Link to="/console">Sign in</Link>
-            </Button>
-          )}
           <Button asChild>
             <Link to="/request-invite">Request an invite</Link>
           </Button>

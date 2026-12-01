@@ -4,7 +4,6 @@ import {
   Link,
   Outlet,
   createFileRoute,
-  redirect,
   useNavigate,
 } from "@tanstack/react-router"
 import { useSignOut } from "@workspace/api/endpoints/session"
@@ -15,15 +14,10 @@ import { Skeleton } from "@workspace/ui/components/skeleton"
 import { AppWindow, KeyRound, LogOut } from "lucide-react"
 
 import { ApiErrorAlert } from "@/components/api-error"
-import { Logo } from "@/components/site-header"
+import { Logo } from "@/components/logo"
 import { ThemeToggle } from "@/components/theme-toggle"
-import { landingOnly } from "@/lib/site"
 
 export const Route = createFileRoute("/console")({
-  // The public landing-page build has no console.
-  beforeLoad: () => {
-    if (landingOnly) throw redirect({ to: "/" })
-  },
   head: () => ({ meta: [{ title: "Console · Dart on Demand" }] }),
   component: ConsoleLayout,
 })

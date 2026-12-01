@@ -1,8 +1,6 @@
 import { useQueryClient } from "@tanstack/react-query"
 import {
-  Link,
   createFileRoute,
-  redirect,
   useRouter,
 } from "@tanstack/react-router"
 import { useSignIn } from "@workspace/api/endpoints/session"
@@ -18,14 +16,10 @@ import { Input } from "@workspace/ui/components/input"
 import { CircleAlert } from "lucide-react"
 
 import { AuthPage, safeNext } from "@/components/auth-page"
-import { landingOnly } from "@/lib/site"
 
 export const Route = createFileRoute("/login")({
   validateSearch: (s: Record<string, unknown>): { next?: string } =>
     typeof s.next === "string" ? { next: s.next } : {},
-  beforeLoad: () => {
-    if (landingOnly) throw redirect({ to: "/" })
-  },
   head: () => ({ meta: [{ title: "Sign in · Dart on Demand" }] }),
   component: SignIn,
 })
@@ -66,10 +60,8 @@ function SignIn() {
       description="to the Dart on Demand console"
       footer={
         <p className="text-xs text-muted-foreground">
-          Dart on Demand is invite-only for now.{" "}
-          <Link to="/request-invite" className="underline underline-offset-4">
-            Request an invite
-          </Link>
+          No account yet? Ask an admin of this server for an invite
+          link.
         </p>
       }
     >
