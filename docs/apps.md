@@ -1,0 +1,69 @@
+# Your app: frameworks and settings
+
+```dart
+import 'package:runtime_sdk/runtime_sdk.dart';
+Future<void> main() => serveApp((req) => Response.ok('hello'));
+```
+
+## Shelf
+
+`bindApp()` returns the app's server: a `dart:io` `HttpServer` on the socket the runtime expects, or on `PORT` when run alone. It stops cleanly on SIGTERM. Shelf apps keep their handlers and middleware; only the line that starts the server changes:
+
+```dart
+import 'package:runtime_sdk/runtime_sdk.dart' show bindApp;
+import 'package:shelf/shelf_io.dart' as shelf_io;
+
+Future<void> main() async {
+  final handler = const Pipeline().addMiddleware(myMiddleware()).addHandler(router.call);
+  shelf_io.serveRequests(await bindApp(), handler); // was: shelf_io.serve(handler, 'localhost', 8080)
+}
+```
+
+See `examples/shelf_hello` (`shelf_router`, JSON, POST, streaming). The SDK doesn't depend on Shelf. Any framework that can serve a `Stream<HttpRequest>` works the same way.
+
+## Relic
+
+Relic (the web server inside Serverpod) runs on the socket too: wrap `bindApp()` in its `IOAdapter`.
+
+```dart
+await app.run(() async => IOAdapter(await bindApp())); // was: await app.serve()
+```
+
+See `examples/relic_hello` (routes, path parameters, JSON, POST, middleware). No SDK is needed either: `examples/relic_plain` is the same app on plain `dart:io`, which can serve the runtime's socket itself (`HttpServer.bind(InternetAddress(APP_SOCKET, type: InternetAddressType.unix), 0)`), with its own SIGTERM handling and a `PORT` fallback. No settings file needed. WebSockets work too: the node passes the upgrade through (see [WebSockets](durable-objects.md#websockets)).
+
+Put it in `examples/myapp/` and run `./build.sh`. Plain `dart compile aot-snapshot` refuses
+packages with build hooks (rust_http has one), so `build.sh` runs the two steps it would run
+(`gen_kernel_aot`, then `gen_snapshot`). The app loads the library from `RUST_HTTP_LIB` instead.
+
+## Dart Frog
+
+`dod deploy` in a Dart Frog project runs `dart_frog build` and compiles the server it writes to `build/` (it needs the CLI: `dart pub global activate dart_frog_cli`). Dart Frog's generated server listens on `PORT`, so it works with `listen = "port"` and no other change. A [custom entrypoint](https://dart-frog.dev/advanced/custom-entrypoint) can serve on the app's private socket instead, which is faster and not reachable from other machines; see `examples/dart_frog_hello`:
+
+```dart
+// main.dart
+Future<HttpServer> run(Handler handler, InternetAddress ip, int port) {
+  final socket = Platform.environment['APP_SOCKET'];
+  if (socket == null || socket.isEmpty) return serve(handler, ip, port);
+  return serve(handler, InternetAddress(socket, type: InternetAddressType.unix), 0);
+}
+```
+
+## Servers that open their own port (Serverpod, Dart Frog, plain `dart:io`)
+
+Apps that can't use `bindApp()` set `listen = "port"` in their settings. The runtime then gives the app a free loopback port in `PORT`, waits until it accepts connections, and proxies to it over TCP. No SDK is needed; a socket is a little faster, so the SDK stays the default. `"${PORT}"` in an `[env]` value becomes the port, for servers that read it from their own variable. The app's public address works the same way: `${APP_URL}` (`https://shop.dod.run`), `${APP_HOST}`, `${APP_PUBLIC_PORT}` and `${APP_SCHEME}`, from the node's `RUNTIME_PUBLIC_URL`. So no hostname is written into an app's settings, and one settings file fits every app. `args` passes command-line arguments. See `examples/port_server`.
+
+**Serverpod** (tested with 4.0.4): `dod deploy` in the server folder (`<project>_server`, it finds `bin/main.dart` and the workspace's dependencies) with this `app.toml`. Serverpod reads all its config from these variables; put secrets in with `dod env set` instead of `app.toml`:
+
+```toml
+listen = "port"
+
+[env]
+SERVERPOD_RUN_MODE = "production"
+SERVERPOD_API_SERVER_PORT = "${PORT}"
+SERVERPOD_API_SERVER_PUBLIC_HOST = "${APP_HOST}"
+SERVERPOD_API_SERVER_PUBLIC_PORT = "${APP_PUBLIC_PORT}"
+SERVERPOD_API_SERVER_PUBLIC_SCHEME = "${APP_SCHEME}"
+# dod env set SERVERPOD_SERVICE_SECRET, SERVERPOD_DATABASE_PASSWORD, ...
+```
+
+Leave the Insights and web server ports unset: only the API port is served. Run database migrations separately (`--apply-migrations`), not on every cold start. Future calls run only while the app is awake. Serverpod's SQLite needs a native library that `dod` builds leave out (build hooks), so use Postgres. A working project is in `examples/serverpod_hello`.

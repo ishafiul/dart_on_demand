@@ -1,0 +1,21 @@
+# Performance
+
+How a request goes through the runtime:
+
+- **No locks on the hot path.** The app's state is one atomic: requests in flight plus a "closed" bit. A request enters with one atomic add; the reaper stops an idle app with a compare-and-swap that fails while any request is in flight. The running process is read lock-free (`arc-swap`). Starting, crash handling and stopping go through a per-app lock.
+- **Connections stay open.** Each client connection keeps its last connection to the app and reuses it for its next request, so steady traffic never touches a shared pool. Spare connections go to a per-process pool (dropped after 20 s idle, before the app closes them at 30 s). A connection is reused only after its response was read to the end.
+- **Each client connection caches its app**, so the apps map isn't locked per request.
+- **Logging is off the request path.** Lines go into a lock-free queue; one thread writes them in batches. If output can't keep up, lines are dropped and counted, not buffered without limit.
+- **Request CPU and memory** are measured only for requests that ran alone, with one OS call (`proc_pid_rusage` on macOS, `/proc/<pid>/schedstat` and `statm` on Linux).
+- mimalloc, LTO, `TCP_NODELAY`.
+
+`hello`, 256 concurrent connections, 10-core Mac, load generator (`oha`) on the same machine, every request logged:
+
+| | first version | now |
+|---|---|---|
+| rust_http app | 19,100 req/s, p99 5.7 ms | 142,000 req/s, p99 4.2 ms |
+| rust_http app, 64 connections | 19,100 req/s, p99 5.7 ms | 136,700 req/s, p99 0.9 ms |
+| dart:io app | 17,500 req/s | 84,300 req/s |
+| runtime CPU per request | ~100 µs | ~20 µs |
+
+For comparison, `oha` straight to the rust_http app over TCP (no runtime) does 161,000 req/s, so on this machine the runtime costs about 10%, and the rest of the limit is TCP loopback and the load generator. A dart:io app is faster behind the runtime (84k) than serving TCP itself (72k), because the runtime talks to it over a Unix socket.

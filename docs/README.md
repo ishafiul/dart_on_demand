@@ -1,0 +1,21 @@
+# Docs
+
+**Running it**
+- [Install on a server](install.md): the installer, HTTPS, updates, where files go
+- [Settings](settings.md): every setting, as environment variables
+- [Accounts, teams and the console](accounts.md): signing in, adding people, tokens
+- [Isolation and limits](isolation.md): the sandbox, memory and CPU limits
+- [Log format](logs.md): what the node prints
+
+**Building apps**
+- [Your app: frameworks and settings](apps.md): Shelf, Relic, Dart Frog, Serverpod, plain `dart:io`
+- [Deploying with dod](deploying.md): deploy, versions, rollback
+- [Env and secrets](secrets.md): `dod env`, encrypted and write-only
+- [Storing data (KV)](kv.md): key-value stores for your app
+- [Durable objects and WebSockets](durable-objects.md): exact state, alarms, sleeping sockets
+
+**Working on Dart on Demand**
+- [Develop locally](development.md): build, run, and how the code is laid out
+- [Performance](performance.md): how requests stay fast, and the numbers
+- [The node's architecture](../crates/runtime/ARCHITECTURE.md)
+- [The web apps](../web/README.md): the console and the public site

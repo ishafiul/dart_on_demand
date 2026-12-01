@@ -1,0 +1,43 @@
+# Deploying with dod
+
+Serving `apps/` is for development. To deploy, point the node at a **bucket** and upload builds with `dod`, a separate CLI. `dod` always goes through the deploy service (`api`, see [Accounts, teams and the console](accounts.md)): you need an account and `dod login`, and every app belongs to a team. The service holds the bucket's keys, so users only get a token.
+
+Locally the bucket is [RustFS](https://github.com/rustfs/rustfs), an S3-compatible object store, in a container:
+
+```sh
+cp .env.example .env                  # once: bucket, S3 endpoint, credentials (set a real secret)
+docker compose up -d                  # RustFS: S3 API on 127.0.0.1:9000, console on 127.0.0.1:9001
+./run.sh                              # a node serving the bucket (reads .env)
+./target/release/api                  # the deploy service (accounts.md: the first account)
+
+cargo install --path crates/cli       # puts dod on PATH (with asdf, then: asdf reshim rust)
+dod login                             # opens the browser to sign in
+
+cd examples/shelf_hello && dod deploy # build this Dart project, upload it, make it live
+dod deploy examples/hello --name greet
+dod deploy --settings prod.toml       # limits/env; default: app.toml in the project
+dod deploy apps/hello.aot             # an already built snapshot (name: hello)
+dod build                             # build only: .dart_tool/dod/<name>.aot
+dod apps                              # live version of each app
+dod versions hello                    # every version, * = live
+dod rollback hello [VERSION]          # the previous version, or a given one (a prefix is enough)
+dod remove hello                      # take it offline; versions stay for rollback
+```
+
+`.env` holds this machine's settings and credentials: `RUNTIME_BUCKET=s3://apps`, `S3_ENDPOINT`, `AWS_REGION`, `AWS_ACCESS_KEY_ID`, `AWS_SECRET_ACCESS_KEY`. `dod`, the runtime and `docker compose` all read it (compose gives the same key pair to RustFS as its admin login, which is also the console login). Variables set in the shell win. Apps never see any of it: their environment is cleared. The same settings work for Cloudflare R2, MinIO or AWS S3 by changing `S3_ENDPOINT` and the keys. `RUNTIME_BUCKET` can also be a directory (or `file://...`), for tests or offline use.
+
+`dod deploy` in a project folder compiles it the way `build.sh` does (`pub get`, AOT kernel, `gen_snapshot`; about 1–2 s for the examples) into `.dart_tool/dod/<name>.aot`. The app name is `name` in `pubspec.yaml`, the entry point `bin/server.dart` (or `bin/main.dart`, `bin/<name>.dart`, `--entry`). It compiles with `DART_SDK`, else the repo's `.cache/dart-sdk`, else the `dart` on PATH. A snapshot only runs on the Dart version and platform it was built with, so each version records both, and a node refuses one that doesn't match (`built for macos-arm64, this node is linux-x64`) instead of crashing. Builds are reproducible: unchanged code gives the same build, and nothing is uploaded.
+
+What happens:
+
+- A deploy stores the build once by its SHA-256 (`builds/<sha>.aot`), writes the version (build + settings) to `apps/<name>/versions/<v>.json`, then replaces `apps/<name>/current.json`. That last write is the switch. Deploying the same build again uploads nothing.
+- The node keeps every app's live version in memory; requests never touch the bucket. A new app is served without a restart.
+- **How a node hears about deploys:** with a deploy service (`RUNTIME_API` and `RUNTIME_NODE_TOKEN`), the node keeps one request open to it (`GET /v1/node/changes`, held up to 25 s). Every deploy, rollback, removal and env change goes through the service, so it answers at once with the apps that changed, and the node reads only their `current.json`. That's one bucket read per change, and the new version is live within milliseconds. As a safety net the node re-reads the whole bucket every 5 minutes, and every 30 s while the service can't be reached. Without a deploy service, it re-reads the whole bucket every `RUNTIME_DEPLOY_POLL`.
+- **Why it matters for R2 or S3:** a whole-bucket read is one listing plus one read per app, and each is a billed request. Every second with 100 apps that's about 260 million requests a month (about $97 on R2). Waiting for changes stays inside R2's free allowance.
+- When a running app's version changes, the node stops sending it new requests, lets the ones in flight finish, stops it, and starts the new version (in the test at the end of this page: 3 ms to drain and stop, 22–29 ms to start). Requests that arrive meanwhile wait for the new process instead of failing. A removed app is stopped the same way.
+- **Builds live on the node's disk** in `RUNTIME_CACHE`, named by hash. As soon as the node hears of a deploy, it downloads the new build and checks its SHA-256 (a build changed in the bucket is refused). So the first request after a deploy doesn't wait for a download, and no cold start reads the bucket: the node already knows each app's live version. A cold start only downloads when the build isn't there yet (for example, right after the node starts, or an app it hasn't seen). Measured with RustFS: 75 ms with a download, 41 ms from disk.
+- **The cache cleans itself:** once an hour it removes builds that aren't live and weren't used for 7 days (a rollback to one downloads it again), and leftover partial downloads. Live builds are always kept.
+- If the bucket server is down, running apps keep serving their last known version and the node logs one warning, then one line when it's back. A node can also start before the bucket exists (it's created on the first `dod deploy`).
+- `dod deploy` refuses a file that isn't an AOT snapshot, bad app names, and invalid settings (unknown keys, reserved env vars), before uploading anything. `dod versions` shows settings keys but never env values.
+
+Tested on this Mac with the sandbox on, against the RustFS container: deploying a new version while 64 connections kept requesting the app gave 409,125 responses, all 200, at 102k req/s.
