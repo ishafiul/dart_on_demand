@@ -359,6 +359,7 @@ impl Supervisor {
                         self.drain(&app, procs).await;
                         self.stop_all(&app, procs, "removed").await;
                         registry.forget(&app);
+                        self.pg.forget(app.name());
                         continue;
                     }
                     _ => {}

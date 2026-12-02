@@ -167,6 +167,19 @@ impl Postgres {
         Ok((pool, token))
     }
 
+    /// Closes a removed app's pools and forgets its passwords.
+    pub fn forget(&self, app: &str) {
+        let mut pools = self.pools.lock().unwrap();
+        let mut tokens = self.tokens.lock().unwrap();
+        pools.retain(|(a, _), e| {
+            let keep = a != app;
+            if !keep {
+                tokens.remove(&e.token);
+            }
+            keep
+        });
+    }
+
     /// For an app process starting in `dir`: a socket per `[[postgres]]`
     /// binding, and the variables that replace the real URLs.
     pub fn serve(self: &Arc<Self>, spec: &AppDbs, dir: &Path) -> Result<(Serving, BTreeMap<String, String>), String> {
