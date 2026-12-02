@@ -19,3 +19,15 @@ How a request goes through the runtime:
 | runtime CPU per request | ~100 µs | ~20 µs |
 
 For comparison, `oha` straight to the rust_http app over TCP (no runtime) does 161,000 req/s, so on this machine the runtime costs about 10%, and the rest of the limit is TCP loopback and the load generator. A dart:io app is faster behind the runtime (84k) than serving TCP itself (72k), because the runtime talks to it over a Unix socket.
+
+## More copies of a busy app
+
+The `busy` example burns 5 ms of CPU per request, so one copy can serve at most about 200 requests a second. `oha -c 32` on a 10-core Mac (`max_copies` 5 by default there):
+
+| | req/s | p99 |
+|---|---|---|
+| first 1.5 s (one copy, then more start) | 216 | |
+| next 15 s (5 copies after about 5 s) | 917 | 80 ms |
+| after that (5 copies) | 996 | 40 ms |
+
+At 150 requests a second afterwards, it went back down to 2 copies, one every 10 s, and to none 20 s after the traffic stopped. A durable-object counter took 30,000 increments from 5 copies at once and read exactly 30,000.

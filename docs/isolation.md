@@ -11,6 +11,8 @@ network = true       # outbound connections (Postgres, APIs)
 subprocess = false   # running other programs
 idle_timeout = 120   # seconds without requests before it stops, 5 to 600
                      # (default RUNTIME_IDLE_TIMEOUT); for apps with a costly warm-up
+max_copies = 4       # copies it may run when one isn't enough, 1 to 16
+                     # (default RUNTIME_MAX_COPIES, half the cores); 1: never more
 
 [env]                # the app's own environment
 DATABASE_URL = "postgres://..."
@@ -43,3 +45,15 @@ The sandbox adds:
 On Linux, the runtime needs bubblewrap (`apt install bubblewrap`) and a cgroup it may manage. Running it under systemd with `Delegate=yes`, or in its own container cgroup, is enough. Without either, the banner says what's missing, and memory falls back to the watchdog.
 
 Not yet: a seccomp filter (on Linux, a program the app writes into its own directory could still run), a separate user per app, and disk and bandwidth quotas. `examples/probe` is a test app that tries each blocked action.
+
+## Busy apps: more copies
+
+A Dart server runs its requests on one thread, so one copy of an app uses about one core, however many the machine has. When that isn't enough, the node starts more copies of the app on the same machine and spreads requests over them, each to the copy with the fewest requests in progress. No load balancer to set up.
+
+- **More:** when the copies use at least 75% of the CPU they can (one core each, or their `cpu` limit) for a second while serving requests, more start: enough for each to be about 60% busy, up to `max_copies`. A copy starts in about as long as a cold start.
+- **Fewer:** when one copy fewer would be at most 40% busy for 10 seconds, the highest copy takes no new requests and stops once its own are done, WebSockets included. When traffic stops, copies go idle from the highest down, and the first copy stops last.
+- **Limits apply per copy:** each copy has its own memory and CPU limits, and its own private folder. All copies count against `RUNTIME_APPS_MEMORY`; a copy isn't added when it wouldn't fit.
+- **Shared state** belongs in [KV](kv.md) and [durable objects](durable-objects.md), which all copies see. Durable objects always run in the first copy, so each object still lives in one process and counts stay exact. Anything an app keeps in its own memory (a cache, a counter in a variable) is separate in each copy.
+- **In the log:** `start  shop  copy 1, pid 5139, ready in 22ms, added: 1 copy used 1.0 cores` and `stop  shop  copy 1, pid 5139, not needed: the other copies keep up`. The stats lines show one row per copy (`shop#1`), and the console shows how many run.
+
+Set `max_copies = 1` for an app that must run as one process, for example one that keeps state in memory.
