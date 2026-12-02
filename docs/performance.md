@@ -6,7 +6,8 @@ How a request goes through the runtime:
 - **Connections stay open.** Each client connection keeps its last connection to the app and reuses it for its next request, so steady traffic never touches a shared pool. Spare connections go to a per-process pool (dropped after 20 s idle, before the app closes them at 30 s). A connection is reused only after its response was read to the end.
 - **Each client connection caches its app**, so the apps map isn't locked per request.
 - **Logging is off the request path.** Lines go into a lock-free queue; one thread writes them in batches. If output can't keep up, lines are dropped and counted, not buffered without limit.
-- **Request CPU and memory** are measured only for requests that ran alone, with one OS call (`proc_pid_rusage` on macOS, `/proc/<pid>/schedstat` and `statm` on Linux).
+- **Request CPU and memory** are measured only for requests that ran alone, with one OS call (`proc_pid_rusage` on macOS, `/proc/<pid>/stat` and `statm` on Linux), and at most 100 a second per app, so heavy traffic doesn't pay for it: with every request logged, `hello` went from 131,000 to about 137,000 req/s.
+- **The node's memory** follows open connections: about 14 MB idle, 35–65 MB with 256 connections to one copy, back to about 21 MB 30 s after the traffic stops (spare connections close after 20 s).
 - mimalloc, LTO, `TCP_NODELAY`.
 
 `hello`, 256 concurrent connections, 10-core Mac, load generator (`oha`) on the same machine, every request logged:

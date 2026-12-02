@@ -36,6 +36,7 @@ When it's done, it prints a link for the admin to set a password, and two servic
 | `--listen ADDR` | the address both services listen on | `127.0.0.1` |
 | `--public-ip IP` | the server's public IPv4 address, used with `--listen 0.0.0.0` | found by the installer |
 | `--branch NAME` | the git branch to build | `main` |
+| `--no-sandbox` | installs even where apps can't be sandboxed (only for apps you trust) | refuses |
 | `--uninstall` | removes the services and programs, keeps settings and data | |
 | `--uninstall --purge` | removes everything | |
 
@@ -99,4 +100,6 @@ cd my_server && dod deploy                     # prints the app's address when i
 
 ## Sandbox
 
-Apps run in a [bubblewrap](https://github.com/containers/bubblewrap) sandbox with their own cgroup. On Ubuntu 24.04 and later, the installer adds an AppArmor rule that lets bubblewrap work. If the sandbox still can't start, the installer says so and runs apps without it (`RUNTIME_SANDBOX=none` in `dod.env`). See [Isolation and limits](isolation.md).
+Apps run in a [bubblewrap](https://github.com/containers/bubblewrap) sandbox with their own cgroup. On Ubuntu 24.04 and later, the installer adds an AppArmor rule that lets bubblewrap work. If the sandbox still can't start, the installer stops: without it, one app could read another's secrets. Fix the machine (unprivileged user namespaces), or pass `--no-sandbox` if you'll only run apps you trust.
+
+Apps with network access can't reach this machine's own services (the deploy service, other apps' ports, a local database) or the cloud's metadata service: a firewall rule (nftables) blocks those for apps only. Allow a local port with `RUNTIME_APPS_LOCAL_PORTS=6379` in `dod.env`. See [Isolation and limits](isolation.md#the-apps-firewall-servers-installed-with-installsh).
