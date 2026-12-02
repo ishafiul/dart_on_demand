@@ -39,6 +39,8 @@ pub struct AppSpec {
     pub version: Option<String>,
     /// Its own idle timeout (settings `idle_timeout`); None: the node's.
     pub idle_timeout: Option<std::time::Duration>,
+    /// Most copies to run when busy (settings `max_copies`); None: the node's.
+    pub max_copies: Option<usize>,
     /// Its `[[kv]]` bindings.
     pub kv: Vec<String>,
     /// Its `[[durable_objects]]` bindings.

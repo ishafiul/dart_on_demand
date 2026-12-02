@@ -51,6 +51,9 @@ pub struct Config {
     /// use. Over it, idle apps stop before their timeout, the least recently
     /// used first. None: no budget.
     pub apps_memory: Option<u64>,
+    /// RUNTIME_MAX_COPIES: how many copies of one busy app may run, unless its
+    /// settings say otherwise. Default: half the cores (at least 1).
+    pub max_copies: usize,
     pub startup_timeout: Duration,
     pub request_timeout: Duration,
     pub stop_grace: Duration,
@@ -225,6 +228,13 @@ impl Config {
             aot_runtime,
             idle_timeout: env_secs("RUNTIME_IDLE_TIMEOUT", 20.0),
             apps_memory: apps_memory()?,
+            max_copies: match nonempty("RUNTIME_MAX_COPIES") {
+                None => (std::thread::available_parallelism().map(|n| n.get()).unwrap_or(1) / 2).clamp(1, store::settings::MAX_COPIES),
+                Some(v) => match v.parse::<usize>() {
+                    Ok(n) if (1..=store::settings::MAX_COPIES).contains(&n) => n,
+                    _ => return Err(format!("RUNTIME_MAX_COPIES={v:?}: use 1 to {}", store::settings::MAX_COPIES)),
+                },
+            },
             startup_timeout: env_secs("RUNTIME_STARTUP_TIMEOUT", 10.0),
             request_timeout: env_secs("RUNTIME_REQUEST_TIMEOUT", 30.0),
             stop_grace: env_secs("RUNTIME_STOP_GRACE", 5.0),

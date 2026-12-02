@@ -13,6 +13,9 @@ use serde::Deserialize;
 /// that one app can't hold a node's memory for long, long enough to matter.
 pub const IDLE_TIMEOUT_SECS: std::ops::RangeInclusive<f64> = 5.0..=600.0;
 
+/// The most copies of one app a node runs at once.
+pub const MAX_COPIES: usize = 16;
+
 /// Environment variables the runtime sets for every app.
 pub const RESERVED_ENV: &[&str] = &[
     "APP_SOCKET",
@@ -103,6 +106,8 @@ pub enum Listen {
 /// args = ["--mode", "production"]   # command-line arguments
 /// idle_timeout = 120   # seconds without requests before it stops (5 to 600;
 ///                      # default: the node's, 20 s)
+/// max_copies = 4       # copies the node may run when one is busy (1 to 16;
+///                      # default: the node's, half its cores)
 ///
 /// [[kv]]              # a key-value store the app reaches by this name
 /// binding = "CACHE"
@@ -129,6 +134,7 @@ pub struct AppFile {
     pub subprocess: Option<bool>,
     pub listen: Option<Listen>,
     pub idle_timeout: Option<f64>,
+    pub max_copies: Option<usize>,
     #[serde(default)]
     pub args: Vec<String>,
     #[serde(default)]
@@ -174,6 +180,8 @@ pub struct Settings {
     pub args: Vec<String>,
     /// Its own idle timeout; None: the node's.
     pub idle_timeout: Option<Duration>,
+    /// Most copies to run when busy; None: the node's.
+    pub max_copies: Option<usize>,
     /// Its `[[kv]]` binding names.
     pub kv: Vec<String>,
     /// Its `[[durable_objects]]` binding names.
@@ -205,6 +213,11 @@ pub fn parse_settings(text: &str, defaults: &Limits) -> Result<Settings, String>
         }
         t => t.map(Duration::from_secs_f64),
     };
+    if let Some(n) = file.max_copies {
+        if !(1..=MAX_COPIES).contains(&n) {
+            return Err(format!("max_copies must be 1 to {MAX_COPIES}, got {n}"));
+        }
+    }
     let mut kv: Vec<String> = Vec::new();
     for b in file.kv {
         if !valid_binding(&b.binding) {
@@ -231,7 +244,7 @@ pub fn parse_settings(text: &str, defaults: &Limits) -> Result<Settings, String>
         }
         objects.push(o.binding);
     }
-    Ok(Settings { limits, env: file.env, listen, args: file.args, idle_timeout, kv, objects })
+    Ok(Settings { limits, env: file.env, listen, args: file.args, idle_timeout, max_copies: file.max_copies, kv, objects })
 }
 
 /// A size in a settings file: `"256MB"`, `"1.5GB"`, `"none"`, or bytes.
@@ -296,6 +309,15 @@ mod tests {
         assert!(parse_settings("idle_timeout = 1\n", &Limits::default()).is_err());
         assert!(parse_settings("idle_timeout = 3600\n", &Limits::default()).is_err());
         assert!(parse_settings("idle_timeout = \"2m\"\n", &Limits::default()).is_err());
+    }
+
+    #[test]
+    fn max_copies() {
+        assert_eq!(parse_settings("", &Limits::default()).unwrap().max_copies, None);
+        assert_eq!(parse_settings("max_copies = 4\n", &Limits::default()).unwrap().max_copies, Some(4));
+        assert_eq!(parse_settings("max_copies = 1\n", &Limits::default()).unwrap().max_copies, Some(1));
+        assert!(parse_settings("max_copies = 0\n", &Limits::default()).is_err());
+        assert!(parse_settings("max_copies = 17\n", &Limits::default()).is_err());
     }
 
     #[test]

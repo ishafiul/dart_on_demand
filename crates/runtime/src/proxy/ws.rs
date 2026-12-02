@@ -71,7 +71,7 @@ pub async fn handle(node: &Arc<Node>, ctx: &ConnCtx, mut req: Request<Incoming>,
     let client = hyper::upgrade::on(&mut req);
 
     let (instance, _cold, _) = enter(node, &app, false, rl).await?;
-    let in_flight = InFlight(app.clone());
+    let in_flight = InFlight(app.clone(), instance.copy);
     let sent = tokio::time::timeout(node.cfg.request_timeout, send(&instance.pool.target, req)).await;
     let mut resp = match sent {
         Ok(Ok(r)) => r,

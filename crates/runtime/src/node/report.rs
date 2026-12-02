@@ -64,6 +64,8 @@ struct AppReport {
     mem_bytes: Option<u64>,
     mem_limit_bytes: Option<u64>,
     in_flight: usize,
+    /// Copies running (more than one while one isn't enough).
+    copies: usize,
     /// Since the last request ended.
     idle_secs: u64,
     /// Its own idle timeout, when running.
@@ -110,7 +112,7 @@ pub async fn run(node: Arc<Node>, api: String, token: String) {
             .await
             .unwrap_or_default()
         };
-        let pids: Vec<Pid> = apps.iter().filter_map(|a| a.instance()).map(|i| Pid::from_u32(i.pid)).collect();
+        let pids: Vec<Pid> = apps.iter().flat_map(|a| a.instances()).map(|i| Pid::from_u32(i.pid)).collect();
         sys.refresh_processes_specifics(ProcessesToUpdate::Some(&pids), true, kind);
         let report = Report {
             cores,
@@ -118,11 +120,17 @@ pub async fn run(node: Arc<Node>, api: String, token: String) {
             apps: apps
                 .iter()
                 .map(|a| {
-                    let i = a.instance();
-                    let usage = i.as_ref().and_then(|i| sys.process(Pid::from_u32(i.pid)));
+                    let all = a.instances();
+                    let i = all.first().cloned();
+                    // All copies together.
+                    let usage = all
+                        .iter()
+                        .filter_map(|i| sys.process(Pid::from_u32(i.pid)))
+                        .map(|p| (p.cpu_usage(), p.memory()))
+                        .reduce(|(c1, m1), (c2, m2)| (c1 + c2, m1 + m2));
                     // For the CPU and memory charts.
-                    if let Some(p) = usage {
-                        minutes::sample(a.name(), p.cpu_usage(), p.memory());
+                    if let Some((cpu, mem)) = usage {
+                        minutes::sample(a.name(), cpu, mem);
                     }
                     let in_flight = a.in_flight();
                     AppReport {
@@ -135,10 +143,12 @@ pub async fn run(node: Arc<Node>, api: String, token: String) {
                         version: i.as_ref().and_then(|i| i.spec.version.clone()),
                         pid: i.as_ref().map(|i| i.pid),
                         uptime_secs: i.as_ref().map(|i| i.started.elapsed().as_secs()),
-                        cpu_percent: usage.map(|p| p.cpu_usage()),
-                        mem_bytes: usage.map(|p| p.memory()),
-                        mem_limit_bytes: i.as_ref().and_then(|i| i.spec.limits.memory),
+                        cpu_percent: usage.map(|(c, _)| c),
+                        mem_bytes: usage.map(|(_, m)| m),
+                        // For all copies together, like mem_bytes.
+                        mem_limit_bytes: i.as_ref().and_then(|i| i.spec.limits.memory).map(|m| m * all.len() as u64),
                         in_flight,
+                        copies: all.len(),
                         idle_secs: a.idle_for().as_secs(),
                         idle_timeout_secs: i.as_ref().map(|i| node.supervisor.idle_timeout_for(&i.spec).as_secs()),
                         requests: a.counters.requests.load(Ordering::Relaxed),

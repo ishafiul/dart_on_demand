@@ -67,6 +67,7 @@ impl Node {
             apps_memory: cfg.apps_memory,
             drain_timeout: cfg.request_timeout,
             pool_max_idle: cfg.pool_max_idle,
+            max_copies: cfg.max_copies,
             stopping: Default::default(),
         };
         Ok(Node { apps: Registry::new(catalog), supervisor, cfg })

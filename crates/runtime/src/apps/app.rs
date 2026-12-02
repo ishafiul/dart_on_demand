@@ -1,7 +1,7 @@
-//! One app: its running instance, its gate, and its counters.
+//! One app: its copies (each a process with its own gate), and its counters.
 
 use std::path::PathBuf;
-use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicU64, AtomicUsize, Ordering};
 use std::sync::Arc;
 use std::time::{Duration, Instant};
 
@@ -10,9 +10,11 @@ use tokio::process::Child;
 use tokio::sync::Mutex;
 
 use super::gate::Gate;
+use super::scale::Scale;
 use crate::catalog::AppSpec;
 use crate::launcher::cgroup;
 use crate::upstream::Pool;
+pub use store::settings::MAX_COPIES;
 
 /// A running process of an app: what a request needs to reach it.
 pub struct Instance {
@@ -22,6 +24,8 @@ pub struct Instance {
     pub pool: Arc<Pool>,
     /// The spec it was started with (limits, env).
     pub spec: Arc<AppSpec>,
+    /// Which copy of the app it is: 0, or more when one copy was too busy.
+    pub copy: usize,
 }
 
 /// The process handle, owned by the supervisor under the app's lock. Dropping
@@ -61,22 +65,60 @@ pub struct Counters {
     pub ws_open: AtomicU64,
 }
 
+/// One copy's lock-free state: its gate, its running instance, and when its
+/// last request ended.
+struct Slot {
+    gate: Gate,
+    /// Set whenever the gate is open. Lock-free to read.
+    instance: ArcSwapOption<Instance>,
+    last_done_ms: AtomicU64,
+}
+
+/// The processes of an app, one per copy, under the app's lock.
+pub(crate) struct Procs {
+    /// `MAX_COPIES` entries; copy 0 is the one durable objects reach.
+    pub copies: Vec<Option<Running>>,
+    pub scale: Scale,
+}
+
+impl Procs {
+    fn new() -> Procs {
+        Procs { copies: (0..MAX_COPIES).map(|_| None).collect(), scale: Scale::default() }
+    }
+
+    /// Copies with a process (open, or closed and finishing requests).
+    pub fn running(&self) -> impl Iterator<Item = &Running> {
+        self.copies.iter().flatten()
+    }
+
+    pub fn any(&self) -> bool {
+        self.copies.iter().any(Option::is_some)
+    }
+
+    /// One past the highest copy with a process.
+    fn width(&self) -> usize {
+        self.copies.iter().rposition(Option::is_some).map_or(0, |k| k + 1)
+    }
+}
+
 pub struct App {
     name: String,
-    /// Unique per node; names the app's private directory (`a<id>`), so paths
-    /// stay short (Unix socket paths are limited to ~104 bytes).
+    /// Unique per node; names the app's private directories (`a<id>`, and
+    /// `a<id>c<copy>` for more copies), so paths stay short (Unix socket
+    /// paths are limited to ~104 bytes).
     pub id: u64,
     /// Held across startup and shutdown, so concurrent cold requests share
     /// one start, and requests during shutdown wait for a fresh process.
-    pub(crate) proc: Mutex<Option<Running>>,
-    gate: Gate,
-    /// The running instance; set whenever the gate is open. Lock-free to read.
-    instance: ArcSwapOption<Instance>,
+    pub(crate) proc: Mutex<Procs>,
+    slots: Box<[Slot]>,
+    /// One past the highest copy that may be open, so one copy costs one slot
+    /// to check. Changed under the lock.
+    width: AtomicUsize,
     last_done_ms: AtomicU64,
     /// Its artifact was removed; connections that cached this App look again.
     removed: AtomicBool,
-    /// Resident memory when last seen running, in bytes (0: never seen): what
-    /// a cold start is expected to need.
+    /// Resident memory of one copy when last seen running, in bytes (0: never
+    /// seen): what a start is expected to need.
     pub last_rss: AtomicU64,
     pub counters: Counters,
 }
@@ -92,9 +134,11 @@ impl App {
         App {
             name,
             id,
-            proc: Mutex::new(None),
-            gate: Gate::new(),
-            instance: ArcSwapOption::empty(),
+            proc: Mutex::new(Procs::new()),
+            slots: (0..MAX_COPIES)
+                .map(|_| Slot { gate: Gate::new(), instance: ArcSwapOption::empty(), last_done_ms: AtomicU64::new(now_ms()) })
+                .collect(),
+            width: AtomicUsize::new(0),
             last_done_ms: AtomicU64::new(now_ms()),
             removed: AtomicBool::new(false),
             last_rss: AtomicU64::new(0),
@@ -106,61 +150,139 @@ impl App {
         &self.name
     }
 
-    /// Fast path: enter the running instance without any lock. Returns it and
-    /// how many requests were already in flight.
+    /// Fast path: enter a running copy without any lock, the one with the
+    /// fewest requests in flight (the lowest on a tie, so extra copies go
+    /// quiet first when load drops). Returns it and how many requests it
+    /// already had.
     pub fn try_enter(&self) -> Option<(Arc<Instance>, usize)> {
-        let before = self.gate.try_enter()?;
-        match self.instance.load_full() {
+        let width = self.width.load(Ordering::Acquire);
+        if width <= 1 {
+            return self.try_enter_copy(0);
+        }
+        let mut best: Option<(usize, usize)> = None;
+        for (k, s) in self.slots[..width].iter().enumerate() {
+            if let Some(n) = s.gate.open_in_flight() {
+                if best.is_none_or(|(_, b)| n < b) {
+                    best = Some((k, n));
+                    if n == 0 {
+                        break;
+                    }
+                }
+            }
+        }
+        self.try_enter_copy(best?.0)
+    }
+
+    /// Enters copy `k` if it is open.
+    pub fn try_enter_copy(&self, k: usize) -> Option<(Arc<Instance>, usize)> {
+        let s = &self.slots[k];
+        let before = s.gate.try_enter()?;
+        match s.instance.load_full() {
             Some(i) => Some((i, before)),
             None => {
-                self.gate.leave();
+                self.leave(k);
                 None
             }
         }
     }
 
-    /// Under the app's lock, with the process running.
-    pub(crate) fn enter_locked(&self) -> usize {
-        self.gate.enter()
+    /// Under the app's lock, with copy `k` running.
+    pub(crate) fn enter_locked(&self, k: usize) -> usize {
+        self.slots[k].gate.enter()
     }
 
-    pub fn leave(&self) {
-        self.last_done_ms.store(now_ms(), Ordering::Relaxed);
-        self.gate.leave();
+    pub fn leave(&self, k: usize) {
+        let now = now_ms();
+        self.last_done_ms.store(now, Ordering::Relaxed);
+        self.slots[k].last_done_ms.store(now, Ordering::Relaxed);
+        self.slots[k].gate.leave();
     }
 
     /// After a start, under the app's lock.
-    pub(crate) fn open(&self, i: Arc<Instance>) {
-        self.instance.store(Some(i));
-        self.gate.open();
+    pub(crate) fn open(&self, procs: &Procs, i: Arc<Instance>) {
+        let k = i.copy;
+        self.width.store(procs.width().max(k + 1), Ordering::Release);
+        self.slots[k].last_done_ms.store(now_ms(), Ordering::Relaxed);
+        self.slots[k].instance.store(Some(i));
+        self.slots[k].gate.open();
     }
 
-    /// Crash, limit kill or shutdown, under the app's lock: no new fast-path
-    /// requests.
-    pub(crate) fn close(&self) {
-        self.gate.close();
-        self.instance.store(None);
+    /// Crash, limit kill, retiring a copy, a deploy or shutdown, under the
+    /// app's lock: no new fast-path requests for copy `k`.
+    pub(crate) fn close(&self, k: usize) {
+        self.slots[k].gate.close();
+        self.slots[k].instance.store(None);
     }
 
     /// Idle stop, under the app's lock: closes only if nothing is in flight.
-    pub(crate) fn close_if_idle(&self) -> bool {
-        let ok = self.gate.close_if_idle();
+    pub(crate) fn close_if_idle(&self, k: usize) -> bool {
+        let ok = self.slots[k].gate.close_if_idle();
         if ok {
-            self.instance.store(None);
+            self.slots[k].instance.store(None);
         }
         ok
     }
 
+    /// Closes every copy if none has a request in flight; else leaves them all
+    /// open. Under the app's lock.
+    pub(crate) fn close_all_if_idle(&self, procs: &Procs) -> bool {
+        let mut closed = Vec::new();
+        for r in procs.running() {
+            let k = r.instance.copy;
+            let was_open = self.is_open(k);
+            let idle = if was_open { self.close_if_idle(k) } else { self.copy_in_flight(k) == 0 };
+            if !idle {
+                for i in closed {
+                    self.open(procs, i);
+                }
+                return false;
+            }
+            if was_open {
+                closed.push(r.instance.clone());
+            }
+        }
+        true
+    }
+
+    /// After a process left `procs`, under the app's lock.
+    pub(crate) fn shrink(&self, procs: &Procs) {
+        self.width.store(procs.width(), Ordering::Release);
+    }
+
+    pub fn is_open(&self, k: usize) -> bool {
+        self.slots[k].gate.is_open()
+    }
+
+    /// The running copies' instances (open ones).
+    pub fn instances(&self) -> Vec<Arc<Instance>> {
+        let width = self.width.load(Ordering::Acquire);
+        self.slots[..width].iter().filter_map(|s| s.instance.load_full()).collect()
+    }
+
+    /// The first open copy's instance.
     pub fn instance(&self) -> Option<Arc<Instance>> {
-        self.instance.load_full()
+        let width = self.width.load(Ordering::Acquire);
+        self.slots[..width].iter().find_map(|s| s.instance.load_full())
     }
 
+    /// Requests in flight in all copies.
     pub fn in_flight(&self) -> usize {
-        self.gate.in_flight()
+        let width = self.width.load(Ordering::Acquire);
+        self.slots[..width].iter().map(|s| s.gate.in_flight()).sum()
     }
 
+    pub fn copy_in_flight(&self, k: usize) -> usize {
+        self.slots[k].gate.in_flight()
+    }
+
+    /// Since a request to any copy last ended.
     pub fn idle_for(&self) -> Duration {
         Duration::from_millis(now_ms().saturating_sub(self.last_done_ms.load(Ordering::Relaxed)))
+    }
+
+    /// Since a request to copy `k` last ended (or it started).
+    pub fn copy_idle_for(&self, k: usize) -> Duration {
+        Duration::from_millis(now_ms().saturating_sub(self.slots[k].last_done_ms.load(Ordering::Relaxed)))
     }
 
     pub fn mark_removed(&self) {

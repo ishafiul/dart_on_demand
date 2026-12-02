@@ -118,7 +118,7 @@ async fn route(node: &Node, ctx: &ConnCtx, req: Request<Incoming>, rl: &mut ReqL
     let mut retried = false;
     loop {
         let (instance, cold, before) = enter(node, &app, retried, rl).await?;
-        let in_flight = InFlight(app.clone());
+        let in_flight = InFlight(app.clone(), instance.copy);
         measure(rl, &app, &instance, before);
         if cold {
             rl.note = "cold start".into();

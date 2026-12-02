@@ -21,12 +21,12 @@ const SOCKET_WAIT: Duration = Duration::from_secs(10);
 
 pub struct Delivery(pub Weak<Node>);
 
-/// Leaves the app when the delivery ends, however it ends.
+/// Leaves the app's copy 0 when the delivery ends, however it ends.
 struct Entered(Arc<App>);
 
 impl Drop for Entered {
     fn drop(&mut self) {
-        self.0.leave();
+        self.0.leave(0);
     }
 }
 
@@ -42,7 +42,8 @@ impl Deliver for Delivery {
 
 async fn deliver(node: &Node, name: &str, req: ObjReq) -> Result<ObjResp, String> {
     let app = node.apps.get(name).ok_or_else(|| format!("no app {name} on this node"))?;
-    if app.try_enter().is_none() {
+    // Objects run in copy 0 only, so each lives in one process.
+    if app.try_enter_copy(0).is_none() {
         match node.supervisor.ensure_running(&app, &node.apps).await {
             Ensured::Ready { .. } => {}
             Ensured::Gone => return Err(format!("app {name} is gone")),
