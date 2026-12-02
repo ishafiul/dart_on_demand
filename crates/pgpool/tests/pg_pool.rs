@@ -5,37 +5,18 @@
 //! docker run -d --name dod-pg-test -e POSTGRES_PASSWORD=pw -e POSTGRES_USER=shop \
 //!   -e POSTGRES_DB=orders -p 127.0.0.1:55432:5432 postgres:17
 //! PG_TEST_URL='postgres://shop:pw@127.0.0.1:55432/orders?sslmode=disable' \
-//!   cargo test -p runtime --test pg_pool -- --test-threads=1
+//!   cargo test -p pgpool --test pg_pool -- --test-threads=1
 //! ```
 
 use std::collections::BTreeMap;
 use std::sync::Arc;
 use std::time::{Duration, Instant};
 
-use runtime::catalog::{AppSpec, Limits, Listen};
-use runtime::pg::{PgConfig, Postgres};
+use pgpool::{AppDbs, PgConfig, Postgres};
 use store::settings::PostgresBinding;
 
 fn url() -> Option<String> {
     std::env::var("PG_TEST_URL").ok().filter(|u| !u.is_empty())
-}
-
-fn spec(app: &str, url: &str, max: usize) -> AppSpec {
-    AppSpec {
-        name: app.into(),
-        artifact: "/nonexistent.aot".into(),
-        limits: Limits::default(),
-        env: BTreeMap::from([("DB".to_string(), url.to_string())]),
-        listen: Listen::Socket,
-        args: vec![],
-        version: None,
-        idle_timeout: None,
-        max_copies: None,
-        max_in_flight: None,
-        kv: vec![],
-        objects: vec![],
-        postgres: vec![PostgresBinding { binding: "DB".into(), max_connections: Some(max) }],
-    }
 }
 
 fn config() -> PgConfig {
@@ -49,9 +30,12 @@ fn config() -> PgConfig {
 }
 
 /// A node pool serving `app` in a fresh folder; returns the app's variables.
-async fn serve(pg: &Arc<Postgres>, app: &str, url: &str, max: usize) -> (runtime::pg::Serving, BTreeMap<String, String>, tempdir::Dir) {
+async fn serve(pg: &Arc<Postgres>, app: &str, url: &str, max: usize) -> (pgpool::Serving, BTreeMap<String, String>, tempdir::Dir) {
     let dir = tempdir::Dir::new();
-    let (serving, env) = pg.serve(&spec(app, url, max), dir.path()).unwrap();
+    let env = BTreeMap::from([("DB".to_string(), url.to_string())]);
+    let bindings = [PostgresBinding { binding: "DB".into(), max_connections: Some(max) }];
+    let dbs = AppDbs { app, bindings: &bindings, env: &env, network: true };
+    let (serving, env) = pg.serve(&dbs, dir.path()).unwrap();
     (serving, env, dir)
 }
 
@@ -72,7 +56,7 @@ async fn pools_resets_and_isolates() {
     let (_s, env, _d) = serve(&pg, "shop", &url, 1).await;
 
     // The real password never reaches the app.
-    let real = runtime::pg::url::DbUrl::parse("DB", &url).unwrap();
+    let real = pgpool::url::DbUrl::parse("DB", &url).unwrap();
     assert!(env.values().all(|v| !v.contains(&real.password)));
     assert!(env["DB"].contains("host=") && env["DB"].contains("sslmode=disable"));
 

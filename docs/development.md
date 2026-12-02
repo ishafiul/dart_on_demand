@@ -33,12 +33,15 @@ Test CPU and memory with the `busy` app: `curl 'busy.localhost:8080/?ms=3000&mb=
 
 ## Code
 
-The repo root is a Cargo workspace with four crates; binaries go to `target/release/`:
+The repo root is a Cargo workspace; binaries go to `target/release/`:
 
 - `crates/runtime/`: the node, split into config, telemetry, catalog, launcher, upstream, apps, proxy and node.
+- `crates/platform/`: kv stores and durable objects, which apps reach on their platform socket.
+- `crates/pgpool/`: the Postgres connection pool.
+- `crates/nodelog/`: the node's log lines, shared by the three above.
 - `crates/store/`: the bucket format, shared by the node and the CLI: the blob store, the layout (builds, versions, live version) and the app settings format.
 - `crates/cli/`: `dod`, the CLI. It depends only on `store`, not on the node.
 - `crates/api/`: the deploy service: axum, SeaORM (SQLite), OpenAPI from utoipa. Each feature (`users`, `tokens`, `teams`, `apps`) has handlers (HTTP), a service (rules and permissions) and a repo (queries). Its tests run the whole router against an in-memory database and a directory bucket.
 - `web/`: the landing page and the control panel. It uses TanStack Start, a shadcn/ui design system, and an API client that Orval generates from `crates/api`'s OpenAPI document. See [web/README.md](../web/README.md).
 
- [crates/runtime/ARCHITECTURE.md](../crates/runtime/ARCHITECTURE.md) shows how a request flows, the rules that keep it correct, and where planned features (load shedding, several instances, deploys, isolation, several nodes) plug in. Run the unit tests with `cargo test --workspace`. The Postgres pool's tests need a database: see the top of `crates/runtime/tests/pg_pool.rs`.
+ [crates/runtime/ARCHITECTURE.md](../crates/runtime/ARCHITECTURE.md) shows how a request flows, the rules that keep it correct, and where planned features (load shedding, several instances, deploys, isolation, several nodes) plug in. Run the unit tests with `cargo test --workspace`. The Postgres pool's tests need a database: see the top of `crates/pgpool/tests/pg_pool.rs`.

@@ -28,7 +28,7 @@ pub struct Node {
 
 impl Node {
     pub fn new(cfg: Config) -> Result<Node, String> {
-        let platform = Platform::open(&cfg)?;
+        let platform = Platform::open(&cfg.platform())?;
         let catalog: Arc<dyn Catalog> = match &cfg.bucket {
             Some(url) => {
                 // dartaotruntime is <sdk>/bin/dartaotruntime; the SDK has a `version` file.

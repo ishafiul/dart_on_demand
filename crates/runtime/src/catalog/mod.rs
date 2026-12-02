@@ -71,6 +71,16 @@ pub trait Removals: Send + Sync {
     fn keep_only(&self, live: &[String]);
 }
 
+impl Removals for crate::platform::Platform {
+    fn removed(&self, apps: &[String]) {
+        crate::platform::Platform::removed(self, apps)
+    }
+
+    fn keep_only(&self, live: &[String]) {
+        crate::platform::Platform::keep_only(self, live)
+    }
+}
+
 pub trait Catalog: Send + Sync {
     /// Whether an app called `name` exists (cheap; checked on first request).
     fn exists(&self, name: &str) -> bool;

@@ -77,6 +77,23 @@ pub struct Config {
     pub default_limits: Limits,
 }
 
+impl Config {
+    /// What the platform (kv, durable objects) needs of these.
+    pub fn platform(&self) -> crate::platform::PlatformConfig {
+        crate::platform::PlatformConfig {
+            data_dir: self.data_dir.clone(),
+            bucket: self.bucket.clone(),
+            kv_bucket: self.kv_bucket.clone(),
+            peer_listen: self.peer_listen.clone(),
+            peer_url: self.peer_url.clone(),
+            peer_token: self.peer_token.clone(),
+            kv_durability: self.kv_durability,
+            kv_release: self.kv_release,
+            kv_write_limit: self.kv_write_limit,
+        }
+    }
+}
+
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
 pub enum SandboxMode {
     /// The best sandbox this machine offers; none if there is none (logged).

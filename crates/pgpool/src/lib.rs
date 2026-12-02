@@ -33,7 +33,19 @@ use tokio::task::JoinHandle;
 use self::pool::Pool;
 use self::proto::{First, Framer};
 use self::url::DbUrl;
-use crate::catalog::AppSpec;
+use store::settings::PostgresBinding;
+
+/// One app process asking for its databases.
+pub struct AppDbs<'a> {
+    pub app: &'a str,
+    /// Its `[[postgres]]` bindings.
+    pub bindings: &'a [PostgresBinding],
+    /// Its environment and secrets: each binding's real URL is here, under
+    /// the binding's name.
+    pub env: &'a BTreeMap<String, String>,
+    /// It may use the network (so it gets the loopback TCP port too).
+    pub network: bool,
+}
 
 /// The node's pool settings (`RUNTIME_PG_*`).
 #[derive(Clone, Debug)]
@@ -157,15 +169,15 @@ impl Postgres {
 
     /// For an app process starting in `dir`: a socket per `[[postgres]]`
     /// binding, and the variables that replace the real URLs.
-    pub fn serve(self: &Arc<Self>, spec: &AppSpec, dir: &Path) -> Result<(Serving, BTreeMap<String, String>), String> {
+    pub fn serve(self: &Arc<Self>, spec: &AppDbs, dir: &Path) -> Result<(Serving, BTreeMap<String, String>), String> {
         let mut handles = Vec::new();
         let mut env = BTreeMap::new();
-        for (i, b) in spec.postgres.iter().enumerate() {
+        for (i, b) in spec.bindings.iter().enumerate() {
             let name = &b.binding;
             let raw = spec.env.get(name).ok_or_else(|| {
                 format!("postgres {name}: its URL isn't set; set it as a secret: dod env set {name} postgres://user:password@host/database")
             })?;
-            let (pool, token) = self.pool_for(&spec.name, name, b.max_connections, raw)?;
+            let (pool, token) = self.pool_for(spec.app, name, b.max_connections, raw)?;
             let sock_dir = dir.join(format!("pg{i}"));
             std::fs::create_dir_all(&sock_dir).map_err(|e| format!("create {}: {e}", sock_dir.display()))?;
             let sock = sock_dir.join(".s.PGSQL.5432");
@@ -177,7 +189,7 @@ impl Postgres {
                     tokio::spawn(me.clone().session(s, Some(pool.clone())));
                 }
             }));
-            let u = &self.pools.lock().unwrap()[&(spec.name.clone(), name.clone())].url;
+            let u = &self.pools.lock().unwrap()[&(spec.app.to_string(), name.clone())].url;
             let (user, db) = (enc(&u.user), enc(&u.database));
             let sock_s = sock.display().to_string();
             // package:postgres takes the socket file itself as host.
@@ -186,7 +198,7 @@ impl Postgres {
             env.insert(format!("{name}_SOCKET_DIR"), sock_dir.display().to_string());
             env.insert(format!("{name}_USER"), u.user.clone());
             env.insert(format!("{name}_NAME"), u.database.clone());
-            if let (Some(tcp), true) = (self.tcp_addr(), spec.limits.network) {
+            if let (Some(tcp), true) = (self.tcp_addr(), spec.network) {
                 env.insert(format!("{name}_HOST"), tcp.ip().to_string());
                 env.insert(format!("{name}_PORT"), tcp.port().to_string());
                 env.insert(format!("{name}_PASSWORD"), token.clone());

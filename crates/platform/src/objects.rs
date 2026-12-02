@@ -126,7 +126,7 @@ pub struct Objects {
     deliver: OnceLock<Arc<dyn Deliver>>,
     agent: ureq::Agent,
     pub(crate) token: Option<String>,
-    pub(crate) sockets: super::sockets::Registry,
+    pub sockets: super::sockets::Registry,
     pub(crate) alarms: super::alarms::Schedule,
 }
 
@@ -421,7 +421,7 @@ fn parse_ops(body: &[u8]) -> Result<Vec<Op>, KvError> {
         .collect()
 }
 
-pub(crate) fn respond(r: ObjResp) -> Response<Full<Bytes>> {
+pub fn respond(r: ObjResp) -> Response<Full<Bytes>> {
     let mut b = Response::builder().status(StatusCode::from_u16(r.status).unwrap_or(StatusCode::BAD_GATEWAY));
     for (k, v) in r.headers {
         if k.eq_ignore_ascii_case(NODE_ERROR) || k.to_ascii_lowercase().starts_with("x-dod-ws-") || !hop(&k) {

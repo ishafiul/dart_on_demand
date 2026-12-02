@@ -28,7 +28,7 @@ use percent_encoding::{utf8_percent_encode, NON_ALPHANUMERIC};
 use tokio::net::TcpListener;
 
 use super::{Action, Entry, Kv, KvError, Outcome, Page, MOVED};
-use crate::telemetry::log::{log, Event};
+use nodelog::log::{log, Event};
 
 pub struct Client {
     agent: ureq::Agent,
@@ -121,7 +121,7 @@ pub fn may_have_reached(e: &ureq::Error) -> bool {
 
 /// Answers other nodes' requests on `listener`: kv (`/kv/...`) and, with
 /// `objects`, durable objects (`/do/...`).
-pub async fn serve(listener: TcpListener, kv: Arc<Kv>, objects: Option<Arc<crate::platform::objects::Objects>>, token: String) {
+pub async fn serve(listener: TcpListener, kv: Arc<Kv>, objects: Option<Arc<crate::objects::Objects>>, token: String) {
     let token = Arc::new(format!("Bearer {token}"));
     loop {
         let Ok((stream, _)) = listener.accept().await else { continue };
@@ -135,20 +135,20 @@ pub async fn serve(listener: TcpListener, kv: Arc<Kv>, objects: Option<Arc<crate
                         v.len() == token.len() && v.iter().zip(token.as_bytes()).fold(0, |d, (a, b)| d | (a ^ b)) == 0
                     });
                     if !ok {
-                        return Ok::<_, hyper::Error>(crate::platform::error(hyper::StatusCode::UNAUTHORIZED, "bad peer token"));
+                        return Ok::<_, hyper::Error>(crate::error(hyper::StatusCode::UNAUTHORIZED, "bad peer token"));
                     }
                     let path = req.uri().path().to_string();
                     if let (Some(o), true) = (&objects, path.starts_with("/do/")) {
-                        return Ok(crate::platform::objects::peer_http(o, &path, req).await);
+                        return Ok(crate::objects::peer_http(o, &path, req).await);
                     }
                     if let (Some(o), true) = (&objects, path.starts_with("/ws/")) {
-                        return Ok(crate::platform::sockets::peer_tunnel(o, &path, req));
+                        return Ok(crate::sockets::peer_tunnel(o, &path, req));
                     }
                     let Some((app, rest)) = path.strip_prefix("/kv/").and_then(|r| r.split_once('/')) else {
-                        return Ok(crate::platform::error(hyper::StatusCode::NOT_FOUND, "no such endpoint"));
+                        return Ok(crate::error(hyper::StatusCode::NOT_FOUND, "no such endpoint"));
                     };
                     let (app, rest) = (app.to_string(), rest.to_string());
-                    Ok(crate::platform::kv_http(kv, app, &rest, None, true, req).await)
+                    Ok(crate::kv_http(kv, app, &rest, None, true, req).await)
                 }
             });
             if let Err(e) = http1::Builder::new().serve_connection(TokioIo::new(stream), svc).with_upgrades().await {

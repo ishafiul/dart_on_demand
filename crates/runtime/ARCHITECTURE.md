@@ -40,6 +40,12 @@ The CLI never talks to a node, and nodes never write to the bucket. Several node
 
 ## Modules of the node
 
+The node uses three crates of its own, beside the node itself:
+
+- `crates/platform/`: what apps reach on their platform socket: kv stores and durable objects (with alarms and held WebSockets), owned by one node at a time and kept in the bucket. The node re-exports it as `runtime::platform`.
+- `crates/pgpool/`: the Postgres pool (`runtime::pg`).
+- `crates/nodelog/`: the log lines and number formatting all of them use (`runtime::telemetry::{log, format}`).
+
 Each layer depends only on the layers above it.
 
 ```
@@ -47,9 +53,7 @@ runtime/src/
   main.rs            entry point: config, run the node, exit on error
   lib.rs             module overview
   config.rs          RUNTIME_* settings
-  telemetry/         used by every layer
-    log.rs           console log: lock-free queue, one writer thread
-    format.rs        ms / MB / durations / rates for log lines
+  telemetry/         used by every layer (log and format come from nodelog)
     procstat.rs      CPU time and RSS of a process (one syscall)
   catalog/           Catalog trait: which apps exist, what to run, which version is live
     dir.rs           DirCatalog: apps/<name>.aot + optional apps/<name>.toml (development)
@@ -103,7 +107,7 @@ runtime/src/
 - **Copies come and go without cutting a request.** Every 500 ms the reaper measures the CPU each app's open copies used (`apps/scale.rs`). Each copy counts up to one core (less with a `cpu` limit), since Dart's garbage collector threads can push a busy copy past one. When they used at least 75% of that for two ticks in a row while serving requests, it starts copies up to `max_copies`: enough for each to be about 60% busy, or half as many again when all are at 95% or more (the real demand is then unknown). When one copy fewer would be at most 60% busy for 10 s, it closes the highest copy's gate, and stops it once its requests (and WebSockets) are done. Idle copies stop from the highest down, so copy 0 stops last.
 - **A flood gets 503, not a queue.** `handler::shed` refuses a request when the copy it entered (the least busy) already has `max_in_flight` requests, not counting its open WebSockets (`App::socket`), and answers `503` with `Retry-After: 1`.
 - **Copies share the machine.** The reaper adds none past `RUNTIME_EXTRA_COPIES` (all apps together), none while the machine's CPU is 90% in use, and none for an app serving its own WebSockets unless its settings set `max_copies` (`Supervisor::may_grow`).
-- **Postgres connections outlive the app.** `pg/` keeps one pool per app and `[[postgres]]` binding (never shared between apps), and serves it on a Unix socket in each copy's folder (and a loopback port with a per-app password). A session holds one server connection; the relay follows message frames both ways (`proto::Framer`) to know when every query has its ReadyForQuery, and only then resets the connection (`ROLLBACK`, `DISCARD ALL`) for reuse; otherwise it closes it. Hosts are resolved and checked once (`pg::addr`), and TLS checks certificates unless the URL says `sslmode=require` or `disable`.
+- **Postgres connections outlive the app.** `pgpool` keeps one pool per app and `[[postgres]]` binding (never shared between apps), and serves it on a Unix socket in each copy's folder (and a loopback port with a per-app password). A session holds one server connection; the relay follows message frames both ways (`proto::Framer`) to know when every query has its ReadyForQuery, and only then resets the connection (`ROLLBACK`, `DISCARD ALL`) for reuse; otherwise it closes it. Hosts are resolved and checked once (`pg::addr`), and TLS checks certificates unless the URL says `sslmode=require` or `disable`.
 - **Durable objects run in copy 0 only,** so each object still lives in one process. Object requests enter copy 0 (`App::try_enter_copy(0)`), and `ensure_running` always starts copy 0. Each copy has its own private folder (`a<id>c<k>/`), cgroup and connection pool.
 - **A version change never cuts a request.** When the catalog's version differs from the running one (or the app was removed), the reaper takes the app's lock, closes every copy's gate, waits for requests in flight (up to the request timeout), then stops the processes. New requests wait on the lock and start the new version.
 - **An app process starts with nothing it wasn't given.** Its environment is cleared (only `APP_*`, `HOME`, `TMPDIR`, `PATH`, `RUST_HTTP_LIB` and its `[env]`). It joins its cgroup before `exec`, and every start gets a fresh private folder `a<id>/`. Inside bubblewrap, the supervisor tracks the app's own pid, not the wrapper's, for signals and stats.

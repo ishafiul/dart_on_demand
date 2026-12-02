@@ -29,7 +29,7 @@ use tokio_tungstenite::WebSocketStream;
 
 use super::kv::cell::Cell;
 use super::objects::{ObjReq, Objects, Target};
-use crate::telemetry::log::{log, Event};
+use nodelog::log::{log, Event};
 
 /// Largest message, either way.
 pub const MAX_MESSAGE: usize = 1 << 20;
@@ -414,7 +414,7 @@ pub(crate) fn peer_tunnel(
 impl Objects {
     /// Relays an upgraded client connection to the owner node holding its
     /// socket `id` (see [`peer_tunnel`]).
-    pub(crate) async fn tunnel<S>(&self, addr: &str, id: &str, mut client: S) -> Result<(), String>
+    pub async fn tunnel<S>(&self, addr: &str, id: &str, mut client: S) -> Result<(), String>
     where
         S: AsyncRead + AsyncWrite + Unpin + Send + 'static,
     {

@@ -36,8 +36,7 @@ use percent_encoding::percent_decode_str;
 use tokio::net::UnixListener;
 use tokio::task::JoinHandle;
 
-use crate::config::Config;
-use crate::telemetry::log::{cont, log, Event};
+use nodelog::log::{cont, log, Event};
 use kv::{Action, Kv, KvConfig, KvError, Outcome};
 
 /// The node's storage, shared by every app's socket.
@@ -55,10 +54,28 @@ impl Drop for Serving {
     }
 }
 
+/// What the platform needs from the node's settings (`RUNTIME_*`).
+#[derive(Clone, Debug)]
+pub struct PlatformConfig {
+    /// `RUNTIME_DATA`: this node's id, and its copy of the cells it owns.
+    pub data_dir: std::path::PathBuf,
+    /// `RUNTIME_BUCKET`: where deploys live; kv data too, unless `kv_bucket`.
+    pub bucket: Option<String>,
+    /// `RUNTIME_KV_BUCKET`.
+    pub kv_bucket: Option<String>,
+    /// `RUNTIME_PEER_LISTEN`, `RUNTIME_PEER_URL`, `RUNTIME_PEER_TOKEN`.
+    pub peer_listen: Option<String>,
+    pub peer_url: Option<String>,
+    pub peer_token: Option<String>,
+    pub kv_durability: kv::Durability,
+    pub kv_release: Duration,
+    pub kv_write_limit: Option<u64>,
+}
+
 impl Platform {
     /// Opens kv on the node's bucket (or, without one, a directory in
     /// `RUNTIME_DATA`), and listens for other nodes if configured.
-    pub fn open(cfg: &Config) -> Result<Arc<Platform>, String> {
+    pub fn open(cfg: &PlatformConfig) -> Result<Arc<Platform>, String> {
         let node = kv::node_id(&cfg.data_dir)?;
         let store = match cfg.kv_bucket.as_ref().or(cfg.bucket.as_ref()) {
             Some(url) => store::blob::open(url)?,
@@ -235,8 +252,9 @@ async fn kv_request(
     })
 }
 
-impl crate::catalog::Removals for Platform {
-    fn removed(&self, apps: &[String]) {
+impl Platform {
+    /// Deletes what removed apps stored (in the background).
+    pub fn removed(&self, apps: &[String]) {
         for app in apps {
             let kv = self.kv.clone();
             let app = app.clone();
@@ -248,7 +266,9 @@ impl crate::catalog::Removals for Platform {
         }
     }
 
-    fn keep_only(&self, live: &[String]) {
+    /// Deletes what any app not in `live` stored: apps removed while the
+    /// node was down.
+    pub fn keep_only(&self, live: &[String]) {
         match self.kv.apps() {
             Ok(apps) => self.removed(&apps.into_iter().filter(|a| !live.contains(a)).collect::<Vec<_>>()),
             Err(e) => log(Event::Warn, "-", format!("kv: {e}")),

@@ -30,7 +30,7 @@ use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
 use store::blob::BlobStore;
 
-use crate::telemetry::log::{log as say, Event};
+use nodelog::log::{log as say, Event};
 use cell::{Cell, Opened};
 use log::{plan, valid_snap, LogName, Op, Segment, SnapName};
 use owner::{Lease, Owner};
