@@ -15,6 +15,8 @@ Every setting is an environment variable. On a server installed with `install.sh
 | `RUNTIME_AOT_BIN` | `$DART_SDK/bin/dartaotruntime` (set by `run.sh`) |
 | `RUNTIME_IDLE_TIMEOUT` | 20 s: how long an app runs without requests before it stops; an app can set its own `idle_timeout` |
 | `RUNTIME_MAX_COPIES` | half the cores (at least 1, at most 16): how many copies of one busy app may run; an app can set its own `max_copies` (see [Busy apps](isolation.md#busy-apps-more-copies)) |
+| `RUNTIME_EXTRA_COPIES` | the cores minus 2: how many copies beyond their first all apps together may run, so busy apps leave CPU for the node and each other |
+| `RUNTIME_MAX_IN_FLIGHT` | 1000: requests one copy of an app works on at once; more get 503 with `Retry-After: 1` (WebSockets don't count); an app can set its own `max_in_flight` (see [Too many requests](isolation.md#too-many-requests)) |
 | `RUNTIME_APPS_MEMORY` | `75%` of the machine's memory; or a size like `6GB`, or `none`: how much all apps together may use. Over it, idle apps stop before their timeout, the least recently used first |
 | `RUNTIME_STARTUP_TIMEOUT` | 10 s |
 | `RUNTIME_REQUEST_TIMEOUT` | 30 s |

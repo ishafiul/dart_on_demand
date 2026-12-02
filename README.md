@@ -61,6 +61,7 @@ Measured on an M4 Mac and in a Linux test server. Details in [Performance](docs/
 - ✅ WebSockets, including sockets that keep working while the app sleeps
 - ✅ Per-app limits: memory, CPU, open files, network on or off
 - ✅ Busy apps get more copies on the same machine, and go back to one (then zero) when it's quiet
+- ✅ A flood gets a quick "busy, try again" instead of slowing everything down
 
 **For you, running it**
 - ✅ A one-line installer for Linux servers
