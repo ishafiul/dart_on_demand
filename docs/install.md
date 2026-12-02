@@ -2,6 +2,14 @@
 
 You need a Linux server with systemd: Debian, Ubuntu or Fedora, on x86_64 or arm64, with about 4 GB of memory for the build.
 
+**No domain yet?** Start without one (see [No domain yet](#no-domain-yet)):
+
+```sh
+curl -fsSL https://raw.githubusercontent.com/ishafiul/dart_on_demand/main/install.sh | sudo bash -s -- --listen 0.0.0.0
+```
+
+**With a domain:**
+
 ```sh
 curl -fsSL https://raw.githubusercontent.com/ishafiul/dart_on_demand/main/install.sh | sudo bash -s -- \
   --admin-email you@example.com \
@@ -24,17 +32,33 @@ When it's done, it prints a link for the admin to set a password, and two servic
 |---|---|---|
 | `--admin-email EMAIL` | the first admin account | asked on the terminal |
 | `--public-url URL` | where people open the console and API | `http://<listen address>:8100` |
-| `--apps-url PATTERN` | where apps are reached, with `{app}` for the name | `http://{app}.localhost:8080` |
+| `--apps-url PATTERN` | where apps are reached, with `{app}` for the name | `http://{app}.<ip>.sslip.io:8080` with `--listen 0.0.0.0`, else `http://{app}.localhost:8080` |
 | `--listen ADDR` | the address both services listen on | `127.0.0.1` |
+| `--public-ip IP` | the server's public IPv4 address, used with `--listen 0.0.0.0` | found by the installer |
 | `--branch NAME` | the git branch to build | `main` |
 | `--uninstall` | removes the services and programs, keeps settings and data | |
 | `--uninstall --purge` | removes everything | |
 
 `--public-url` and `--apps-url` apply to the first install. After that, edit `/etc/dod/dod.env`.
 
+## No domain yet
+
+DNS only turns names into IP addresses, so you never need a DNS record per app or per port. Until you have a domain, `--listen 0.0.0.0` with no URLs works out of the box:
+
+- **Console:** `http://<server ip>:8100`
+- **Apps:** `http://<app>.<server ip>.sslip.io:8080`, for example `http://shop.203.0.113.5.sslip.io:8080`
+
+[sslip.io](https://sslip.io) is a free service that answers any name ending in an IP address with that IP, so these names reach your server with no setup. The node takes the app's name from the first part of the address. A bare IP can't name an app, which is why apps need a name like this.
+
+The installer finds the server's public IP by itself. If it picks the wrong one (for example a private address), pass `--public-ip`. Open ports 8100 and 8080 in your cloud firewall.
+
+This is plain HTTP, meant for trying it out. Don't use real passwords over the internet without HTTPS.
+
+**Adding a domain later:** point `deploy.example.com` and `*.example.com` at the server (two DNS records, once), set up HTTPS (below), then change `API_PUBLIC_URL`, `API_APP_URL` and `RUNTIME_PUBLIC_URL` in `/etc/dod/dod.env` and run `sudo systemctl restart dod-api dod-node`. Your apps and accounts stay. Invite links you already sent still point to the old address.
+
 ## HTTPS
 
-Both services listen on 127.0.0.1, so nothing is reachable from outside until you put a proxy or tunnel in front. Point:
+By default both services listen on 127.0.0.1, so nothing is reachable from outside until you put a proxy or tunnel in front. Point:
 
 - your console address (`deploy.example.com`) to `127.0.0.1:8100`
 - your apps' addresses (`*.example.com`) to `127.0.0.1:8080`
