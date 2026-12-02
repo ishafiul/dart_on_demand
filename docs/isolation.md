@@ -26,7 +26,7 @@ binding = "CACHE"
 Sections (`[env]`, `[[kv]]`) go after the plain keys: in TOML, a key written after a section header belongs to that section, so `idle_timeout` below `[[kv]]` is read as a field of the store and refused.
 
 On every platform:
-- **Clean environment.** The app gets only `APP_SOCKET` (or `PORT`), `DOD_PLATFORM_SOCKET`, `DOD_OBJECT_SOCKET`, `APP_NAME`, `APP_URL`, `APP_HOST`, `APP_PUBLIC_PORT`, `APP_SCHEME`, `APP_COPY`, `HOME`, `TMPDIR`, `PATH`, `RUST_HTTP_LIB` and its own `[env]`, never the runtime's environment.
+- **Clean environment.** The app gets only `APP_SOCKET` (or `PORT`), `DOD_PLATFORM_SOCKET`, `DOD_OBJECT_SOCKET`, `APP_NAME`, `APP_URL`, `APP_HOST`, `APP_PUBLIC_PORT`, `APP_SCHEME`, `APP_COPY`, `HOME`, `TMPDIR`, `PATH`, `RUST_HTTP_LIB`, its databases' local URLs ([Postgres](postgres.md)) and its own `[env]`, never the runtime's environment.
 - **Private directory.** Its working directory, `HOME` and `TMPDIR` are a fresh private folder, removed when the process stops.
 - **Limits** on open files (`RLIMIT_NOFILE`), and no core dumps.
 - **Memory limit.** An app over its memory limit is killed and restarts on the next request (`limit` in the log).

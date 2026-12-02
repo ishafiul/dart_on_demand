@@ -66,4 +66,6 @@ SERVERPOD_API_SERVER_PUBLIC_SCHEME = "${APP_SCHEME}"
 # dod env set SERVERPOD_SERVICE_SECRET, SERVERPOD_DATABASE_PASSWORD, ...
 ```
 
+Or let the node keep its database connections warm, so a woken server doesn't log in again: see [Postgres](postgres.md) (the `[[postgres]]` binding and the `SERVERPOD_DATABASE_*` lines).
+
 Leave the Insights and web server ports unset: only the API port is served. Run database migrations separately (`--apply-migrations`), not on every cold start. Future calls run only while the app is awake. Serverpod's SQLite needs a native library that `dod` builds leave out (build hooks), so use Postgres. A working project is in `examples/serverpod_hello`.

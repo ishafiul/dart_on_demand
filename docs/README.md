@@ -13,6 +13,7 @@
 - [Env and secrets](secrets.md): `dod env`, encrypted and write-only
 - [Storing data (KV)](kv.md): key-value stores for your app
 - [Durable objects and WebSockets](durable-objects.md): exact state, alarms, sleeping sockets
+- [Postgres](postgres.md): the node's connection pool, so waking up doesn't mean reconnecting
 
 **Working on Dart on Demand**
 - [Develop locally](development.md): build, run, and how the code is laid out
