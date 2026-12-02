@@ -24,6 +24,7 @@ pub const CLIENT_ID: &str = "dod";
 #[derive(Clone)]
 pub struct LoginService {
     db: DatabaseConnection,
+    throttle: std::sync::Arc<super::throttle::Throttle>,
     /// `https://deploy.example.com`, for links in invites.
     pub public_url: String,
 }
@@ -56,7 +57,7 @@ fn device_name(d: &str) -> String {
 
 impl LoginService {
     pub fn new(db: DatabaseConnection, public_url: String) -> LoginService {
-        LoginService { db, public_url: public_url.trim_end_matches('/').to_string() }
+        LoginService { db, throttle: Default::default(), public_url: public_url.trim_end_matches('/').to_string() }
     }
 
     /// Cookies get `Secure` when the service is reached over HTTPS.
@@ -66,8 +67,12 @@ impl LoginService {
 
     /// The user, if the email and password match. One message for every
     /// failure, and the same time spent, so it doesn't reveal accounts.
-    pub async fn password_login(&self, email: &str, pw: &str) -> ApiResult<user::Model> {
+    /// Throttled per account and per `client` (see `throttle`).
+    pub async fn password_login(&self, email: &str, pw: &str, client: Option<std::net::IpAddr>) -> ApiResult<user::Model> {
         let email = email.trim().to_lowercase();
+        let wait = |secs: u64| ApiError::TooMany(format!("too many failed sign-ins; try again in {} minutes", secs.div_ceil(60)), secs);
+        self.throttle.check(&email, client).map_err(wait)?;
+        let _turn = self.throttle.turn().await.ok_or(ApiError::TooMany("too many sign-ins at once; try again".into(), 5))?;
         let u = users::repo::by_email(&self.db, &email).await?;
         let (stored, pw2) = (u.as_ref().and_then(|u| u.password_hash.clone()), pw.to_string());
         let ok = tokio::task::spawn_blocking(move || match stored {
@@ -79,9 +84,14 @@ impl LoginService {
         })
         .await
         .map_err(|e| ApiError::Internal(e.to_string()))?;
+        drop(_turn);
         match u {
-            Some(u) if ok => Ok(u),
+            Some(u) if ok => {
+                self.throttle.succeeded(&email);
+                Ok(u)
+            }
             _ => {
+                self.throttle.failed(&email, client);
                 tokio::time::sleep(std::time::Duration::from_millis(300)).await;
                 Err(ApiError::Unauthorized)
             }

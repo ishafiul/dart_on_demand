@@ -21,6 +21,9 @@ pub enum ApiError {
     Conflict(String),
     #[error("{0}")]
     TooLarge(String),
+    /// Throttled: the message, and seconds until trying again is allowed.
+    #[error("{0}")]
+    TooMany(String, u64),
     /// The bucket failed; the details are logged, not sent.
     #[error("bucket: {0}")]
     Bucket(String),
@@ -38,7 +41,7 @@ pub struct ErrorBody {
     /// For people: what went wrong and what to do.
     pub error: String,
     /// For programs: `bad_request`, `unauthorized`, `forbidden`,
-    /// `not_found`, `conflict`, `too_large`, `unavailable`, `internal`.
+    /// `not_found`, `conflict`, `too_large`, `too_many`, `unavailable`, `internal`.
     pub code: String,
 }
 
@@ -51,6 +54,7 @@ impl ApiError {
             ApiError::NotFound(_) => (StatusCode::NOT_FOUND, "not_found"),
             ApiError::Conflict(_) => (StatusCode::CONFLICT, "conflict"),
             ApiError::TooLarge(_) => (StatusCode::PAYLOAD_TOO_LARGE, "too_large"),
+            ApiError::TooMany(..) => (StatusCode::TOO_MANY_REQUESTS, "too_many"),
             ApiError::Bucket(_) => (StatusCode::SERVICE_UNAVAILABLE, "unavailable"),
             ApiError::Db(_) | ApiError::Internal(_) => (StatusCode::INTERNAL_SERVER_ERROR, "internal"),
         }
@@ -72,6 +76,9 @@ impl IntoResponse for ApiError {
             other => other.to_string(),
         };
         let mut resp = (status, Json(ErrorBody { error, code: code.into() })).into_response();
+        if let ApiError::TooMany(_, secs) = &self {
+            resp.headers_mut().insert(header::RETRY_AFTER, secs.to_string().parse().unwrap());
+        }
         if status == StatusCode::UNAUTHORIZED {
             resp.headers_mut().insert(header::WWW_AUTHENTICATE, "Bearer".parse().unwrap());
         }
