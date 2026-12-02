@@ -30,7 +30,9 @@ pub async fn report(node: Arc<Node>) {
     loop {
         tokio::time::sleep(st.cfg.stats_interval).await;
         let apps = st.apps.all();
-        let running: Vec<(Arc<App>, Arc<Instance>)> = apps.iter().filter_map(|a| a.instance().map(|i| (a.clone(), i))).collect();
+        // One row per running copy.
+        let running: Vec<(Arc<App>, Arc<Instance>)> =
+            apps.iter().flat_map(|a| a.instances().into_iter().map(move |i| (a.clone(), i))).collect();
         let secs = last_at.elapsed().as_secs_f64().max(0.001);
         last_at = Instant::now();
         let mut rate = HashMap::new();
@@ -53,6 +55,8 @@ pub async fn report(node: Arc<Node>) {
             sys.process(Pid::from_u32(p)).map(|pr| (pr.cpu_usage(), pr.memory())).unwrap_or_default()
         };
         let (me_cpu, me_mem) = usage(std::process::id());
+        // Rows of one app are next to each other.
+        let apps_running = running.iter().enumerate().filter(|(n, (a, _))| *n == 0 || !Arc::ptr_eq(a, &running[n - 1].0)).count();
         let mut rows = Vec::new();
         let (mut cpu, mut mem) = (me_cpu, me_mem);
         let total_rate: f64 = rate.values().sum();
@@ -61,17 +65,20 @@ pub async fn report(node: Arc<Node>) {
             let (c, m) = usage(pid);
             cpu += c;
             mem += m;
-            let active = a.in_flight();
+            let active = a.copy_in_flight(l.copy);
             let state = if active > 0 {
                 format!("serving {active}")
             } else {
-                let left = st.supervisor.idle_timeout_for(&l.spec).saturating_sub(a.idle_for());
+                let left = st.supervisor.idle_timeout_for(&l.spec).saturating_sub(a.copy_idle_for(l.copy));
                 format!("idle, stops in {}", dur(left))
             };
             let crashes = a.counters.crashes.load(Ordering::Relaxed);
             rows.push(format!(
                 "{:<8}  pid {pid:<6}  up {:>6}  cpu {:>6.1}%  mem {:>16}  reqs {:<5} {:>9}  conns {:<3}  {state}{}",
-                a.name(),
+                match l.copy {
+                    0 => a.name().to_string(),
+                    k => format!("{}#{k}", a.name()),
+                },
                 dur(started.elapsed()),
                 c,
                 match l.spec.limits.memory {
@@ -98,9 +105,13 @@ pub async fn report(node: Arc<Node>) {
             Event::Stats,
             "-",
             format!(
-                "{} app{} running | {} req/s | total cpu {:.1}% ({:.1}% of {ncpu} cores) mem {} | runtime cpu {:.1}% mem {}",
-                running.len(),
-                if running.len() == 1 { "" } else { "s" },
+                "{} app{} running{} | {} req/s | total cpu {:.1}% ({:.1}% of {ncpu} cores) mem {} | runtime cpu {:.1}% mem {}",
+                apps_running,
+                if apps_running == 1 { "" } else { "s" },
+                match running.len() - apps_running {
+                    0 => String::new(),
+                    n => format!(" (+{n} cop{})", if n == 1 { "y" } else { "ies" }),
+                },
                 rate_s(total_rate),
                 cpu,
                 cpu / ncpu as f32,

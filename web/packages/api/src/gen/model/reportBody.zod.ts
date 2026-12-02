@@ -7,6 +7,8 @@
  */
 import * as zod from 'zod';
 
+export const reportBodyAppsItemCopiesMin = 0;
+
 export const reportBodyAppsItemCrashesMin = 0;
 
 export const reportBodyAppsItemEarlyStopsMin = 0;
@@ -28,6 +30,8 @@ export const reportBodyAppsItemObjectSocketsMinOne = 0;
 export const reportBodyAppsItemPidMin = 0;
 
 export const reportBodyAppsItemRequestsMin = 0;
+
+export const reportBodyAppsItemShedMin = 0;
 
 export const reportBodyAppsItemStartsMin = 0;
 
@@ -74,6 +78,7 @@ export const reportBodyRequestsItemStatusMin = 0;
 
 export const ReportBody = zod.object({
   "apps": zod.array(zod.object({
+  "copies": zod.int().min(reportBodyAppsItemCopiesMin).optional().describe('Copies running: more than one while one isn\'t enough. CPU and memory\nare of all of them together.'),
   "cpu_percent": zod.number().nullish().describe('Per core: 100 = one full core.'),
   "crashes": zod.int().min(reportBodyAppsItemCrashesMin),
   "early_stops": zod.int().min(reportBodyAppsItemEarlyStopsMin).optional().describe('Stopped before the idle timeout to free memory for other apps.'),
@@ -87,6 +92,7 @@ export const ReportBody = zod.object({
   "object_sockets": zod.record(zod.string(), zod.int().min(reportBodyAppsItemObjectSocketsMinOne)).optional().describe('Its durable objects\' WebSockets the node holds, per binding.'),
   "pid": zod.int().min(reportBodyAppsItemPidMin).nullish(),
   "requests": zod.int().min(reportBodyAppsItemRequestsMin).describe('Counted since the node started.'),
+  "shed": zod.int().min(reportBodyAppsItemShedMin).optional().describe('Requests answered 503 because every copy was at `max_in_flight`,\nsince the node started.'),
   "starts": zod.int().min(reportBodyAppsItemStartsMin),
   "state": zod.string().describe('`serving` (requests in flight), `idle` (running, waiting) or `stopped`.'),
   "uptime_secs": zod.int().min(reportBodyAppsItemUptimeSecsMin).nullish(),

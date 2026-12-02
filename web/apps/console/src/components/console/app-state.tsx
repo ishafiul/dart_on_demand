@@ -21,6 +21,7 @@ export function AppState({
       return (
         <Status state="running" size={size}>
           Serving {runtime.in_flight}
+          {runtime.copies > 1 && size !== "sm" ? ` · ${runtime.copies} copies` : ""}
         </Status>
       )
     case "idle":

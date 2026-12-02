@@ -60,6 +60,12 @@ impl Gate {
         self.0.compare_exchange(0, CLOSED, Ordering::SeqCst, Ordering::SeqCst).is_ok()
     }
 
+    /// Requests in flight, if open: one load, for picking a copy.
+    pub fn open_in_flight(&self) -> Option<usize> {
+        let v = self.0.load(Ordering::SeqCst);
+        (v & CLOSED == 0).then_some(v)
+    }
+
     pub fn in_flight(&self) -> usize {
         self.0.load(Ordering::SeqCst) & !CLOSED
     }

@@ -4,7 +4,7 @@
 - [Install on a server](install.md): the installer, HTTPS, updates, where files go
 - [Settings](settings.md): every setting, as environment variables
 - [Accounts, teams and the console](accounts.md): signing in, adding people, tokens
-- [Isolation and limits](isolation.md): the sandbox, memory and CPU limits
+- [Isolation and limits](isolation.md): the sandbox, memory and CPU limits, and more copies of busy apps
 - [Log format](logs.md): what the node prints
 
 **Building apps**
@@ -13,6 +13,7 @@
 - [Env and secrets](secrets.md): `dod env`, encrypted and write-only
 - [Storing data (KV)](kv.md): key-value stores for your app
 - [Durable objects and WebSockets](durable-objects.md): exact state, alarms, sleeping sockets
+- [Postgres](postgres.md): the node's connection pool, so waking up doesn't mean reconnecting
 
 **Working on Dart on Demand**
 - [Develop locally](development.md): build, run, and how the code is laid out

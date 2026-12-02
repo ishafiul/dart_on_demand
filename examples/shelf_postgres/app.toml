@@ -1,0 +1,9 @@
+# A plain shelf server on PORT: no runtime SDK.
+listen = "port"
+
+# A Postgres database through the node's pool. Its real URL is the secret DB:
+#   dod env set DB 'postgres://user:password@db.example.com/shop'
+# The app gets a local URL in DB instead: no password, and a connection that's
+# already logged in, even right after the app wakes up.
+[[postgres]]
+binding = "DB"

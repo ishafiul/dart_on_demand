@@ -48,6 +48,12 @@ pub struct LaunchCtx<'a> {
     pub dir: &'a Path,
     /// Where it must serve: sets `APP_SOCKET` or `PORT`.
     pub target: &'a Target,
+    /// Which copy of the app it is (`APP_COPY`): 0, or more while one isn't
+    /// enough. An app can run one-per-app work (a timer) only in copy 0.
+    pub copy: usize,
+    /// More variables the runtime sets (its databases' local URLs). They
+    /// replace the app's own of the same name, and `${NAME}` can use them.
+    pub extra: &'a BTreeMap<String, String>,
 }
 
 pub struct Spawned {
@@ -125,7 +131,9 @@ impl DartAot {
             ("APP_HOST".into(), addr.host),
             ("APP_PUBLIC_PORT".into(), addr.port.to_string()),
             ("APP_SCHEME".into(), addr.scheme),
+            ("APP_COPY".into(), ctx.copy.to_string()),
         ]);
+        runtime.extend(ctx.extra.iter().map(|(k, v)| (k.clone(), v.clone())));
         match ctx.target {
             Target::Unix(socket) => runtime.insert("APP_SOCKET".into(), socket.display().to_string()),
             Target::Tcp(addr) => runtime.insert("PORT".into(), addr.port().to_string()),
@@ -133,8 +141,8 @@ impl DartAot {
         // Frameworks read these from their own variables
         // (SERVERPOD_API_SERVER_PORT = "${PORT}" in the settings).
         for v in env.values_mut().filter(|v| v.contains("${")) {
-            for k in SUBSTITUTED_ENV {
-                if let Some(value) = runtime.get(*k) {
+            for k in SUBSTITUTED_ENV.iter().copied().chain(ctx.extra.keys().map(String::as_str)) {
+                if let Some(value) = runtime.get(k) {
                     *v = v.replace(&format!("${{{k}}}"), value);
                 }
             }

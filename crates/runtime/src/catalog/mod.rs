@@ -39,10 +39,17 @@ pub struct AppSpec {
     pub version: Option<String>,
     /// Its own idle timeout (settings `idle_timeout`); None: the node's.
     pub idle_timeout: Option<std::time::Duration>,
+    /// Most copies to run when busy (settings `max_copies`); None: the node's.
+    pub max_copies: Option<usize>,
+    /// Most requests one copy works on at once (settings `max_in_flight`);
+    /// None: the node's.
+    pub max_in_flight: Option<usize>,
     /// Its `[[kv]]` bindings.
     pub kv: Vec<String>,
     /// Its `[[durable_objects]]` bindings.
     pub objects: Vec<String>,
+    /// Its `[[postgres]]` databases, reached through the node's pool.
+    pub postgres: Vec<limits::PostgresBinding>,
 }
 
 /// What the catalog currently says about an app, without loading it.

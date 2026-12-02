@@ -150,7 +150,7 @@ function LiveStats({ name }: { name: string }) {
   return (
     <Panel>
       <PanelStats>
-        <PanelStat label="CPU">
+        <PanelStat label={running && r.copies > 1 ? `CPU · ${r.copies} copies` : "CPU"}>
           <PanelValue>{running && r.cpu_percent != null ? cpu(r.cpu_percent) : "-"}</PanelValue>
         </PanelStat>
         <PanelStat label={limit ? `Memory of ${megabytes(limit)}` : "Memory"}>

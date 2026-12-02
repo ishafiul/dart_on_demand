@@ -62,7 +62,7 @@ runtime/src/
   upstream.rs        Pool / Conn: kept-alive HTTP/1 connections to one process
   apps/
     gate.rs          Gate: requests in flight + "closed" bit in one atomic
-    app.rs           App (spec, instance, gate, counters), Instance (pid, pool)
+    app.rs           App (copies, each with a gate and instance; counters), Instance (pid, pool)
     registry.rs      Registry: name -> App, filled from the catalog
     supervisor.rs    Supervisor: start, stop, crash handling, idle reaper, shutdown
   proxy/
@@ -84,8 +84,8 @@ runtime/src/
 2. `handler::handle` builds a `ReqLog`, and `resolve::app_name` gets the app name.
 3. `ConnCtx::app` returns the app this client connection used last, or looks it up in the `Registry`, which asks the `Catalog` the first time.
 4. **Enter**, in `handler::enter`:
-   - **Fast path:** `App::try_enter` adds one to the gate and reads the instance through `ArcSwap`. It takes no lock and doesn't touch the file system.
-   - **Slow path:** if the gate is closed or the connection failed, `Supervisor::ensure_running` takes the app's lock. It detects a crash, starts the process if needed (concurrent cold requests share one start), then enters.
+   - **Fast path:** `App::try_enter` picks the open copy with the fewest requests in flight (the lowest on a tie; with one copy it checks one gate), adds one to its gate and reads its instance through `ArcSwap`. If that copy closed in between, it looks once more before the slow path. It takes no lock and doesn't touch the file system.
+   - **Slow path:** if no gate is open or the connection failed, `Supervisor::ensure_running` takes the app's lock. It detects crashes, starts copy 0 if needed (concurrent cold requests share one start), then enters copy 0.
 5. `forward` sends the request on the client connection's kept app connection, else a spare one from the `Pool`, else a new one. If a connection was already closed and the request wasn't sent, the next one is tried. If connecting fails, the handler retries once through the slow path, which catches a process that just died.
 6. The response head goes back to the client, and the body streams through `AppBody`. When the body ends, `AppBody::drop`:
    - keeps the app connection for this client connection's next request
@@ -100,17 +100,21 @@ runtime/src/
 - **A connection is reused only after its response was read to the end.** Spare connections are dropped after 20 s, before `rust_http` closes them at 30 s.
 - **Logging never blocks a request.** When the queue is full, lines are dropped and counted.
 - **Requests never touch the bucket.** `BucketCatalog` answers `exists` and `revision` from memory, refreshed by its own thread every `RUNTIME_DEPLOY_POLL`. Only a cold start reads `current.json` (so it gets a deploy before the next poll) and maybe downloads a build, in `spawn_blocking`.
-- **A version change never cuts a request.** When the catalog's version differs from the running one (or the app was removed), the reaper takes the app's lock, closes the gate, waits for requests in flight (up to the request timeout), then stops the process. New requests wait on the lock and start the new version.
+- **Copies come and go without cutting a request.** Every 500 ms the reaper measures the CPU each app's open copies used (`apps/scale.rs`). Each copy counts up to one core (less with a `cpu` limit), since Dart's garbage collector threads can push a busy copy past one. When they used at least 75% of that for two ticks in a row while serving requests, it starts copies up to `max_copies`: enough for each to be about 60% busy, or half as many again when all are at 95% or more (the real demand is then unknown). When one copy fewer would be at most 60% busy for 10 s, it closes the highest copy's gate, and stops it once its requests (and WebSockets) are done. Idle copies stop from the highest down, so copy 0 stops last.
+- **A flood gets 503, not a queue.** `handler::shed` refuses a request when the copy it entered (the least busy) already has `max_in_flight` requests, not counting its open WebSockets (`App::socket`), and answers `503` with `Retry-After: 1`.
+- **Copies share the machine.** The reaper adds none past `RUNTIME_EXTRA_COPIES` (all apps together), none while the machine's CPU is 90% in use, and none for an app serving its own WebSockets unless its settings set `max_copies` (`Supervisor::may_grow`).
+- **Postgres connections outlive the app.** `pg/` keeps one pool per app and `[[postgres]]` binding (never shared between apps), and serves it on a Unix socket in each copy's folder (and a loopback port with a per-app password). A session holds one server connection; the relay follows message frames both ways (`proto::Framer`) to know when every query has its ReadyForQuery, and only then resets the connection (`ROLLBACK`, `DISCARD ALL`) for reuse; otherwise it closes it. Hosts are resolved and checked once (`pg::addr`), and TLS checks certificates unless the URL says `sslmode=require` or `disable`.
+- **Durable objects run in copy 0 only,** so each object still lives in one process. Object requests enter copy 0 (`App::try_enter_copy(0)`), and `ensure_running` always starts copy 0. Each copy has its own private folder (`a<id>c<k>/`), cgroup and connection pool.
+- **A version change never cuts a request.** When the catalog's version differs from the running one (or the app was removed), the reaper takes the app's lock, closes every copy's gate, waits for requests in flight (up to the request timeout), then stops the processes. New requests wait on the lock and start the new version.
 - **An app process starts with nothing it wasn't given.** Its environment is cleared (only `APP_*`, `HOME`, `TMPDIR`, `PATH`, `RUST_HTTP_LIB` and its `[env]`). It joins its cgroup before `exec`, and every start gets a fresh private folder `a<id>/`. Inside bubblewrap, the supervisor tracks the app's own pid, not the wrapper's, for signals and stats.
 
-The gate has unit tests in `apps/gate.rs`, including a concurrent enter-vs-close test. Request parsing has tests in `proxy/resolve.rs`.
+The gate has unit tests in `apps/gate.rs`, including a concurrent enter-vs-close test, and the copy decisions in `apps/scale.rs`. Request parsing has tests in `proxy/resolve.rs`.
 
 ## Where planned features go
 
 | Feature | Where | Shape |
 |---|---|---|
-| **Load shedding** | `apps/gate.rs`, `proxy/handler.rs` | `try_enter` refuses above a per-app in-flight limit, and the handler answers `503` with `Retry-After`. A short wait queue could sit in `enter`. |
-| **Several instances per app** | `apps/app.rs`, `apps/supervisor.rs` | `App::instance` becomes a list, each instance with its own `Gate` and `Pool`. The handler picks the instance with the fewest in flight. The supervisor adds an instance when all are busy and removes extras when idle. |
+| **A wait queue before shedding** | `proxy/handler.rs` | Today a request over `max_in_flight` gets 503 at once. A short queue in `enter` could hold it a few ms for a slot first. |
 | **Deploys, versions, rollback** | `store/`, `cli/`, `api/`, `catalog/bucket.rs`, `apps/supervisor.rs` (done: RustFS/S3 and directory stores; the deploy service with accounts, teams, tokens, encrypted app secrets and an audit log) | Next: compare-and-swap on `current.json` for concurrent deploys, cache cleanup, and starting the new version before draining the old one (needs several instances). |
 | **Isolation and limits** | `launcher/` (done) | Clean environment, private folder, rlimits, and a memory watchdog everywhere. Linux adds bubblewrap and cgroup v2; macOS adds `sandbox-exec`. Next: a seccomp filter, a separate user per app, disk quotas, and a microVM `Launcher` for untrusted code. |
 | **Several nodes** | `node/`, a separate router | Each node reports the numbers in `node/stats.rs` (in flight, req/s, CPU, memory per app) to a control plane. A router uses the same `resolve` rules and sends traffic to a node that runs the app, or asks one to start it. |

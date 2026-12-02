@@ -11,6 +11,10 @@ network = true       # outbound connections (Postgres, APIs)
 subprocess = false   # running other programs
 idle_timeout = 120   # seconds without requests before it stops, 5 to 600
                      # (default RUNTIME_IDLE_TIMEOUT); for apps with a costly warm-up
+max_copies = 4       # copies it may run when one isn't enough, 1 to 16
+                     # (default RUNTIME_MAX_COPIES, half the cores); 1: never more
+max_in_flight = 500  # requests one copy works on at once; more get 503
+                     # (default RUNTIME_MAX_IN_FLIGHT, 1000)
 
 [env]                # the app's own environment
 DATABASE_URL = "postgres://..."
@@ -22,7 +26,7 @@ binding = "CACHE"
 Sections (`[env]`, `[[kv]]`) go after the plain keys: in TOML, a key written after a section header belongs to that section, so `idle_timeout` below `[[kv]]` is read as a field of the store and refused.
 
 On every platform:
-- **Clean environment.** The app gets only `APP_SOCKET` (or `PORT`), `DOD_PLATFORM_SOCKET`, `DOD_OBJECT_SOCKET`, `APP_NAME`, `APP_URL`, `APP_HOST`, `APP_PUBLIC_PORT`, `APP_SCHEME`, `HOME`, `TMPDIR`, `PATH`, `RUST_HTTP_LIB` and its own `[env]`, never the runtime's environment.
+- **Clean environment.** The app gets only `APP_SOCKET` (or `PORT`), `DOD_PLATFORM_SOCKET`, `DOD_OBJECT_SOCKET`, `APP_NAME`, `APP_URL`, `APP_HOST`, `APP_PUBLIC_PORT`, `APP_SCHEME`, `APP_COPY`, `HOME`, `TMPDIR`, `PATH`, `RUST_HTTP_LIB`, its databases' local URLs ([Postgres](postgres.md)) and its own `[env]`, never the runtime's environment.
 - **Private directory.** Its working directory, `HOME` and `TMPDIR` are a fresh private folder, removed when the process stops.
 - **Limits** on open files (`RLIMIT_NOFILE`), and no core dumps.
 - **Memory limit.** An app over its memory limit is killed and restarts on the next request (`limit` in the log).
@@ -43,3 +47,26 @@ The sandbox adds:
 On Linux, the runtime needs bubblewrap (`apt install bubblewrap`) and a cgroup it may manage. Running it under systemd with `Delegate=yes`, or in its own container cgroup, is enough. Without either, the banner says what's missing, and memory falls back to the watchdog.
 
 Not yet: a seccomp filter (on Linux, a program the app writes into its own directory could still run), a separate user per app, and disk and bandwidth quotas. `examples/probe` is a test app that tries each blocked action.
+
+## Busy apps: more copies
+
+A Dart server runs its requests on one thread, so one copy of an app uses about one core, however many the machine has. When that isn't enough, the node starts more copies of the app on the same machine and spreads requests over them, each to the copy with the fewest requests in progress. No load balancer to set up.
+
+- **More:** when the copies use at least 75% of the CPU they can (one core each, or their `cpu` limit) for a second while serving requests, more start, up to `max_copies`: enough for each to be about 60% busy, or half as many again while they're all at full speed (then how much more they'd use is unknown). A copy starts in about as long as a cold start, and takes requests as soon as it's ready.
+- **Fewer:** when one copy fewer would be at most 60% busy for 10 seconds, the highest copy takes no new requests and stops once its own are done, WebSockets included. When traffic stops, copies go idle from the highest down, and the first copy stops last.
+- **Limits apply per copy:** each copy has its own memory and CPU limits, and its own private folder. All copies count against `RUNTIME_APPS_MEMORY`; a copy isn't added when it wouldn't fit.
+- **Room for everyone:** all apps together run at most `RUNTIME_EXTRA_COPIES` copies beyond their first (default: the cores minus 2, leaving CPU for the node), and no copy is added while the machine's CPU is 90% in use, since another copy couldn't get any. The log says once why an app didn't get more: `warn  shop  busy, but the node runs as many extra copies as it may (RUNTIME_EXTRA_COPIES)`.
+- **Shared state** belongs in [KV](kv.md) and [durable objects](durable-objects.md), which all copies see. Durable objects always run in the first copy, so each object still lives in one process and counts stay exact. Anything an app keeps in its own memory (a cache, a counter in a variable) is separate in each copy; the log says so the first time an app gets more copies.
+- **Apps that serve their own WebSockets stay one copy,** since a server holding sockets usually keeps who's connected in memory, and users on different copies wouldn't see each other. Set `max_copies` in its settings to allow more anyway (when it keeps that state in kv or durable objects). Sockets handed to [durable objects](durable-objects.md#websockets) don't count: those apps get copies.
+- **`APP_COPY`** tells each copy which it is: `0` for the first. Work that must run once per app, like a timer that cleans up, can check for `0`.
+- **In the log:** `start  shop  copy 1, pid 5139, ready in 22ms, added: 1 copy used 1.0 cores` and `stop  shop  copy 1, pid 5139, not needed: the other copies keep up`. The stats lines show one row per copy (`shop#1`), and the console shows how many run.
+
+Set `max_copies = 1` for an app that must run as one process, for example one that keeps state in memory.
+
+## Too many requests
+
+When every copy of an app already works on `max_in_flight` requests (default `RUNTIME_MAX_IN_FLIGHT`, 1000; open WebSockets don't count), the next request gets `503 Service Unavailable` with `Retry-After: 1` right away, instead of waiting in a queue that slows every request down. A flood to one app then costs the node about as little as a 404, and the requests that do get in stay fast.
+
+In a test, one copy limited to 8 requests at a time, each taking 20 ms of CPU, got 64 connections at once: 1.48 million requests were turned away in about 0.2 ms each, and the ones let in took at most about 170 ms (8 × 20 ms), not seconds. Each node reports how many it turned away to the deploy service (`shed`).
+
+Pick `max_in_flight` from how long a request takes: a copy at full speed works through about `1000 / ms per request` requests a second, so 1000 in flight on 10 ms requests is already 10 seconds of waiting.

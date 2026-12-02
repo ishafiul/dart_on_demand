@@ -51,6 +51,18 @@ pub struct Config {
     /// use. Over it, idle apps stop before their timeout, the least recently
     /// used first. None: no budget.
     pub apps_memory: Option<u64>,
+    /// RUNTIME_MAX_COPIES: how many copies of one busy app may run, unless its
+    /// settings say otherwise. Default: half the cores (at least 1).
+    pub max_copies: usize,
+    /// RUNTIME_EXTRA_COPIES: how many copies beyond the first all apps
+    /// together may run, so busy apps leave CPU for the node and each other.
+    /// Default: the cores minus 2.
+    pub extra_copies: usize,
+    /// RUNTIME_MAX_IN_FLIGHT: requests one copy of an app works on at once
+    /// before the node answers 503, unless its settings say otherwise.
+    pub max_in_flight: usize,
+    /// RUNTIME_PG_*: the Postgres pool.
+    pub pg: crate::pg::PgConfig,
     pub startup_timeout: Duration,
     pub request_timeout: Duration,
     pub stop_grace: Duration,
@@ -225,6 +237,41 @@ impl Config {
             aot_runtime,
             idle_timeout: env_secs("RUNTIME_IDLE_TIMEOUT", 20.0),
             apps_memory: apps_memory()?,
+            max_copies: match nonempty("RUNTIME_MAX_COPIES") {
+                None => (std::thread::available_parallelism().map(|n| n.get()).unwrap_or(1) / 2).clamp(1, store::settings::MAX_COPIES),
+                Some(v) => match v.parse::<usize>() {
+                    Ok(n) if (1..=store::settings::MAX_COPIES).contains(&n) => n,
+                    _ => return Err(format!("RUNTIME_MAX_COPIES={v:?}: use 1 to {}", store::settings::MAX_COPIES)),
+                },
+            },
+            extra_copies: match nonempty("RUNTIME_EXTRA_COPIES") {
+                None => std::thread::available_parallelism().map(|n| n.get()).unwrap_or(1).saturating_sub(2),
+                Some(v) => v.parse().map_err(|_| format!("RUNTIME_EXTRA_COPIES={v:?} is not a number"))?,
+            },
+            max_in_flight: match nonempty("RUNTIME_MAX_IN_FLIGHT") {
+                None => 1000,
+                Some(v) => match v.parse::<usize>() {
+                    Ok(n) if store::settings::MAX_IN_FLIGHT.contains(&n) => n,
+                    _ => return Err(format!("RUNTIME_MAX_IN_FLIGHT={v:?}: use 1 to {}", store::settings::MAX_IN_FLIGHT.end())),
+                },
+            },
+            pg: crate::pg::PgConfig {
+                listen: match nonempty("RUNTIME_PG_LISTEN").as_deref() {
+                    None => Some("127.0.0.1:0".into()),
+                    Some("off") => None,
+                    Some(v) => Some(v.to_string()),
+                },
+                allow_private: env_bool("RUNTIME_PG_ALLOW_PRIVATE", false)?,
+                max_connections: match nonempty("RUNTIME_PG_MAX_CONNECTIONS") {
+                    None => 10,
+                    Some(v) => match v.parse::<usize>() {
+                        Ok(n) if store::settings::PG_MAX_CONNECTIONS.contains(&n) => n,
+                        _ => return Err(format!("RUNTIME_PG_MAX_CONNECTIONS={v:?}: use 1 to {}", store::settings::PG_MAX_CONNECTIONS.end())),
+                    },
+                },
+                idle: env_secs("RUNTIME_PG_IDLE", 300.0),
+                wait: env_secs("RUNTIME_PG_WAIT", 10.0),
+            },
             startup_timeout: env_secs("RUNTIME_STARTUP_TIMEOUT", 10.0),
             request_timeout: env_secs("RUNTIME_REQUEST_TIMEOUT", 30.0),
             stop_grace: env_secs("RUNTIME_STOP_GRACE", 5.0),

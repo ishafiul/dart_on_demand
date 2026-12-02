@@ -160,6 +160,10 @@ pub struct AppReport {
     pub mem_bytes: Option<u64>,
     pub mem_limit_bytes: Option<u64>,
     pub in_flight: u64,
+    /// Copies running: more than one while one isn't enough. CPU and memory
+    /// are of all of them together.
+    #[serde(default)]
+    pub copies: u64,
     /// Since its last request ended.
     pub idle_secs: u64,
     /// Its own idle timeout, when running (else the node's applies).
@@ -178,6 +182,10 @@ pub struct AppReport {
     /// WebSockets the app serves itself, open now on the node.
     #[serde(default)]
     pub ws_open: u64,
+    /// Requests answered 503 because every copy was at `max_in_flight`,
+    /// since the node started.
+    #[serde(default)]
+    pub shed: u64,
     /// Its durable objects' WebSockets the node holds, per binding.
     #[serde(default)]
     pub object_sockets: std::collections::BTreeMap<String, u64>,
@@ -249,6 +257,9 @@ pub struct AppLive {
     pub mem_bytes: Option<u64>,
     pub mem_limit_bytes: Option<u64>,
     pub in_flight: u64,
+    /// Processes running it over all nodes: more than one per node while one
+    /// isn't enough.
+    pub copies: u64,
     /// Seconds since its last request ended (the least over the nodes).
     pub idle_secs: Option<u64>,
     /// When it stops if nothing comes, in seconds; for idle apps.

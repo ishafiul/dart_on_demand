@@ -2298,6 +2298,7 @@
         "required": [
           "state",
           "in_flight",
+          "copies",
           "requests",
           "starts",
           "crashes",
@@ -2305,6 +2306,12 @@
           "nodes"
         ],
         "properties": {
+          "copies": {
+            "type": "integer",
+            "format": "int64",
+            "description": "Processes running it over all nodes: more than one per node while one\nisn't enough.",
+            "minimum": 0
+          },
           "cpu_percent": {
             "type": [
               "number",
@@ -2415,6 +2422,12 @@
           "crashes"
         ],
         "properties": {
+          "copies": {
+            "type": "integer",
+            "format": "int64",
+            "description": "Copies running: more than one while one isn't enough. CPU and memory\nare of all of them together.",
+            "minimum": 0
+          },
           "cpu_percent": {
             "type": [
               "number",
@@ -2503,6 +2516,12 @@
             "type": "integer",
             "format": "int64",
             "description": "Counted since the node started.",
+            "minimum": 0
+          },
+          "shed": {
+            "type": "integer",
+            "format": "int64",
+            "description": "Requests answered 503 because every copy was at `max_in_flight`,\nsince the node started.",
             "minimum": 0
           },
           "starts": {

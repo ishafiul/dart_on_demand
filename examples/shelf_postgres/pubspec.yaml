@@ -1,0 +1,8 @@
+name: shelf_postgres
+description: A shelf app that uses Postgres through the node's connection pool.
+publish_to: none
+environment:
+  sdk: ^3.6.0
+dependencies:
+  postgres: ^3.5.0
+  shelf: ^1.4.0

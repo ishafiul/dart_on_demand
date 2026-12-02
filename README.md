@@ -42,7 +42,7 @@ flowchart LR
 |---|---|
 | ⚡ **Fast to wake** | An app starts in about **30 ms**. Your apps are compiled ahead of time, so nothing needs to stay warm. |
 | 💤 **Free while idle** | A sleeping app uses **0 MB**. A running one uses about **8–15 MB**. The node itself uses about **10 MB**. |
-| 🚀 **Fast while busy** | About **140,000 requests a second** on a 10-core Mac. The node adds only about **10%** over talking to the app directly. |
+| 🚀 **Fast while busy** | About **140,000 requests a second** on a 10-core Mac. The node adds only about **10%** over talking to the app directly. When one copy of an app isn't enough, more start in milliseconds and share the load: a CPU-heavy app went from **216 to 996 requests a second** with 5 copies. |
 | 🔁 **Deploys never drop a request** | A new version takes over once the old one finishes its requests. In a test, a deploy under load at 102,000 req/s returned **409,125 responses, all OK**. Roll back to any version with one command. |
 | 🔌 **Cheap WebSockets** | **1,000 open WebSockets use about 18 MB** while the app sleeps. A message wakes the app and reaches all of them in 38 ms. |
 | 🔒 **Apps are kept apart** | On Linux each app runs in a sandbox with its own memory, CPU and process limits, and can't see your files or other apps. |
@@ -57,9 +57,12 @@ Measured on an M4 Mac and in a Linux test server. Details in [Performance](docs/
 - ✅ Deploy, list versions and roll back with the `dod` CLI
 - ✅ Secrets: encrypted, write-only, and seen only by the running app
 - ✅ Key-value storage that survives restarts ([KV](docs/kv.md))
+- ✅ Postgres through the node's connection pool: an app that wakes up gets a logged-in connection in about a millisecond, and never sees the password ([docs](docs/postgres.md))
 - ✅ Durable objects: exact counters and shared state, with alarms ([docs](docs/durable-objects.md))
 - ✅ WebSockets, including sockets that keep working while the app sleeps
 - ✅ Per-app limits: memory, CPU, open files, network on or off
+- ✅ Busy apps get more copies on the same machine, and go back to one (then zero) when it's quiet
+- ✅ A flood gets a quick "busy, try again" instead of slowing everything down
 
 **For you, running it**
 - ✅ A one-line installer for Linux servers
@@ -77,7 +80,7 @@ Measured on an M4 Mac and in a Linux test server. Details in [Performance](docs/
 - 🖥️ Adding more machines to a running setup with one command
 - 👥 Managing users and teams in the console, with optional open sign-up
 - 🔐 HTTPS set up by the installer
-- 📈 More than one copy of a busy app, and moving apps between machines without a pause
+- 📈 Moving apps between machines without a pause
 - 🛡️ A stronger sandbox: a separate user per app, and disk and bandwidth limits
 
 ## Install
