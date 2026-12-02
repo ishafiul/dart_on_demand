@@ -7,6 +7,8 @@
  */
 import * as zod from 'zod';
 
+export const appLiveCopiesMin = 0;
+
 export const appLiveCrashesMin = 0;
 
 export const appLiveEarlyStopsMin = 0;
@@ -18,6 +20,8 @@ export const appLiveInFlightMin = 0;
 export const appLiveMemBytesMin = 0;
 
 export const appLiveMemLimitBytesMin = 0;
+
+export const appLiveNodesItemOneCopiesMin = 0;
 
 export const appLiveNodesItemOneCrashesMin = 0;
 
@@ -57,6 +61,7 @@ export const appLiveUptimeSecsMin = 0;
 
 
 export const AppLive = zod.object({
+  "copies": zod.int().min(appLiveCopiesMin).describe('Processes running it over all nodes: more than one per node while one\nisn\'t enough.'),
   "cpu_percent": zod.number().nullish().describe('CPU over all its processes; per core (100 = one core).'),
   "crashes": zod.int().min(appLiveCrashesMin),
   "early_stops": zod.int().min(appLiveEarlyStopsMin).describe('Stopped before the idle timeout to free memory for other apps.'),
@@ -65,6 +70,7 @@ export const AppLive = zod.object({
   "mem_bytes": zod.int().min(appLiveMemBytesMin).nullish(),
   "mem_limit_bytes": zod.int().min(appLiveMemLimitBytesMin).nullish(),
   "nodes": zod.array(zod.object({
+  "copies": zod.int().min(appLiveNodesItemOneCopiesMin).optional().describe('Copies running: more than one while one isn\'t enough. CPU and memory\nare of all of them together.'),
   "cpu_percent": zod.number().nullish().describe('Per core: 100 = one full core.'),
   "crashes": zod.int().min(appLiveNodesItemOneCrashesMin),
   "early_stops": zod.int().min(appLiveNodesItemOneEarlyStopsMin).optional().describe('Stopped before the idle timeout to free memory for other apps.'),

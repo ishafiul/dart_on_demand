@@ -7,6 +7,8 @@
  */
 import * as zod from 'zod';
 
+export const appReportCopiesMin = 0;
+
 export const appReportCrashesMin = 0;
 
 export const appReportEarlyStopsMin = 0;
@@ -37,6 +39,7 @@ export const appReportWsOpenMin = 0;
 
 
 export const AppReport = zod.object({
+  "copies": zod.int().min(appReportCopiesMin).optional().describe('Copies running: more than one while one isn\'t enough. CPU and memory\nare of all of them together.'),
   "cpu_percent": zod.number().nullish().describe('Per core: 100 = one full core.'),
   "crashes": zod.int().min(appReportCrashesMin),
   "early_stops": zod.int().min(appReportEarlyStopsMin).optional().describe('Stopped before the idle timeout to free memory for other apps.'),

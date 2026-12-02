@@ -325,6 +325,7 @@ impl LiveService {
             mem_bytes: sum_u(|a| a.mem_bytes),
             mem_limit_bytes: running.iter().filter_map(|a| a.mem_limit_bytes).max(),
             in_flight: fresh.iter().map(|(_, seen)| seen.app.in_flight).sum(),
+            copies: running.iter().map(|a| a.copies.max(1)).sum(),
             idle_secs: fresh.iter().map(|(_, seen)| seen.app.idle_secs).min(),
             stops_in_secs,
             uptime_secs: running.iter().filter_map(|a| a.uptime_secs).max(),
