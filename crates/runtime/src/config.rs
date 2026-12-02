@@ -40,8 +40,13 @@ pub struct Config {
     pub api: Option<String>,
     /// RUNTIME_NODE_TOKEN: this node's token there (`api node add`).
     pub node_token: Option<String>,
-    /// Where app processes put their Unix sockets.
+    /// Where app processes put their Unix sockets: a private folder (0700).
+    /// Under systemd, inside its RuntimeDirectory (`/run/dod-node`).
     pub socket_dir: PathBuf,
+    /// RUNTIME_APPS_FIREWALL: a file the firewall script writes this node's
+    /// pid to once it blocked what apps may not reach. Apps don't start until
+    /// it has.
+    pub apps_firewall: Option<PathBuf>,
     /// `dartaotruntime`, which runs `.aot` snapshots.
     pub aot_runtime: PathBuf,
     /// How long an app runs without requests before it stops, unless its
@@ -250,7 +255,11 @@ impl Config {
             api: std::env::var("RUNTIME_API").ok().filter(|v| !v.is_empty()),
             node_token: std::env::var("RUNTIME_NODE_TOKEN").ok().filter(|v| !v.is_empty()),
             // Short path: Unix socket paths are limited to ~104 bytes on macOS.
-            socket_dir: PathBuf::from(format!("/tmp/runtime-{}", std::process::id())),
+            socket_dir: match std::env::var("RUNTIME_DIRECTORY").ok().and_then(|d| d.split(':').next().map(str::to_string)) {
+                Some(d) if !d.is_empty() => PathBuf::from(d).join("apps"),
+                _ => PathBuf::from(format!("/tmp/runtime-{}", std::process::id())),
+            },
+            apps_firewall: nonempty("RUNTIME_APPS_FIREWALL").map(PathBuf::from),
             aot_runtime,
             idle_timeout: env_secs("RUNTIME_IDLE_TIMEOUT", 20.0),
             apps_memory: apps_memory()?,

@@ -31,6 +31,8 @@ dod logout
 
 ## Signing in
 
+Failed sign-ins are limited, so passwords can't be guessed at speed: 10 per account and 30 per client address in 15 minutes, after which that account or address gets `429 Too Many Requests` (with `Retry-After`) until the 15 minutes are up, even with the right password. Behind a proxy on the same machine (Caddy, nginx, cloudflared), the client's address is the last one in `X-Forwarded-For`. At most half the cores check passwords at once, so a flood of sign-ins can't take the server's CPU.
+
 `dod login` works like `wrangler login`:
 
 ```

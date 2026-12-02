@@ -18,6 +18,7 @@ pub mod model;
 mod pages;
 pub mod repo;
 mod service;
+pub mod throttle;
 pub(crate) mod session;
 
 pub use handlers::{consent_router, console_router, oauth_router, web_router};

@@ -200,6 +200,10 @@ fn shed(node: &Node, app: &Arc<App>, i: Arc<Instance>, cold: bool, before: usize
     Err((app.name().to_string(), resp))
 }
 
+/// At most one request per app is measured in this many ms (100 a second):
+/// enough for the console's numbers, and free under heavy traffic.
+const MEASURE_EVERY_MS: u64 = 10;
+
 /// Measures only requests that start alone: overlapping ones share the
 /// process's CPU and memory, so a per-request number would be wrong.
 fn measure(rl: &mut ReqLog, app: &Arc<App>, instance: &Instance, before: usize) {
@@ -208,7 +212,10 @@ fn measure(rl: &mut ReqLog, app: &Arc<App>, instance: &Instance, before: usize) 
         return;
     }
     let seq = app.counters.started_reqs.fetch_add(1, Ordering::SeqCst) + 1;
-    if before == 0 {
+    let (now, last) = (crate::apps::app::now_ms(), app.counters.measured_at.load(Ordering::Relaxed));
+    let due = now.saturating_sub(last) >= MEASURE_EVERY_MS
+        && app.counters.measured_at.compare_exchange(last, now, Ordering::Relaxed, Ordering::Relaxed).is_ok();
+    if before == 0 && due {
         if let Some(b) = sample(instance.pid) {
             rl.proc = Some(Measured { app: app.clone(), pid: instance.pid, before: b, seq });
         }

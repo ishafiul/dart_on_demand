@@ -67,6 +67,8 @@ impl Node {
             apps_memory: cfg.apps_memory,
             drain_timeout: cfg.request_timeout,
             pool_max_idle: cfg.pool_max_idle,
+            apps_firewall: cfg.apps_firewall.clone(),
+            firewall_ready: Default::default(),
             max_copies: cfg.max_copies,
             pg: Arc::new(crate::pg::Postgres::new(cfg.pg.clone())),
             extra_copies: cfg.extra_copies,
@@ -76,8 +78,27 @@ impl Node {
     }
 }
 
+/// Makes `dir` this user's own folder, readable by no one else. One that
+/// already exists must be ours and a real folder: in a shared /tmp, someone
+/// else could have made it first to take over the apps' sockets.
+fn private_dir(dir: &std::path::Path) -> Result<(), String> {
+    use std::os::unix::fs::{DirBuilderExt, MetadataExt, PermissionsExt};
+    let shown = dir.display();
+    match std::fs::DirBuilder::new().mode(0o700).create(dir) {
+        Ok(()) => Ok(()),
+        Err(e) if e.kind() == std::io::ErrorKind::AlreadyExists => {
+            let m = std::fs::symlink_metadata(dir).map_err(|e| format!("{shown}: {e}"))?;
+            if !m.is_dir() || m.uid() != unsafe { libc::geteuid() } {
+                return Err(format!("{shown} exists but isn't this user's own folder: remove it, or set RUNTIME_DIRECTORY"));
+            }
+            std::fs::set_permissions(dir, std::fs::Permissions::from_mode(0o700)).map_err(|e| format!("{shown}: {e}"))
+        }
+        Err(e) => Err(format!("create {shown}: {e}")),
+    }
+}
+
 pub async fn run(mut cfg: Config) -> Result<(), String> {
-    std::fs::create_dir_all(&cfg.socket_dir).map_err(|e| format!("create {}: {e}", cfg.socket_dir.display()))?;
+    private_dir(&cfg.socket_dir)?;
     // Real path: sandbox profiles match /private/tmp, not /tmp (macOS).
     cfg.socket_dir = std::fs::canonicalize(&cfg.socket_dir).map_err(|e| format!("{}: {e}", cfg.socket_dir.display()))?;
     let listeners = proxy::bind(&cfg).await?;
@@ -86,6 +107,14 @@ pub async fn run(mut cfg: Config) -> Result<(), String> {
     tokio::spawn(node.supervisor.pg.clone().close_idle());
     node.supervisor.platform.objects.set_deliver(Arc::new(objects::Delivery(Arc::downgrade(&node))));
     banner(&node);
+    if !node.supervisor.launcher.isolates() {
+        log(
+            Event::Warn,
+            "-",
+            "apps run WITHOUT a sandbox: any app can read the others' secrets and files and reach their kv and databases. \
+             Only run apps you trust, or fix the sandbox (RUNTIME_SANDBOX=required refuses to start without one).",
+        );
+    }
 
     tokio::spawn({
         let node = node.clone();

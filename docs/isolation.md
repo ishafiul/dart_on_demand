@@ -41,10 +41,29 @@ The sandbox adds:
 | Writing | only its own directory | only its own directory and `/tmp` |
 | Running programs | blocked unless `subprocess = true` | no programs mounted unless `subprocess = true`; `processes` limit |
 | `network = false` | outbound connections blocked | own network namespace |
+| `network = true` | allowed | allowed, but not to this machine or cloud metadata (the apps firewall, below) |
 | Memory | watchdog every 500 ms | kernel limit (`memory.max`, no swap) |
 | CPU | not limited | `cpu.max` |
 
 On Linux, the runtime needs bubblewrap (`apt install bubblewrap`) and a cgroup it may manage. Running it under systemd with `Delegate=yes`, or in its own container cgroup, is enough. Without either, the banner says what's missing, and memory falls back to the watchdog.
+
+### The apps firewall (servers installed with `install.sh`)
+
+An app with `network = true` shares the server's network, so without more it could reach things that aren't meant for it: the deploy service on `127.0.0.1:8100`, other apps' ports (skipping the node's limits and logs), a database or Redis on the same machine, and the cloud's metadata service (`169.254.169.254`), which hands out the server's cloud credentials.
+
+So the installer adds a firewall rule (nftables) for the apps' cgroup only; the node itself isn't affected:
+
+- **Refused:** every address of this machine (loopback, and its public and private addresses too), link-local and cloud metadata addresses.
+- **Allowed on this machine:** DNS (port 53), the node's Postgres pool (`RUNTIME_PG_LISTEN`, 8090), and ports you list in `RUNTIME_APPS_LOCAL_PORTS` (`6379,9000`).
+- Everything else outside is allowed, as before.
+
+The rule names the apps' cgroup, which is new each time the node starts, so systemd reloads it then (`/usr/local/lib/dod/apps-firewall`). The node starts no app until that script has said the rule is in place for it (`RUNTIME_APPS_FIREWALL`), and logs `apps firewall in place` when it has. A database on the same machine is best reached through the [Postgres pool](postgres.md), with `RUNTIME_PG_ALLOW_PRIVATE=true`.
+
+### When there's no sandbox
+
+Without bubblewrap, apps run as one user, unconfined: any app can read the others' secrets (in `/proc`) and files, and reach their kv stores and databases through their sockets. So the installer refuses to install without a working sandbox unless you pass `--no-sandbox`, and sets `RUNTIME_SANDBOX=required` when it works, which makes the node refuse to start rather than run apps without one. With `RUNTIME_SANDBOX=none` the node logs a warning at every start.
+
+The apps' sockets live in a private folder: `/run/dod-node/apps` under systemd (its `RuntimeDirectory`, mode 0700), else a new `/tmp/runtime-<pid>` (0700). The node refuses a folder that already exists and isn't its own.
 
 Not yet: a seccomp filter (on Linux, a program the app writes into its own directory could still run), a separate user per app, and disk and bandwidth quotas. `examples/probe` is a test app that tries each blocked action.
 

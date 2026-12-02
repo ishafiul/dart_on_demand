@@ -68,6 +68,11 @@ pub trait Launcher: Send + Sync {
     fn describe(&self) -> Vec<String>;
     /// Whether the kernel enforces memory limits (else the supervisor does).
     fn enforces_memory(&self) -> bool;
+
+    /// Whether apps are kept apart from each other (a sandbox).
+    fn isolates(&self) -> bool {
+        true
+    }
     /// The app's own pid, given the spawned one (a sandbox wrapper may run it
     /// as a child). None if it isn't running (yet).
     fn app_pid(&self, spawned: u32) -> Option<u32>;
@@ -281,6 +286,10 @@ impl Launcher for DartAot {
 
     fn enforces_memory(&self) -> bool {
         self.cgroups.is_some()
+    }
+
+    fn isolates(&self) -> bool {
+        !matches!(self.sandbox, Sandbox::None)
     }
 
     fn app_pid(&self, spawned: u32) -> Option<u32> {

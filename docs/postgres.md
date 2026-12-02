@@ -90,6 +90,6 @@ A test on one machine, with the database in Docker: the first connection took 65
 | `RUNTIME_PG_MAX_CONNECTIONS` | 10 | connections per app and database on one node, unless the binding sets `max_connections` |
 | `RUNTIME_PG_IDLE` | 300 s | idle connections close after this long |
 | `RUNTIME_PG_WAIT` | 10 s | how long a connection waits when all are in use |
-| `RUNTIME_PG_LISTEN` | `127.0.0.1:0` (a free port) | the loopback port for clients without Unix sockets; `off` for none |
+| `RUNTIME_PG_LISTEN` | `127.0.0.1:0` (a free port; the installer sets `127.0.0.1:8090`, which the apps firewall lets apps reach) | the loopback port for clients without Unix sockets; `off` for none |
 
 Not yet: transaction pooling (one connection serving many apps' connections between transactions), MySQL, and caching query results.

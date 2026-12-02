@@ -61,6 +61,9 @@ pub struct Counters {
     /// Requests that reached the process. Used to tell whether a request ran
     /// alone; only counted when requests are logged with CPU and memory.
     pub started_reqs: AtomicU64,
+    /// When a request was last measured (`now_ms`): at most one per
+    /// `MEASURE_EVERY_MS`, since measuring costs syscalls (4 file reads on Linux).
+    pub measured_at: AtomicU64,
     /// Stopped before its idle timeout to free memory for other apps.
     pub early_stops: AtomicU64,
     /// WebSockets the app serves itself, open now.

@@ -164,7 +164,8 @@ async fn run(cmd: Cmd) -> Result<(), String> {
                 println!("  no users yet: add the first admin with `api user add you@example.com --admin`");
             }
             let app = api::app::with_console(state, cfg.console_dir.as_deref());
-            axum::serve(listener, app)
+            // Connect info: the client's address, for throttling sign-ins.
+            axum::serve(listener, app.into_make_service_with_connect_info::<std::net::SocketAddr>())
                 .with_graceful_shutdown(async {
                     let _ = tokio::signal::ctrl_c().await;
                 })

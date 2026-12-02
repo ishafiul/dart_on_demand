@@ -43,6 +43,9 @@ pub struct Supervisor {
     pub max_copies: usize,
     /// Copies beyond the first, all apps together.
     pub extra_copies: usize,
+    /// RUNTIME_APPS_FIREWALL: no app starts until this file holds our pid.
+    pub apps_firewall: Option<PathBuf>,
+    pub firewall_ready: AtomicBool,
     /// Set by `shutdown`: no app starts again while the node stops.
     pub stopping: AtomicBool,
 }
@@ -211,8 +214,29 @@ impl Supervisor {
         app.shrink(procs);
     }
 
+    /// Waits (up to 10 s) for the firewall script to say it blocked what apps
+    /// may not reach, for this node process: the rule names the apps' cgroup,
+    /// which is new each time the node starts.
+    async fn firewall_in_place(&self) -> Result<(), String> {
+        let Some(path) = &self.apps_firewall else { return Ok(()) };
+        if self.firewall_ready.load(Ordering::Relaxed) {
+            return Ok(());
+        }
+        let me = std::process::id().to_string();
+        for _ in 0..100 {
+            if std::fs::read_to_string(path).is_ok_and(|s| s.trim() == me) {
+                self.firewall_ready.store(true, Ordering::Relaxed);
+                log(Event::Info, "-", "apps firewall in place: apps can't reach this machine's own services or the cloud metadata service");
+                return Ok(());
+            }
+            tokio::time::sleep(Duration::from_millis(100)).await;
+        }
+        Err(format!("the apps firewall isn't in place ({} doesn't hold this node's pid); not starting apps without it", path.display()))
+    }
+
     /// Starts copy `k`. `why` ends its log line.
     async fn start(&self, app: &App, k: usize, spec: AppSpec, why: &str) -> Result<Running, String> {
+        self.firewall_in_place().await?;
         // Private directory: a<id>/{s.sock, home/, tmp/}, fresh for each start.
         let dir = self.copy_dir(app, k);
         let _ = std::fs::remove_dir_all(&dir);
@@ -335,6 +359,7 @@ impl Supervisor {
                         self.drain(&app, procs).await;
                         self.stop_all(&app, procs, "removed").await;
                         registry.forget(&app);
+                        self.pg.forget(app.name());
                         continue;
                     }
                     _ => {}

@@ -12,6 +12,7 @@ use super::model::{
 };
 use super::pages::{self, urlencode};
 use super::service::LoginService;
+use super::throttle::ClientIp;
 use super::session::{self, MaybeSession};
 use crate::error::{ApiError, ApiResult, ErrorBody};
 use crate::state::AppState;
@@ -45,9 +46,10 @@ pub fn console_router() -> OpenApiRouter<AppState> {
 
 /// Sign in to the console: sets the session cookie (12 hours).
 #[utoipa::path(post, path = "/session", tag = "session", request_body = SignIn,
-    responses((status = 204, description = "Signed in"), (status = 401, description = "Wrong email or password", body = ErrorBody)))]
-async fn sign_in(State(st): State<AppState>, Json(req): Json<SignIn>) -> ApiResult<Response> {
-    let u = st.login.password_login(&req.email, &req.password).await?;
+    responses((status = 204, description = "Signed in"), (status = 401, description = "Wrong email or password", body = ErrorBody),
+        (status = 429, description = "Too many failed sign-ins for this account or address; see Retry-After", body = ErrorBody)))]
+async fn sign_in(State(st): State<AppState>, ClientIp(ip): ClientIp, Json(req): Json<SignIn>) -> ApiResult<Response> {
+    let u = st.login.password_login(&req.email, &req.password, ip).await?;
     let (raw, _) = st.login.new_session(u.id).await?;
     Ok(with_cookie(StatusCode::NO_CONTENT.into_response(), session::set(&raw, st.login.secure_cookies())))
 }
@@ -128,13 +130,14 @@ async fn login_page(s: MaybeSession, Query(q): Query<Next>) -> Response {
     pages::login(None, "", &q.next)
 }
 
-async fn login(State(st): State<AppState>, Form(f): Form<LoginForm>) -> Response {
-    match st.login.password_login(&f.email, &f.password).await {
+async fn login(State(st): State<AppState>, ClientIp(ip): ClientIp, Form(f): Form<LoginForm>) -> Response {
+    match st.login.password_login(&f.email, &f.password, ip).await {
         Ok(u) => match st.login.new_session(u.id).await {
             Ok((raw, _)) => with_cookie(Redirect::to(safe_next(&f.next)).into_response(), session::set(&raw, st.login.secure_cookies())),
             Err(e) => internal(e),
         },
         Err(ApiError::Unauthorized) => pages::login(Some("Wrong email or password."), &f.email, &f.next),
+        Err(ApiError::TooMany(msg, _)) => pages::login(Some(&format!("{}.", capitalize(&msg))), &f.email, &f.next),
         Err(e) => internal(e),
     }
 }
@@ -242,4 +245,9 @@ fn serde_urlencoded(r: &Authorize) -> String {
     responses((status = 200, description = "OK", body = TokenResponse), (status = 400, description = "The request is invalid", body = ErrorBody)))]
 async fn token(State(st): State<AppState>, Form(req): Form<TokenRequest>) -> ApiResult<Json<TokenResponse>> {
     Ok(Json(st.login.exchange(req).await?))
+}
+
+fn capitalize(s: &str) -> String {
+    let mut c = s.chars();
+    c.next().map(|f| f.to_uppercase().chain(c).collect()).unwrap_or_default()
 }

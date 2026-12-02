@@ -505,6 +505,16 @@ async fn console_session() {
     assert_eq!(s, StatusCode::NO_CONTENT);
     let (s, _, me) = console(&api, Method::GET, "/v1/me", Some(&cookie.unwrap()), false, None).await;
     assert_eq!((s, me["email"].as_str()), (StatusCode::OK, Some("dana@example.com")));
+
+    // Guessing: after 10 failures the account is refused, even the right
+    // password, without checking it.
+    for _ in 0..10 {
+        let wrong = Some(json!({ "email": "dana@example.com", "password": "guess" }));
+        assert_eq!(console(&api, Method::POST, "/v1/session", None, false, wrong).await.0, StatusCode::UNAUTHORIZED);
+    }
+    let right = Some(json!({ "email": "dana@example.com", "password": pw }));
+    let (s, _, body) = console(&api, Method::POST, "/v1/session", None, false, right).await;
+    assert_eq!((s, body["code"].as_str()), (StatusCode::TOO_MANY_REQUESTS, Some("too_many")));
 }
 
 #[tokio::test]
