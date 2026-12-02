@@ -9,8 +9,8 @@ use std::time::{Duration, Instant};
 use tokio::sync::{OwnedSemaphorePermit, Semaphore};
 
 use super::server::{ServerConn, Target};
-use crate::telemetry::format::ms;
-use crate::telemetry::log::{log, Event};
+use nodelog::format::ms;
+use nodelog::log::{log, Event};
 
 /// An idle connection unused for this long is checked before it's lent.
 const CHECK_AFTER: Duration = Duration::from_secs(30);

@@ -1941,6 +1941,14 @@ dependencies = [
 ]
 
 [[package]]
+name = "nodelog"
+version = "0.0.1"
+dependencies = [
+ "crossbeam-queue",
+ "libc",
+]
+
+[[package]]
 name = "ntapi"
 version = "0.4.3"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -2137,6 +2145,25 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "9b4f627cb1b25917193a259e49bdad08f671f8d9708acfd5fe0a8c1455d87220"
 
 [[package]]
+name = "pgpool"
+version = "0.0.1"
+dependencies = [
+ "bytes",
+ "fallible-iterator",
+ "getrandom 0.3.4",
+ "nodelog",
+ "percent-encoding",
+ "postgres-protocol",
+ "rustls",
+ "rustls-pki-types",
+ "store",
+ "tokio",
+ "tokio-postgres",
+ "tokio-rustls",
+ "webpki-roots",
+]
+
+[[package]]
 name = "pgvector"
 version = "0.4.2"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -2186,6 +2213,28 @@ name = "pkg-config"
 version = "0.3.34"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "f6b464fbc74e149a392436b17d523f769e057cb6877f6a5c4618bc6f11800548"
+
+[[package]]
+name = "platform"
+version = "0.0.1"
+dependencies = [
+ "base64 0.22.1",
+ "bytes",
+ "futures-util",
+ "http-body-util",
+ "hyper",
+ "hyper-util",
+ "nodelog",
+ "percent-encoding",
+ "redb",
+ "serde",
+ "serde_json",
+ "sha2 0.10.9",
+ "store",
+ "tokio",
+ "tokio-tungstenite",
+ "ureq",
+]
 
 [[package]]
 name = "pluralizer"
@@ -2491,34 +2540,25 @@ name = "runtime"
 version = "0.0.1"
 dependencies = [
  "arc-swap",
- "base64 0.22.1",
  "bytes",
- "crossbeam-queue",
  "dotenvy",
- "fallible-iterator",
  "futures-util",
- "getrandom 0.3.4",
  "http-body-util",
  "hyper",
  "hyper-util",
  "libc",
  "mimalloc",
+ "nodelog",
  "percent-encoding",
- "postgres-protocol",
- "redb",
- "rustls",
- "rustls-pki-types",
+ "pgpool",
+ "platform",
  "serde",
  "serde_json",
- "sha2 0.10.9",
  "store",
  "sysinfo",
  "tokio",
- "tokio-postgres",
- "tokio-rustls",
  "tokio-tungstenite",
  "ureq",
- "webpki-roots",
 ]
 
 [[package]]

@@ -220,7 +220,8 @@ impl Supervisor {
         let dir_guard = DirGuard(dir.clone());
         let platform = self.platform.serve(app.name(), &spec.kv, &spec.objects, &dir.join(crate::launcher::PLATFORM_SOCKET))?;
         // Its databases: local sockets, and variables in place of the real URLs.
-        let (pg, pg_env) = self.pg.serve(&spec, &dir)?;
+        let dbs = crate::pg::AppDbs { app: &spec.name, bindings: &spec.postgres, env: &spec.env, network: spec.limits.network };
+        let (pg, pg_env) = self.pg.serve(&dbs, &dir)?;
         let target = match spec.listen {
             Listen::Socket => Target::Unix(dir.join("s.sock")),
             Listen::Port => Target::free_port()?,

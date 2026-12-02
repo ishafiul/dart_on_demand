@@ -3,11 +3,10 @@
 //! `proxy::reqlog`, the periodic stats in `node::stats`. A metrics exporter
 //! (Prometheus, a control plane) would read the same counters.
 
-pub mod format;
 pub mod history;
-pub mod log;
 pub mod minutes;
 pub mod procstat;
 pub mod recent;
 
-pub use log::Event;
+// The log and formatting live in `nodelog`, shared with `platform` and `pgpool`.
+pub use nodelog::{format, log, Event};

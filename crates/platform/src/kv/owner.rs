@@ -90,13 +90,13 @@ impl Lease {
                 std::thread::sleep(RENEW_EVERY);
                 let was = me.valid();
                 match me.renew() {
-                    Ok(()) if !was => crate::telemetry::log::log(
-                        crate::telemetry::log::Event::Info,
+                    Ok(()) if !was => nodelog::log::log(
+                        nodelog::log::Event::Info,
                         "-",
                         "kv: reached the bucket again; serving kv",
                     ),
-                    Err(e) if was && !me.valid() => crate::telemetry::log::log(
-                        crate::telemetry::log::Event::Warn,
+                    Err(e) if was && !me.valid() => nodelog::log::log(
+                        nodelog::log::Event::Warn,
                         "-",
                         format!("kv: cannot renew this node's lease, so kv is paused: {e}"),
                     ),

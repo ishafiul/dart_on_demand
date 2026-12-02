@@ -24,7 +24,7 @@ use store::blob::BlobStore;
 use super::log::{encode_ops, LogName, Op, Segment, SnapName};
 use super::owner::Lease;
 use super::{now_ms, Durability, Entry, KeyInfo, KvError, Page, MAX_LIST};
-use crate::telemetry::log::{log, Event};
+use nodelog::log::{log, Event};
 
 /// key -> expiry (8 bytes, big-endian, 0 = never) ++ value.
 const DATA: TableDefinition<&[u8], &[u8]> = TableDefinition::new("data");

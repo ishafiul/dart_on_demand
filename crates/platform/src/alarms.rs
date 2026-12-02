@@ -24,7 +24,7 @@ use super::kv::log::Op;
 use super::kv::now_ms;
 use super::objects::{ObjReq, Objects, Target};
 use super::sockets::short;
-use crate::telemetry::log::{log, Event};
+use nodelog::log::{log, Event};
 
 /// Failed alarm handlers are retried this many times, then dropped.
 pub const MAX_RETRIES: u32 = 6;

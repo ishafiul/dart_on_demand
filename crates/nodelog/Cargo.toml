@@ -1,0 +1,9 @@
+[package]
+name = "nodelog"
+version = "0.0.1"
+edition = "2021"
+description = "The node's console log lines and number formatting."
+
+[dependencies]
+crossbeam-queue = "0.3"
+libc = "0.2"

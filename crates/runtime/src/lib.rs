@@ -25,8 +25,11 @@ pub mod catalog;
 pub mod config;
 pub mod launcher;
 pub mod node;
-pub mod pg;
-pub mod platform;
 pub mod proxy;
 pub mod telemetry;
 pub mod upstream;
+
+// Services the node runs for apps, in their own crates; re-exported under the
+// names the node's code uses.
+pub use pgpool as pg;
+pub use platform;
