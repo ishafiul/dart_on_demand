@@ -27,6 +27,8 @@ pub struct Supervisor {
     pub catalog: Arc<dyn Catalog>,
     /// Storage apps reach on their platform socket.
     pub platform: Arc<Platform>,
+    /// Postgres pools apps reach on their sockets.
+    pub pg: Arc<crate::pg::Postgres>,
     pub socket_dir: PathBuf,
     pub startup_timeout: Duration,
     pub stop_grace: Duration,
@@ -217,12 +219,14 @@ impl Supervisor {
         std::fs::create_dir_all(&dir).map_err(|e| format!("create {}: {e}", dir.display()))?;
         let dir_guard = DirGuard(dir.clone());
         let platform = self.platform.serve(app.name(), &spec.kv, &spec.objects, &dir.join(crate::launcher::PLATFORM_SOCKET))?;
+        // Its databases: local sockets, and variables in place of the real URLs.
+        let (pg, pg_env) = self.pg.serve(&spec, &dir)?;
         let target = match spec.listen {
             Listen::Socket => Target::Unix(dir.join("s.sock")),
             Listen::Port => Target::free_port()?,
         };
         let t0 = Instant::now();
-        let spawned = self.launcher.spawn(&LaunchCtx { spec: &spec, dir: &dir, target: &target, copy: k })?;
+        let spawned = self.launcher.spawn(&LaunchCtx { spec: &spec, dir: &dir, target: &target, copy: k, extra: &pg_env })?;
         let mut child = spawned.child;
         let spawned_pid = child.id().unwrap_or(0);
         if let Some(out) = child.stdout.take() {
@@ -263,7 +267,7 @@ impl Supervisor {
             format!("{}{version}pid {pid}{port}, ready in {}{}{why}", copy_note(k), ms(t0.elapsed()), limits_note(&spec)),
         );
         let instance = Arc::new(Instance { pid, started: Instant::now(), pool, spec: Arc::new(spec), copy: k });
-        Ok(Running { child, instance, cgroup: spawned.cgroup, _platform: platform, _dir: dir_guard })
+        Ok(Running { child, instance, cgroup: spawned.cgroup, _platform: platform, _pg: pg, _dir: dir_guard })
     }
 
     /// SIGTERM, then SIGKILL after the grace period. The app must be closed.

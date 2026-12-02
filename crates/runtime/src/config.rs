@@ -61,6 +61,8 @@ pub struct Config {
     /// RUNTIME_MAX_IN_FLIGHT: requests one copy of an app works on at once
     /// before the node answers 503, unless its settings say otherwise.
     pub max_in_flight: usize,
+    /// RUNTIME_PG_*: the Postgres pool.
+    pub pg: crate::pg::PgConfig,
     pub startup_timeout: Duration,
     pub request_timeout: Duration,
     pub stop_grace: Duration,
@@ -252,6 +254,23 @@ impl Config {
                     Ok(n) if store::settings::MAX_IN_FLIGHT.contains(&n) => n,
                     _ => return Err(format!("RUNTIME_MAX_IN_FLIGHT={v:?}: use 1 to {}", store::settings::MAX_IN_FLIGHT.end())),
                 },
+            },
+            pg: crate::pg::PgConfig {
+                listen: match nonempty("RUNTIME_PG_LISTEN").as_deref() {
+                    None => Some("127.0.0.1:0".into()),
+                    Some("off") => None,
+                    Some(v) => Some(v.to_string()),
+                },
+                allow_private: env_bool("RUNTIME_PG_ALLOW_PRIVATE", false)?,
+                max_connections: match nonempty("RUNTIME_PG_MAX_CONNECTIONS") {
+                    None => 10,
+                    Some(v) => match v.parse::<usize>() {
+                        Ok(n) if store::settings::PG_MAX_CONNECTIONS.contains(&n) => n,
+                        _ => return Err(format!("RUNTIME_PG_MAX_CONNECTIONS={v:?}: use 1 to {}", store::settings::PG_MAX_CONNECTIONS.end())),
+                    },
+                },
+                idle: env_secs("RUNTIME_PG_IDLE", 300.0),
+                wait: env_secs("RUNTIME_PG_WAIT", 10.0),
             },
             startup_timeout: env_secs("RUNTIME_STARTUP_TIMEOUT", 10.0),
             request_timeout: env_secs("RUNTIME_REQUEST_TIMEOUT", 30.0),

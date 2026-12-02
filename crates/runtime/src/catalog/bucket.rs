@@ -417,6 +417,7 @@ impl Catalog for BucketCatalog {
             max_in_flight: s.max_in_flight,
             kv: s.kv,
             objects: s.objects,
+            postgres: s.postgres,
             version,
         }))
     }

@@ -48,6 +48,8 @@ pub struct AppSpec {
     pub kv: Vec<String>,
     /// Its `[[durable_objects]]` bindings.
     pub objects: Vec<String>,
+    /// Its `[[postgres]]` databases, reached through the node's pool.
+    pub postgres: Vec<limits::PostgresBinding>,
 }
 
 /// What the catalog currently says about an app, without loading it.

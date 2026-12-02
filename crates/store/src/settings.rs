@@ -16,6 +16,10 @@ pub const IDLE_TIMEOUT_SECS: std::ops::RangeInclusive<f64> = 5.0..=600.0;
 /// The most copies of one app a node runs at once.
 pub const MAX_COPIES: usize = 16;
 
+/// The range of a `[[postgres]]` binding's `max_connections`: connections
+/// one node keeps to that database for the app.
+pub const PG_MAX_CONNECTIONS: std::ops::RangeInclusive<usize> = 1..=100;
+
 /// The range of an app's own `max_in_flight`: requests one copy works on at
 /// once before the node answers 503.
 pub const MAX_IN_FLIGHT: std::ops::RangeInclusive<usize> = 1..=100_000;
@@ -119,6 +123,10 @@ pub enum Listen {
 /// [[kv]]              # a key-value store the app reaches by this name
 /// binding = "CACHE"
 ///
+/// [[postgres]]        # a Postgres database through the node's pool: the
+/// binding = "DB"       # real URL is the secret DB (dod env set DB postgres://...);
+/// max_connections = 10 # the app gets a local DB URL instead, with no password
+///
 /// [[durable_objects]] # objects, each with its own storage; the app registers
 /// binding = "COUNTERS" # their class: DurableObjects.register('COUNTERS', Counter.new)
 ///
@@ -151,6 +159,19 @@ pub struct AppFile {
     pub kv: Vec<KvBinding>,
     #[serde(default)]
     pub durable_objects: Vec<ObjectBinding>,
+    #[serde(default)]
+    pub postgres: Vec<PostgresBinding>,
+}
+
+/// `[[postgres]]`: a Postgres database the app reaches through the node's
+/// connection pool. Its real URL is the app's secret (or `[env]` value) of the
+/// same name; the app gets a local URL in that variable instead.
+#[derive(Deserialize, Debug, Clone, PartialEq)]
+#[serde(deny_unknown_fields)]
+pub struct PostgresBinding {
+    pub binding: String,
+    /// Most connections one node keeps to it for this app; None: the node's.
+    pub max_connections: Option<usize>,
 }
 
 /// `[[durable_objects]]`: a namespace of durable objects. The app registers
@@ -196,6 +217,8 @@ pub struct Settings {
     pub kv: Vec<String>,
     /// Its `[[durable_objects]]` binding names.
     pub objects: Vec<String>,
+    /// Its `[[postgres]]` databases.
+    pub postgres: Vec<PostgresBinding>,
 }
 
 /// Settings text (empty for none) over `defaults`.
@@ -246,6 +269,26 @@ pub fn parse_settings(text: &str, defaults: &Limits) -> Result<Settings, String>
         }
         kv.push(b.binding);
     }
+    let mut postgres: Vec<PostgresBinding> = Vec::new();
+    for p in file.postgres {
+        if !valid_binding(&p.binding) {
+            return Err(format!("postgres binding {:?}: use upper case letters, digits and _, like \"DB\"", p.binding));
+        }
+        if postgres.iter().any(|q| q.binding == p.binding) || kv.contains(&p.binding) {
+            return Err(format!("postgres binding {:?} is declared twice", p.binding));
+        }
+        if let Some(n) = p.max_connections {
+            if !PG_MAX_CONNECTIONS.contains(&n) {
+                return Err(format!(
+                    "postgres {}: max_connections must be {} to {}, got {n}",
+                    p.binding,
+                    PG_MAX_CONNECTIONS.start(),
+                    PG_MAX_CONNECTIONS.end()
+                ));
+            }
+        }
+        postgres.push(p);
+    }
     let mut objects: Vec<String> = Vec::new();
     for o in file.durable_objects {
         if !valid_binding(&o.binding) {
@@ -259,7 +302,7 @@ pub fn parse_settings(text: &str, defaults: &Limits) -> Result<Settings, String>
         }
         objects.push(o.binding);
     }
-    Ok(Settings { limits, env: file.env, listen, args: file.args, idle_timeout, max_copies: file.max_copies, max_in_flight: file.max_in_flight, kv, objects })
+    Ok(Settings { limits, env: file.env, listen, args: file.args, idle_timeout, max_copies: file.max_copies, max_in_flight: file.max_in_flight, kv, objects, postgres })
 }
 
 /// A size in a settings file: `"256MB"`, `"1.5GB"`, `"none"`, or bytes.
@@ -335,6 +378,17 @@ mod tests {
         assert!(parse_settings("max_copies = 17\n", &Limits::default()).is_err());
         assert_eq!(parse_settings("max_in_flight = 500\n", &Limits::default()).unwrap().max_in_flight, Some(500));
         assert!(parse_settings("max_in_flight = 0\n", &Limits::default()).is_err());
+    }
+
+    #[test]
+    fn postgres_bindings() {
+        let s = parse_settings("[[postgres]]\nbinding = \"DB\"\n[[postgres]]\nbinding = \"ANALYTICS\"\nmax_connections = 4\n", &Limits::default()).unwrap();
+        assert_eq!(s.postgres.len(), 2);
+        assert_eq!(s.postgres[1].max_connections, Some(4));
+        assert!(parse_settings("[[postgres]]\nbinding = \"db\"\n", &Limits::default()).is_err());
+        assert!(parse_settings("[[postgres]]\nbinding = \"DB\"\n[[postgres]]\nbinding = \"DB\"\n", &Limits::default()).is_err());
+        assert!(parse_settings("[[postgres]]\nbinding = \"DB\"\nmax_connections = 0\n", &Limits::default()).is_err());
+        assert!(parse_settings("[[postgres]]\nbinding = \"DB\"\nurl = \"x\"\n", &Limits::default()).is_err());
     }
 
     #[test]

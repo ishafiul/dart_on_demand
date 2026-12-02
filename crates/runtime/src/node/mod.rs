@@ -68,6 +68,7 @@ impl Node {
             drain_timeout: cfg.request_timeout,
             pool_max_idle: cfg.pool_max_idle,
             max_copies: cfg.max_copies,
+            pg: Arc::new(crate::pg::Postgres::new(cfg.pg.clone())),
             extra_copies: cfg.extra_copies,
             stopping: Default::default(),
         };
@@ -81,6 +82,8 @@ pub async fn run(mut cfg: Config) -> Result<(), String> {
     cfg.socket_dir = std::fs::canonicalize(&cfg.socket_dir).map_err(|e| format!("{}: {e}", cfg.socket_dir.display()))?;
     let listeners = proxy::bind(&cfg).await?;
     let node = Arc::new(Node::new(cfg)?);
+    node.supervisor.pg.listen().await?;
+    tokio::spawn(node.supervisor.pg.clone().close_idle());
     node.supervisor.platform.objects.set_deliver(Arc::new(objects::Delivery(Arc::downgrade(&node))));
     banner(&node);
 
@@ -145,6 +148,16 @@ fn banner(node: &Node) {
     cont(format!(
         "copies   up to {} per busy app, {} extra in all; over {} requests in flight per copy, 503",
         cfg.max_copies, cfg.extra_copies, cfg.max_in_flight
+    ));
+    let pg = &cfg.pg;
+    cont(format!(
+        "postgres pools of up to {} connections per app and database{}; {}",
+        pg.max_connections,
+        match node.supervisor.pg.tcp_addr() {
+            Some(a) => format!(", on a socket per app and {a}"),
+            None => ", on a socket per app".into(),
+        },
+        if pg.allow_private { "private addresses allowed" } else { "private addresses refused (RUNTIME_PG_ALLOW_PRIVATE)" },
     ));
     cont(format!(
         "request log {}; up to {} spare connections per app",

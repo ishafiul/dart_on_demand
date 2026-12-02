@@ -37,6 +37,8 @@ pub struct Running {
     pub cgroup: Option<cgroup::Group>,
     /// Its platform socket (kv), served while it runs.
     pub(crate) _platform: crate::platform::Serving,
+    /// Its Postgres sockets, served while it runs.
+    pub(crate) _pg: crate::pg::Serving,
     pub(crate) _dir: DirGuard,
 }
 
