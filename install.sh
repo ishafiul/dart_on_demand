@@ -37,6 +37,9 @@
 #   --branch NAME         the git branch to build [DOD_BRANCH], default main
 #   --repo URL            the git repository [DOD_REPO]
 #   --src DIR             build this source tree instead of cloning (development)
+#   --no-sandbox          install even if apps can't be sandboxed on this
+#                         machine [DOD_NO_SANDBOX=1]: apps then aren't kept
+#                         apart, so only run apps you trust
 #   --uninstall           stop and remove the services and programs; keeps
 #                         /etc/dod and /var/lib/dod (add --purge to remove them)
 #
@@ -58,6 +61,7 @@ PUBLIC_URL="${DOD_PUBLIC_URL:-}"
 APPS_URL="${DOD_APPS_URL:-}"
 LISTEN="${DOD_LISTEN:-127.0.0.1}"
 PUBLIC_IP="${DOD_PUBLIC_IP:-}"
+NO_SANDBOX="${DOD_NO_SANDBOX:-0}"
 SRC_DIR=""
 UNINSTALL=0
 PURGE=0
@@ -68,6 +72,10 @@ DATA=/var/lib/dod
 SERVICE_USER=dod
 API_PORT=8100
 NODE_PORT=8080
+# The node's Postgres pool, for apps whose clients can't use its Unix socket;
+# the apps firewall lets apps reach this port.
+PG_PORT=8090
+FIREWALL=/usr/local/lib/dod/apps-firewall
 
 say() { printf '\033[1m==> %s\033[0m\n' "$*"; }
 warn() { printf '\033[33mwarning:\033[0m %s\n' "$*" >&2; }
@@ -83,6 +91,7 @@ while [[ $# -gt 0 ]]; do
     --branch) BRANCH="${2:?}"; shift 2 ;;
     --repo) REPO="${2:?}"; shift 2 ;;
     --src) SRC_DIR="${2:?}"; shift 2 ;;
+    --no-sandbox) NO_SANDBOX=1; shift ;;
     --uninstall) UNINSTALL=1; shift ;;
     --purge) PURGE=1; shift ;;
     -h|--help)
@@ -114,7 +123,8 @@ if [[ "$UNINSTALL" == 1 ]]; then
   systemctl disable --now dod-node.service dod-api.service 2>/dev/null || true
   rm -f /etc/systemd/system/dod-api.service /etc/systemd/system/dod-node.service
   systemctl daemon-reload
-  rm -f /usr/local/bin/dod /usr/local/bin/dod-server /etc/apparmor.d/dod-bwrap
+  rm -f /usr/local/bin/dod /usr/local/bin/dod-server /etc/apparmor.d/dod-bwrap "$FIREWALL"
+  nft delete table inet dod_apps 2>/dev/null || true
   rm -rf "$PREFIX"
   if [[ "$PURGE" == 1 ]]; then
     rm -rf "$ETC" "$DATA"
@@ -132,9 +142,9 @@ say "Installing system packages"
 if command -v apt-get >/dev/null; then
   export DEBIAN_FRONTEND=noninteractive
   apt-get update -qq
-  apt-get install -y -qq git curl ca-certificates unzip tar xz-utils build-essential pkg-config bubblewrap util-linux >/dev/null
+  apt-get install -y -qq git curl ca-certificates unzip tar xz-utils build-essential pkg-config bubblewrap util-linux nftables >/dev/null
 elif command -v dnf >/dev/null; then
-  dnf install -y -q git curl ca-certificates unzip tar xz gcc gcc-c++ make pkgconf-pkg-config bubblewrap util-linux
+  dnf install -y -q git curl ca-certificates unzip tar xz gcc gcc-c++ make pkgconf-pkg-config bubblewrap util-linux nftables
 else
   die "no apt-get or dnf here: install git, curl, unzip, tar, xz, a C compiler and bubblewrap, then run this again"
 fi
@@ -293,6 +303,14 @@ else
   [[ -z "$PUBLIC_URL$APPS_URL" ]] || warn "--public-url and --apps-url only apply to a first install; edit $ETC/dod.env to change them"
 fi
 
+# Settings added by later versions of this script: written once, then yours.
+env_default() { # NAME VALUE COMMENT
+  grep -q "^$1=" "$ETC/dod.env" || printf '\n# %s\n%s=%s\n' "$3" "$1" "$2" >> "$ETC/dod.env"
+}
+env_default RUNTIME_PG_LISTEN "127.0.0.1:$PG_PORT" "The node's Postgres pool, for clients that can't use its Unix socket."
+env_default RUNTIME_APPS_FIREWALL /run/dod-node/firewall \
+  "Apps start only once the firewall blocks this machine's own services and cloud metadata for them ($FIREWALL)."
+
 # --- commands ---------------------------------------------------------------
 
 cat > /usr/local/bin/dod-server <<EOF
@@ -324,11 +342,67 @@ profile dod-bwrap $(command -v bwrap) flags=(unconfined) {
 EOF
   apparmor_parser -r /etc/apparmor.d/dod-bwrap || true
 fi
-if ! bwrap_works; then
-  warn "bubblewrap can't create a sandbox on this machine, so apps run without one (RUNTIME_SANDBOX=none)."
-  warn "They still get memory, CPU and process limits, but can read the filesystem. Enable unprivileged user namespaces to fix it, then remove that line from $ETC/dod.env."
-  grep -q '^RUNTIME_SANDBOX=' "$ETC/dod.env" || printf '\n# bubblewrap failed at install time; see the README (Isolation and limits).\nRUNTIME_SANDBOX=none\n' >> "$ETC/dod.env"
+set_env() { # NAME VALUE: replaces the line, or adds it
+  if grep -q "^$1=" "$ETC/dod.env"; then sed -i "s|^$1=.*|$1=$2|" "$ETC/dod.env"; else printf '\n%s=%s\n' "$1" "$2" >> "$ETC/dod.env"; fi
+}
+if bwrap_works; then
+  # The node refuses to start rather than run apps without their sandbox.
+  set_env RUNTIME_SANDBOX required
+elif [[ "$NO_SANDBOX" == 1 ]]; then
+  warn "bubblewrap can't create a sandbox here, and --no-sandbox was given: apps run WITHOUT one (RUNTIME_SANDBOX=none)."
+  warn "Any app can then read the others' secrets and files and reach their data. Only run apps you trust."
+  set_env RUNTIME_SANDBOX none
+else
+  die "bubblewrap can't create a sandbox on this machine, so apps wouldn't be kept apart: one could read another's secrets.
+  Enable unprivileged user namespaces (sysctl kernel.unprivileged_userns_clone=1, or user.max_user_namespaces > 0) and run this again,
+  or run it with --no-sandbox if you'll only run apps you trust."
 fi
+
+# --- apps firewall: what apps with network access may not reach -------------
+
+mkdir -p "$(dirname "$FIREWALL")"
+cat > "$FIREWALL" <<'SCRIPT'
+#!/usr/bin/env bash
+# Run as root by systemd each time dod-node starts (ExecStartPost=+...).
+# Apps may not reach this machine's own addresses (the deploy service, other
+# apps' ports, databases on this machine), except DNS, the node's Postgres pool
+# (RUNTIME_PG_LISTEN) and RUNTIME_APPS_LOCAL_PORTS; nor link-local and cloud
+# metadata addresses (169.254.169.254: the server's cloud credentials).
+# The rule names the apps' cgroup, which is new each start, so it's reloaded
+# then, and the node waits for this script's word (RUNTIME_APPS_FIREWALL)
+# before it starts any app.
+set -euo pipefail
+pid="${1:?usage: apps-firewall <node pid>}"
+unit="$(systemctl show -p ControlGroup --value dod-node.service)"
+apps="${unit#/}/apps"
+for _ in $(seq 100); do [[ -d "/sys/fs/cgroup/$apps" ]] && break; sleep 0.1; done
+[[ -d "/sys/fs/cgroup/$apps" ]] || { echo "apps-firewall: no /sys/fs/cgroup/$apps: the node has no cgroups for apps" >&2; exit 1; }
+level=$(( $(tr -cd / <<<"$apps" | wc -c) + 1 ))
+allow=""
+for p in ${RUNTIME_PG_LISTEN##*:} ${RUNTIME_APPS_LOCAL_PORTS//,/ }; do
+  [[ "$p" =~ ^[0-9]+$ && "$p" != 0 ]] && allow+="${allow:+, }$p"
+done
+nft -f - <<EOF
+table inet dod_apps
+delete table inet dod_apps
+table inet dod_apps {
+  chain output {
+    type filter hook output priority filter; policy accept;
+    socket cgroupv2 level $level "$apps" jump apps
+  }
+  chain apps {
+    ip daddr { 169.254.0.0/16, 100.100.100.200 } counter reject
+    ip6 daddr { fe80::/10, fd00:ec2::254 } counter reject
+    fib daddr type local meta l4proto { tcp, udp } th dport 53 accept
+    ${allow:+fib daddr type local tcp dport { $allow } accept}
+    fib daddr type local counter reject
+  }
+}
+EOF
+dir="$(dirname "${RUNTIME_APPS_FIREWALL:-/run/dod-node/firewall}")"
+echo "$pid" > "$dir/.firewall.tmp" && mv "$dir/.firewall.tmp" "${RUNTIME_APPS_FIREWALL:-/run/dod-node/firewall}"
+SCRIPT
+chmod 755 "$FIREWALL"
 
 # --- this node's token ------------------------------------------------------
 
@@ -384,8 +458,14 @@ EnvironmentFile=$ETC/dod.env
 EnvironmentFile=-$ETC/node.env
 WorkingDirectory=$DATA
 ExecStart=$PREFIX/current/bin/runtime
+# As root: blocks this machine's own services and cloud metadata for apps.
+ExecStartPost=+$FIREWALL \$MAINPID
 Restart=on-failure
 RestartSec=2
+# Private: the apps' sockets live in /run/dod-node (RUNTIME_DIRECTORY).
+RuntimeDirectory=dod-node
+RuntimeDirectoryMode=0700
+PrivateTmp=yes
 # The node puts each app in its own cgroup, with its memory, CPU and process limits.
 Delegate=yes
 LimitNOFILE=1048576
