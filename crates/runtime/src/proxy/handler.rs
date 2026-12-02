@@ -160,11 +160,11 @@ async fn route(node: &Node, ctx: &ConnCtx, req: Request<Incoming>, rl: &mut ReqL
 pub(super) async fn enter(node: &Node, app: &Arc<App>, force_check: bool, rl: &mut ReqLog) -> Result<(Arc<Instance>, bool, usize), Fail> {
     if !force_check {
         if let Some((i, before)) = app.try_enter() {
-            return Ok((i, false, before));
+            return shed(node, app, i, false, before, rl);
         }
     }
     match node.supervisor.ensure_running(app, &node.apps).await {
-        Ensured::Ready { instance, cold, before } => Ok((instance, cold, before)),
+        Ensured::Ready { instance, cold, before } => shed(node, app, instance, cold, before, rl),
         Ensured::Gone => {
             node.apps.forget(app);
             rl.note = "no such app".into();
@@ -181,6 +181,23 @@ pub(super) async fn enter(node: &Node, app: &Arc<App>, force_check: bool, rl: &m
             Err((app.name().to_string(), text(StatusCode::BAD_GATEWAY, body)))
         }
     }
+}
+
+/// Refuses the request when the copy it entered, the least busy one, already
+/// works on `max_in_flight` requests: a flood gets a quick 503 instead of a
+/// queue that slows every request down. Open WebSockets don't count.
+fn shed(node: &Node, app: &Arc<App>, i: Arc<Instance>, cold: bool, before: usize, rl: &mut ReqLog) -> Result<(Arc<Instance>, bool, usize), Fail> {
+    let limit = i.spec.max_in_flight.unwrap_or(node.cfg.max_in_flight);
+    let busy = app.requests_of(i.copy, before);
+    if busy < limit {
+        return Ok((i, cold, before));
+    }
+    app.leave(i.copy);
+    app.counters.shed.fetch_add(1, Ordering::Relaxed);
+    rl.note = format!("busy: {busy} requests in flight in each copy (max_in_flight {limit})");
+    let mut resp = text(StatusCode::SERVICE_UNAVAILABLE, format!("app '{}' is busy, try again\n", app.name()));
+    resp.headers_mut().insert(hyper::header::RETRY_AFTER, hyper::header::HeaderValue::from_static("1"));
+    Err((app.name().to_string(), resp))
 }
 
 /// Measures only requests that start alone: overlapping ones share the

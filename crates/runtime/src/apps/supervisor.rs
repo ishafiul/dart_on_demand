@@ -39,9 +39,14 @@ pub struct Supervisor {
     pub pool_max_idle: usize,
     /// For apps whose settings don't set their own `max_copies`.
     pub max_copies: usize,
+    /// Copies beyond the first, all apps together.
+    pub extra_copies: usize,
     /// Set by `shutdown`: no app starts again while the node stops.
     pub stopping: AtomicBool,
 }
+
+/// Percent of all cores in use above which no copies are added.
+const MACHINE_BUSY: f32 = 90.0;
 
 /// An app idle for less than this is never stopped early: its next
 /// request is likely on its way.
@@ -217,7 +222,7 @@ impl Supervisor {
             Listen::Port => Target::free_port()?,
         };
         let t0 = Instant::now();
-        let spawned = self.launcher.spawn(&LaunchCtx { spec: &spec, dir: &dir, target: &target })?;
+        let spawned = self.launcher.spawn(&LaunchCtx { spec: &spec, dir: &dir, target: &target, copy: k })?;
         let mut child = spawned.child;
         let spawned_pid = child.id().unwrap_or(0);
         if let Some(out) = child.stdout.take() {
@@ -299,8 +304,12 @@ impl Supervisor {
     /// doesn't, move apps to a new deploy, stop idle processes, and add or
     /// retire copies of busy apps.
     pub async fn reap(&self, registry: &Registry) {
+        // The whole machine's CPU: no copies are added while it's all in use.
+        let mut sys = sysinfo::System::new();
         loop {
             tokio::time::sleep(Duration::from_millis(500)).await;
+            sys.refresh_cpu_usage();
+            let machine_cpu = sys.global_cpu_usage();
             for app in registry.all() {
                 let Ok(mut guard) = app.proc.try_lock() else { continue }; // starting/stopping
                 let procs = &mut *guard;
@@ -326,7 +335,7 @@ impl Supervisor {
                     _ => {}
                 }
                 self.stop_idle(&app, procs).await;
-                self.scale(&app, procs, registry, &spec).await;
+                self.scale(&app, procs, registry, &spec, machine_cpu).await;
             }
             self.make_room(registry, None).await;
         }
@@ -395,7 +404,7 @@ impl Supervisor {
 
     /// Adds copies while the open ones are busy, retires one when fewer would
     /// do (see `scale`).
-    async fn scale(&self, app: &App, procs: &mut Procs, registry: &Registry, spec: &Arc<AppSpec>) {
+    async fn scale(&self, app: &App, procs: &mut Procs, registry: &Registry, spec: &Arc<AppSpec>, machine_cpu: f32) {
         let open: Vec<(usize, u32)> = procs
             .running()
             .map(|r| (r.instance.copy, r.instance.pid))
@@ -410,6 +419,14 @@ impl Supervisor {
         match procs.scale.decide(busy, served, open.len(), per_copy, max) {
             Step::Hold => {}
             Step::Grow(n) => {
+                let Some(n) = self.may_grow(app, procs, registry, spec, machine_cpu, n) else { return };
+                if !app.copies_noted.swap(true, Ordering::Relaxed) {
+                    log(
+                        Event::Info,
+                        app.name(),
+                        "busy: running more copies. They don't share memory: keep shared state in kv or durable objects, or set max_copies = 1",
+                    );
+                }
                 let why = format!(", added: {} cop{} used {busy:.1} cores", open.len(), if open.len() == 1 { "y" } else { "ies" });
                 for _ in 0..n {
                     if self.stopping.load(Ordering::SeqCst) {
@@ -441,6 +458,34 @@ impl Supervisor {
                 }
             }
         }
+    }
+
+    /// How many of the `n` copies an app wants may start: none while it
+    /// serves its own WebSockets (unless its settings set `max_copies`: a
+    /// server holding sockets usually keeps who's connected in memory), while
+    /// the machine's CPU is all in use, or past the node's `extra_copies`.
+    /// Logs why not, once per reason.
+    fn may_grow(&self, app: &App, procs: &mut Procs, registry: &Registry, spec: &AppSpec, machine_cpu: f32, n: usize) -> Option<usize> {
+        let extra: usize = registry.all().iter().map(|a| a.instances().len().saturating_sub(1)).sum();
+        let left = self.extra_copies.saturating_sub(extra);
+        let held = if spec.max_copies.is_none() && app.counters.ws_open.load(Ordering::Relaxed) > 0 {
+            Some("busy, but it serves its own WebSockets: staying one copy, since copies don't share who's connected (set max_copies to allow more)")
+        } else if machine_cpu >= MACHINE_BUSY {
+            Some("busy, but the machine's CPU is all in use: more copies wouldn't help")
+        } else if left == 0 {
+            Some("busy, but the node runs as many extra copies as it may (RUNTIME_EXTRA_COPIES)")
+        } else {
+            None
+        };
+        if let Some(why) = held {
+            if procs.scale.held != Some(why) {
+                procs.scale.held = Some(why);
+                log(Event::Warn, app.name(), why);
+            }
+            return None;
+        }
+        procs.scale.held = None;
+        Some(n.min(left))
     }
 
     /// Closes every copy and waits for requests in flight to finish, up to

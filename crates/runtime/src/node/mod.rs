@@ -68,6 +68,7 @@ impl Node {
             drain_timeout: cfg.request_timeout,
             pool_max_idle: cfg.pool_max_idle,
             max_copies: cfg.max_copies,
+            extra_copies: cfg.extra_copies,
             stopping: Default::default(),
         };
         Ok(Node { apps: Registry::new(catalog), supervisor, cfg })
@@ -141,6 +142,10 @@ fn banner(node: &Node) {
         Some(b) => format!("memory   apps may use {} together; over it, idle apps stop early", crate::telemetry::format::mb(b)),
         None => "memory   no budget for apps together (RUNTIME_APPS_MEMORY=none)".to_string(),
     });
+    cont(format!(
+        "copies   up to {} per busy app, {} extra in all; over {} requests in flight per copy, 503",
+        cfg.max_copies, cfg.extra_copies, cfg.max_in_flight
+    ));
     cont(format!(
         "request log {}; up to {} spare connections per app",
         cfg.req_log.describe(),

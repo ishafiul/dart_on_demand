@@ -89,15 +89,15 @@ pub async fn handle(node: &Arc<Node>, ctx: &ConnCtx, mut req: Request<Incoming>,
         }
         let upstream = hyper::upgrade::on(&mut resp);
         let label = name.clone();
-        let counted = app.clone();
+        let (counted, copy) = (app.clone(), instance.copy);
         tokio::spawn(async move {
             // Held until the socket closes: the app stays awake meanwhile.
             let _awake = in_flight;
-            counted.counters.ws_open.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+            counted.socket(copy, true);
             if let (Ok(c), Ok(a)) = (client.await, upstream.await) {
                 let _ = tokio::io::copy_bidirectional(&mut TokioIo::new(c), &mut TokioIo::new(a)).await;
             }
-            counted.counters.ws_open.fetch_sub(1, std::sync::atomic::Ordering::Relaxed);
+            counted.socket(copy, false);
             log(Event::Info, &label, "websocket closed");
         });
         return Ok((name, out.body(Full::new(Bytes::new())).unwrap()));

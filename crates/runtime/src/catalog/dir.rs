@@ -45,6 +45,7 @@ impl Catalog for DirCatalog {
             args: s.args,
             idle_timeout: s.idle_timeout,
             max_copies: s.max_copies,
+            max_in_flight: s.max_in_flight,
             kv: s.kv,
             objects: s.objects,
             version: None,

@@ -41,6 +41,8 @@ pub struct Scale {
     requests: u64,
     hot: u32,
     cold: u32,
+    /// Why it last didn't grow when it wanted to, so the log says it once.
+    pub held: Option<&'static str>,
 }
 
 impl Scale {

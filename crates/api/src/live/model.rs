@@ -182,6 +182,10 @@ pub struct AppReport {
     /// WebSockets the app serves itself, open now on the node.
     #[serde(default)]
     pub ws_open: u64,
+    /// Requests answered 503 because every copy was at `max_in_flight`,
+    /// since the node started.
+    #[serde(default)]
+    pub shed: u64,
     /// Its durable objects' WebSockets the node holds, per binding.
     #[serde(default)]
     pub object_sockets: std::collections::BTreeMap<String, u64>,

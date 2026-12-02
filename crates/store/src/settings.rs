@@ -16,6 +16,10 @@ pub const IDLE_TIMEOUT_SECS: std::ops::RangeInclusive<f64> = 5.0..=600.0;
 /// The most copies of one app a node runs at once.
 pub const MAX_COPIES: usize = 16;
 
+/// The range of an app's own `max_in_flight`: requests one copy works on at
+/// once before the node answers 503.
+pub const MAX_IN_FLIGHT: std::ops::RangeInclusive<usize> = 1..=100_000;
+
 /// Environment variables the runtime sets for every app.
 pub const RESERVED_ENV: &[&str] = &[
     "APP_SOCKET",
@@ -25,6 +29,7 @@ pub const RESERVED_ENV: &[&str] = &[
     "APP_HOST",
     "APP_PUBLIC_PORT",
     "APP_SCHEME",
+    "APP_COPY",
     "HOME",
     "TMPDIR",
     "PATH",
@@ -108,6 +113,8 @@ pub enum Listen {
 ///                      # default: the node's, 20 s)
 /// max_copies = 4       # copies the node may run when one is busy (1 to 16;
 ///                      # default: the node's, half its cores)
+/// max_in_flight = 500  # requests one copy works on at once; more get 503
+///                      # (default: the node's, 1000; WebSockets don't count)
 ///
 /// [[kv]]              # a key-value store the app reaches by this name
 /// binding = "CACHE"
@@ -135,6 +142,7 @@ pub struct AppFile {
     pub listen: Option<Listen>,
     pub idle_timeout: Option<f64>,
     pub max_copies: Option<usize>,
+    pub max_in_flight: Option<usize>,
     #[serde(default)]
     pub args: Vec<String>,
     #[serde(default)]
@@ -182,6 +190,8 @@ pub struct Settings {
     pub idle_timeout: Option<Duration>,
     /// Most copies to run when busy; None: the node's.
     pub max_copies: Option<usize>,
+    /// Most requests one copy works on at once; None: the node's.
+    pub max_in_flight: Option<usize>,
     /// Its `[[kv]]` binding names.
     pub kv: Vec<String>,
     /// Its `[[durable_objects]]` binding names.
@@ -218,6 +228,11 @@ pub fn parse_settings(text: &str, defaults: &Limits) -> Result<Settings, String>
             return Err(format!("max_copies must be 1 to {MAX_COPIES}, got {n}"));
         }
     }
+    if let Some(n) = file.max_in_flight {
+        if !MAX_IN_FLIGHT.contains(&n) {
+            return Err(format!("max_in_flight must be {} to {}, got {n}", MAX_IN_FLIGHT.start(), MAX_IN_FLIGHT.end()));
+        }
+    }
     let mut kv: Vec<String> = Vec::new();
     for b in file.kv {
         if !valid_binding(&b.binding) {
@@ -244,7 +259,7 @@ pub fn parse_settings(text: &str, defaults: &Limits) -> Result<Settings, String>
         }
         objects.push(o.binding);
     }
-    Ok(Settings { limits, env: file.env, listen, args: file.args, idle_timeout, max_copies: file.max_copies, kv, objects })
+    Ok(Settings { limits, env: file.env, listen, args: file.args, idle_timeout, max_copies: file.max_copies, max_in_flight: file.max_in_flight, kv, objects })
 }
 
 /// A size in a settings file: `"256MB"`, `"1.5GB"`, `"none"`, or bytes.
@@ -318,6 +333,8 @@ mod tests {
         assert_eq!(parse_settings("max_copies = 1\n", &Limits::default()).unwrap().max_copies, Some(1));
         assert!(parse_settings("max_copies = 0\n", &Limits::default()).is_err());
         assert!(parse_settings("max_copies = 17\n", &Limits::default()).is_err());
+        assert_eq!(parse_settings("max_in_flight = 500\n", &Limits::default()).unwrap().max_in_flight, Some(500));
+        assert!(parse_settings("max_in_flight = 0\n", &Limits::default()).is_err());
     }
 
     #[test]

@@ -81,6 +81,8 @@ struct AppReport {
     kv_writes: u64,
     /// WebSockets the app serves itself, open now.
     ws_open: u64,
+    /// Requests answered 503 because every copy was at `max_in_flight`.
+    shed: u64,
     /// Its durable objects' WebSockets held by this node, per binding.
     object_sockets: std::collections::BTreeMap<String, u64>,
 }
@@ -157,6 +159,7 @@ pub async fn run(node: Arc<Node>, api: String, token: String) {
                         early_stops: a.counters.early_stops.load(Ordering::Relaxed),
                         kv_writes: kv_writes.get(a.name()).copied().unwrap_or(0),
                         ws_open: a.counters.ws_open.load(Ordering::Relaxed),
+                        shed: a.counters.shed.load(Ordering::Relaxed),
                         object_sockets: node.supervisor.platform.objects.sockets.by_binding(a.name()),
                     }
                 })

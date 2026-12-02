@@ -63,6 +63,8 @@ pub struct Counters {
     pub early_stops: AtomicU64,
     /// WebSockets the app serves itself, open now.
     pub ws_open: AtomicU64,
+    /// Requests answered 503 because every copy had `max_in_flight`.
+    pub shed: AtomicU64,
 }
 
 /// One copy's lock-free state: its gate, its running instance, and when its
@@ -72,6 +74,9 @@ struct Slot {
     /// Set whenever the gate is open. Lock-free to read.
     instance: ArcSwapOption<Instance>,
     last_done_ms: AtomicU64,
+    /// WebSockets it serves itself, open now: counted in flight (so it stays
+    /// up), but not against `max_in_flight`.
+    sockets: AtomicUsize,
 }
 
 /// The processes of an app, one per copy, under the app's lock.
@@ -117,6 +122,8 @@ pub struct App {
     last_done_ms: AtomicU64,
     /// Its artifact was removed; connections that cached this App look again.
     removed: AtomicBool,
+    /// The log said that copies don't share memory (once per app).
+    pub(crate) copies_noted: AtomicBool,
     /// Resident memory of one copy when last seen running, in bytes (0: never
     /// seen): what a start is expected to need.
     pub last_rss: AtomicU64,
@@ -136,11 +143,17 @@ impl App {
             id,
             proc: Mutex::new(Procs::new()),
             slots: (0..MAX_COPIES)
-                .map(|_| Slot { gate: Gate::new(), instance: ArcSwapOption::empty(), last_done_ms: AtomicU64::new(now_ms()) })
+                .map(|_| Slot {
+                    gate: Gate::new(),
+                    instance: ArcSwapOption::empty(),
+                    last_done_ms: AtomicU64::new(now_ms()),
+                    sockets: AtomicUsize::new(0),
+                })
                 .collect(),
             width: AtomicUsize::new(0),
             last_done_ms: AtomicU64::new(now_ms()),
             removed: AtomicBool::new(false),
+            copies_noted: AtomicBool::new(false),
             last_rss: AtomicU64::new(0),
             counters: Counters::default(),
         }
@@ -279,6 +292,23 @@ impl App {
 
     pub fn copy_in_flight(&self, k: usize) -> usize {
         self.slots[k].gate.in_flight()
+    }
+
+    /// A WebSocket the app serves itself opened (`true`) or closed in copy `k`.
+    pub fn socket(&self, k: usize, open: bool) {
+        let (s, c) = (&self.slots[k].sockets, &self.counters.ws_open);
+        if open {
+            s.fetch_add(1, Ordering::Relaxed);
+            c.fetch_add(1, Ordering::Relaxed);
+        } else {
+            s.fetch_sub(1, Ordering::Relaxed);
+            c.fetch_sub(1, Ordering::Relaxed);
+        }
+    }
+
+    /// Of `in_flight` in copy `k`, how many are requests (not WebSockets).
+    pub fn requests_of(&self, k: usize, in_flight: usize) -> usize {
+        in_flight.saturating_sub(self.slots[k].sockets.load(Ordering::Relaxed))
     }
 
     /// Since a request to any copy last ended.

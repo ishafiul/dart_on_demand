@@ -31,6 +31,8 @@ export const nodeReportAppsItemPidMin = 0;
 
 export const nodeReportAppsItemRequestsMin = 0;
 
+export const nodeReportAppsItemShedMin = 0;
+
 export const nodeReportAppsItemStartsMin = 0;
 
 export const nodeReportAppsItemUptimeSecsMin = 0;
@@ -90,6 +92,7 @@ export const NodeReport = zod.object({
   "object_sockets": zod.record(zod.string(), zod.int().min(nodeReportAppsItemObjectSocketsMinOne)).optional().describe('Its durable objects\' WebSockets the node holds, per binding.'),
   "pid": zod.int().min(nodeReportAppsItemPidMin).nullish(),
   "requests": zod.int().min(nodeReportAppsItemRequestsMin).describe('Counted since the node started.'),
+  "shed": zod.int().min(nodeReportAppsItemShedMin).optional().describe('Requests answered 503 because every copy was at `max_in_flight`,\nsince the node started.'),
   "starts": zod.int().min(nodeReportAppsItemStartsMin),
   "state": zod.string().describe('`serving` (requests in flight), `idle` (running, waiting) or `stopped`.'),
   "uptime_secs": zod.int().min(nodeReportAppsItemUptimeSecsMin).nullish(),

@@ -54,6 +54,13 @@ pub struct Config {
     /// RUNTIME_MAX_COPIES: how many copies of one busy app may run, unless its
     /// settings say otherwise. Default: half the cores (at least 1).
     pub max_copies: usize,
+    /// RUNTIME_EXTRA_COPIES: how many copies beyond the first all apps
+    /// together may run, so busy apps leave CPU for the node and each other.
+    /// Default: the cores minus 2.
+    pub extra_copies: usize,
+    /// RUNTIME_MAX_IN_FLIGHT: requests one copy of an app works on at once
+    /// before the node answers 503, unless its settings say otherwise.
+    pub max_in_flight: usize,
     pub startup_timeout: Duration,
     pub request_timeout: Duration,
     pub stop_grace: Duration,
@@ -233,6 +240,17 @@ impl Config {
                 Some(v) => match v.parse::<usize>() {
                     Ok(n) if (1..=store::settings::MAX_COPIES).contains(&n) => n,
                     _ => return Err(format!("RUNTIME_MAX_COPIES={v:?}: use 1 to {}", store::settings::MAX_COPIES)),
+                },
+            },
+            extra_copies: match nonempty("RUNTIME_EXTRA_COPIES") {
+                None => std::thread::available_parallelism().map(|n| n.get()).unwrap_or(1).saturating_sub(2),
+                Some(v) => v.parse().map_err(|_| format!("RUNTIME_EXTRA_COPIES={v:?} is not a number"))?,
+            },
+            max_in_flight: match nonempty("RUNTIME_MAX_IN_FLIGHT") {
+                None => 1000,
+                Some(v) => match v.parse::<usize>() {
+                    Ok(n) if store::settings::MAX_IN_FLIGHT.contains(&n) => n,
+                    _ => return Err(format!("RUNTIME_MAX_IN_FLIGHT={v:?}: use 1 to {}", store::settings::MAX_IN_FLIGHT.end())),
                 },
             },
             startup_timeout: env_secs("RUNTIME_STARTUP_TIMEOUT", 10.0),

@@ -48,6 +48,9 @@ pub struct LaunchCtx<'a> {
     pub dir: &'a Path,
     /// Where it must serve: sets `APP_SOCKET` or `PORT`.
     pub target: &'a Target,
+    /// Which copy of the app it is (`APP_COPY`): 0, or more while one isn't
+    /// enough. An app can run one-per-app work (a timer) only in copy 0.
+    pub copy: usize,
 }
 
 pub struct Spawned {
@@ -125,6 +128,7 @@ impl DartAot {
             ("APP_HOST".into(), addr.host),
             ("APP_PUBLIC_PORT".into(), addr.port.to_string()),
             ("APP_SCHEME".into(), addr.scheme),
+            ("APP_COPY".into(), ctx.copy.to_string()),
         ]);
         match ctx.target {
             Target::Unix(socket) => runtime.insert("APP_SOCKET".into(), socket.display().to_string()),

@@ -41,6 +41,9 @@ pub struct AppSpec {
     pub idle_timeout: Option<std::time::Duration>,
     /// Most copies to run when busy (settings `max_copies`); None: the node's.
     pub max_copies: Option<usize>,
+    /// Most requests one copy works on at once (settings `max_in_flight`);
+    /// None: the node's.
+    pub max_in_flight: Option<usize>,
     /// Its `[[kv]]` bindings.
     pub kv: Vec<String>,
     /// Its `[[durable_objects]]` bindings.

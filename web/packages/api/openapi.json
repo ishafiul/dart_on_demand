@@ -2518,6 +2518,12 @@
             "description": "Counted since the node started.",
             "minimum": 0
           },
+          "shed": {
+            "type": "integer",
+            "format": "int64",
+            "description": "Requests answered 503 because every copy was at `max_in_flight`,\nsince the node started.",
+            "minimum": 0
+          },
           "starts": {
             "type": "integer",
             "format": "int64",
