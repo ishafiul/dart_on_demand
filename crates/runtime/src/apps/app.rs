@@ -159,6 +159,12 @@ impl App {
         if width <= 1 {
             return self.try_enter_copy(0);
         }
+        // The copy picked can close in between (it was retired or stopped):
+        // look once more before the slow path, which waits on the app's lock.
+        self.try_enter_least(width).or_else(|| self.try_enter_least(self.width.load(Ordering::Acquire)))
+    }
+
+    fn try_enter_least(&self, width: usize) -> Option<(Arc<Instance>, usize)> {
         let mut best: Option<(usize, usize)> = None;
         for (k, s) in self.slots[..width].iter().enumerate() {
             if let Some(n) = s.gate.open_in_flight() {

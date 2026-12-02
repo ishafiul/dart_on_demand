@@ -403,9 +403,9 @@ impl Supervisor {
             .collect();
         let cpu = open.iter().filter_map(|(_, pid)| Some((*pid, sample(*pid)?.cpu_us))).collect();
         let requests = app.counters.requests.load(Ordering::Relaxed);
-        let Some((busy, served)) = procs.scale.observe(Instant::now(), cpu, requests) else { return };
         // A copy runs requests on one thread: one core at most, less with a cpu limit.
         let per_copy = spec.limits.cpu.map_or(1.0, |c| c.min(1.0));
+        let Some((busy, served)) = procs.scale.observe(Instant::now(), cpu, requests, per_copy) else { return };
         let max = self.max_copies_for(spec);
         match procs.scale.decide(busy, served, open.len(), per_copy, max) {
             Step::Hold => {}
