@@ -246,12 +246,16 @@ impl Supervisor {
         // Its databases: local sockets, and variables in place of the real URLs.
         let dbs = crate::pg::AppDbs { app: &spec.name, bindings: &spec.postgres, env: &spec.env, network: spec.limits.network };
         let (pg, pg_env) = self.pg.serve(&dbs, &dir)?;
+        let t0 = Instant::now();
+        // The free port's probe socket is made in the same turn: an app forked
+        // while it is open would keep it listening on the port this app gets.
+        let turn = crate::launcher::spawn_turn().await;
         let target = match spec.listen {
             Listen::Socket => Target::Unix(dir.join("s.sock")),
             Listen::Port => Target::free_port()?,
         };
-        let t0 = Instant::now();
         let spawned = self.launcher.spawn(&LaunchCtx { spec: &spec, dir: &dir, target: &target, copy: k, extra: &pg_env })?;
+        drop(turn);
         let mut child = spawned.child;
         let spawned_pid = child.id().unwrap_or(0);
         if let Some(out) = child.stdout.take() {

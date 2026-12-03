@@ -1,0 +1,10 @@
+name: bench_rust_http
+description: Benchmark fixture. A plain runtime_sdk handler on rust_http.
+publish_to: none
+
+environment:
+  sdk: ^3.14.0
+
+dependencies:
+  runtime_sdk:
+    path: ../../../sdk

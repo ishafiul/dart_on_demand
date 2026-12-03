@@ -1,0 +1,130 @@
+{
+  "limits": [
+    {
+      "framework": "rust_http",
+      "passed": 1000,
+      "stopped": null
+    }
+  ],
+  "metadata": {
+    "apps_memory": null,
+    "command": "apps",
+    "commit": "94db68c",
+    "cpus": 10,
+    "date": "2026-12-03 06:14:48 +0600",
+    "dirty": true,
+    "load_threads": 2,
+    "max_copies": null,
+    "memory_gb": 17.179869184,
+    "os": "macOS 27.2.1 (arm64)",
+    "req_log": "all",
+    "sandbox": "auto"
+  },
+  "steps": [
+    {
+      "apps": 500,
+      "connections": 500,
+      "framework": "rust_http",
+      "load": {
+        "apps_without_ok": 0,
+        "busy": 0,
+        "errors": 0,
+        "latency": {
+          "max": 104.203,
+          "p50": 9.574,
+          "p90": 19.77,
+          "p99": 34.203
+        },
+        "ok": 449203,
+        "other_status": 0,
+        "requests": 449203,
+        "rps": 44920.3
+      },
+      "usage": {
+        "app_processes": 500,
+        "apps_cpu_pct": 523.4643426192434,
+        "apps_rss_mb": 8533.90625,
+        "node_cpu_pct": 198.99188232421875,
+        "node_rss_mb": 121.796875
+      },
+      "wake": {
+        "max": 414.948,
+        "p50": 164.265,
+        "p90": 202.779,
+        "p99": 409.949
+      },
+      "wake_failed": 0,
+      "woken": 500
+    },
+    {
+      "apps": 750,
+      "connections": 750,
+      "framework": "rust_http",
+      "load": {
+        "apps_without_ok": 0,
+        "busy": 0,
+        "errors": 0,
+        "latency": {
+          "max": 129.02,
+          "p50": 15.07,
+          "p90": 34.448,
+          "p99": 56.901
+        },
+        "ok": 415411,
+        "other_status": 0,
+        "requests": 415411,
+        "rps": 41541.1
+      },
+      "usage": {
+        "app_processes": 750,
+        "apps_cpu_pct": 490.83335474917766,
+        "apps_rss_mb": 10518.640625,
+        "node_cpu_pct": 193.3236895109478,
+        "node_rss_mb": 85.484375
+      },
+      "wake": {
+        "max": 612.005,
+        "p50": 263.483,
+        "p90": 505.657,
+        "p99": 601.886
+      },
+      "wake_failed": 0,
+      "woken": 250
+    },
+    {
+      "apps": 1000,
+      "connections": 1000,
+      "framework": "rust_http",
+      "load": {
+        "apps_without_ok": 0,
+        "busy": 0,
+        "errors": 0,
+        "latency": {
+          "max": 300.316,
+          "p50": 21.197,
+          "p90": 50.439,
+          "p99": 88.118
+        },
+        "ok": 383716,
+        "other_status": 0,
+        "requests": 383716,
+        "rps": 38371.6
+      },
+      "usage": {
+        "app_processes": 997,
+        "apps_cpu_pct": 470.5013572291324,
+        "apps_rss_mb": 12935.3125,
+        "node_cpu_pct": 188.25995354903372,
+        "node_rss_mb": 109.890625
+      },
+      "wake": {
+        "max": 401.146,
+        "p50": 233.272,
+        "p90": 326.723,
+        "p99": 394.538
+      },
+      "wake_failed": 0,
+      "woken": 250
+    }
+  ]
+}

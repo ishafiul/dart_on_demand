@@ -1,0 +1,91 @@
+05:26:10  info   -         kv: node n8e9225aa1d3f, data in file:///private/var/folders/31/gd9jqgzx5kb9m34fwv1xbvdm0000gn/T/dod-bench-84994/data/bucket
+                              kv       writes count once in the bucket; 30000 writes per app per month; peers off (single node)
+05:26:10  info   -         listening on http://127.0.0.1:18080  (try: curl hello.127.0.0.1:18080/)
+                              runtime  /Users/ishaf/Documents/DEV/Hobby/dartd/.cache/dart-sdk/bin/dartaotruntime
+                              app urls http://{app}.localhost:18080 (RUNTIME_PUBLIC_URL)
+                              rust_http /Users/ishaf/Documents/DEV/Hobby/dartd/.cache/lib/librust_http.dylib
+                              sandbox  sandbox-exec: files, other apps, subprocesses, network; memory by watchdog, cpu not limited
+                              limits   mem 512.0MB, cpu none, open files 4096, processes 512, network on, subprocess off (per app: apps/<name>.toml)
+                              timeouts idle 20s, startup 10s, request 30s; stats every 5s
+                              memory   apps may use 12288.0MB together; over it, idle apps stop early
+                              copies   up to 5 per busy app, 8 extra in all; over 1000 requests in flight per copy, 503
+                              postgres pools of up to 10 connections per app and database, on a socket per app and 127.0.0.1:55928; private addresses refused (RUNTIME_PG_ALLOW_PRIVATE)
+                              request log all; up to 256 spare connections per app
+05:26:10  info   -         apps in /var/folders/31/gd9jqgzx5kb9m34fwv1xbvdm0000gn/T/dod-bench-84994/apps: none yet
+05:26:10  out    app       SERVERPOD version: 4.0.4, dart: 3.14.1 (stable) (Tue Nov 17 00:01:24 2026 -0800) on "macos_arm64", time: 2026-12-02 23:26:10.893835Z
+05:26:10  out    app       runMode: production
+05:26:10  out    app       serverId: default
+05:26:10  out    app       role: monolith
+05:26:10  out    app       loggingMode: normal
+05:26:10  out    app       applyMigrations: false
+05:26:10  out    app       applyRepairMigration: false
+05:26:10  out    app       SERVERPOD initialized, time: 2026-12-02 23:26:10.893980Z
+05:26:10  start  app       pid 86220, port 55994, ready in 27ms, limits mem 512.0MB
+05:26:12  info   app       busy: running more copies. They don't share memory: keep shared state in kv or durable objects, or set max_copies = 1
+05:26:12  out    app       SERVERPOD version: 4.0.4, dart: 3.14.1 (stable) (Tue Nov 17 00:01:24 2026 -0800) on "macos_arm64", time: 2026-12-02 23:26:12.378933Z
+05:26:12  out    app       runMode: production
+05:26:12  out    app       serverId: default
+05:26:12  out    app       role: monolith
+05:26:12  out    app       loggingMode: normal
+05:26:12  out    app       applyMigrations: false
+05:26:12  out    app       applyRepairMigration: false
+05:26:12  out    app       SERVERPOD initialized, time: 2026-12-02 23:26:12.379109Z
+05:26:12  start  app       copy 1, pid 86243, port 56066, ready in 28ms, limits mem 512.0MB, added: 1 copy used 1.0 cores
+05:26:13  out    app       SERVERPOD version: 4.0.4, dart: 3.14.1 (stable) (Tue Nov 17 00:01:24 2026 -0800) on "macos_arm64", time: 2026-12-02 23:26:13.910999Z
+05:26:13  out    app       runMode: production
+05:26:13  out    app       serverId: default
+05:26:13  out    app       role: monolith
+05:26:13  out    app       loggingMode: normal
+05:26:13  out    app       applyMigrations: false
+05:26:13  out    app       applyRepairMigration: false
+05:26:13  out    app       SERVERPOD initialized, time: 2026-12-02 23:26:13.911134Z
+05:26:13  start  app       copy 2, pid 86245, port 56114, ready in 29ms, limits mem 512.0MB, added: 2 copies used 2.0 cores
+05:26:15  out    app       SERVERPOD version: 4.0.4, dart: 3.14.1 (stable) (Tue Nov 17 00:01:24 2026 -0800) on "macos_arm64", time: 2026-12-02 23:26:15.440169Z
+05:26:15  out    app       runMode: production
+05:26:15  out    app       serverId: default
+05:26:15  out    app       role: monolith
+05:26:15  out    app       loggingMode: normal
+05:26:15  out    app       applyMigrations: false
+05:26:15  out    app       applyRepairMigration: false
+05:26:15  out    app       SERVERPOD initialized, time: 2026-12-02 23:26:15.440295Z
+05:26:15  start  app       copy 3, pid 86268, port 56150, ready in 25ms, limits mem 512.0MB, added: 3 copies used 2.7 cores
+05:26:15  out    app       SERVERPOD version: 4.0.4, dart: 3.14.1 (stable) (Tue Nov 17 00:01:24 2026 -0800) on "macos_arm64", time: 2026-12-02 23:26:15.465408Z
+05:26:15  out    app       runMode: production
+05:26:15  out    app       serverId: default
+05:26:15  out    app       role: monolith
+05:26:15  out    app       loggingMode: normal
+05:26:15  out    app       applyMigrations: false
+05:26:15  out    app       applyRepairMigration: false
+05:26:15  out    app       SERVERPOD initialized, time: 2026-12-02 23:26:15.465543Z
+05:26:15  start  app       copy 4, pid 86269, port 56162, ready in 25ms, limits mem 512.0MB, added: 3 copies used 2.7 cores
+05:26:15  stats  -         1 app running (+4 copies) | 42518 req/s | total cpu 188.5% (18.9% of 10 cores) mem 205.7MB | runtime cpu 188.5% mem 73.0MB
+                              app       pid 86220   up     4s  cpu    0.0%  mem   31.9MB/512.0MB  reqs 212626 (42518/s)  conns 64   serving 6
+                              app#1     pid 86243   up     3s  cpu    0.0%  mem   25.9MB/512.0MB  reqs 212626 (42518/s)  conns 39   serving 6
+                              app#2     pid 86245   up     1s  cpu    0.0%  mem   25.2MB/512.0MB  reqs 212626 (42518/s)  conns 26   serving 5
+                              app#3     pid 86268   up     0s  cpu    0.0%  mem   24.9MB/512.0MB  reqs 212626 (42518/s)  conns 19   serving 5
+                              app#4     pid 86269   up     0s  cpu    0.0%  mem   24.9MB/512.0MB  reqs 212626 (42518/s)  conns 15   serving 7
+05:26:20  stats  -         1 app running (+4 copies) | 41913 req/s | total cpu 536.9% (53.7% of 10 cores) mem 206.5MB | runtime cpu 213.6% mem 73.0MB
+                              app       pid 86220   up     9s  cpu   66.9%  mem   31.9MB/512.0MB  reqs 422244 (41913/s)  conns 64   serving 7
+                              app#1     pid 86243   up     8s  cpu   66.1%  mem   26.0MB/512.0MB  reqs 422244 (41913/s)  conns 39   serving 7
+                              app#2     pid 86245   up     6s  cpu   64.5%  mem   25.3MB/512.0MB  reqs 422244 (41913/s)  conns 26   serving 7
+                              app#3     pid 86268   up     5s  cpu   63.4%  mem   25.1MB/512.0MB  reqs 422245 (41913/s)  conns 19   serving 7
+                              app#4     pid 86269   up     5s  cpu   62.5%  mem   25.2MB/512.0MB  reqs 422245 (41913/s)  conns 30   serving 7
+05:26:25  stats  -         1 app running (+4 copies) | 40935 req/s | total cpu 517.3% (51.7% of 10 cores) mem 207.9MB | runtime cpu 205.2% mem 73.1MB
+                              app       pid 86220   up    14s  cpu   64.4%  mem   32.0MB/512.0MB  reqs 626947 (40935/s)  conns 64   serving 5
+                              app#1     pid 86243   up    13s  cpu   64.0%  mem   26.1MB/512.0MB  reqs 626947 (40935/s)  conns 39   serving 6
+                              app#2     pid 86245   up    11s  cpu   62.5%  mem   26.0MB/512.0MB  reqs 626947 (40935/s)  conns 26   serving 5
+                              app#3     pid 86268   up    10s  cpu   61.4%  mem   25.3MB/512.0MB  reqs 626947 (40935/s)  conns 20   serving 5
+                              app#4     pid 86269   up    10s  cpu   59.9%  mem   25.3MB/512.0MB  reqs 626947 (40935/s)  conns 30   serving 5
+05:26:30  stats  -         1 app running (+4 copies) | 43218 req/s | total cpu 558.3% (55.8% of 10 cores) mem 209.5MB | runtime cpu 220.6% mem 73.2MB
+                              app       pid 86220   up    19s  cpu   69.8%  mem   32.0MB/512.0MB  reqs 843090 (43218/s)  conns 64   serving 6
+                              app#1     pid 86243   up    18s  cpu   69.1%  mem   26.7MB/512.0MB  reqs 843090 (43218/s)  conns 39   serving 7
+                              app#2     pid 86245   up    16s  cpu   67.9%  mem   26.2MB/512.0MB  reqs 843090 (43218/s)  conns 26   serving 6
+                              app#3     pid 86268   up    15s  cpu   66.3%  mem   25.4MB/512.0MB  reqs 843090 (43218/s)  conns 20   serving 5
+                              app#4     pid 86269   up    15s  cpu   64.7%  mem   25.9MB/512.0MB  reqs 843090 (43218/s)  conns 30   serving 4
+05:26:35  stats  -         1 app running (+4 copies) | 43227 req/s | total cpu 557.2% (55.7% of 10 cores) mem 210.4MB | runtime cpu 219.1% mem 73.3MB
+                              app       pid 86220   up    24s  cpu   69.6%  mem   32.0MB/512.0MB  reqs 1059273 (43227/s)  conns 64   serving 7
+                              app#1     pid 86243   up    23s  cpu   69.5%  mem   26.7MB/512.0MB  reqs 1059274 (43227/s)  conns 39   serving 6
+                              app#2     pid 86245   up    21s  cpu   67.7%  mem   26.3MB/512.0MB  reqs 1059274 (43227/s)  conns 26   serving 7
+                              app#3     pid 86268   up    20s  cpu   66.6%  mem   26.0MB/512.0MB  reqs 1059274 (43227/s)  conns 20   serving 6
+                              app#4     pid 86269   up    20s  cpu   64.7%  mem   26.0MB/512.0MB  reqs 1059274 (43227/s)  conns 30   serving 7
+(1112886 request lines left out)

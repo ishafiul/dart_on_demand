@@ -1,0 +1,11 @@
+name: bench_relic
+description: Benchmark fixture. A Relic 2 router on the runtime's socket.
+publish_to: none
+
+environment:
+  sdk: ^3.14.0
+
+dependencies:
+  runtime_sdk:
+    path: ../../../sdk
+  relic: ^2.0.1

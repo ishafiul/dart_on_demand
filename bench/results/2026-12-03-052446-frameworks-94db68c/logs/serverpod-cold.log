@@ -1,0 +1,114 @@
+05:26:09  info   -         kv: node nfe329998a753, data in file:///private/var/folders/31/gd9jqgzx5kb9m34fwv1xbvdm0000gn/T/dod-bench-84994/data/bucket
+                              kv       writes count once in the bucket; 30000 writes per app per month; peers off (single node)
+05:26:09  info   -         listening on http://127.0.0.1:18080  (try: curl hello.127.0.0.1:18080/)
+                              runtime  /Users/ishaf/Documents/DEV/Hobby/dartd/.cache/dart-sdk/bin/dartaotruntime
+                              app urls http://{app}.localhost:18080 (RUNTIME_PUBLIC_URL)
+                              rust_http /Users/ishaf/Documents/DEV/Hobby/dartd/.cache/lib/librust_http.dylib
+                              sandbox  sandbox-exec: files, other apps, subprocesses, network; memory by watchdog, cpu not limited
+                              limits   mem 512.0MB, cpu none, open files 4096, processes 512, network on, subprocess off (per app: apps/<name>.toml)
+                              timeouts idle 20s, startup 10s, request 30s; stats every 5s
+                              memory   apps may use 12288.0MB together; over it, idle apps stop early
+                              copies   up to 5 per busy app, 8 extra in all; over 1000 requests in flight per copy, 503
+                              postgres pools of up to 10 connections per app and database, on a socket per app and 127.0.0.1:55782; private addresses refused (RUNTIME_PG_ALLOW_PRIVATE)
+                              request log all; up to 256 spare connections per app
+05:26:09  info   -         apps in /var/folders/31/gd9jqgzx5kb9m34fwv1xbvdm0000gn/T/dod-bench-84994/apps: none yet
+05:26:09  out    first     SERVERPOD version: 4.0.4, dart: 3.14.1 (stable) (Tue Nov 17 00:01:24 2026 -0800) on "macos_arm64", time: 2026-12-02 23:26:09.955588Z
+05:26:09  out    first     runMode: production
+05:26:09  out    first     serverId: default
+05:26:09  out    first     role: monolith
+05:26:09  out    first     loggingMode: normal
+05:26:09  out    first     applyMigrations: false
+05:26:09  out    first     applyRepairMigration: false
+05:26:09  out    first     SERVERPOD initialized, time: 2026-12-02 23:26:09.956035Z
+05:26:09  start  first     pid 86181, port 55785, ready in 117ms, limits mem 512.0MB
+05:26:09  out    cold0     SERVERPOD version: 4.0.4, dart: 3.14.1 (stable) (Tue Nov 17 00:01:24 2026 -0800) on "macos_arm64", time: 2026-12-02 23:26:09.984325Z
+05:26:09  out    cold0     runMode: production
+05:26:09  out    cold0     serverId: default
+05:26:09  out    cold0     role: monolith
+05:26:09  out    cold0     loggingMode: normal
+05:26:09  out    cold0     applyMigrations: false
+05:26:09  out    cold0     applyRepairMigration: false
+05:26:09  out    cold0     SERVERPOD initialized, time: 2026-12-02 23:26:09.984471Z
+05:26:09  start  cold0     pid 86182, port 55822, ready in 25ms, limits mem 512.0MB
+05:26:10  out    cold1     SERVERPOD version: 4.0.4, dart: 3.14.1 (stable) (Tue Nov 17 00:01:24 2026 -0800) on "macos_arm64", time: 2026-12-02 23:26:10.007396Z
+05:26:10  out    cold1     runMode: production
+05:26:10  out    cold1     serverId: default
+05:26:10  out    cold1     role: monolith
+05:26:10  out    cold1     loggingMode: normal
+05:26:10  out    cold1     applyMigrations: false
+05:26:10  out    cold1     applyRepairMigration: false
+05:26:10  out    cold1     SERVERPOD initialized, time: 2026-12-02 23:26:10.007529Z
+05:26:10  start  cold1     pid 86183, port 55832, ready in 25ms, limits mem 512.0MB
+05:26:10  out    cold2     SERVERPOD version: 4.0.4, dart: 3.14.1 (stable) (Tue Nov 17 00:01:24 2026 -0800) on "macos_arm64", time: 2026-12-02 23:26:10.079154Z
+05:26:10  out    cold2     runMode: production
+05:26:10  out    cold2     serverId: default
+05:26:10  out    cold2     role: monolith
+05:26:10  out    cold2     loggingMode: normal
+05:26:10  out    cold2     applyMigrations: false
+05:26:10  out    cold2     applyRepairMigration: false
+05:26:10  out    cold2     SERVERPOD initialized, time: 2026-12-02 23:26:10.079268Z
+05:26:10  start  cold2     pid 86186, port 55842, ready in 70ms, limits mem 512.0MB
+05:26:10  out    cold3     SERVERPOD version: 4.0.4, dart: 3.14.1 (stable) (Tue Nov 17 00:01:24 2026 -0800) on "macos_arm64", time: 2026-12-02 23:26:10.103282Z
+05:26:10  out    cold3     runMode: production
+05:26:10  out    cold3     serverId: default
+05:26:10  out    cold3     role: monolith
+05:26:10  out    cold3     loggingMode: normal
+05:26:10  out    cold3     applyMigrations: false
+05:26:10  out    cold3     applyRepairMigration: false
+05:26:10  out    cold3     SERVERPOD initialized, time: 2026-12-02 23:26:10.103396Z
+05:26:10  start  cold3     pid 86212, port 55865, ready in 22ms, limits mem 512.0MB
+05:26:10  out    cold4     SERVERPOD version: 4.0.4, dart: 3.14.1 (stable) (Tue Nov 17 00:01:24 2026 -0800) on "macos_arm64", time: 2026-12-02 23:26:10.126263Z
+05:26:10  out    cold4     runMode: production
+05:26:10  out    cold4     serverId: default
+05:26:10  out    cold4     role: monolith
+05:26:10  out    cold4     loggingMode: normal
+05:26:10  out    cold4     applyMigrations: false
+05:26:10  out    cold4     applyRepairMigration: false
+05:26:10  out    cold4     SERVERPOD initialized, time: 2026-12-02 23:26:10.126379Z
+05:26:10  start  cold4     pid 86213, port 55874, ready in 22ms, limits mem 512.0MB
+05:26:10  out    cold5     SERVERPOD version: 4.0.4, dart: 3.14.1 (stable) (Tue Nov 17 00:01:24 2026 -0800) on "macos_arm64", time: 2026-12-02 23:26:10.148867Z
+05:26:10  out    cold5     runMode: production
+05:26:10  out    cold5     serverId: default
+05:26:10  out    cold5     role: monolith
+05:26:10  out    cold5     loggingMode: normal
+05:26:10  out    cold5     applyMigrations: false
+05:26:10  out    cold5     applyRepairMigration: false
+05:26:10  out    cold5     SERVERPOD initialized, time: 2026-12-02 23:26:10.148984Z
+05:26:10  start  cold5     pid 86214, port 55883, ready in 21ms, limits mem 512.0MB
+05:26:10  out    cold6     SERVERPOD version: 4.0.4, dart: 3.14.1 (stable) (Tue Nov 17 00:01:24 2026 -0800) on "macos_arm64", time: 2026-12-02 23:26:10.172711Z
+05:26:10  out    cold6     runMode: production
+05:26:10  out    cold6     serverId: default
+05:26:10  out    cold6     role: monolith
+05:26:10  out    cold6     loggingMode: normal
+05:26:10  out    cold6     applyMigrations: false
+05:26:10  out    cold6     applyRepairMigration: false
+05:26:10  out    cold6     SERVERPOD initialized, time: 2026-12-02 23:26:10.172846Z
+05:26:10  start  cold6     pid 86215, port 55892, ready in 23ms, limits mem 512.0MB
+05:26:10  out    cold7     SERVERPOD version: 4.0.4, dart: 3.14.1 (stable) (Tue Nov 17 00:01:24 2026 -0800) on "macos_arm64", time: 2026-12-02 23:26:10.196676Z
+05:26:10  out    cold7     runMode: production
+05:26:10  out    cold7     serverId: default
+05:26:10  out    cold7     role: monolith
+05:26:10  out    cold7     loggingMode: normal
+05:26:10  out    cold7     applyMigrations: false
+05:26:10  out    cold7     applyRepairMigration: false
+05:26:10  out    cold7     SERVERPOD initialized, time: 2026-12-02 23:26:10.196806Z
+05:26:10  start  cold7     pid 86216, port 55901, ready in 23ms, limits mem 512.0MB
+05:26:10  out    cold8     SERVERPOD version: 4.0.4, dart: 3.14.1 (stable) (Tue Nov 17 00:01:24 2026 -0800) on "macos_arm64", time: 2026-12-02 23:26:10.219175Z
+05:26:10  out    cold8     runMode: production
+05:26:10  out    cold8     serverId: default
+05:26:10  out    cold8     role: monolith
+05:26:10  out    cold8     loggingMode: normal
+05:26:10  out    cold8     applyMigrations: false
+05:26:10  out    cold8     applyRepairMigration: false
+05:26:10  out    cold8     SERVERPOD initialized, time: 2026-12-02 23:26:10.219290Z
+05:26:10  start  cold8     pid 86217, port 55910, ready in 23ms, limits mem 512.0MB
+05:26:10  out    cold9     SERVERPOD version: 4.0.4, dart: 3.14.1 (stable) (Tue Nov 17 00:01:24 2026 -0800) on "macos_arm64", time: 2026-12-02 23:26:10.243593Z
+05:26:10  out    cold9     runMode: production
+05:26:10  out    cold9     serverId: default
+05:26:10  out    cold9     role: monolith
+05:26:10  out    cold9     loggingMode: normal
+05:26:10  out    cold9     applyMigrations: false
+05:26:10  out    cold9     applyRepairMigration: false
+05:26:10  out    cold9     SERVERPOD initialized, time: 2026-12-02 23:26:10.243714Z
+05:26:10  start  cold9     pid 86218, port 55919, ready in 22ms, limits mem 512.0MB
+(11 request lines left out)
