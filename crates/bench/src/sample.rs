@@ -54,10 +54,14 @@ impl Probe {
         self.sys.refresh_processes_specifics(ProcessesToUpdate::All, true, kind);
     }
 
-    /// Process ids under the node, at any depth.
+    /// Process ids under the node, at any depth. On Linux sysinfo lists
+    /// threads too, each with its process's memory: they're left out.
     pub fn descendants(&self) -> Vec<Pid> {
         let mut children: HashMap<Pid, Vec<Pid>> = HashMap::new();
         for (pid, p) in self.sys.processes() {
+            if p.thread_kind().is_some() {
+                continue;
+            }
             if let Some(parent) = p.parent() {
                 children.entry(parent).or_default().push(*pid);
             }
@@ -87,7 +91,10 @@ impl Probe {
             let Some(p) = self.sys.process(pid) else { continue };
             s.apps_cpu += p.cpu_usage();
             s.apps_rss += p.memory();
-            if p.name().to_string_lossy().contains("dartaotruntime") {
+            // Every process under the node is an app, except the sandbox's
+            // own (bubblewrap runs two above each app). Not matched by name:
+            // the Dart VM may rename its process.
+            if p.name() != "bwrap" {
                 s.apps += 1;
             }
         }
