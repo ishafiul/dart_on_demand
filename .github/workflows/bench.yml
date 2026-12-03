@@ -44,6 +44,7 @@ on:
 
 permissions:
   contents: read
+  pull-requests: write # the results comment
 
 concurrency:
   group: bench-${{ github.ref }}
@@ -119,3 +120,40 @@ jobs:
           name: bench-results
           path: bench/results/
           if-no-files-found: ignore
+
+      # One comment per pull request, updated by each run. Pull requests from
+      # forks get a read-only token, so they only have the run summary.
+      - name: Comment the results on the pull request
+        if: >-
+          !cancelled() && github.event_name == 'pull_request' &&
+          github.event.pull_request.head.repo.full_name == github.repository
+        env:
+          GH_TOKEN: ${{ github.token }}
+          PR: ${{ github.event.pull_request.number }}
+          HEAD_SHA: ${{ github.event.pull_request.head.sha }}
+          JOB_STATUS: ${{ job.status }}
+        run: |
+          marker='<!-- dod-bench -->'
+          run_url="$GITHUB_SERVER_URL/$GITHUB_REPOSITORY/actions/runs/$GITHUB_RUN_ID"
+          {
+            echo "$marker"
+            echo "**dod-bench** for ${HEAD_SHA::7}. Logs are in the \`bench-results\` artifact of [the run]($run_url)."
+            echo "Shared runners move 10-20% between runs."
+            if [[ "$JOB_STATUS" != success ]]; then
+              echo
+              echo "> [!WARNING]"
+              echo "> The run failed; what's below may be partial."
+            fi
+            for part in frameworks apps; do
+              f="bench/results/$part/summary.md"
+              if [[ -f "$f" ]]; then echo; cat "$f"; fi
+            done
+          } > comment.md
+
+          id=$(gh api "repos/$GITHUB_REPOSITORY/issues/$PR/comments" --paginate \
+            --jq ".[] | select(.user.login == \"github-actions[bot]\" and (.body | startswith(\"$marker\"))) | .id" | head -n1)
+          if [[ -n "$id" ]]; then
+            gh api -X PATCH "repos/$GITHUB_REPOSITORY/issues/comments/$id" -F body=@comment.md > /dev/null
+          else
+            gh api -X POST "repos/$GITHUB_REPOSITORY/issues/$PR/comments" -F body=@comment.md > /dev/null
+          fi
