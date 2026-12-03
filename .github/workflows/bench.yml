@@ -1,0 +1,121 @@
+name: Benchmark
+
+# Runs dod-bench (bench/README.md) on a GitHub runner: requests a second,
+# latency and cold starts per framework, then how many apps one node runs at
+# once. The node runs in its Linux sandbox (bubblewrap), as on a server.
+#
+# A standard runner has 4 shared vCPUs and 16 GB, and the load generator runs
+# beside the node, so numbers move by 10-20% between runs. Compare runs on
+# the same runner type; don't quote them as a server's capacity.
+#
+# Results go to the run page (summary) and to the `bench-results` artifact.
+
+on:
+  workflow_dispatch:
+    inputs:
+      command:
+        description: What to run
+        type: choice
+        options: [both, frameworks, apps]
+        default: both
+      frameworks:
+        description: Frameworks for `frameworks`, separated by commas
+        default: rust_http,relic,shelf,serverpod
+      apps_frameworks:
+        description: Frameworks for `apps`, separated by commas
+        default: rust_http
+      steps:
+        description: Numbers of apps for `apps`
+        default: 10,50,100,250,500
+      duration:
+        description: Measured seconds per run
+        default: "10"
+      sandbox:
+        description: Run apps in the bubblewrap sandbox, as in production
+        type: boolean
+        default: true
+  pull_request:
+    paths:
+      - crates/runtime/**
+      - crates/bench/**
+      - bench/**
+      - sdk/**
+      - .github/workflows/bench.yml
+
+permissions:
+  contents: read
+
+concurrency:
+  group: bench-${{ github.ref }}
+  cancel-in-progress: true
+
+env:
+  # Pull requests run with the defaults above.
+  COMMAND: ${{ inputs.command || 'both' }}
+  FRAMEWORKS: ${{ inputs.frameworks || 'rust_http,relic,shelf,serverpod' }}
+  APPS_FRAMEWORKS: ${{ inputs.apps_frameworks || 'rust_http' }}
+  STEPS: ${{ inputs.steps || '10,50,100,250,500' }}
+  DURATION: ${{ inputs.duration || '10' }}
+  SANDBOX: ${{ github.event_name == 'pull_request' && 'true' || inputs.sandbox }}
+
+jobs:
+  bench:
+    runs-on: ubuntu-latest
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: dtolnay/rust-toolchain@master
+        with:
+          toolchain: 1.99.0 # .tool-versions
+
+      - uses: Swatinem/rust-cache@v2
+
+      - name: Cache Dart and the rust_http library
+        uses: actions/cache@v4
+        with:
+          path: .cache/dart-sdk
+          key: dart-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('env.sh') }}
+
+      - name: Sandbox (bubblewrap)
+        if: env.SANDBOX == 'true'
+        run: |
+          sudo apt-get update -q
+          sudo apt-get install -yq bubblewrap
+          # Ubuntu 24.04 keeps unprivileged user namespaces from bwrap.
+          sudo sysctl -w kernel.apparmor_restrict_unprivileged_userns=0
+
+      - name: Build the node, dod and dod-bench
+        run: BUILD_EXAMPLES=0 ./build.sh
+
+      - name: Build the fixtures
+        run: ./target/release/dod-bench build --frameworks "$FRAMEWORKS,$APPS_FRAMEWORKS"
+
+      - name: Machine
+        run: |
+          nproc; free -h; uname -a
+          sysctl net.core.somaxconn kernel.pid_max
+          ulimit -n -u
+
+      - name: Frameworks
+        if: env.COMMAND != 'apps'
+        run: |
+          args=(--frameworks "$FRAMEWORKS" --duration "$DURATION" --out bench/results/frameworks)
+          if [[ "$SANDBOX" == true ]]; then args+=(--sandbox required); else args+=(--sandbox none); fi
+          ./target/release/dod-bench frameworks "${args[@]}"
+          cat bench/results/frameworks/summary.md >> "$GITHUB_STEP_SUMMARY"
+
+      - name: How many apps
+        if: env.COMMAND != 'frameworks'
+        run: |
+          args=(--frameworks "$APPS_FRAMEWORKS" --steps "$STEPS" --duration "$DURATION" --out bench/results/apps)
+          if [[ "$SANDBOX" == true ]]; then args+=(--sandbox required); else args+=(--sandbox none); fi
+          ./target/release/dod-bench apps "${args[@]}"
+          cat bench/results/apps/summary.md >> "$GITHUB_STEP_SUMMARY"
+
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: bench-results
+          path: bench/results/
+          if-no-files-found: ignore
