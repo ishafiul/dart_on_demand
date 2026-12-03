@@ -1,6 +1,6 @@
 [workspace]
 resolver = "2"
-members = ["crates/runtime", "crates/platform", "crates/pgpool", "crates/nodelog", "crates/store", "crates/cli", "crates/api"]
+members = ["crates/runtime", "crates/platform", "crates/pgpool", "crates/nodelog", "crates/store", "crates/cli", "crates/api", "crates/bench"]
 
 [profile.release]
 lto = "fat"

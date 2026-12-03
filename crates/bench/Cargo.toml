@@ -1,0 +1,21 @@
+[package]
+name = "bench"
+version = "0.0.1"
+edition = "2021"
+description = "dod-bench: benchmarks the node with real apps, per framework and per number of apps"
+
+[[bin]]
+name = "dod-bench"
+path = "src/main.rs"
+
+[dependencies]
+clap = { version = "4", features = ["derive"] }
+tokio = { version = "1", features = ["full"] }
+hyper = { version = "1", features = ["http1", "client"] }
+hyper-util = { version = "0.1", features = ["tokio"] }
+http-body-util = "0.1"
+bytes = "1"
+sysinfo = "0.37"
+libc = "0.2"
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"

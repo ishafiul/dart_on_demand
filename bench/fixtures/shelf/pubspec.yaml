@@ -1,0 +1,12 @@
+name: bench_shelf
+description: Benchmark fixture. A shelf_router router on the runtime's socket.
+publish_to: none
+
+environment:
+  sdk: ^3.14.0
+
+dependencies:
+  runtime_sdk:
+    path: ../../../sdk
+  shelf: ^1.4.0
+  shelf_router: ^1.1.4

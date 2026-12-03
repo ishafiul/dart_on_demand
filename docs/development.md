@@ -41,6 +41,7 @@ The repo root is a Cargo workspace; binaries go to `target/release/`:
 - `crates/nodelog/`: the node's log lines, shared by the three above.
 - `crates/store/`: the bucket format, shared by the node and the CLI: the blob store, the layout (builds, versions, live version) and the app settings format.
 - `crates/cli/`: `dod`, the CLI. It depends only on `store`, not on the node.
+- `crates/bench/`: `dod-bench`, the benchmarks: per framework and how many apps run at once. See [bench/README.md](../bench/README.md).
 - `crates/api/`: the deploy service: axum, SeaORM (SQLite), OpenAPI from utoipa. Each feature (`users`, `tokens`, `teams`, `apps`) has handlers (HTTP), a service (rules and permissions) and a repo (queries). Its tests run the whole router against an in-memory database and a directory bucket.
 - `web/`: the landing page and the control panel. It uses TanStack Start, a shadcn/ui design system, and an API client that Orval generates from `crates/api`'s OpenAPI document. See [web/README.md](../web/README.md).
 
