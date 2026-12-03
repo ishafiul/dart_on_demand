@@ -1,0 +1,34 @@
+05:27:57  info   -         kv: node na0cccea343e1, data in file:///private/var/folders/31/gd9jqgzx5kb9m34fwv1xbvdm0000gn/T/dod-bench-86364/data/bucket
+                              kv       writes count once in the bucket; 30000 writes per app per month; peers off (single node)
+05:27:57  info   -         listening on http://127.0.0.1:18080  (try: curl hello.127.0.0.1:18080/)
+                              runtime  /Users/ishaf/Documents/DEV/Hobby/dartd/.cache/dart-sdk/bin/dartaotruntime
+                              app urls http://{app}.localhost:18080 (RUNTIME_PUBLIC_URL)
+                              rust_http /Users/ishaf/Documents/DEV/Hobby/dartd/.cache/lib/librust_http.dylib
+                              sandbox  sandbox-exec: files, other apps, subprocesses, network; memory by watchdog, cpu not limited
+                              limits   mem 512.0MB, cpu none, open files 4096, processes 512, network on, subprocess off (per app: apps/<name>.toml)
+                              timeouts idle 20s, startup 10s, request 30s; stats every 5s
+                              memory   apps may use 12288.0MB together; over it, idle apps stop early
+                              copies   up to 1 per busy app, 8 extra in all; over 1000 requests in flight per copy, 503
+                              postgres pools of up to 10 connections per app and database, on a socket per app and 127.0.0.1:56688; private addresses refused (RUNTIME_PG_ALLOW_PRIVATE)
+                              request log all; up to 256 spare connections per app
+05:27:57  info   -         apps in /var/folders/31/gd9jqgzx5kb9m34fwv1xbvdm0000gn/T/dod-bench-86364/apps: none yet
+05:27:57  out    app       SERVERPOD version: 4.0.4, dart: 3.14.1 (stable) (Tue Nov 17 00:01:24 2026 -0800) on "macos_arm64", time: 2026-12-02 23:27:57.758283Z
+05:27:57  out    app       runMode: production
+05:27:57  out    app       serverId: default
+05:27:57  out    app       role: monolith
+05:27:57  out    app       loggingMode: normal
+05:27:57  out    app       applyMigrations: false
+05:27:57  out    app       applyRepairMigration: false
+05:27:57  out    app       SERVERPOD initialized, time: 2026-12-02 23:27:57.758656Z
+05:27:57  start  app       pid 86934, port 56754, ready in 99ms, limits mem 512.0MB
+05:28:02  stats  -         1 app running | 37455 req/s | total cpu 102.5% (10.2% of 10 cores) mem 90.9MB | runtime cpu 102.5% mem 59.6MB
+                              app       pid 86934   up     4s  cpu    0.0%  mem   31.3MB/512.0MB  reqs 187311 (37455/s)  conns 64   serving 62
+05:28:07  stats  -         1 app running | 39022 req/s | total cpu 239.4% (23.9% of 10 cores) mem 90.9MB | runtime cpu 104.4% mem 59.6MB
+                              app       pid 86934   up     9s  cpu  134.9%  mem   31.3MB/512.0MB  reqs 382464 (39022/s)  conns 64   serving 62
+05:28:12  stats  -         1 app running | 36038 req/s | total cpu 226.5% (22.7% of 10 cores) mem 91.2MB | runtime cpu 98.6% mem 59.8MB
+                              app       pid 86934   up    14s  cpu  127.9%  mem   31.4MB/512.0MB  reqs 562687 (36038/s)  conns 64   serving 62
+05:28:17  stats  -         1 app running | 36282 req/s | total cpu 229.8% (23.0% of 10 cores) mem 91.2MB | runtime cpu 97.7% mem 59.8MB
+                              app       pid 86934   up    19s  cpu  132.1%  mem   31.4MB/512.0MB  reqs 744132 (36282/s)  conns 64   serving 62
+05:28:22  stats  -         1 app running | 36606 req/s | total cpu 230.4% (23.0% of 10 cores) mem 91.2MB | runtime cpu 97.8% mem 59.8MB
+                              app       pid 86934   up    24s  cpu  132.6%  mem   31.4MB/512.0MB  reqs 927199 (36606/s)  conns 64   serving 62
+(971707 request lines left out)

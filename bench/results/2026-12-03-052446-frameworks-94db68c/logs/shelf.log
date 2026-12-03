@@ -1,0 +1,42 @@
+05:25:42  info   -         kv: node n4159e316ffb1, data in file:///private/var/folders/31/gd9jqgzx5kb9m34fwv1xbvdm0000gn/T/dod-bench-84994/data/bucket
+                              kv       writes count once in the bucket; 30000 writes per app per month; peers off (single node)
+05:25:42  info   -         listening on http://127.0.0.1:18080  (try: curl hello.127.0.0.1:18080/)
+                              runtime  /Users/ishaf/Documents/DEV/Hobby/dartd/.cache/dart-sdk/bin/dartaotruntime
+                              app urls http://{app}.localhost:18080 (RUNTIME_PUBLIC_URL)
+                              rust_http /Users/ishaf/Documents/DEV/Hobby/dartd/.cache/lib/librust_http.dylib
+                              sandbox  sandbox-exec: files, other apps, subprocesses, network; memory by watchdog, cpu not limited
+                              limits   mem 512.0MB, cpu none, open files 4096, processes 512, network on, subprocess off (per app: apps/<name>.toml)
+                              timeouts idle 20s, startup 10s, request 30s; stats every 5s
+                              memory   apps may use 12288.0MB together; over it, idle apps stop early
+                              copies   up to 5 per busy app, 8 extra in all; over 1000 requests in flight per copy, 503
+                              postgres pools of up to 10 connections per app and database, on a socket per app and 127.0.0.1:55646; private addresses refused (RUNTIME_PG_ALLOW_PRIVATE)
+                              request log all; up to 256 spare connections per app
+05:25:42  info   -         apps in /var/folders/31/gd9jqgzx5kb9m34fwv1xbvdm0000gn/T/dod-bench-84994/apps: none yet
+05:25:42  start  app       pid 86034, ready in 49ms, limits mem 512.0MB
+05:25:43  info   app       busy: running more copies. They don't share memory: keep shared state in kv or durable objects, or set max_copies = 1
+05:25:43  start  app       copy 1, pid 86035, ready in 25ms, limits mem 512.0MB, added: 1 copy used 0.9 cores
+05:25:45  start  app       copy 2, pid 86059, ready in 26ms, limits mem 512.0MB, added: 2 copies used 1.6 cores
+05:25:47  stats  -         1 app running (+2 copies) | 102996 req/s | total cpu 304.6% (30.5% of 10 cores) mem 137.8MB | runtime cpu 304.6% mem 74.8MB
+                              app       pid 86034   up     4s  cpu    0.0%  mem   25.0MB/512.0MB  reqs 515029 (102996/s)  conns 64   serving 9
+                              app#1     pid 86035   up     3s  cpu    0.0%  mem   19.0MB/512.0MB  reqs 515029 (102996/s)  conns 47   serving 9
+                              app#2     pid 86059   up     1s  cpu    0.0%  mem   19.0MB/512.0MB  reqs 515029 (102996/s)  conns 32   serving 8
+05:25:52  stats  -         1 app running (+2 copies) | 111302 req/s | total cpu 554.6% (55.5% of 10 cores) mem 138.1MB | runtime cpu 335.7% mem 75.0MB
+                              app       pid 86034   up     9s  cpu   74.8%  mem   25.1MB/512.0MB  reqs 1071650 (111302/s)  conns 64   serving 10
+                              app#1     pid 86035   up     8s  cpu   72.2%  mem   19.0MB/512.0MB  reqs 1071651 (111302/s)  conns 47   serving 10
+                              app#2     pid 86059   up     6s  cpu   71.8%  mem   19.0MB/512.0MB  reqs 1071651 (111302/s)  conns 35   serving 9
+05:25:57  stats  -         1 app running (+2 copies) | 102432 req/s | total cpu 515.9% (51.6% of 10 cores) mem 140.0MB | runtime cpu 309.6% mem 76.6MB
+                              app       pid 86034   up    14s  cpu   70.0%  mem   25.1MB/512.0MB  reqs 1583904 (102432/s)  conns 64   serving 4
+                              app#1     pid 86035   up    13s  cpu   68.9%  mem   19.1MB/512.0MB  reqs 1583904 (102432/s)  conns 47   serving 4
+                              app#2     pid 86059   up    11s  cpu   67.4%  mem   19.0MB/512.0MB  reqs 1583905 (102432/s)  conns 40   serving 3
+05:25:58  start  app       copy 3, pid 86108, ready in 29ms, limits mem 512.0MB, added: 3 copies used 2.3 cores
+05:26:02  stats  -         1 app running (+3 copies) | 106036 req/s | total cpu 531.3% (53.1% of 10 cores) mem 159.7MB | runtime cpu 333.1% mem 76.9MB
+                              app       pid 86034   up    19s  cpu   67.2%  mem   25.2MB/512.0MB  reqs 2114190 (106036/s)  conns 64   serving 2
+                              app#1     pid 86035   up    18s  cpu   65.6%  mem   19.3MB/512.0MB  reqs 2114190 (106036/s)  conns 47   serving 1
+                              app#2     pid 86059   up    16s  cpu   65.5%  mem   19.2MB/512.0MB  reqs 2114190 (106036/s)  conns 40   idle, stops in 20s
+                              app#3     pid 86108   up     3s  cpu    0.0%  mem   19.1MB/512.0MB  reqs 2114190 (106036/s)  conns 28   idle, stops in 20s
+05:26:07  stats  -         1 app running (+3 copies) | 103810 req/s | total cpu 596.2% (59.6% of 10 cores) mem 160.2MB | runtime cpu 340.4% mem 76.9MB
+                              app       pid 86034   up    24s  cpu   62.8%  mem   25.4MB/512.0MB  reqs 2633354 (103810/s)  conns 64   serving 7
+                              app#1     pid 86035   up    23s  cpu   64.3%  mem   19.5MB/512.0MB  reqs 2633355 (103810/s)  conns 47   serving 6
+                              app#2     pid 86059   up    21s  cpu   66.7%  mem   19.2MB/512.0MB  reqs 2633355 (103810/s)  conns 40   serving 6
+                              app#3     pid 86108   up     8s  cpu   62.0%  mem   19.2MB/512.0MB  reqs 2633356 (103810/s)  conns 28   serving 6
+(2759243 request lines left out)

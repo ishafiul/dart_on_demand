@@ -1,0 +1,242 @@
+{
+  "cold_starts": [],
+  "metadata": {
+    "apps_memory": null,
+    "command": "frameworks",
+    "commit": "94db68c",
+    "cpus": 10,
+    "date": "2026-12-03 05:26:37 +0600",
+    "dirty": true,
+    "load_threads": 2,
+    "max_copies": 1,
+    "memory_gb": 17.179869184,
+    "os": "macOS 27.2.1 (arm64)",
+    "req_log": "all"
+  },
+  "runs": [
+    {
+      "connections": 64,
+      "framework": "rust_http",
+      "load": {
+        "apps_without_ok": 0,
+        "busy": 0,
+        "errors": 0,
+        "latency": {
+          "max": 6.769,
+          "p50": 0.503,
+          "p90": 0.685,
+          "p99": 0.883
+        },
+        "ok": 1233910,
+        "other_status": 0,
+        "requests": 1233910,
+        "rps": 123391.0
+      },
+      "path": "/plaintext",
+      "usage": {
+        "app_processes": 1,
+        "apps_cpu_pct": 75.35035972595215,
+        "apps_rss_mb": 18.40625,
+        "node_cpu_pct": 342.1769653320313,
+        "node_rss_mb": 68.484375
+      },
+      "workload": "plaintext"
+    },
+    {
+      "connections": 64,
+      "framework": "rust_http",
+      "load": {
+        "apps_without_ok": 0,
+        "busy": 0,
+        "errors": 0,
+        "latency": {
+          "max": 1.473,
+          "p50": 0.503,
+          "p90": 0.686,
+          "p99": 0.872
+        },
+        "ok": 1236294,
+        "other_status": 0,
+        "requests": 1236294,
+        "rps": 123629.4
+      },
+      "path": "/json",
+      "usage": {
+        "app_processes": 1,
+        "apps_cpu_pct": 78.12071533203125,
+        "apps_rss_mb": 18.515625,
+        "node_cpu_pct": 341.2667236328125,
+        "node_rss_mb": 68.5625
+      },
+      "workload": "json"
+    },
+    {
+      "connections": 64,
+      "framework": "relic",
+      "load": {
+        "apps_without_ok": 0,
+        "busy": 0,
+        "errors": 0,
+        "latency": {
+          "max": 8.198,
+          "p50": 0.517,
+          "p90": 0.716,
+          "p99": 0.914
+        },
+        "ok": 1199730,
+        "other_status": 0,
+        "requests": 1199730,
+        "rps": 119973.0
+      },
+      "path": "/plaintext",
+      "usage": {
+        "app_processes": 1,
+        "apps_cpu_pct": 82.11852188110352,
+        "apps_rss_mb": 26.640625,
+        "node_cpu_pct": 330.3109832763672,
+        "node_rss_mb": 71.765625
+      },
+      "workload": "plaintext"
+    },
+    {
+      "connections": 64,
+      "framework": "relic",
+      "load": {
+        "apps_without_ok": 0,
+        "busy": 0,
+        "errors": 0,
+        "latency": {
+          "max": 4.87,
+          "p50": 0.52,
+          "p90": 0.721,
+          "p99": 0.924
+        },
+        "ok": 1190963,
+        "other_status": 0,
+        "requests": 1190963,
+        "rps": 119096.3
+      },
+      "path": "/json",
+      "usage": {
+        "app_processes": 1,
+        "apps_cpu_pct": 82.68541374206544,
+        "apps_rss_mb": 26.734375,
+        "node_cpu_pct": 328.02594833374025,
+        "node_rss_mb": 74.28125
+      },
+      "workload": "json"
+    },
+    {
+      "connections": 64,
+      "framework": "shelf",
+      "load": {
+        "apps_without_ok": 0,
+        "busy": 0,
+        "errors": 0,
+        "latency": {
+          "max": 3.959,
+          "p50": 0.657,
+          "p90": 0.936,
+          "p99": 1.181
+        },
+        "ok": 943448,
+        "other_status": 0,
+        "requests": 943448,
+        "rps": 94344.8
+      },
+      "path": "/plaintext",
+      "usage": {
+        "app_processes": 1,
+        "apps_cpu_pct": 90.53970470428467,
+        "apps_rss_mb": 25.015625,
+        "node_cpu_pct": 268.2944732666016,
+        "node_rss_mb": 73.4375
+      },
+      "workload": "plaintext"
+    },
+    {
+      "connections": 64,
+      "framework": "shelf",
+      "load": {
+        "apps_without_ok": 0,
+        "busy": 0,
+        "errors": 0,
+        "latency": {
+          "max": 1.816,
+          "p50": 0.674,
+          "p90": 0.972,
+          "p99": 1.21
+        },
+        "ok": 916429,
+        "other_status": 0,
+        "requests": 916429,
+        "rps": 91642.9
+      },
+      "path": "/json",
+      "usage": {
+        "app_processes": 1,
+        "apps_cpu_pct": 92.18672332763671,
+        "apps_rss_mb": 25.109375,
+        "node_cpu_pct": 260.7922966003418,
+        "node_rss_mb": 74.96875
+      },
+      "workload": "json"
+    },
+    {
+      "connections": 64,
+      "framework": "serverpod",
+      "load": {
+        "apps_without_ok": 0,
+        "busy": 0,
+        "errors": 0,
+        "latency": {
+          "max": 5.395,
+          "p50": 1.624,
+          "p90": 1.735,
+          "p99": 2.103
+        },
+        "ok": 388033,
+        "other_status": 0,
+        "requests": 388033,
+        "rps": 38803.3
+      },
+      "path": "/",
+      "usage": {
+        "app_processes": 1,
+        "apps_cpu_pct": 132.2560131072998,
+        "apps_rss_mb": 31.3125,
+        "node_cpu_pct": 102.94583625793457,
+        "node_rss_mb": 59.625
+      },
+      "workload": "plaintext"
+    },
+    {
+      "connections": 64,
+      "framework": "serverpod",
+      "load": {
+        "apps_without_ok": 0,
+        "busy": 0,
+        "errors": 0,
+        "latency": {
+          "max": 6.204,
+          "p50": 1.74,
+          "p90": 1.823,
+          "p99": 2.127
+        },
+        "ok": 364650,
+        "other_status": 0,
+        "requests": 364650,
+        "rps": 36465.0
+      },
+      "path": "/greeting/hello?name=World",
+      "usage": {
+        "app_processes": 1,
+        "apps_cpu_pct": 130.37572212219237,
+        "apps_rss_mb": 31.421875,
+        "node_cpu_pct": 96.20901947021484,
+        "node_rss_mb": 59.8125
+      },
+      "workload": "json"
+    }
+  ]
+}

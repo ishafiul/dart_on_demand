@@ -1,0 +1,33 @@
+05:24:47  info   -         kv: node nc7808ddaf61e, data in file:///private/var/folders/31/gd9jqgzx5kb9m34fwv1xbvdm0000gn/T/dod-bench-84994/data/bucket
+                              kv       writes count once in the bucket; 30000 writes per app per month; peers off (single node)
+05:24:47  info   -         listening on http://127.0.0.1:18080  (try: curl hello.127.0.0.1:18080/)
+                              runtime  /Users/ishaf/Documents/DEV/Hobby/dartd/.cache/dart-sdk/bin/dartaotruntime
+                              app urls http://{app}.localhost:18080 (RUNTIME_PUBLIC_URL)
+                              rust_http /Users/ishaf/Documents/DEV/Hobby/dartd/.cache/lib/librust_http.dylib
+                              sandbox  sandbox-exec: files, other apps, subprocesses, network; memory by watchdog, cpu not limited
+                              limits   mem 512.0MB, cpu none, open files 4096, processes 512, network on, subprocess off (per app: apps/<name>.toml)
+                              timeouts idle 20s, startup 10s, request 30s; stats every 5s
+                              memory   apps may use 12288.0MB together; over it, idle apps stop early
+                              copies   up to 5 per busy app, 8 extra in all; over 1000 requests in flight per copy, 503
+                              postgres pools of up to 10 connections per app and database, on a socket per app and 127.0.0.1:55340; private addresses refused (RUNTIME_PG_ALLOW_PRIVATE)
+                              request log all; up to 256 spare connections per app
+05:24:47  info   -         apps in /var/folders/31/gd9jqgzx5kb9m34fwv1xbvdm0000gn/T/dod-bench-84994/apps: none yet
+05:24:47  start  app       pid 85063, ready in 46ms, limits mem 512.0MB
+05:24:48  info   app       busy: running more copies. They don't share memory: keep shared state in kv or durable objects, or set max_copies = 1
+05:24:48  start  app       copy 1, pid 85064, ready in 25ms, limits mem 512.0MB, added: 1 copy used 0.8 cores
+05:24:52  stats  -         1 app running (+1 copy) | 119020 req/s | total cpu 353.2% (35.3% of 10 cores) mem 111.6MB | runtime cpu 353.2% mem 74.8MB
+                              app       pid 85063   up     4s  cpu    0.0%  mem   18.4MB/512.0MB  reqs 595128 (119020/s)  conns 64   serving 7
+                              app#1     pid 85064   up     3s  cpu    0.0%  mem   18.4MB/512.0MB  reqs 595130 (119020/s)  conns 46   serving 7
+05:24:57  stats  -         1 app running (+1 copy) | 115064 req/s | total cpu 464.9% (46.5% of 10 cores) mem 113.0MB | runtime cpu 351.3% mem 76.2MB
+                              app       pid 85063   up     9s  cpu   57.7%  mem   18.4MB/512.0MB  reqs 1170573 (115064/s)  conns 64   serving 5
+                              app#1     pid 85064   up     8s  cpu   55.8%  mem   18.4MB/512.0MB  reqs 1170574 (115064/s)  conns 48   serving 6
+05:25:02  stats  -         1 app running (+1 copy) | 98902 req/s | total cpu 418.5% (41.9% of 10 cores) mem 57.6MB | runtime cpu 316.3% mem 25.5MB
+                              app       pid 85063   up    14s  cpu   51.9%  mem   16.2MB/512.0MB  reqs 1665181 (98902/s)  conns 64   serving 4
+                              app#1     pid 85064   up    13s  cpu   50.3%  mem   15.9MB/512.0MB  reqs 1665183 (98902/s)  conns 48   serving 2
+05:25:07  stats  -         1 app running (+1 copy) | 111051 req/s | total cpu 456.6% (45.7% of 10 cores) mem 58.0MB | runtime cpu 342.1% mem 25.7MB
+                              app       pid 85063   up    19s  cpu   58.4%  mem   16.2MB/512.0MB  reqs 2220545 (111051/s)  conns 64   serving 5
+                              app#1     pid 85064   up    18s  cpu   56.1%  mem   16.1MB/512.0MB  reqs 2220545 (111051/s)  conns 49   serving 2
+05:25:12  stats  -         1 app running (+1 copy) | 117150 req/s | total cpu 476.7% (47.7% of 10 cores) mem 58.0MB | runtime cpu 355.7% mem 25.7MB
+                              app       pid 85063   up    24s  cpu   61.7%  mem   16.2MB/512.0MB  reqs 2806415 (117150/s)  conns 64   serving 13
+                              app#1     pid 85064   up    23s  cpu   59.3%  mem   16.1MB/512.0MB  reqs 2806415 (117150/s)  conns 49   serving 8
+(2946974 request lines left out)
