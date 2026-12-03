@@ -62,6 +62,31 @@ pub struct Spawned {
     pub cgroup: Option<cgroup::Group>,
 }
 
+/// Hold while calling [`Launcher::spawn`], so only one app spawns at a time
+/// where that's needed (None elsewhere).
+///
+/// macOS has no `pipe2`: std makes a spawn's pipes (the app's stdout and
+/// stderr, and the one it reads to learn that exec worked) with `pipe` and
+/// marks them close-on-exec after. An app forked on another thread in
+/// between keeps them through its exec. The first spawn then blocks in that
+/// read until the other app exits, holding a worker thread and its app's
+/// lock: every request to that app waits, for as long as the other app
+/// runs. Seen with 1 app in a few hundred woken at once. Only spawns fork in
+/// the node, so one at a time closes the gap for whatever is made during the
+/// turn (std sockets have the same gap, see `Target::free_port`). Linux makes
+/// pipes and sockets close-on-exec atomically and needs no lock.
+pub async fn spawn_turn() -> Option<tokio::sync::MutexGuard<'static, ()>> {
+    #[cfg(not(target_os = "linux"))]
+    {
+        static TURN: tokio::sync::Mutex<()> = tokio::sync::Mutex::const_new(());
+        Some(TURN.lock().await)
+    }
+    #[cfg(target_os = "linux")]
+    {
+        None
+    }
+}
+
 pub trait Launcher: Send + Sync {
     fn spawn(&self, ctx: &LaunchCtx) -> Result<Spawned, String>;
     /// What runs apps and how they are confined, for the log.
