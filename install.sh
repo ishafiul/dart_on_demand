@@ -379,9 +379,15 @@ for _ in $(seq 100); do [[ -d "/sys/fs/cgroup/$apps" ]] && break; sleep 0.1; don
 [[ -d "/sys/fs/cgroup/$apps" ]] || { echo "apps-firewall: no /sys/fs/cgroup/$apps: the node has no cgroups for apps" >&2; exit 1; }
 level=$(( $(tr -cd / <<<"$apps" | wc -c) + 1 ))
 allow=""
-for p in ${RUNTIME_PG_LISTEN##*:} ${RUNTIME_APPS_LOCAL_PORTS//,/ }; do
+# Either may be unset (set -u): no extra local ports is the usual case.
+pg="${RUNTIME_PG_LISTEN:-}"
+local_ports="${RUNTIME_APPS_LOCAL_PORTS:-}"
+for p in ${pg##*:} ${local_ports//,/ }; do
   [[ "$p" =~ ^[0-9]+$ && "$p" != 0 ]] && allow+="${allow:+, }$p"
 done
+# Built here: a `}` inside ${allow:+...} would end the expansion early.
+allow_rule=""
+[[ -z "$allow" ]] || allow_rule="fib daddr type local tcp dport { $allow } accept"
 nft -f - <<EOF
 table inet dod_apps
 delete table inet dod_apps
@@ -394,7 +400,7 @@ table inet dod_apps {
     ip daddr { 169.254.0.0/16, 100.100.100.200 } counter reject
     ip6 daddr { fe80::/10, fd00:ec2::254 } counter reject
     fib daddr type local meta l4proto { tcp, udp } th dport 53 accept
-    ${allow:+fib daddr type local tcp dport { $allow } accept}
+    $allow_rule
     fib daddr type local counter reject
   }
 }
