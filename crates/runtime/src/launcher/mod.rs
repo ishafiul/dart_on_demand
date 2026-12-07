@@ -18,7 +18,8 @@
 //! |---|---|---|
 //! | files | reads: system, its artifact, the Dart runtime; writes: its directory | only those paths are mounted (read-only), plus its directory |
 //! | other apps | can't read their files or connect to their sockets | not visible |
-//! | subprocesses | blocked unless `subprocess = true` | no system programs unless `subprocess = true`; `processes` limit (pids.max) |
+//! | subprocesses | blocked unless `subprocess = true` | blocked unless `subprocess = true` (seccomp); `processes` limit (pids.max) |
+//! | kernel | | seccomp: no namespaces, mounts, bpf, io_uring, ptrace, ... |
 //! | network | `network = false` blocks outbound | `network = false`: own network namespace |
 //! | memory | runtime watchdog | kernel limit (memory.max) |
 //! | CPU | not limited | `cpu` (cpu.max) |
@@ -28,6 +29,8 @@
 pub mod cgroup;
 mod linux;
 mod macos;
+#[cfg(target_os = "linux")]
+pub mod seccomp;
 
 use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};
@@ -108,8 +111,9 @@ pub enum Sandbox {
     None,
     /// macOS `sandbox-exec` with a generated profile.
     SandboxExec,
-    /// Linux bubblewrap, at this path.
-    Bubblewrap(PathBuf),
+    /// Linux bubblewrap, at this path; with `seccomp`, inside it the node's
+    /// own binary (at that path) installs a seccomp filter, then runs the app.
+    Bubblewrap { bwrap: PathBuf, seccomp: Option<PathBuf> },
 }
 
 /// Runs `dartaotruntime <artifact>`, confined as configured.
@@ -225,9 +229,20 @@ impl Launcher for DartAot {
                 c.arg("-p").arg(profile).arg(&self.aot_runtime);
                 c
             }
-            Sandbox::Bubblewrap(bwrap) => {
+            Sandbox::Bubblewrap { bwrap, seccomp } => {
+                let mut reads = self.read_paths(ctx.spec);
+                reads.extend(seccomp.clone());
                 let mut c = Command::new(bwrap);
-                c.args(linux::bwrap_args(ctx.dir, &self.read_paths(ctx.spec), limits)).arg("--").arg(&self.aot_runtime);
+                c.args(linux::bwrap_args(ctx.dir, &reads, limits)).arg("--");
+                #[cfg(target_os = "linux")]
+                if let Some(node) = seccomp {
+                    c.arg(node).arg(seccomp::CONFINE_ARG);
+                    if limits.subprocess {
+                        c.arg(seccomp::SUBPROCESS_ARG);
+                    }
+                    c.arg("--");
+                }
+                c.arg(&self.aot_runtime);
                 c
             }
         };
@@ -299,10 +314,15 @@ impl Launcher for DartAot {
             (Sandbox::SandboxExec, _) => {
                 "sandbox  sandbox-exec: files, other apps, subprocesses, network; memory by watchdog, cpu not limited".into()
             }
-            (Sandbox::Bubblewrap(_), Some(cg)) => {
-                format!("sandbox  bubblewrap + cgroups ({}): files, processes, network, memory, cpu", cg.root().display())
-            }
-            (Sandbox::Bubblewrap(_), None) => "sandbox  bubblewrap: files, network; memory by watchdog, cpu not limited".into(),
+            (Sandbox::Bubblewrap { seccomp, .. }, Some(cg)) => format!(
+                "sandbox  bubblewrap + cgroups ({}){}: files, processes, network, memory, cpu",
+                cg.root().display(),
+                if seccomp.is_some() { " + seccomp" } else { "" }
+            ),
+            (Sandbox::Bubblewrap { seccomp, .. }, None) => format!(
+                "sandbox  bubblewrap{}: files, network; memory by watchdog, cpu not limited",
+                if seccomp.is_some() { " + seccomp" } else { "" }
+            ),
             (Sandbox::None, Some(cg)) => format!("sandbox  cgroups only ({}): memory, cpu, processes", cg.root().display()),
         });
         v.extend(self.notes.iter().map(|n| format!("note     {n}")));
@@ -320,7 +340,7 @@ impl Launcher for DartAot {
     fn app_pid(&self, spawned: u32) -> Option<u32> {
         match self.sandbox {
             // bwrap -> bwrap (pid 1 of the namespace) -> dartaotruntime
-            Sandbox::Bubblewrap(_) => linux::find_descendant(spawned, &self.aot_runtime),
+            Sandbox::Bubblewrap { .. } => linux::find_descendant(spawned, &self.aot_runtime),
             // sandbox-exec execs the runtime in place
             _ => Some(spawned),
         }
@@ -348,7 +368,19 @@ fn detect(cfg: &Config, notes: &mut Vec<String>) -> (Sandbox, Option<cgroup::Cgr
                 None
             }
         };
-        return (bwrap.map(Sandbox::Bubblewrap).unwrap_or(Sandbox::None), cgroups);
+        let seccomp = if !cfg.seccomp {
+            notes.push("no seccomp filter (RUNTIME_SECCOMP=false): apps can run programs they write, and reach more of the kernel".into());
+            None
+        } else {
+            match std::env::current_exe().and_then(std::fs::canonicalize) {
+                Ok(p) => Some(p),
+                Err(e) => {
+                    notes.push(format!("no seccomp filter: can't find the node's own binary ({e})"));
+                    None
+                }
+            }
+        };
+        return (bwrap.map(|bwrap| Sandbox::Bubblewrap { bwrap, seccomp }).unwrap_or(Sandbox::None), cgroups);
     }
     notes.push("no sandbox for this OS".into());
     (Sandbox::None, None)

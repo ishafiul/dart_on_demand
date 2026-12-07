@@ -3,8 +3,20 @@ use runtime::{config::Config, node, telemetry};
 #[global_allocator]
 static GLOBAL: mimalloc::MiMalloc = mimalloc::MiMalloc;
 
-#[tokio::main]
-async fn main() {
+fn main() {
+    // Inside an app's sandbox (Linux): install its seccomp filter and run it.
+    #[cfg(target_os = "linux")]
+    if std::env::args_os().nth(1).is_some_and(|a| a == runtime::launcher::seccomp::CONFINE_ARG) {
+        runtime::launcher::seccomp::confine_main(std::env::args_os().skip(2).collect());
+    }
+    let rt = tokio::runtime::Builder::new_multi_thread().enable_all().build();
+    match rt {
+        Ok(rt) => rt.block_on(run()),
+        Err(e) => fatal(format!("tokio: {e}")),
+    }
+}
+
+async fn run() {
     // .env in this directory or a parent; variables already set win. Apps
     // never see these: their environment is cleared.
     let _ = dotenvy::dotenv();

@@ -76,6 +76,9 @@ pub struct Config {
     /// Spare kept-alive connections per app process.
     pub pool_max_idle: usize,
     pub sandbox: SandboxMode,
+    /// RUNTIME_SECCOMP: on Linux, a seccomp filter in the sandbox (no
+    /// running programs unless `subprocess`, no risky kernel interfaces).
+    pub seccomp: bool,
     /// cgroup v2 directory the node may manage (Linux); default: its own.
     pub cgroup_root: Option<PathBuf>,
     /// Limits for apps whose `<name>.toml` doesn't set them.
@@ -305,6 +308,7 @@ impl Config {
             req_log,
             pool_max_idle: env_parse("RUNTIME_POOL_MAX_IDLE", 256),
             sandbox,
+            seccomp: env_bool("RUNTIME_SECCOMP", true)?,
             cgroup_root: std::env::var_os("RUNTIME_CGROUP").map(PathBuf::from),
             default_limits,
         })
