@@ -379,7 +379,10 @@ for _ in $(seq 100); do [[ -d "/sys/fs/cgroup/$apps" ]] && break; sleep 0.1; don
 [[ -d "/sys/fs/cgroup/$apps" ]] || { echo "apps-firewall: no /sys/fs/cgroup/$apps: the node has no cgroups for apps" >&2; exit 1; }
 level=$(( $(tr -cd / <<<"$apps" | wc -c) + 1 ))
 allow=""
-for p in ${RUNTIME_PG_LISTEN##*:} ${RUNTIME_APPS_LOCAL_PORTS//,/ }; do
+# Either may be unset (set -u): no extra local ports is the usual case.
+pg="${RUNTIME_PG_LISTEN:-}"
+local_ports="${RUNTIME_APPS_LOCAL_PORTS:-}"
+for p in ${pg##*:} ${local_ports//,/ }; do
   [[ "$p" =~ ^[0-9]+$ && "$p" != 0 ]] && allow+="${allow:+, }$p"
 done
 nft -f - <<EOF
