@@ -841,13 +841,17 @@ async fn serves_the_console_at_its_own_origin() {
 
 /// The API with an admin, emails kept in memory.
 async fn setup_mail(notify: Vec<String>) -> (Api, String, Arc<std::sync::Mutex<Vec<api::mail::Email>>>) {
+    setup_mail_sites(notify, vec![]).await
+}
+
+async fn setup_mail_sites(notify: Vec<String>, sites: Vec<String>) -> (Api, String, Arc<std::sync::Mutex<Vec<api::mail::Email>>>) {
     let dir = tempfile::tempdir().unwrap();
     let store: Arc<dyn BlobStore> = Arc::new(FsStore::open(&dir.path().join("bucket")).unwrap());
     let bucket = Bucket::new(store);
     let db = api::db::open("sqlite::memory:").await.unwrap();
     let master = api::secrets::crypto::MasterKey::from_hex(&"5e".repeat(32)).unwrap();
     let (mailer, sent) = api::mail::Mailer::memory(notify);
-    let state = AppState::new(db, bucket.clone(), master, dir.path().to_path_buf(), 1 << 20, "http://deploy.test", None).with_mailer(mailer);
+    let state = AppState::new(db, bucket.clone(), master, dir.path().to_path_buf(), 1 << 20, "http://deploy.test", None).with_mailer(mailer).with_site_origins(sites);
     let admin = state.users.create(None, CreateUser { email: "admin@example.com".into(), admin: true }).await.unwrap();
     sent.lock().unwrap().clear();
     (Api { router: api::app::router(state), bucket, _dir: dir }, admin.token, sent)
@@ -940,4 +944,40 @@ async fn invite_requests_need_email() {
     // And adding a user still works, with the link in the answer only
     let (s, created) = api.send(Method::POST, "/v1/users", &admin, json!({ "email": "erin@example.com" })).await;
     assert_eq!((s, created["emailed"].as_bool()), (StatusCode::CREATED, Some(false)));
+}
+
+/// A browser request from `origin`: (status, allowed origin header).
+async fn from_site(api: &Api, method: Method, origin: &str, body: Option<Value>) -> (StatusCode, Option<String>) {
+    let req = Request::builder()
+        .method(method)
+        .uri("/v1/invite-requests")
+        .header("origin", origin)
+        .header("content-type", "application/json")
+        .header("access-control-request-method", "POST");
+    let body = body.map_or(Body::empty(), |b| Body::from(b.to_string()));
+    let resp = api.router.clone().oneshot(req.body(body).unwrap()).await.unwrap();
+    let allowed = resp.headers().get("access-control-allow-origin").map(|v| v.to_str().unwrap().to_string());
+    (resp.status(), allowed)
+}
+
+#[tokio::test]
+async fn the_landing_page_may_send_invite_requests() {
+    // Given a landing page on another domain in API_SITE_ORIGINS
+    let site = "https://site.example.com";
+    let (api, _, sent) = setup_mail_sites(vec![], vec![site.into()]).await;
+    // When the browser checks first, then sends the request
+    let (s, allowed) = from_site(&api, Method::OPTIONS, site, None).await;
+    assert_eq!((s, allowed.as_deref()), (StatusCode::NO_CONTENT, Some(site)));
+    let (s, allowed) = from_site(&api, Method::POST, site, Some(json!({ "email": "fay@example.com" }))).await;
+    // Then it goes through, and the page may read the answer
+    assert_eq!((s, allowed.as_deref()), (StatusCode::ACCEPTED, Some(site)));
+    assert_eq!(sent.lock().unwrap().len(), 1);
+    // And an error too, so the page can say why
+    let (s, allowed) = from_site(&api, Method::POST, site, Some(json!({ "email": "nope" }))).await;
+    assert_eq!((s, allowed.as_deref()), (StatusCode::BAD_REQUEST, Some(site)));
+
+    // When another site tries
+    let (s, allowed) = from_site(&api, Method::OPTIONS, "https://evil.example.com", None).await;
+    // Then the browser gets no permission
+    assert_eq!((s, allowed), (StatusCode::NO_CONTENT, None));
 }

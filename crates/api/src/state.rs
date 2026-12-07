@@ -59,6 +59,13 @@ impl AppState {
         }
     }
 
+    /// Lets pages on these origins (`https://example.com`) send invite
+    /// requests from the browser (`API_SITE_ORIGINS`).
+    pub fn with_site_origins(mut self, origins: Vec<String>) -> AppState {
+        self.users = self.users.with_site_origins(origins);
+        self
+    }
+
     /// Sends invite links and invite requests by email.
     pub fn with_mailer(mut self, mailer: crate::mail::Mailer) -> AppState {
         self.users = self.users.with_mailer(mailer);

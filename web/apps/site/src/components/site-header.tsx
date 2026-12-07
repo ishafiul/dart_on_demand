@@ -20,11 +20,6 @@ export function SiteHeader() {
       <div className="mx-auto flex h-15 max-w-6xl items-center justify-between gap-4 px-6">
         <Logo />
         <nav className="flex items-center gap-1">
-          <Button asChild variant="ghost" className="hidden sm:inline-flex">
-            <Link to="/" hash="how">
-              How it works
-            </Link>
-          </Button>
           <Button asChild variant="ghost">
             <Link to="/docs">Docs</Link>
           </Button>
