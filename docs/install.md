@@ -76,7 +76,7 @@ dod login --api https://deploy.example.com    # opens the browser to sign in
 cd my_server && dod deploy                     # prints the app's address when it's live
 ```
 
-`dod deploy` must compile with the Dart version the server runs (3.14.1 for now). Either have that version on your PATH, or run `./build.sh` once in the repository: it downloads it into `.cache/dart-sdk`, where `dod` finds it.
+`dod deploy` builds for the server's platform on its own, so deploying from a Mac to a Linux server works (see [Deploying](deploying.md)). It must compile with the Dart version the server runs (3.14.1 for now), and says so if yours differs. Either have that version on your PATH, or run `./build.sh` once in the repository: it downloads it into `.cache/dart-sdk`, where `dod` finds it.
 
 ## Day to day
 

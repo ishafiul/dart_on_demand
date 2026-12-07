@@ -5,6 +5,12 @@
 //! (whole-program AOT kernel), then `gen_snapshot` (machine code, ELF). The
 //! hook isn't needed: apps load rust_http's library from `RUST_HTTP_LIB`,
 //! which the node sets.
+//!
+//! A build for another platform (a Mac deploying to Linux nodes) runs the
+//! kernel step with `--target-os`, and Dart's cross `gen_snapshot` for that
+//! platform, which `dart compile --target-os` also uses: downloaded once
+//! from Dart's archive into its cache (`~/.dart/dartdev/sdk_cache/<version>`).
+//! Dart cross-compiles to Linux only.
 
 use std::path::{Path, PathBuf};
 use std::process::Command;
@@ -89,24 +95,33 @@ impl Project {
         Project::open(&build, None)
     }
 
-    /// Builds into `.dart_tool/dod/<name>.aot` and returns it.
-    pub fn build(&self, sdk: &Sdk) -> Result<Output, String> {
+    /// Builds for `target` (`linux-x64`; [`host_target`] for this machine)
+    /// into `.dart_tool/dod/<name>.aot` and returns it.
+    pub fn build(&self, sdk: &Sdk, target: &str) -> Result<Output, String> {
+        let gen_snapshot = sdk.gen_snapshot(target)?;
+        let cross = target != host_target();
         let out_dir = self.dir.join(".dart_tool").join("dod");
         std::fs::create_dir_all(&out_dir).map_err(|e| format!("{}: {e}", out_dir.display()))?;
         let dill = out_dir.join(format!("{}.dill", self.name));
         let aot = out_dir.join(format!("{}.aot", self.name));
         let entry = self.entry.strip_prefix(&self.dir).unwrap_or(&self.entry);
-        println!("building {} ({}) with Dart {}", self.name, entry.display(), sdk.version);
+        println!("building {} ({}) with Dart {} for {target}", self.name, entry.display(), sdk.version);
 
         step("pub get", Command::new(sdk.bin("dart")).arg("pub").arg("get").current_dir(&self.dir))?;
         let packages = package_config(&self.dir)?;
+        let mut kernel = Command::new(sdk.bin("dartaotruntime"));
+        kernel
+            .arg(sdk.dir.join("bin/snapshots/gen_kernel_aot.dart.snapshot"))
+            .arg("--platform")
+            .arg(sdk.dir.join("lib/_internal/vm_platform_product.dill"))
+            .args(["--aot", "--tfa", "-Ddart.vm.product=true"]);
+        if cross {
+            // Platform.isLinux and friends become constants for the target.
+            kernel.arg("--target-os").arg(target_os(target)?);
+        }
         step(
             "kernel",
-            Command::new(sdk.bin("dartaotruntime"))
-                .arg(sdk.dir.join("bin/snapshots/gen_kernel_aot.dart.snapshot"))
-                .arg("--platform")
-                .arg(sdk.dir.join("lib/_internal/vm_platform_product.dill"))
-                .args(["--aot", "--tfa", "-Ddart.vm.product=true"])
+            kernel
                 .arg("--packages")
                 .arg(&packages)
                 .arg("-o")
@@ -116,16 +131,17 @@ impl Project {
         )?;
         // dartaotruntime loads a Mach-O dylib on macOS (Dart 3.14 refuses an
         // ELF there) and ELF everywhere else.
-        let (kind, out) = if cfg!(target_os = "macos") { ("app-aot-macho-dylib", "--macho") } else { ("app-aot-elf", "--elf") };
+        let (kind, out) =
+            if target_os(target)? == "macos" { ("app-aot-macho-dylib", "--macho") } else { ("app-aot-elf", "--elf") };
         step(
             "snapshot",
-            Command::new(sdk.dir.join("bin/utils/gen_snapshot"))
+            Command::new(&gen_snapshot)
                 .arg(format!("--snapshot_kind={kind}"))
                 .arg(format!("{out}={}", aot.display()))
                 .arg(&dill),
         )?;
         let _ = std::fs::remove_file(&dill);
-        Ok(Output { aot, built: Built { dart: sdk.version.clone(), target: host_target() } })
+        Ok(Output { aot, built: Built { dart: sdk.version.clone(), target: target.to_string() } })
     }
 }
 
@@ -214,6 +230,39 @@ impl Sdk {
         self.dir.join("bin").join(name)
     }
 
+    /// The `gen_snapshot` that makes machine code for `target`: the SDK's
+    /// own for this machine, else Dart's cross compiler for it, downloaded
+    /// on first use.
+    pub fn gen_snapshot(&self, target: &str) -> Result<PathBuf, String> {
+        let host = host_target();
+        if target == host {
+            return Ok(self.dir.join("bin/utils/gen_snapshot"));
+        }
+        let (os, arch) = split_target(target)?;
+        if os != "linux" || !["x64", "arm64", "riscv64"].contains(&arch) {
+            return Err(format!(
+                "can't build for {target} on this {host} machine: Dart cross-compiles to linux-x64, linux-arm64 and \
+                 linux-riscv64 only. Build on a {target} machine, or pass --target"
+            ));
+        }
+        let (host_os, host_arch) = split_target(&host)?;
+        let name = format!("gen_snapshot_{host_os}_{host_arch}_{os}_{arch}");
+        let home = std::env::var_os("HOME").or_else(|| std::env::var_os("USERPROFILE")).ok_or("no HOME to cache Dart's cross compiler in")?;
+        let cache = PathBuf::from(home).join(".dart/dartdev/sdk_cache").join(&self.version);
+        let path = cache.join(&name);
+        if path.is_file() {
+            return Ok(path);
+        }
+        let revision = std::fs::read_to_string(self.dir.join("revision"))
+            .map(|r| r.trim().to_string())
+            .map_err(|e| format!("{}: {e} (needed to fetch the cross compiler)", self.dir.join("revision").display()))?;
+        let url = cross_url(&self.version, &revision, &name);
+        println!("  fetching Dart's compiler for {target} (once): {url}");
+        std::fs::create_dir_all(&cache).map_err(|e| format!("{}: {e}", cache.display()))?;
+        download(&url, &path)?;
+        Ok(path)
+    }
+
     /// `DART_SDK`, else the repo's `.cache/dart-sdk` (downloaded by build.sh;
     /// found next to the loaded `.env`, or above this executable when it is
     /// `<repo>/target/release/dod`), else the `dart` on PATH.
@@ -255,13 +304,66 @@ impl Sdk {
     }
 }
 
+/// `linux-x64` -> (`linux`, `x64`).
+fn split_target(target: &str) -> Result<(&str, &str), String> {
+    target
+        .split_once('-')
+        .filter(|(os, arch)| !os.is_empty() && !arch.is_empty())
+        .ok_or_else(|| format!("{target:?} isn't a platform like linux-x64 or linux-arm64"))
+}
+
+fn target_os(target: &str) -> Result<&str, String> {
+    split_target(target).map(|(os, _)| os)
+}
+
+/// Where Dart's archive keeps a cross compiler for this SDK build.
+fn cross_url(version: &str, revision: &str, name: &str) -> String {
+    // 3.14.1, 3.15.0-12.0.dev, 3.15.0-150.1.beta
+    let channel = if version.ends_with(".dev") {
+        "dev"
+    } else if version.ends_with(".beta") {
+        "beta"
+    } else {
+        "stable"
+    };
+    format!("https://storage.googleapis.com/dart-archive/channels/{channel}/signed/hash/{revision}/sdk/{name}")
+}
+
+/// Fetches `url` into `to` (written aside, then moved, so a half download
+/// is never used) and makes it executable.
+fn download(url: &str, to: &Path) -> Result<(), String> {
+    let mut resp = ureq::get(url).call().map_err(|e| format!("fetching {url}: {e}"))?;
+    let part = to.with_extension("part");
+    let mut f = std::fs::File::create(&part).map_err(|e| format!("{}: {e}", part.display()))?;
+    std::io::copy(&mut resp.body_mut().as_reader(), &mut f).map_err(|e| format!("fetching {url}: {e}"))?;
+    drop(f);
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::PermissionsExt;
+        std::fs::set_permissions(&part, std::fs::Permissions::from_mode(0o755)).map_err(|e| format!("{}: {e}", part.display()))?;
+    }
+    std::fs::rename(&part, to).map_err(|e| format!("{}: {e}", to.display()))
+}
+
 fn on_path(name: &str) -> Option<PathBuf> {
     std::env::split_paths(&std::env::var_os("PATH")?).map(|d| d.join(name)).find(|p| p.is_file())
 }
 
 #[cfg(test)]
 mod tests {
-    use super::{pubspec_name, workspace_members, Project};
+    use super::{cross_url, pubspec_name, split_target, workspace_members, Project};
+
+    #[test]
+    fn names_the_cross_compiler() {
+        assert_eq!(split_target("linux-x64"), Ok(("linux", "x64")));
+        assert!(split_target("linux").is_err());
+        assert_eq!(
+            cross_url("3.14.1", "abc", "gen_snapshot_macos_arm64_linux_x64"),
+            "https://storage.googleapis.com/dart-archive/channels/stable/signed/hash/abc/sdk/gen_snapshot_macos_arm64_linux_x64"
+        );
+        assert!(cross_url("3.15.0-12.0.dev", "abc", "x").contains("/channels/dev/"));
+        assert!(cross_url("3.15.0-150.1.beta", "abc", "x").contains("/channels/beta/"));
+    }
 
     #[test]
     fn reads_the_name() {

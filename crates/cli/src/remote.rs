@@ -139,6 +139,19 @@ pub struct Node {
     pub last_seen_at: Option<DateTime<Utc>>,
 }
 
+/// What builds must be made for (`GET /v1/platform`).
+#[derive(Deserialize)]
+pub struct Platform {
+    pub builds: Vec<PlatformBuild>,
+}
+
+#[derive(Deserialize)]
+pub struct PlatformBuild {
+    pub target: String,
+    pub dart: String,
+    pub nodes: Vec<String>,
+}
+
 #[derive(Deserialize)]
 pub struct CreatedNode {
     pub name: String,
@@ -232,6 +245,11 @@ impl Client {
 
     pub fn me(&self) -> Result<Me, String> {
         self.get("/me")
+    }
+
+    /// What the nodes run; None from a deploy service older than this.
+    pub fn platform(&self) -> Result<Option<Platform>, String> {
+        self.read(self.agent.get(self.url("/platform")).header("authorization", &self.auth).call())
     }
 
     pub fn tokens(&self) -> Result<Vec<Token>, String> {

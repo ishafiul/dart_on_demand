@@ -33,6 +33,7 @@ import {
   CreatedNode,
   NodeDto,
   NodeEnv,
+  Platform,
   ReportAnswer
 } from '../model';
 import type {
@@ -829,3 +830,193 @@ export const useRemoveNode = <TError = ErrorType<ErrorBody>,
       > => {
       return useMutation(getRemoveNodeMutationOptions(options), queryClient);
     }
+    export const getPlatformUrl = () => {
+
+
+
+
+  return `/v1/platform`
+}
+
+/**
+ * @summary What builds must be made for: the platform (`linux-x64`) and Dart
+version of the nodes that reported in the last 10 minutes. `dod deploy`
+builds for it, so a Mac can deploy to Linux nodes.
+ */
+export const platform = async ( options?: Parameters<typeof apiFetch>[1]): Promise<Platform> => {
+
+  return apiFetch<Platform>(getPlatformUrl(),
+  {
+    ...options,
+    method: 'GET'
+
+    ,
+    schema: Platform
+  }
+);}
+
+
+
+
+
+export const getPlatformQueryKey = () => {
+    return [
+    `/v1/platform`
+    ] as const;
+    }
+
+
+export const getPlatformQueryOptions = <TData = Awaited<ReturnType<typeof platform>>, TError = ErrorType<ErrorBody>>( options?: { query?:Partial<UseQueryOptions<Awaited<ReturnType<typeof platform>>, TError, TData>>, request?: SecondParameter<typeof apiFetch>}
+) => {
+
+const {query: queryOptions, request: requestOptions} = options ?? {};
+
+  const queryKey =  queryOptions?.queryKey ?? getPlatformQueryKey();
+
+
+
+    const queryFn: QueryFunction<Awaited<ReturnType<typeof platform>>> = ({ signal }) => platform({ signal, ...requestOptions });
+
+
+
+
+
+   return  { queryKey, queryFn, ...queryOptions} as UseQueryOptions<Awaited<ReturnType<typeof platform>>, TError, TData> & { queryKey: DataTag<QueryKey, TData, TError> }
+}
+
+export type PlatformQueryResult = NonNullable<Awaited<ReturnType<typeof platform>>>
+export type PlatformQueryError = ErrorType<ErrorBody>
+
+
+/**
+ * @summary What builds must be made for: the platform (`linux-x64`) and Dart
+version of the nodes that reported in the last 10 minutes. `dod deploy`
+builds for it, so a Mac can deploy to Linux nodes.
+ */
+export function usePlatform<TData = Awaited<ReturnType<typeof platform>>, TError = ErrorType<ErrorBody>>(
+  options: { query:Partial<UseQueryOptions<Awaited<ReturnType<typeof platform>>, TError, TData>> & Pick<
+        DefinedInitialDataOptions<
+          Awaited<ReturnType<typeof platform>>,
+          TError,
+          Awaited<ReturnType<typeof platform>>
+        > , 'initialData'
+      >, request?: SecondParameter<typeof apiFetch>}
+ , queryClient?: QueryClient
+  ):  DefinedUseQueryResult<TData, TError> & { queryKey: DataTag<QueryKey, TData, TError> }
+/**
+ * @summary What builds must be made for: the platform (`linux-x64`) and Dart
+version of the nodes that reported in the last 10 minutes. `dod deploy`
+builds for it, so a Mac can deploy to Linux nodes.
+ */
+export function usePlatform<TData = Awaited<ReturnType<typeof platform>>, TError = ErrorType<ErrorBody>>(
+  options?: { query?:Partial<UseQueryOptions<Awaited<ReturnType<typeof platform>>, TError, TData>> & Pick<
+        UndefinedInitialDataOptions<
+          Awaited<ReturnType<typeof platform>>,
+          TError,
+          Awaited<ReturnType<typeof platform>>
+        > , 'initialData'
+      >, request?: SecondParameter<typeof apiFetch>}
+ , queryClient?: QueryClient
+  ):  UseQueryResult<TData, TError> & { queryKey: DataTag<QueryKey, TData, TError> }
+/**
+ * @summary What builds must be made for: the platform (`linux-x64`) and Dart
+version of the nodes that reported in the last 10 minutes. `dod deploy`
+builds for it, so a Mac can deploy to Linux nodes.
+ */
+export function usePlatform<TData = Awaited<ReturnType<typeof platform>>, TError = ErrorType<ErrorBody>>(
+  options?: { query?:Partial<UseQueryOptions<Awaited<ReturnType<typeof platform>>, TError, TData>>, request?: SecondParameter<typeof apiFetch>}
+ , queryClient?: QueryClient
+  ):  UseQueryResult<TData, TError> & { queryKey: DataTag<QueryKey, TData, TError> }
+/**
+ * @summary What builds must be made for: the platform (`linux-x64`) and Dart
+version of the nodes that reported in the last 10 minutes. `dod deploy`
+builds for it, so a Mac can deploy to Linux nodes.
+ */
+export function usePlatform<TData = Awaited<ReturnType<typeof platform>>, TError = ErrorType<ErrorBody>>(
+  options?: { query?:Partial<UseQueryOptions<Awaited<ReturnType<typeof platform>>, TError, TData>>, request?: SecondParameter<typeof apiFetch>}
+ , queryClient?: QueryClient
+ ):  UseQueryResult<TData, TError> & { queryKey: DataTag<QueryKey, TData, TError> } {
+
+  const queryOptions = getPlatformQueryOptions(options)
+
+  const query = useQuery(queryOptions, queryClient) as  UseQueryResult<TData, TError> & { queryKey: DataTag<QueryKey, TData, TError> };
+
+  return withQueryKey(query, queryOptions.queryKey);
+}
+
+
+
+
+
+
+export const getPlatformSuspenseQueryOptions = <TData = Awaited<ReturnType<typeof platform>>, TError = ErrorType<ErrorBody>>( options?: { query?:Partial<UseSuspenseQueryOptions<Awaited<ReturnType<typeof platform>>, TError, TData>>, request?: SecondParameter<typeof apiFetch>}
+) => {
+
+const {query: queryOptions, request: requestOptions} = options ?? {};
+
+  const queryKey =  queryOptions?.queryKey ?? getPlatformQueryKey();
+
+
+
+    const queryFn: QueryFunction<Awaited<ReturnType<typeof platform>>> = ({ signal }) => platform({ signal, ...requestOptions });
+
+
+
+
+
+   return  queryOptionsBuilder({ queryKey, ...queryOptions, queryFn: queryOptions?.queryFn ?? queryFn}) as UseSuspenseQueryOptions<Awaited<ReturnType<typeof platform>>, TError, TData> & { queryKey: DataTag<QueryKey, TData, TError> } & { throwOnError?: ((this: never, error: TError) => boolean) & { readonly __inferenceOnly: never } }
+}
+
+export type PlatformSuspenseQueryResult = NonNullable<Awaited<ReturnType<typeof platform>>>
+export type PlatformSuspenseQueryError = ErrorType<ErrorBody>
+
+
+/**
+ * @summary What builds must be made for: the platform (`linux-x64`) and Dart
+version of the nodes that reported in the last 10 minutes. `dod deploy`
+builds for it, so a Mac can deploy to Linux nodes.
+ */
+export function usePlatformSuspense<TData = Awaited<ReturnType<typeof platform>>, TError = ErrorType<ErrorBody>>(
+  options: { query:Partial<UseSuspenseQueryOptions<Awaited<ReturnType<typeof platform>>, TError, TData>>, request?: SecondParameter<typeof apiFetch>}
+ , queryClient?: QueryClient
+  ):  UseSuspenseQueryResult<TData, TError> & { queryKey: DataTag<QueryKey, TData, TError> }
+/**
+ * @summary What builds must be made for: the platform (`linux-x64`) and Dart
+version of the nodes that reported in the last 10 minutes. `dod deploy`
+builds for it, so a Mac can deploy to Linux nodes.
+ */
+export function usePlatformSuspense<TData = Awaited<ReturnType<typeof platform>>, TError = ErrorType<ErrorBody>>(
+  options?: { query?:Partial<UseSuspenseQueryOptions<Awaited<ReturnType<typeof platform>>, TError, TData>>, request?: SecondParameter<typeof apiFetch>}
+ , queryClient?: QueryClient
+  ):  UseSuspenseQueryResult<TData, TError> & { queryKey: DataTag<QueryKey, TData, TError> }
+/**
+ * @summary What builds must be made for: the platform (`linux-x64`) and Dart
+version of the nodes that reported in the last 10 minutes. `dod deploy`
+builds for it, so a Mac can deploy to Linux nodes.
+ */
+export function usePlatformSuspense<TData = Awaited<ReturnType<typeof platform>>, TError = ErrorType<ErrorBody>>(
+  options?: { query?:Partial<UseSuspenseQueryOptions<Awaited<ReturnType<typeof platform>>, TError, TData>>, request?: SecondParameter<typeof apiFetch>}
+ , queryClient?: QueryClient
+  ):  UseSuspenseQueryResult<TData, TError> & { queryKey: DataTag<QueryKey, TData, TError> }
+/**
+ * @summary What builds must be made for: the platform (`linux-x64`) and Dart
+version of the nodes that reported in the last 10 minutes. `dod deploy`
+builds for it, so a Mac can deploy to Linux nodes.
+ */
+export function usePlatformSuspense<TData = Awaited<ReturnType<typeof platform>>, TError = ErrorType<ErrorBody>>(
+  options?: { query?:Partial<UseSuspenseQueryOptions<Awaited<ReturnType<typeof platform>>, TError, TData>>, request?: SecondParameter<typeof apiFetch>}
+ , queryClient?: QueryClient
+ ):  UseSuspenseQueryResult<TData, TError> & { queryKey: DataTag<QueryKey, TData, TError> } {
+
+  const queryOptions = getPlatformSuspenseQueryOptions(options)
+
+  const query = useSuspenseQuery(queryOptions, queryClient) as  UseSuspenseQueryResult<TData, TError> & { queryKey: DataTag<QueryKey, TData, TError> };
+
+  return withQueryKey(query, queryOptions.queryKey);
+}
+
+
+
+
+
+
