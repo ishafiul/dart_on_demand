@@ -8,6 +8,7 @@
 import * as zod from 'zod';
 
 export const Invite = zod.object({
+  "emailed": zod.boolean().describe('Whether the link was emailed to them.'),
   "setup_url": zod.string().describe('A new link to set (or reset) their password, good for 7 days.')
 })
 

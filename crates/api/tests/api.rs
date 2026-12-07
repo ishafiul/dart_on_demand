@@ -838,3 +838,106 @@ async fn serves_the_console_at_its_own_origin() {
     assert_eq!(get("/oauth/nope").await.0, StatusCode::NOT_FOUND);
     assert_ne!(get("/oauth/authorize").await.1, "<!doctype html>console shell");
 }
+
+/// The API with an admin, emails kept in memory.
+async fn setup_mail(notify: Vec<String>) -> (Api, String, Arc<std::sync::Mutex<Vec<api::mail::Email>>>) {
+    let dir = tempfile::tempdir().unwrap();
+    let store: Arc<dyn BlobStore> = Arc::new(FsStore::open(&dir.path().join("bucket")).unwrap());
+    let bucket = Bucket::new(store);
+    let db = api::db::open("sqlite::memory:").await.unwrap();
+    let master = api::secrets::crypto::MasterKey::from_hex(&"5e".repeat(32)).unwrap();
+    let (mailer, sent) = api::mail::Mailer::memory(notify);
+    let state = AppState::new(db, bucket.clone(), master, dir.path().to_path_buf(), 1 << 20, "http://deploy.test", None).with_mailer(mailer);
+    let admin = state.users.create(None, CreateUser { email: "admin@example.com".into(), admin: true }).await.unwrap();
+    sent.lock().unwrap().clear();
+    (Api { router: api::app::router(state), bucket, _dir: dir }, admin.token, sent)
+}
+
+async fn request_invite(api: &Api, body: Value) -> (StatusCode, Value) {
+    api.call(Method::POST, "/v1/invite-requests", None, Body::from(body.to_string()), "application/json").await
+}
+
+#[tokio::test]
+async fn new_users_and_new_links_are_emailed() {
+    // Given a server that sends email
+    let (api, admin, sent) = setup_mail(vec![]).await;
+    // When an admin adds a user
+    let (s, created) = api.send(Method::POST, "/v1/users", &admin, json!({ "email": "Bob@Example.com" })).await;
+    // Then bob gets the link to set a password, and the answer says so
+    assert_eq!((s, created["emailed"].as_bool()), (StatusCode::CREATED, Some(true)), "{created}");
+    let mails = sent.lock().unwrap().clone();
+    assert_eq!(mails.len(), 1);
+    assert_eq!(mails[0].to, "bob@example.com");
+    assert!(mails[0].text.contains(created["setup_url"].as_str().unwrap()), "{}", mails[0].text);
+
+    // When an admin makes a new link for bob
+    let (s, invite) = api.send(Method::POST, "/v1/users/bob@example.com/invite", &admin, json!({})).await;
+    // Then that one is emailed too
+    assert_eq!((s, invite["emailed"].as_bool()), (StatusCode::OK, Some(true)));
+    let last = sent.lock().unwrap().last().cloned().unwrap();
+    assert!(last.text.contains(invite["setup_url"].as_str().unwrap()));
+    assert_eq!(last.subject, "Set your Dart on Demand password");
+}
+
+#[tokio::test]
+async fn invite_requests_go_to_the_admins() {
+    // Given a server that sends email, with no API_NOTIFY_EMAIL
+    let (api, _, sent) = setup_mail(vec![]).await;
+    // When someone asks for an account
+    let (s, _) = request_invite(&api, json!({ "email": "Carol@Example.com", "name": "Carol\r\nBcc: x@evil.test", "note": "side project" })).await;
+    // Then every admin gets an email saying who and how to add them
+    assert_eq!(s, StatusCode::ACCEPTED);
+    let mails = sent.lock().unwrap().clone();
+    assert_eq!(mails.len(), 1);
+    assert_eq!((mails[0].to.as_str(), mails[0].subject.as_str()), ("admin@example.com", "Invite request from carol@example.com"));
+    assert!(mails[0].text.contains("dod user add carol@example.com"), "{}", mails[0].text);
+    assert!(mails[0].text.contains("side project"));
+    assert!(!mails[0].text.contains("\r\nBcc"), "the name is one line: {}", mails[0].text);
+
+    // When it isn't an email address
+    let (s, _) = request_invite(&api, json!({ "email": "nope" })).await;
+    // Then it's refused, and nothing is sent
+    assert_eq!(s, StatusCode::BAD_REQUEST);
+    assert_eq!(sent.lock().unwrap().len(), 1);
+}
+
+#[tokio::test]
+async fn invite_requests_go_to_api_notify_email_when_set() {
+    // Given API_NOTIFY_EMAIL
+    let (api, _, sent) = setup_mail(vec!["owner@example.com".into()]).await;
+    // When someone asks
+    let (s, _) = request_invite(&api, json!({ "email": "dave@example.com" })).await;
+    // Then only that address hears of it
+    assert_eq!(s, StatusCode::ACCEPTED);
+    let to: Vec<String> = sent.lock().unwrap().iter().map(|m| m.to.clone()).collect();
+    assert_eq!(to, ["owner@example.com"]);
+}
+
+#[tokio::test]
+async fn invite_requests_are_limited() {
+    // Given a server that sends email
+    let (api, _, sent) = setup_mail(vec![]).await;
+    // When 30 requests arrive within the hour (tests have no client address,
+    // so only the limit for everyone applies)
+    for i in 0..30 {
+        let (s, _) = request_invite(&api, json!({ "email": format!("p{i}@example.com") })).await;
+        assert_eq!(s, StatusCode::ACCEPTED);
+    }
+    // Then the next is refused, without an email
+    let (s, v) = request_invite(&api, json!({ "email": "late@example.com" })).await;
+    assert_eq!((s, v["code"].as_str()), (StatusCode::TOO_MANY_REQUESTS, Some("too_many")));
+    assert_eq!(sent.lock().unwrap().len(), 30);
+}
+
+#[tokio::test]
+async fn invite_requests_need_email() {
+    // Given a server without email
+    let (api, admin) = setup(1 << 20).await;
+    // When someone asks for an account
+    let (s, v) = request_invite(&api, json!({ "email": "erin@example.com" })).await;
+    // Then they're told to ask the admin directly
+    assert_eq!((s, v["code"].as_str()), (StatusCode::SERVICE_UNAVAILABLE, Some("unavailable")), "{v}");
+    // And adding a user still works, with the link in the answer only
+    let (s, created) = api.send(Method::POST, "/v1/users", &admin, json!({ "email": "erin@example.com" })).await;
+    assert_eq!((s, created["emailed"].as_bool()), (StatusCode::CREATED, Some(false)));
+}

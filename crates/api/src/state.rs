@@ -47,7 +47,7 @@ impl AppState {
         let kv = crate::kv::KvService::new(bucket.clone());
         let apps = AppService::new(db.clone(), bucket, teams.clone(), tmp_dir, max_build, app_url);
         AppState {
-            users: UserService::new(db.clone(), login.clone()),
+            users: UserService::new(db.clone(), login.clone(), public_url),
             login,
             tokens: TokenService::new(db.clone()),
             nodes: NodeService::new(db.clone()),
@@ -57,5 +57,11 @@ impl AppState {
             teams,
             kv,
         }
+    }
+
+    /// Sends invite links and invite requests by email.
+    pub fn with_mailer(mut self, mailer: crate::mail::Mailer) -> AppState {
+        self.users = self.users.with_mailer(mailer);
+        self
     }
 }

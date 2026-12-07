@@ -66,11 +66,16 @@ pub struct CreatedUser {
     pub user: User,
     pub team: String,
     pub setup_url: String,
+    /// False from servers that don't send email (or older ones).
+    #[serde(default)]
+    pub emailed: bool,
 }
 
 #[derive(Deserialize)]
-struct Invite {
-    setup_url: String,
+pub struct Invite {
+    pub setup_url: String,
+    #[serde(default)]
+    pub emailed: bool,
 }
 
 #[derive(Deserialize)]
@@ -265,8 +270,8 @@ impl Client {
         self.delete("/tokens/current")
     }
 
-    pub fn invite(&self, email: &str) -> Result<String, String> {
-        self.send::<Invite>("POST", &format!("/users/{}/invite", seg(email)), json!({})).map(|i| i.setup_url)
+    pub fn invite(&self, email: &str) -> Result<Invite, String> {
+        self.send::<Invite>("POST", &format!("/users/{}/invite", seg(email)), json!({}))
     }
 
     pub fn revoke_token(&self, id: i64) -> Result<(), String> {
