@@ -8,6 +8,12 @@
 //!
 //! The code can't be used without the verifier, which never leaves this
 //! process, and the redirect can only reach this machine.
+//!
+//! When the browser is on another machine (`dod login` on a server, the
+//! browser on a laptop), the redirect to 127.0.0.1 lands on the laptop and
+//! fails to load, but its address still holds the code: paste that address
+//! into the terminal instead. It's checked the same way (`state`, then the
+//! code with the verifier), so a pasted address from another login is refused.
 
 use std::io::{Read, Write};
 use std::net::{TcpListener, TcpStream};
@@ -135,6 +141,40 @@ fn callback_query(stream: &mut TcpStream) -> Option<String> {
     target.strip_prefix("/callback?").map(str::to_string)
 }
 
+/// What a callback query says: the code, or why there is none. None when
+/// it isn't for this login (another `state`).
+fn outcome(query: &str, state: &str) -> Option<Result<String, String>> {
+    if param(query, "state").as_deref() != Some(state) {
+        return None;
+    }
+    if let Some(err) = param(query, "error") {
+        return Some(Err(if err == "access_denied" { "you denied access".into() } else { format!("login failed: {err}") }));
+    }
+    Some(param(query, "code").ok_or_else(|| "the service sent no code".to_string()))
+}
+
+/// The query of a pasted callback address (`http://127.0.0.1:1234/callback?code=...`).
+fn pasted_query(line: &str) -> Option<&str> {
+    let line = line.trim();
+    let (path, query) = line.split_once('?')?;
+    path.ends_with("/callback").then_some(query)
+}
+
+/// Lines typed into the terminal, read on their own thread so the browser's
+/// redirect can still arrive meanwhile.
+fn stdin_lines() -> std::sync::mpsc::Receiver<String> {
+    let (tx, rx) = std::sync::mpsc::channel();
+    std::thread::spawn(move || {
+        for line in std::io::stdin().lines() {
+            let Ok(line) = line else { break };
+            if tx.send(line).is_err() {
+                break;
+            }
+        }
+    });
+    rx
+}
+
 fn param(query: &str, key: &str) -> Option<String> {
     query.split('&').find_map(|kv| {
         let (k, v) = kv.split_once('=')?;
@@ -165,12 +205,25 @@ pub fn login(api: &str) -> Result<String, String> {
         println!("Open this link to sign in:");
     }
     println!("  {url}\n");
+    println!("Browser on another machine? After you allow access, it ends on an address starting with");
+    println!("  http://127.0.0.1:{port}/callback?code=...");
+    println!("that doesn't load. Copy that address from the address bar and paste it here.\n");
     println!("Waiting for you to allow access…");
 
+    let typed = stdin_lines();
     let deadline = Instant::now() + WAIT;
     let code = loop {
         if Instant::now() > deadline {
             return Err("timed out waiting for the browser (5 minutes). Run dod login again".into());
+        }
+        if let Ok(line) = typed.try_recv() {
+            match pasted_query(&line).and_then(|q| outcome(q, &state)) {
+                Some(Ok(code)) => break code,
+                Some(Err(e)) => return Err(e),
+                None if line.trim().is_empty() => {}
+                None => println!("That isn't the address from this login. Paste the whole address the browser ended on (http://127.0.0.1:{port}/callback?...)."),
+            }
+            continue;
         }
         let mut stream = match listener.accept() {
             Ok((s, _)) => s,
@@ -185,22 +238,18 @@ pub fn login(api: &str) -> Result<String, String> {
             reply(&stream, "404 Not Found", "Not found", "");
             continue; // e.g. /favicon.ico
         };
-        if param(&query, "state").as_deref() != Some(state.as_str()) {
-            reply(&stream, "400 Bad Request", "Login failed", "This doesn't match the login in your terminal.");
-            continue; // not ours: keep waiting for the real one
-        }
-        if let Some(err) = param(&query, "error") {
-            reply(&stream, "200 OK", "Access denied", "You can close this tab.");
-            return Err(if err == "access_denied" { "you denied access".into() } else { format!("login failed: {err}") });
-        }
-        match param(&query, "code") {
-            Some(code) => {
+        match outcome(&query, &state) {
+            None => {
+                reply(&stream, "400 Bad Request", "Login failed", "This doesn't match the login in your terminal.");
+                continue; // not ours: keep waiting for the real one
+            }
+            Some(Ok(code)) => {
                 reply(&stream, "200 OK", "Signed in to dod", "You can close this tab and go back to your terminal.");
                 break code;
             }
-            None => {
-                reply(&stream, "400 Bad Request", "Login failed", "No code came back.");
-                return Err("the service sent no code".into());
+            Some(Err(e)) => {
+                reply(&stream, "200 OK", "Login failed", "You can close this tab.");
+                return Err(e);
             }
         }
     };
@@ -238,5 +287,17 @@ mod tests {
         assert_eq!(super::param(q, "error").as_deref(), Some("access_denied"));
         assert_eq!(super::param(q, "nope"), None);
         assert_eq!(super::dec("100%"), "100%");
+    }
+
+    #[test]
+    fn pasted_addresses() {
+        use super::{outcome, pasted_query};
+        let url = "  http://127.0.0.1:53111/callback?code=abc&state=s1 \n";
+        let q = pasted_query(url).unwrap();
+        assert_eq!(outcome(q, "s1"), Some(Ok("abc".into())));
+        assert_eq!(outcome(q, "another login"), None);
+        assert_eq!(outcome("error=access_denied&state=s1", "s1"), Some(Err("you denied access".into())));
+        assert_eq!(pasted_query("abc"), None);
+        assert_eq!(pasted_query("http://127.0.0.1:1/elsewhere?code=abc&state=s1"), None);
     }
 }

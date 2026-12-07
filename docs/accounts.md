@@ -16,6 +16,7 @@ cargo build --release -p api
 ./target/release/api                                    # serve on API_ADDR (127.0.0.1:8100); docs at /docs
 
 dod login --api http://127.0.0.1:8100   # opens the browser: sign in, allow access, done
+                                        # (browser on another machine: paste the address it ends on)
 dod whoami                              # you, your teams, and what this token may do
 dod logout                              # revokes this machine's token
 dod user add bob@example.com            # admins: add an account; emails bob a link to set a password (and prints it)
@@ -49,6 +50,10 @@ What happens:
 1. **Sign in:** you sign in on the service's page with your email and password. The password is set from the invite link and is stored as an Argon2id hash. The CLI never sees it.
 2. **Consent:** a page shows which machine is asking ("dod on bobs-laptop") and what it will be able to do. You click **Allow** or **Deny**.
 3. **The token:** the browser goes back to `dod` on a random port at `127.0.0.1` with a one-time code. `dod` exchanges the code for a token named after the machine, and only gets the permissions you approved.
+
+**Browser on another machine** (`dod login` on a server, the browser on your laptop): after **Allow**, the browser goes to `127.0.0.1` on the laptop, where nothing is listening, so the page doesn't load. Its address still holds the code: copy `http://127.0.0.1:<port>/callback?code=...` from the address bar and paste it into the terminal. `dod` checks it belongs to this login (its `state`) and exchanges the code the same way. On the server itself, `dod-server user add` needs no login at all.
+
+**Tokens made in the console** (`dod login --paste`) can't have the `admin` scope, so they can't add users. Sign in with `dod login` for that.
 
 This is OAuth 2 with PKCE and a loopback redirect, which is what `gh`, `gcloud` and Wrangler use. Why it's safe:
 - **The code is useless on its own:** it only works with a secret that never leaves `dod`, and only once.
