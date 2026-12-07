@@ -13,9 +13,11 @@ import { Route as IndexRouteImport } from './routes/index'
 import { Route as DocsRouteRouteImport } from './routes/docs/route'
 import { Route as RequestInviteRouteImport } from './routes/request-invite'
 import { Route as DocsIndexRouteImport } from './routes/docs/index'
+import { Route as DocsCliRouteImport } from './routes/docs/cli'
 import { Route as DocsKvRouteImport } from './routes/docs/kv'
 import { Route as DocsObjectsRouteImport } from './routes/docs/objects'
 import { Route as DocsRunnerRouteImport } from './routes/docs/runner'
+import { Route as DocsStartRouteImport } from './routes/docs/start'
 
 const IndexRoute = IndexRouteImport.update({
   id: '/',
@@ -37,6 +39,11 @@ const DocsIndexRoute = DocsIndexRouteImport.update({
   path: '/',
   getParentRoute: () => DocsRouteRoute,
 } as any)
+const DocsCliRoute = DocsCliRouteImport.update({
+  id: '/cli',
+  path: '/cli',
+  getParentRoute: () => DocsRouteRoute,
+} as any)
 const DocsKvRoute = DocsKvRouteImport.update({
   id: '/kv',
   path: '/kv',
@@ -52,22 +59,31 @@ const DocsRunnerRoute = DocsRunnerRouteImport.update({
   path: '/runner',
   getParentRoute: () => DocsRouteRoute,
 } as any)
+const DocsStartRoute = DocsStartRouteImport.update({
+  id: '/start',
+  path: '/start',
+  getParentRoute: () => DocsRouteRoute,
+} as any)
 
 export interface FileRoutesByFullPath {
   '/': typeof IndexRoute
   '/docs': typeof DocsRouteRouteWithChildren
   '/request-invite': typeof RequestInviteRoute
+  '/docs/cli': typeof DocsCliRoute
   '/docs/kv': typeof DocsKvRoute
   '/docs/objects': typeof DocsObjectsRoute
   '/docs/runner': typeof DocsRunnerRoute
+  '/docs/start': typeof DocsStartRoute
   '/docs/': typeof DocsIndexRoute
 }
 export interface FileRoutesByTo {
   '/': typeof IndexRoute
   '/request-invite': typeof RequestInviteRoute
+  '/docs/cli': typeof DocsCliRoute
   '/docs/kv': typeof DocsKvRoute
   '/docs/objects': typeof DocsObjectsRoute
   '/docs/runner': typeof DocsRunnerRoute
+  '/docs/start': typeof DocsStartRoute
   '/docs': typeof DocsIndexRoute
 }
 export interface FileRoutesById {
@@ -75,9 +91,11 @@ export interface FileRoutesById {
   '/': typeof IndexRoute
   '/docs': typeof DocsRouteRouteWithChildren
   '/request-invite': typeof RequestInviteRoute
+  '/docs/cli': typeof DocsCliRoute
   '/docs/kv': typeof DocsKvRoute
   '/docs/objects': typeof DocsObjectsRoute
   '/docs/runner': typeof DocsRunnerRoute
+  '/docs/start': typeof DocsStartRoute
   '/docs/': typeof DocsIndexRoute
 }
 export interface FileRouteTypes {
@@ -86,26 +104,32 @@ export interface FileRouteTypes {
     | '/'
     | '/docs'
     | '/request-invite'
+    | '/docs/cli'
     | '/docs/kv'
     | '/docs/objects'
     | '/docs/runner'
+    | '/docs/start'
     | '/docs/'
   fileRoutesByTo: FileRoutesByTo
   to:
     | '/'
     | '/request-invite'
+    | '/docs/cli'
     | '/docs/kv'
     | '/docs/objects'
     | '/docs/runner'
+    | '/docs/start'
     | '/docs'
   id:
     | '__root__'
     | '/'
     | '/docs'
     | '/request-invite'
+    | '/docs/cli'
     | '/docs/kv'
     | '/docs/objects'
     | '/docs/runner'
+    | '/docs/start'
     | '/docs/'
   fileRoutesById: FileRoutesById
 }
@@ -145,6 +169,13 @@ declare module '@tanstack/react-router' {
       preLoaderRoute: typeof DocsIndexRouteImport
       parentRoute: typeof DocsRouteRoute
     }
+    '/docs/cli': {
+      id: '/docs/cli'
+      path: '/cli'
+      fullPath: '/docs/cli'
+      preLoaderRoute: typeof DocsCliRouteImport
+      parentRoute: typeof DocsRouteRoute
+    }
     '/docs/kv': {
       id: '/docs/kv'
       path: '/kv'
@@ -166,20 +197,31 @@ declare module '@tanstack/react-router' {
       preLoaderRoute: typeof DocsRunnerRouteImport
       parentRoute: typeof DocsRouteRoute
     }
+    '/docs/start': {
+      id: '/docs/start'
+      path: '/start'
+      fullPath: '/docs/start'
+      preLoaderRoute: typeof DocsStartRouteImport
+      parentRoute: typeof DocsRouteRoute
+    }
   }
 }
 
 interface DocsRouteRouteChildren {
+  DocsCliRoute: typeof DocsCliRoute
   DocsKvRoute: typeof DocsKvRoute
   DocsObjectsRoute: typeof DocsObjectsRoute
   DocsRunnerRoute: typeof DocsRunnerRoute
+  DocsStartRoute: typeof DocsStartRoute
   DocsIndexRoute: typeof DocsIndexRoute
 }
 
 const DocsRouteRouteChildren: DocsRouteRouteChildren = {
+  DocsCliRoute: DocsCliRoute,
   DocsKvRoute: DocsKvRoute,
   DocsObjectsRoute: DocsObjectsRoute,
   DocsRunnerRoute: DocsRunnerRoute,
+  DocsStartRoute: DocsStartRoute,
   DocsIndexRoute: DocsIndexRoute,
 }
 

@@ -9,6 +9,8 @@ export const Route = createFileRoute("/docs")({
 
 const pages = [
   { to: "/docs", label: "Overview", exact: true },
+  { to: "/docs/start", label: "Get started", exact: false },
+  { to: "/docs/cli", label: "CLI", exact: false },
   { to: "/docs/runner", label: "How the runner works", exact: false },
   { to: "/docs/kv", label: "Storing data (KV)", exact: false },
   { to: "/docs/objects", label: "Durable objects", exact: false },

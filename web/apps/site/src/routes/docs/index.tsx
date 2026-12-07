@@ -20,7 +20,28 @@ function DocsHome() {
         Your app is a Dart server. It starts when a request comes in and stops when it's quiet, so
         it uses no memory while idle. These pages explain the parts around it.
       </P>
-      <Link to="/docs/runner" className="mt-6 block">
+      <Link to="/docs/start" className="mt-6 block">
+        <Card>
+          <CardHeader>
+            <CardTitle>Get started</CardTitle>
+            <CardDescription>
+              Get an account, install the CLI, and deploy your first app. Then keep data with KV
+              and count exactly with a durable object.
+            </CardDescription>
+          </CardHeader>
+        </Card>
+      </Link>
+      <Link to="/docs/cli" className="mt-4 block">
+        <Card>
+          <CardHeader>
+            <CardTitle>CLI</CardTitle>
+            <CardDescription>
+              Every dod command on one page: deploy, roll back, secrets, teams and tokens.
+            </CardDescription>
+          </CardHeader>
+        </Card>
+      </Link>
+      <Link to="/docs/runner" className="mt-4 block">
         <Card>
           <CardHeader>
             <CardTitle>How the runner works</CardTitle>

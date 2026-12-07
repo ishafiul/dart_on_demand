@@ -77,10 +77,10 @@ packages:
     dependency: "direct main"
     description:
       name: rust_http
-      sha256: "346d9019691305685fb76eae7962d157ff6a36df17dfdd4ba5a3098bd59335ec"
+      sha256: "23973cf4f54b5bf3e7577d50a75b43bdabffe07f77f6e9103b1a5db50725ed39"
       url: "https://pub.dev"
     source: hosted
-    version: "0.1.0-dev.8"
+    version: "0.1.0-dev.9"
   source_span:
     dependency: transitive
     description:
