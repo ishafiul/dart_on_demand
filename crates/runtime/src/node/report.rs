@@ -25,6 +25,11 @@ const WATCHED_EVERY: Duration = Duration::from_secs(1);
 struct Report {
     /// Cores on this node (CPU % is per core: 200% = two cores).
     cores: usize,
+    /// The platform builds must be made for (`linux-x64`), so `dod deploy`
+    /// can build for it from another machine.
+    target: String,
+    /// The Dart version apps run with; builds must be made with it.
+    dart: String,
     idle_timeout_secs: u64,
     apps: Vec<AppReport>,
     /// Live-log requests of watched apps since the last report, oldest first.
@@ -99,6 +104,9 @@ pub async fn run(node: Arc<Node>, api: String, token: String) {
     let kind = ProcessRefreshKind::nothing().with_cpu().with_memory();
     sys.refresh_processes_specifics(ProcessesToUpdate::All, true, kind);
     let cores = std::thread::available_parallelism().map(|n| n.get()).unwrap_or(1);
+    let target = store::bucket::host_target();
+    // dartaotruntime is <sdk>/bin/dartaotruntime; the SDK has a `version` file.
+    let dart = node.cfg.aot_runtime.parent().and_then(|bin| bin.parent()).and_then(store::bucket::sdk_version).unwrap_or_default();
     let mut sent_up_to = 0u64;
     let mut failing = false;
     loop {
@@ -118,6 +126,8 @@ pub async fn run(node: Arc<Node>, api: String, token: String) {
         sys.refresh_processes_specifics(ProcessesToUpdate::Some(&pids), true, kind);
         let report = Report {
             cores,
+            target: target.clone(),
+            dart: dart.clone(),
             idle_timeout_secs: node.cfg.idle_timeout.as_secs(),
             apps: apps
                 .iter()

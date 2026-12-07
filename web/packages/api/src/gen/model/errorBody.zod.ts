@@ -8,7 +8,7 @@
 import * as zod from 'zod';
 
 export const ErrorBody = zod.object({
-  "code": zod.string().describe('For programs: `bad_request`, `unauthorized`, `forbidden`,\n`not_found`, `conflict`, `too_large`, `unavailable`, `internal`.'),
+  "code": zod.string().describe('For programs: `bad_request`, `unauthorized`, `forbidden`,\n`not_found`, `conflict`, `too_large`, `too_many`, `unavailable`, `internal`.'),
   "error": zod.string().describe('For people: what went wrong and what to do.')
 }).describe('What every failed request returns.')
 

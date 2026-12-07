@@ -61,6 +61,8 @@ export * from './nodeEnv.zod';
 export * from './nodeKv.zod';
 export * from './nodeReport.zod';
 export * from './pathCount.zod';
+export * from './platform.zod';
+export * from './platformBuild.zod';
 export * from './reportAnswer.zod';
 export * from './reportBody.zod';
 export * from './requestDto.zod';

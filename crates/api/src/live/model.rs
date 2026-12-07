@@ -9,6 +9,13 @@ use utoipa::ToSchema;
 pub struct NodeReport {
     /// Cores on the node (CPU % is per core: 200% = two cores).
     pub cores: u32,
+    /// The platform builds must be made for, like `linux-x64`; empty from
+    /// nodes older than this field.
+    #[serde(default)]
+    pub target: String,
+    /// The Dart version the node runs apps with; builds must use it.
+    #[serde(default)]
+    pub dart: String,
     pub idle_timeout_secs: u64,
     pub apps: Vec<AppReport>,
     /// Live-log requests of the apps someone watches, oldest first.
@@ -73,6 +80,25 @@ pub struct MinuteReport {
     pub mem_sum: i64,
     #[serde(default)]
     pub mem_max: i64,
+}
+
+/// `GET /v1/platform`: what builds must be made for, from what the nodes
+/// reported. `dod deploy` builds for this, wherever it runs.
+#[derive(Serialize, ToSchema)]
+pub struct Platform {
+    /// One entry per platform and Dart version in use; empty until a node
+    /// has reported (they do every few seconds).
+    pub builds: Vec<PlatformBuild>,
+}
+
+#[derive(Serialize, ToSchema, PartialEq, Eq, PartialOrd, Ord, Debug)]
+pub struct PlatformBuild {
+    /// `linux-x64`, `linux-arm64`, `macos-arm64`, ...
+    pub target: String,
+    /// The Dart version, like `3.14.1`; empty if the node didn't say.
+    pub dart: String,
+    /// The nodes that run it.
+    pub nodes: Vec<String>,
 }
 
 /// The answer to a node's report.

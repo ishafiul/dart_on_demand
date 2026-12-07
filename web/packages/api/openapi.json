@@ -1439,6 +1439,42 @@
         ]
       }
     },
+    "/v1/platform": {
+      "get": {
+        "tags": [
+          "nodes"
+        ],
+        "summary": "What builds must be made for: the platform (`linux-x64`) and Dart\nversion of the nodes that reported in the last 10 minutes. `dod deploy`\nbuilds for it, so a Mac can deploy to Linux nodes.",
+        "operationId": "platform",
+        "responses": {
+          "200": {
+            "description": "OK",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Platform"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Not signed in",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "token": []
+          }
+        ]
+      }
+    },
     "/v1/session": {
       "post": {
         "tags": [
@@ -1462,6 +1498,16 @@
           },
           "401": {
             "description": "Wrong email or password",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
+          "429": {
+            "description": "Too many failed sign-ins for this account or address; see Retry-After",
             "content": {
               "application/json": {
                 "schema": {
@@ -2948,7 +2994,7 @@
         "properties": {
           "code": {
             "type": "string",
-            "description": "For programs: `bad_request`, `unauthorized`, `forbidden`,\n`not_found`, `conflict`, `too_large`, `unavailable`, `internal`."
+            "description": "For programs: `bad_request`, `unauthorized`, `forbidden`,\n`not_found`, `conflict`, `too_large`, `too_many`, `unavailable`, `internal`."
           },
           "error": {
             "type": "string",
@@ -3596,6 +3642,10 @@
             "description": "Cores on the node (CPU % is per core: 200% = two cores).",
             "minimum": 0
           },
+          "dart": {
+            "type": "string",
+            "description": "The Dart version the node runs apps with; builds must use it."
+          },
           "idle_timeout_secs": {
             "type": "integer",
             "format": "int64",
@@ -3644,6 +3694,10 @@
             "propertyNames": {
               "type": "string"
             }
+          },
+          "target": {
+            "type": "string",
+            "description": "The platform builds must be made for, like `linux-x64`; empty from\nnodes older than this field."
           }
         }
       },
@@ -3660,6 +3714,47 @@
           "requests": {
             "type": "integer",
             "format": "int64"
+          }
+        }
+      },
+      "Platform": {
+        "type": "object",
+        "description": "`GET /v1/platform`: what builds must be made for, from what the nodes\nreported. `dod deploy` builds for this, wherever it runs.",
+        "required": [
+          "builds"
+        ],
+        "properties": {
+          "builds": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/PlatformBuild"
+            },
+            "description": "One entry per platform and Dart version in use; empty until a node\nhas reported (they do every few seconds)."
+          }
+        }
+      },
+      "PlatformBuild": {
+        "type": "object",
+        "required": [
+          "target",
+          "dart",
+          "nodes"
+        ],
+        "properties": {
+          "dart": {
+            "type": "string",
+            "description": "The Dart version, like `3.14.1`; empty if the node didn't say."
+          },
+          "nodes": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            },
+            "description": "The nodes that run it."
+          },
+          "target": {
+            "type": "string",
+            "description": "`linux-x64`, `linux-arm64`, `macos-arm64`, ..."
           }
         }
       },

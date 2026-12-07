@@ -100,6 +100,7 @@ export const NodeReport = zod.object({
   "ws_open": zod.int().min(nodeReportAppsItemWsOpenMin).optional().describe('WebSockets the app serves itself, open now on the node.')
 }).describe('One app on one node.')),
   "cores": zod.int().min(nodeReportCoresMin).describe('Cores on the node (CPU % is per core: 200% = two cores).'),
+  "dart": zod.string().optional().describe('The Dart version the node runs apps with; builds must use it.'),
   "idle_timeout_secs": zod.int().min(nodeReportIdleTimeoutSecsMin),
   "kv": zod.union([zod.object({
   "write_limit": zod.int().min(nodeReportKvOneWriteLimitMin).nullish().describe('Writes allowed per app per month; none means no limit.')
@@ -170,7 +171,8 @@ export const NodeReport = zod.object({
   "response_headers": zod.array(zod.array(zod.string())).optional(),
   "status": zod.int().min(nodeReportRequestsItemStatusMin),
   "user_agent": zod.string().nullish()
-}).describe('One finished request: Cloudflare-style request fields. Headers come only\nin live logs, and are never stored.'))).optional().describe('Live-log requests of the apps someone watches, oldest first.')
+}).describe('One finished request: Cloudflare-style request fields. Headers come only\nin live logs, and are never stored.'))).optional().describe('Live-log requests of the apps someone watches, oldest first.'),
+  "target": zod.string().optional().describe('The platform builds must be made for, like `linux-x64`; empty from\nnodes older than this field.')
 }).describe('`POST /v1/node/report`: what a node sees now.')
 
 export type NodeReport = zod.input<typeof NodeReport>;

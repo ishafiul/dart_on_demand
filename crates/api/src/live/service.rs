@@ -6,8 +6,8 @@ use sea_orm::{ActiveModelTrait, ColumnTrait, Condition, DatabaseConnection, Enti
 use tokio::sync::broadcast;
 
 use super::model::{
-    AppLive, AppReport, AppStats, LogPage, LoggedRequest, MinuteReport, NodeApp, NodeReport, PathCount, RequestDto,
-    StatsPoint, StatsTotals, LATENCY_BUCKETS_MS,
+    AppLive, AppReport, AppStats, LogPage, LoggedRequest, MinuteReport, NodeApp, NodeReport, PathCount, Platform,
+    PlatformBuild, RequestDto, StatsPoint, StatsTotals, LATENCY_BUCKETS_MS,
 };
 use crate::apps::AppService;
 use crate::auth::AuthUser;
@@ -16,6 +16,10 @@ use crate::error::{ApiError, ApiResult};
 
 /// A node that hasn't reported for this long no longer counts.
 const STALE_SECS: i64 = 15;
+/// A node's platform counts this long after its last report. Longer than
+/// [`STALE_SECS`]: a node that restarts for an update still decides what
+/// the next build is made for.
+const PLATFORM_SECS: i64 = 600;
 /// Per-minute summaries are kept this long.
 const KEEP_MINUTES_SECS: i64 = 7 * 24 * 3600;
 
@@ -37,6 +41,8 @@ pub struct LiveService {
     apps: AppService,
     /// The kv write limit the last reporting node uses.
     kv_limit: Arc<Mutex<Option<Option<u64>>>>,
+    /// node -> when it last reported, its platform and Dart version.
+    platforms: Arc<Mutex<HashMap<String, (DateTime<Utc>, String, String)>>>,
 }
 
 /// One console watching an app's live logs. Dropping it (the page closed,
@@ -59,7 +65,7 @@ impl Drop for Watching {
 
 impl LiveService {
     pub fn new(db: DatabaseConnection, apps: AppService) -> LiveService {
-        LiveService { db, seen: Default::default(), watchers: Default::default(), pruned: Default::default(), apps, kv_limit: Default::default() }
+        LiveService { db, seen: Default::default(), watchers: Default::default(), pruned: Default::default(), apps, kv_limit: Default::default(), platforms: Default::default() }
     }
 
     /// Keeps a node's report; answers with the apps whose live logs are
@@ -68,6 +74,9 @@ impl LiveService {
         let now = Utc::now();
         if let Some(kv) = &r.kv {
             *self.kv_limit.lock().unwrap() = Some(kv.write_limit);
+        }
+        if !r.target.is_empty() {
+            self.platforms.lock().unwrap().insert(node.to_string(), (now, r.target.clone(), r.dart.clone()));
         }
         {
             let mut s = self.seen.write().unwrap();
@@ -122,6 +131,26 @@ impl LiveService {
     /// Some(None) for no limit.
     pub fn kv_write_limit(&self) -> Option<Option<u64>> {
         *self.kv_limit.lock().unwrap()
+    }
+
+    /// The platforms and Dart versions of the nodes that reported lately.
+    pub fn platform(&self) -> Platform {
+        let since = Utc::now() - chrono::Duration::seconds(PLATFORM_SECS);
+        let mut by: HashMap<(String, String), Vec<String>> = HashMap::new();
+        for (node, (at, target, dart)) in self.platforms.lock().unwrap().iter() {
+            if *at >= since {
+                by.entry((target.clone(), dart.clone())).or_default().push(node.clone());
+            }
+        }
+        let mut builds: Vec<PlatformBuild> = by
+            .into_iter()
+            .map(|((target, dart), mut nodes)| {
+                nodes.sort();
+                PlatformBuild { target, dart, nodes }
+            })
+            .collect();
+        builds.sort();
+        Platform { builds }
     }
 
     fn watched(&self) -> Vec<String> {

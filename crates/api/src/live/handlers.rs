@@ -11,7 +11,7 @@ use utoipa::IntoParams;
 use utoipa_axum::router::OpenApiRouter;
 use utoipa_axum::routes;
 
-use super::model::{AppLive, AppStats, LogPage, NodeReport, ReportAnswer};
+use super::model::{AppLive, AppStats, LogPage, NodeReport, Platform, ReportAnswer};
 use super::service::LogQuery;
 use crate::auth::scope::Scope;
 use crate::auth::{AuthNode, AuthUser};
@@ -22,6 +22,7 @@ use crate::state::AppState;
 pub fn router() -> OpenApiRouter<AppState> {
     OpenApiRouter::new()
         .routes(routes!(report))
+        .routes(routes!(platform))
         .routes(routes!(changes))
         .routes(routes!(app_live))
         .routes(routes!(app_stats))
@@ -35,6 +36,15 @@ pub fn router() -> OpenApiRouter<AppState> {
     responses((status = 200, description = "Kept", body = ReportAnswer), (status = 401, description = "Not a node token", body = ErrorBody)))]
 async fn report(node: AuthNode, State(s): State<AppState>, Json(r): Json<NodeReport>) -> ApiResult<Json<ReportAnswer>> {
     Ok(Json(ReportAnswer { watch: s.live.ingest(&node.node.name, r).await? }))
+}
+
+/// What builds must be made for: the platform (`linux-x64`) and Dart
+/// version of the nodes that reported in the last 10 minutes. `dod deploy`
+/// builds for it, so a Mac can deploy to Linux nodes.
+#[utoipa::path(get, path = "/platform", tag = "nodes", security(("token" = [])),
+    responses((status = 200, description = "OK", body = Platform), (status = 401, description = "Not signed in", body = ErrorBody)))]
+async fn platform(_me: AuthUser, State(s): State<AppState>) -> Json<Platform> {
+    Json(s.live.platform())
 }
 
 #[derive(Deserialize, IntoParams)]
