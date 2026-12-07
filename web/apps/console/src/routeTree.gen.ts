@@ -12,6 +12,7 @@ import { Route as rootRouteImport } from './routes/__root'
 import { Route as IndexRouteImport } from './routes/index'
 import { Route as ConsoleRouteRouteImport } from './routes/console/route'
 import { Route as LoginRouteImport } from './routes/login'
+import { Route as RequestInviteRouteImport } from './routes/request-invite'
 import { Route as SetupRouteImport } from './routes/setup'
 import { Route as ConsoleIndexRouteImport } from './routes/console/index'
 import { Route as ConsoleTokensRouteImport } from './routes/console/tokens'
@@ -35,6 +36,11 @@ const ConsoleRouteRoute = ConsoleRouteRouteImport.update({
 const LoginRoute = LoginRouteImport.update({
   id: '/login',
   path: '/login',
+  getParentRoute: () => rootRouteImport,
+} as any)
+const RequestInviteRoute = RequestInviteRouteImport.update({
+  id: '/request-invite',
+  path: '/request-invite',
   getParentRoute: () => rootRouteImport,
 } as any)
 const SetupRoute = SetupRouteImport.update({
@@ -88,6 +94,7 @@ export interface FileRoutesByFullPath {
   '/': typeof IndexRoute
   '/console': typeof ConsoleRouteRouteWithChildren
   '/login': typeof LoginRoute
+  '/request-invite': typeof RequestInviteRoute
   '/setup': typeof SetupRoute
   '/console/tokens': typeof ConsoleTokensRoute
   '/console/': typeof ConsoleIndexRoute
@@ -101,6 +108,7 @@ export interface FileRoutesByFullPath {
 export interface FileRoutesByTo {
   '/': typeof IndexRoute
   '/login': typeof LoginRoute
+  '/request-invite': typeof RequestInviteRoute
   '/setup': typeof SetupRoute
   '/console/tokens': typeof ConsoleTokensRoute
   '/console': typeof ConsoleIndexRoute
@@ -115,6 +123,7 @@ export interface FileRoutesById {
   '/': typeof IndexRoute
   '/console': typeof ConsoleRouteRouteWithChildren
   '/login': typeof LoginRoute
+  '/request-invite': typeof RequestInviteRoute
   '/setup': typeof SetupRoute
   '/console/tokens': typeof ConsoleTokensRoute
   '/console/': typeof ConsoleIndexRoute
@@ -131,6 +140,7 @@ export interface FileRouteTypes {
     | '/'
     | '/console'
     | '/login'
+    | '/request-invite'
     | '/setup'
     | '/console/tokens'
     | '/console/'
@@ -144,6 +154,7 @@ export interface FileRouteTypes {
   to:
     | '/'
     | '/login'
+    | '/request-invite'
     | '/setup'
     | '/console/tokens'
     | '/console'
@@ -157,6 +168,7 @@ export interface FileRouteTypes {
     | '/'
     | '/console'
     | '/login'
+    | '/request-invite'
     | '/setup'
     | '/console/tokens'
     | '/console/'
@@ -172,6 +184,7 @@ export interface RootRouteChildren {
   IndexRoute: typeof IndexRoute
   ConsoleRouteRoute: typeof ConsoleRouteRouteWithChildren
   LoginRoute: typeof LoginRoute
+  RequestInviteRoute: typeof RequestInviteRoute
   SetupRoute: typeof SetupRoute
 }
 
@@ -196,6 +209,13 @@ declare module '@tanstack/react-router' {
       path: '/login'
       fullPath: '/login'
       preLoaderRoute: typeof LoginRouteImport
+      parentRoute: typeof rootRouteImport
+    }
+    '/request-invite': {
+      id: '/request-invite'
+      path: '/request-invite'
+      fullPath: '/request-invite'
+      preLoaderRoute: typeof RequestInviteRouteImport
       parentRoute: typeof rootRouteImport
     }
     '/setup': {
@@ -303,6 +323,7 @@ const rootRouteChildren: RootRouteChildren = {
   IndexRoute: IndexRoute,
   ConsoleRouteRoute: ConsoleRouteRouteWithChildren,
   LoginRoute: LoginRoute,
+  RequestInviteRoute: RequestInviteRoute,
   SetupRoute: SetupRoute,
 }
 export const routeTree = rootRouteImport

@@ -1,5 +1,6 @@
 import { useQueryClient } from "@tanstack/react-query"
 import {
+  Link,
   createFileRoute,
   useRouter,
 } from "@tanstack/react-router"
@@ -60,8 +61,10 @@ function SignIn() {
       description="to the Dart on Demand console"
       footer={
         <p className="text-xs text-muted-foreground">
-          No account yet? Ask an admin of this server for an invite
-          link.
+          No account yet?{" "}
+          <Link to="/request-invite" className="underline underline-offset-4">
+            Request an invite
+          </Link>
         </p>
       }
     >
