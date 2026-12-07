@@ -15,6 +15,7 @@ pub mod error;
 pub mod kv;
 pub mod live;
 pub mod login;
+pub mod mail;
 pub mod nodes;
 pub mod secrets;
 pub mod state;

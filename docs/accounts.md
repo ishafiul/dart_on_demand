@@ -18,8 +18,8 @@ cargo build --release -p api
 dod login --api http://127.0.0.1:8100   # opens the browser: sign in, allow access, done
 dod whoami                              # you, your teams, and what this token may do
 dod logout                              # revokes this machine's token
-dod user add bob@example.com            # admins: add an account; prints a link for bob to set a password
-dod user invite bob@example.com         # a new link (forgotten password, or the first expired)
+dod user add bob@example.com            # admins: add an account; emails bob a link to set a password (and prints it)
+dod user invite bob@example.com         # a new link (forgotten password, or the first expired), emailed too
 dod team create acme                    # a team; you're its owner
 dod team add acme bob@example.com       # add a member (--owner to let them manage members)
 dod deploy --team acme                  # a new app goes to a team (default: your only team)
@@ -111,5 +111,30 @@ How it works:
 | `API_SECRET_KEY` | none | the master key for secrets, 64 hex digits (`openssl rand -hex 32`) |
 | `API_SECRET_KEY_FILE` | `.data/secret.key` | used when `API_SECRET_KEY` isn't set; created on first start (back it up) |
 | `API_CONSOLE_DIR` | none | the console's build (`web/apps/console/dist/client`), served at this origin |
+| `API_SMTP_HOST` | none | the SMTP server for email (Resend: `smtp.resend.com`); unset, nothing is emailed |
+| `API_SMTP_PORT` | `465` | 465: TLS from the start; other ports: STARTTLS |
+| `API_SMTP_USERNAME` | `resend` | |
+| `API_SMTP_PASSWORD` | none | for Resend, the API key (`re_...`) |
+| `API_MAIL_FROM` | required with a host | `"Dart on Demand <noreply@example.com>"`, on a domain your provider verified. Quote it in `dod.env` |
+| `API_NOTIFY_EMAIL` | every admin | who gets invite requests, comma-separated |
+
+## Email
+
+With `API_SMTP_HOST` set, the deploy service sends three emails:
+
+- **A new account:** `dod user add` (and `dod-server user add` on the server) emails the person the link to set their password. The command still prints the link, and says it was emailed.
+- **A new link:** `dod user invite` emails it too.
+- **Invite requests:** the console's sign-in page links to **Request an invite** (`/request-invite`), where someone without an account leaves their email, name and a note. The admins (`API_NOTIFY_EMAIL`, else every admin account) get an email saying who asked and the `dod user add` command that lets them in. The answer is the same whether or not the address has an account, so the form can't be used to find accounts. Each client address may send 3 requests an hour, and everyone together 30, so it can't flood your inbox. A line break in the name can't add email headers.
+
+A failed send never fails the command: the link is still printed, and the log says why the email didn't go. Without `API_SMTP_HOST`, links are only printed, as before, and the request form answers that the server can't pass on requests.
+
+With Resend, the SMTP password is an API key, and `API_MAIL_FROM` must be on a domain you verified in Resend:
+
+```sh
+API_SMTP_HOST=smtp.resend.com
+API_SMTP_PASSWORD=re_...
+API_MAIL_FROM="Dart on Demand <noreply@example.com>"
+API_NOTIFY_EMAIL=you@example.com
+```
 
 Not done yet: compare-and-swap for two deploys of one app at the same moment, cleaning old builds from the cache, and moving a busy app without a short pause (that needs several instances per app).

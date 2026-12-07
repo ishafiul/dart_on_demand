@@ -998,6 +998,60 @@
         ]
       }
     },
+    "/v1/invite-requests": {
+      "post": {
+        "tags": [
+          "users"
+        ],
+        "summary": "Ask for an account (no sign-in): the server's admins get an email with\nwho asked and how to add them. 503 when the server doesn't send email.",
+        "operationId": "request_invite",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/InviteRequest"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "202": {
+            "description": "Sent to the admins"
+          },
+          "400": {
+            "description": "Not an email address",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
+          "429": {
+            "description": "Too many requests from this address lately; see Retry-After",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
+          "503": {
+            "description": "This server doesn't send email",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
     "/v1/invites/{code}": {
       "get": {
         "tags": [
@@ -2157,7 +2211,7 @@
         "tags": [
           "users"
         ],
-        "summary": "Add a user (admins only). They get a personal team, and the response has\ntheir first token: hand it to them for `dod login`.",
+        "summary": "Add a user (admins only). They get a personal team and, when the server\nsends email, an email with the link to set their password. The response\nhas the link and their first token too.",
         "operationId": "create_user",
         "requestBody": {
           "content": {
@@ -2213,7 +2267,7 @@
         "tags": [
           "users"
         ],
-        "summary": "A new link for someone to set (or reset) their password (admins only).",
+        "summary": "A new link for someone to set (or reset) their password (admins only),\nemailed to them when the server sends email.",
         "operationId": "invite_user",
         "parameters": [
           {
@@ -2812,9 +2866,14 @@
           "user",
           "team",
           "setup_url",
-          "token"
+          "token",
+          "emailed"
         ],
         "properties": {
+          "emailed": {
+            "type": "boolean",
+            "description": "Whether the link was emailed to them (the server sends email when\n`API_SMTP_HOST` is set)."
+          },
           "setup_url": {
             "type": "string",
             "description": "A link to set their password (good for 7 days); then they run\n`dod login`. Shown only now."
@@ -3033,9 +3092,14 @@
       "Invite": {
         "type": "object",
         "required": [
-          "setup_url"
+          "setup_url",
+          "emailed"
         ],
         "properties": {
+          "emailed": {
+            "type": "boolean",
+            "description": "Whether the link was emailed to them."
+          },
           "setup_url": {
             "type": "string",
             "description": "A new link to set (or reset) their password, good for 7 days."
@@ -3051,6 +3115,32 @@
         "properties": {
           "email": {
             "type": "string"
+          }
+        }
+      },
+      "InviteRequest": {
+        "type": "object",
+        "description": "`POST /v1/invite-requests`: someone without an account asks for one.",
+        "required": [
+          "email"
+        ],
+        "properties": {
+          "email": {
+            "type": "string"
+          },
+          "name": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "Their name, if they give one."
+          },
+          "note": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "Why they want an account, for the admins."
           }
         }
       },

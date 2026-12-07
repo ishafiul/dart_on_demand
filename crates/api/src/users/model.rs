@@ -46,10 +46,27 @@ pub struct CreatedUser {
     /// A token, for a machine without a browser (`dod login --token`).
     /// Shown only now.
     pub token: String,
+    /// Whether the link was emailed to them (the server sends email when
+    /// `API_SMTP_HOST` is set).
+    pub emailed: bool,
 }
 
 #[derive(Serialize, ToSchema)]
 pub struct Invite {
     /// A new link to set (or reset) their password, good for 7 days.
     pub setup_url: String,
+    /// Whether the link was emailed to them.
+    pub emailed: bool,
+}
+
+/// `POST /v1/invite-requests`: someone without an account asks for one.
+#[derive(Deserialize, ToSchema)]
+pub struct InviteRequest {
+    pub email: String,
+    /// Their name, if they give one.
+    #[serde(default)]
+    pub name: Option<String>,
+    /// Why they want an account, for the admins.
+    #[serde(default)]
+    pub note: Option<String>,
 }

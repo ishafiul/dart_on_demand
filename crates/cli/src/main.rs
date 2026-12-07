@@ -612,12 +612,17 @@ fn users(c: &Client, cmd: UserCmd) -> Result<(), String> {
         UserCmd::Add { email, admin } => {
             let u = c.create_user(&email, admin)?;
             println!("added {} (team {}){}", u.user.email, u.team, if u.user.admin { ", admin" } else { "" });
-            println!("send them this link to set a password (good for 7 days):\n  {}", u.setup_url);
+            if u.emailed {
+                println!("emailed them a link to set a password (good for 7 days):\n  {}", u.setup_url);
+            } else {
+                println!("send them this link to set a password (good for 7 days):\n  {}", u.setup_url);
+            }
             println!("then they run: dod login --api {}", c.describe());
         }
         UserCmd::Invite { email } => {
-            let url = c.invite(&email)?;
-            println!("send {email} this link to set a password (good for 7 days):\n  {url}");
+            let i = c.invite(&email)?;
+            let what = if i.emailed { "emailed" } else { "send" };
+            println!("{what} {email} this link to set a password (good for 7 days):\n  {}", i.setup_url);
         }
     }
     Ok(())

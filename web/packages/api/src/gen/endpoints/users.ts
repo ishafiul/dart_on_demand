@@ -36,7 +36,8 @@ import {
 } from '../model';
 import type {
   CreateUser,
-  ErrorBody
+  ErrorBody,
+  InviteRequest
 } from '../model';
 
 import * as zod from 'zod';
@@ -85,7 +86,82 @@ const withQueryKey = <T extends object, K>(query: T, queryKey: K): T & { queryKe
   return result;
 };
 
-export const getMeUrl = () => {
+export const getRequestInviteUrl = () => {
+
+
+
+
+  return `/v1/invite-requests`
+}
+
+/**
+ * @summary Ask for an account (no sign-in): the server's admins get an email with
+who asked and how to add them. 503 when the server doesn't send email.
+ */
+export const requestInvite = async (inviteRequest: InviteRequest, options?: Parameters<typeof apiFetch>[1]): Promise<void> => {
+
+  return apiFetch<void>(getRequestInviteUrl(),
+  {
+    ...options,
+    method: 'POST',
+    headers: getHeaders({ 'Content-Type': 'application/json' }, options?.headers),
+    body: JSON.stringify(inviteRequest)
+  }
+);}
+
+
+
+
+
+export const getRequestInviteMutationKey = () => ['requestInvite'] as const;
+
+export const getRequestInviteMutationOptions = <TError = ErrorType<ErrorBody>,
+    TContext = unknown>(options?: { mutation?:UseMutationOptions<Awaited<ReturnType<typeof requestInvite>>, TError,RequestInviteMutationVariables, TContext>, request?: SecondParameter<typeof apiFetch>}
+): UseMutationOptions<Awaited<ReturnType<typeof requestInvite>>, TError,RequestInviteMutationVariables, TContext> => {
+
+const mutationKey = getRequestInviteMutationKey();
+const {mutation: mutationOptions, request: requestOptions} = options ?
+      options.mutation && 'mutationKey' in options.mutation && options.mutation.mutationKey ?
+      options
+      : {...options, mutation: {...options.mutation, mutationKey}}
+      : {mutation: { mutationKey, }, request: undefined};
+
+
+
+
+      const mutationFn: MutationFunction<Awaited<ReturnType<typeof requestInvite>>, RequestInviteMutationVariables> = (props) => {
+          const {data} = props ?? {};
+
+          return  requestInvite(data,requestOptions)
+        }
+
+
+
+
+
+
+  return  { mutationFn, ...mutationOptions }}
+
+    export type RequestInviteMutationResult = NonNullable<Awaited<ReturnType<typeof requestInvite>>>
+    export type RequestInviteMutationBody = InviteRequest
+    export type RequestInviteMutationError = ErrorType<ErrorBody>
+    export type RequestInviteMutationVariables = {data: InviteRequest}
+
+    /**
+ * @summary Ask for an account (no sign-in): the server's admins get an email with
+who asked and how to add them. 503 when the server doesn't send email.
+ */
+export const useRequestInvite = <TError = ErrorType<ErrorBody>,
+    TContext = unknown>(options?: { mutation?:UseMutationOptions<Awaited<ReturnType<typeof requestInvite>>, TError,RequestInviteMutationVariables, TContext>, request?: SecondParameter<typeof apiFetch>}
+ , queryClient?: QueryClient): UseMutationResult<
+        Awaited<ReturnType<typeof requestInvite>>,
+        TError,
+        RequestInviteMutationVariables,
+        TContext
+      > => {
+      return useMutation(getRequestInviteMutationOptions(options), queryClient);
+    }
+    export const getMeUrl = () => {
 
 
 
@@ -406,8 +482,9 @@ export const getCreateUserUrl = () => {
 }
 
 /**
- * @summary Add a user (admins only). They get a personal team, and the response has
-their first token: hand it to them for `dod login`.
+ * @summary Add a user (admins only). They get a personal team and, when the server
+sends email, an email with the link to set their password. The response
+has the link and their first token too.
  */
 export const createUser = async (createUserBody: CreateUser, options?: Parameters<typeof apiFetch>[1]): Promise<CreatedUser> => {
 
@@ -460,8 +537,9 @@ const {mutation: mutationOptions, request: requestOptions} = options ?
     export type CreateUserMutationVariables = {data: CreateUser}
 
     /**
- * @summary Add a user (admins only). They get a personal team, and the response has
-their first token: hand it to them for `dod login`.
+ * @summary Add a user (admins only). They get a personal team and, when the server
+sends email, an email with the link to set their password. The response
+has the link and their first token too.
  */
 export const useCreateUser = <TError = ErrorType<ErrorBody>,
     TContext = unknown>(options?: { mutation?:UseMutationOptions<Awaited<ReturnType<typeof createUser>>, TError,CreateUserMutationVariables, TContext>, request?: SecondParameter<typeof apiFetch>}
@@ -482,7 +560,8 @@ export const useCreateUser = <TError = ErrorType<ErrorBody>,
 }
 
 /**
- * @summary A new link for someone to set (or reset) their password (admins only).
+ * @summary A new link for someone to set (or reset) their password (admins only),
+emailed to them when the server sends email.
  */
 export const inviteUser = async (email: string, options?: Parameters<typeof apiFetch>[1]): Promise<Invite> => {
 
@@ -534,7 +613,10 @@ const {mutation: mutationOptions, request: requestOptions} = options ?
     export type InviteUserMutationError = ErrorType<ErrorBody>
     export type InviteUserMutationVariables = {email: string}
 
-    /** @summary A new link for someone to set (or reset) their password (admins only). */
+    /**
+ * @summary A new link for someone to set (or reset) their password (admins only),
+emailed to them when the server sends email.
+ */
 export const useInviteUser = <TError = ErrorType<ErrorBody>,
     TContext = unknown>(options?: { mutation?:UseMutationOptions<Awaited<ReturnType<typeof inviteUser>>, TError,InviteUserMutationVariables, TContext>, request?: SecondParameter<typeof apiFetch>}
  , queryClient?: QueryClient): UseMutationResult<

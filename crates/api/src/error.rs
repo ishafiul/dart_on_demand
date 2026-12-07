@@ -24,6 +24,9 @@ pub enum ApiError {
     /// Throttled: the message, and seconds until trying again is allowed.
     #[error("{0}")]
     TooMany(String, u64),
+    /// Can't be done on this server now (no email, say); the message says why.
+    #[error("{0}")]
+    Unavailable(String),
     /// The bucket failed; the details are logged, not sent.
     #[error("bucket: {0}")]
     Bucket(String),
@@ -55,7 +58,7 @@ impl ApiError {
             ApiError::Conflict(_) => (StatusCode::CONFLICT, "conflict"),
             ApiError::TooLarge(_) => (StatusCode::PAYLOAD_TOO_LARGE, "too_large"),
             ApiError::TooMany(..) => (StatusCode::TOO_MANY_REQUESTS, "too_many"),
-            ApiError::Bucket(_) => (StatusCode::SERVICE_UNAVAILABLE, "unavailable"),
+            ApiError::Bucket(_) | ApiError::Unavailable(_) => (StatusCode::SERVICE_UNAVAILABLE, "unavailable"),
             ApiError::Db(_) | ApiError::Internal(_) => (StatusCode::INTERNAL_SERVER_ERROR, "internal"),
         }
     }

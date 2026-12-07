@@ -112,13 +112,18 @@ async fn run(cmd: Cmd) -> Result<(), String> {
     let bucket = Bucket::new(store::blob::open(&cfg.bucket)?);
     let describe = bucket.store.describe();
     let (master, key_from) = cfg.master_key()?;
-    let state = AppState::new(db, bucket, master, cfg.tmp_dir.clone(), cfg.max_build, &cfg.public_url, cfg.app_url.clone());
+    let mail = api::mail::MailConfig::from_env()?;
+    let state = AppState::new(db, bucket, master, cfg.tmp_dir.clone(), cfg.max_build, &cfg.public_url, cfg.app_url.clone())
+        .with_mailer(api::mail::Mailer::new(&mail)?);
 
     match cmd {
         Cmd::Openapi => unreachable!(),
         Cmd::User { cmd: UserCmd::Add { email, admin } } => {
             let u = state.users.create(None, CreateUser { email, admin }).await.map_err(|e| e.to_string())?;
             println!("added {}{} (team {})", u.user.email, if admin { ", admin" } else { "" }, u.team);
+            if u.emailed {
+                println!("emailed {} a link to set a password", u.user.email);
+            }
             println!("set a password (link good for 7 days): {}", u.setup_url);
             println!("then sign in from a terminal: dod login --api {}", cfg.public_url);
             println!("(no browser on that machine? dod login --token {})", u.token);
@@ -156,6 +161,7 @@ async fn run(cmd: Cmd) -> Result<(), String> {
             println!("  bucket   {describe}");
             println!("  database {}", cfg.database_url);
             println!("  secrets  key from {key_from}");
+            println!("  email    {}", mail.describe());
             match &cfg.console_dir {
                 Some(d) => println!("  console  {} (at {})", d.display(), cfg.public_url),
                 None => println!("  console  not served (API_CONSOLE_DIR is unset): plain sign-in pages"),
