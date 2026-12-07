@@ -39,7 +39,8 @@ The sandbox adds:
 | Your files, other apps' files | blocked (can't read home folders or temp dirs) | not mounted; filesystem read-only |
 | Other apps' sockets | blocked | not visible |
 | Writing | only its own directory | only its own directory and `/tmp` |
-| Running programs | blocked unless `subprocess = true` | no programs mounted unless `subprocess = true`; `processes` limit |
+| Running programs | blocked unless `subprocess = true` | blocked unless `subprocess = true` (seccomp: no programs mounted, and none can run, not even one the app writes); `processes` limit |
+| Kernel interfaces | | seccomp: no new namespaces or mounts, no `bpf`, `io_uring`, `userfaultfd`, `perf_event_open`, keyrings or `ptrace` |
 | `network = false` | outbound connections blocked | own network namespace |
 | `network = true` | allowed | allowed, but not to this machine or cloud metadata (the apps firewall, below) |
 | Memory | watchdog every 500 ms | kernel limit (`memory.max`, no swap) |
@@ -65,7 +66,19 @@ Without bubblewrap, apps run as one user, unconfined: any app can read the other
 
 The apps' sockets live in a private folder: `/run/dod-node/apps` under systemd (its `RuntimeDirectory`, mode 0700), else a new `/tmp/runtime-<pid>` (0700). The node refuses a folder that already exists and isn't its own.
 
-Not yet: a seccomp filter (on Linux, a program the app writes into its own directory could still run), a separate user per app, and disk and bandwidth quotas. `examples/probe` is a test app that tries each blocked action.
+### The seccomp filter (Linux)
+
+Inside the sandbox, the node's own binary installs a seccomp filter and then starts the Dart runtime. The filter refuses (`Operation not permitted`):
+
+- **Running programs**, unless `subprocess = true`. Not mounting `/usr/bin` isn't enough on its own: an app can write a program into its own directory, or into memory, and run that. The runtime itself is started from an open file the app can never get back: the node opens it at the highest file number the app's `open_files` allows, then lowers that limit by one, so the app's open-files limit is one less than `open_files` says.
+- **New namespaces and mounts** (`unshare`, `setns`, `clone` with a namespace flag, `mount`, `chroot`). In a user namespace of its own an app would be root there, which opens much more of the kernel to it.
+- **Kernel interfaces a server doesn't need** and that have a history of exploits: `bpf`, `io_uring`, `userfaultfd`, `perf_event_open`, keyrings, `ptrace`, file handles, kernel modules, kexec, swap, reboot, changing the clock or the host name.
+
+`subprocess = true` keeps the rest of the filter, for the app and every program it runs. Turn the filter off with `RUNTIME_SECCOMP=false` (the banner then says so). The banner shows `bubblewrap + cgroups (...) + seccomp` when it's on.
+
+The filter isn't a reason to deploy apps you don't trust: an app still runs its own native code through `dart:ffi`, under the limits above.
+
+Not yet: a separate user per app, and disk and bandwidth quotas. `examples/probe` is a test app that tries each blocked action.
 
 ## Busy apps: more copies
 

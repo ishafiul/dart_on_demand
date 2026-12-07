@@ -62,6 +62,7 @@ runtime/src/
     mod.rs           DartAot: clean env, private dir, rlimits; picks the sandbox
     macos.rs         sandbox-exec profile
     linux.rs         bubblewrap arguments, finding the app pid inside it
+    seccomp.rs       the filter, and the confine step that installs it inside bubblewrap
     cgroup.rs        cgroup v2: memory.max, cpu.max, pids.max per process
   upstream.rs        Pool / Conn: kept-alive HTTP/1 connections to one process
   apps/
@@ -120,7 +121,7 @@ The gate has unit tests in `apps/gate.rs`, including a concurrent enter-vs-close
 |---|---|---|
 | **A wait queue before shedding** | `proxy/handler.rs` | Today a request over `max_in_flight` gets 503 at once. A short queue in `enter` could hold it a few ms for a slot first. |
 | **Deploys, versions, rollback** | `store/`, `cli/`, `api/`, `catalog/bucket.rs`, `apps/supervisor.rs` (done: RustFS/S3 and directory stores; the deploy service with accounts, teams, tokens, encrypted app secrets and an audit log) | Next: compare-and-swap on `current.json` for concurrent deploys, cache cleanup, and starting the new version before draining the old one (needs several instances). |
-| **Isolation and limits** | `launcher/` (done) | Clean environment, private folder, rlimits, and a memory watchdog everywhere. Linux adds bubblewrap and cgroup v2; macOS adds `sandbox-exec`. Next: a seccomp filter, a separate user per app, disk quotas, and a microVM `Launcher` for untrusted code. |
+| **Isolation and limits** | `launcher/` (done) | Clean environment, private folder, rlimits, and a memory watchdog everywhere. Linux adds bubblewrap, cgroup v2 and a seccomp filter (`launcher/seccomp.rs`); macOS adds `sandbox-exec`. Next: a separate user per app, disk quotas, and a microVM `Launcher` for untrusted code. |
 | **Several nodes** | `node/`, a separate router | Each node reports the numbers in `node/stats.rs` (in flight, req/s, CPU, memory per app) to a control plane. A router uses the same `resolve` rules and sends traffic to a node that runs the app, or asks one to start it. |
 | **Metrics export** | `telemetry/` | Read the same counters (`App::counters`, gates, pools) and expose them, for example at `/metrics`. |
 | **Custom domains** | `proxy/resolve.rs` | A host-to-app table checked before the subdomain rule. |
