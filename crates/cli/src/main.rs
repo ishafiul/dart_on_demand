@@ -68,6 +68,10 @@ enum Cmd {
         /// The team that gets the app on its first deploy (default: your only team).
         #[arg(long, short)]
         team: Option<String>,
+        /// The platform to build for, like linux-x64 or linux-arm64. Default:
+        /// what the deploy service's nodes run, so a Mac can deploy to Linux.
+        #[arg(long, value_name = "PLATFORM")]
+        target: Option<String>,
     },
     /// Build a Dart project into .dart_tool/dod/<name>.aot without uploading it.
     Build {
@@ -75,6 +79,9 @@ enum Cmd {
         path: Option<PathBuf>,
         #[arg(long, value_name = "FILE")]
         entry: Option<PathBuf>,
+        /// The platform to build for, like linux-x64 (default: this machine's).
+        #[arg(long, value_name = "PLATFORM")]
+        target: Option<String>,
     },
     /// List deployed apps and their live version.
     Apps,
@@ -210,9 +217,10 @@ fn main() {
 
 fn run(cmd: Cmd, env_dir: Option<&Path>) -> Result<(), String> {
     match cmd {
-        Cmd::Build { path, entry } => {
+        Cmd::Build { path, entry, target } => {
             let project = build::Project::open(&path.unwrap_or_else(|| ".".into()), entry.as_deref())?;
-            let out = project.build(&build::Sdk::find(env_dir)?)?;
+            let target = target.unwrap_or_else(store::bucket::host_target);
+            let out = project.build(&build::Sdk::find(env_dir)?, &target)?;
             let size = std::fs::metadata(&out.aot).map(|m| m.len()).unwrap_or(0);
             println!("built {} ({}, {})", out.aot.display(), mb(size), out.built.target);
             Ok(())
@@ -231,7 +239,7 @@ fn run(cmd: Cmd, env_dir: Option<&Path>) -> Result<(), String> {
             }
             Ok(())
         }
-        Cmd::Deploy { path, name, entry, settings, no_settings, team } => {
+        Cmd::Deploy { path, name, entry, settings, no_settings, team, target } => {
             let c = client()?; // before building: without an account there's nothing to deploy to
             let path = path.unwrap_or_else(|| ".".into());
             let is_aot = path.extension().is_some_and(|e| e == "aot");
@@ -244,7 +252,9 @@ fn run(cmd: Cmd, env_dir: Option<&Path>) -> Result<(), String> {
                 (app, path.clone(), Built::default(), path.with_extension("toml"))
             } else {
                 let project = build::Project::open(&path, entry.as_deref())?;
-                let out = project.build(&build::Sdk::find(env_dir)?)?;
+                let sdk = build::Sdk::find(env_dir)?;
+                let target = build_target(&c, &sdk, target)?;
+                let out = project.build(&sdk, &target)?;
                 let app = name.unwrap_or_else(|| project.name.clone());
                 (app, out.aot, out.built, project.dir.join("app.toml"))
             };
@@ -308,6 +318,46 @@ fn sign_in(api: Option<String>, token: Option<String>, paste: bool) -> Result<()
     println!("Permissions: {scopes}");
     println!("Token saved in {}", path.display());
     Ok(())
+}
+
+/// What to build for: `--target`, else what the deploy service's nodes run
+/// (checking they run this SDK's Dart version), else this machine.
+fn build_target(c: &Client, sdk: &build::Sdk, given: Option<String>) -> Result<String, String> {
+    if let Some(t) = given {
+        return Ok(t);
+    }
+    let host = store::bucket::host_target();
+    let builds = match c.platform()? {
+        Some(p) => p.builds,
+        None => {
+            println!("note: {} doesn't say what its nodes run (an older version); building for this {host} machine", c.describe());
+            return Ok(host);
+        }
+    };
+    match builds.as_slice() {
+        [] => {
+            println!("note: no node has reported to {} yet; building for this {host} machine (or pass --target)", c.describe());
+            Ok(host)
+        }
+        [b] => {
+            if !b.dart.is_empty() && b.dart != sdk.version {
+                return Err(format!(
+                    "the server runs Dart {}, but this Dart SDK is {} ({}): a build only runs on the Dart version it was \
+                     made with. Use Dart {} (DART_SDK=/path/to/dart-sdk)",
+                    b.dart,
+                    sdk.version,
+                    sdk.dir.display(),
+                    b.dart
+                ));
+            }
+            Ok(b.target.clone())
+        }
+        many => {
+            let all: Vec<String> =
+                many.iter().map(|b| format!("{} with Dart {} ({})", b.target, b.dart, b.nodes.join(", "))).collect();
+            Err(format!("the nodes run different platforms: {}. Pick one with --target", all.join("; ")))
+        }
+    }
 }
 
 fn deploy_api(
