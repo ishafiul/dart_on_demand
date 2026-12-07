@@ -19,9 +19,8 @@ pub fn bwrap_args(dir: &Path, reads: &[PathBuf], limits: &Limits) -> Vec<String>
     if limits.subprocess {
         push(&["--ro-bind", "/usr", "/usr", "--ro-bind-try", "/bin", "/bin", "--ro-bind-try", "/sbin", "/sbin"]);
     } else {
-        // Libraries and data only: with no programs mounted, there is nothing
-        // to run. (A program the app writes into its own directory could still
-        // run; blocking that too needs a seccomp filter.)
+        // Libraries and data only: no programs mounted. (A program the app
+        // writes into its own directory is stopped by the seccomp filter.)
         for p in ["/usr/lib", "/usr/lib64", "/usr/share/zoneinfo", "/usr/share/ca-certificates"] {
             push(&["--ro-bind-try", p, p]);
         }

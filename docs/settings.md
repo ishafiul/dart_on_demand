@@ -28,6 +28,7 @@ Every setting is an environment variable. On a server installed with `install.sh
 | `RUNTIME_REQ_LOG` | `all`; or `errors` (status >= 400 only), `off` |
 | `RUNTIME_POOL_MAX_IDLE` | 256 spare kept-alive connections per app process |
 | `RUNTIME_SANDBOX` | `auto` (best available); `required` (refuse to start without one); `none` |
+| `RUNTIME_SECCOMP` | `true`: on Linux, a [seccomp filter](isolation.md#the-seccomp-filter-linux) in the sandbox; `false` turns it off |
 | `RUNTIME_MEMORY` | `512MB` per app; `none` |
 | `RUNTIME_CPU` | none; e.g. `0.5` cores (Linux cgroups) |
 | `RUNTIME_OPEN_FILES` | 4096 |
