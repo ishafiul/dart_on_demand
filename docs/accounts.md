@@ -117,6 +117,7 @@ How it works:
 | `API_SMTP_PASSWORD` | none | for Resend, the API key (`re_...`) |
 | `API_MAIL_FROM` | required with a host | `"Dart on Demand <noreply@example.com>"`, on a domain your provider verified. Quote it in `dod.env` |
 | `API_NOTIFY_EMAIL` | every admin | who gets invite requests, comma-separated |
+| `API_SITE_ORIGINS` | none | other sites whose pages may send invite requests from the browser, comma-separated (`https://example.com`, no path) |
 
 ## Email
 
@@ -125,6 +126,8 @@ With `API_SMTP_HOST` set, the deploy service sends three emails:
 - **A new account:** `dod user add` (and `dod-server user add` on the server) emails the person the link to set their password. The command still prints the link, and says it was emailed.
 - **A new link:** `dod user invite` emails it too.
 - **Invite requests:** the console's sign-in page links to **Request an invite** (`/request-invite`), where someone without an account leaves their email, name and a note. The admins (`API_NOTIFY_EMAIL`, else every admin account) get an email saying who asked and the `dod user add` command that lets them in. The answer is the same whether or not the address has an account, so the form can't be used to find accounts. Each client address may send 3 requests an hour, and everyone together 30, so it can't flood your inbox. A line break in the name can't add email headers.
+
+**From a landing page on another domain:** the public site's **Request an invite** page (`web/apps/site`) has the same form and sends to `VITE_DEPLOY_API_URL` (set at build time). The deploy service only lets pages on `API_SITE_ORIGINS` call it from the browser, and only this endpoint; every other site gets no permission.
 
 A failed send never fails the command: the link is still printed, and the log says why the email didn't go. Without `API_SMTP_HOST`, links are only printed, as before, and the request form answers that the server can't pass on requests.
 

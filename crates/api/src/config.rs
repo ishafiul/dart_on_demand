@@ -11,6 +11,7 @@
 //! | `API_SECRET_KEY` | from `API_SECRET_KEY_FILE` | 64 hex digits: the master key for app secrets |
 //! | `API_SECRET_KEY_FILE` | `.data/secret.key` | made on first start if `API_SECRET_KEY` isn't set; back it up |
 //! | `API_CONSOLE_DIR` | none | the console's built files (`web/apps/console/dist/client`), served at this origin |
+//! | `API_SITE_ORIGINS` | none | other sites whose pages may send invite requests, comma-separated (`https://example.com`) |
 
 use std::net::SocketAddr;
 use std::path::PathBuf;
@@ -30,6 +31,9 @@ pub struct Config {
     pub secret_key_file: PathBuf,
     /// `API_CONSOLE_DIR`: the console's built files, if it's served here.
     pub console_dir: Option<PathBuf>,
+    /// `API_SITE_ORIGINS`: other sites (a landing page) whose pages may
+    /// send invite requests from the browser.
+    pub site_origins: Vec<String>,
 }
 
 fn var(name: &str) -> Option<String> {
@@ -44,7 +48,17 @@ impl Config {
         let max_build = store::settings::parse_size(&max)
             .map_err(|e| format!("API_MAX_BUILD: {e}"))?
             .ok_or_else(|| format!("API_MAX_BUILD={max:?}: want a size like 256MB"))?;
+        let mut site_origins = Vec::new();
+        for o in var("API_SITE_ORIGINS").unwrap_or_default().split(',').map(str::trim).filter(|o| !o.is_empty()) {
+            let o = o.trim_end_matches('/');
+            let ok = (o.starts_with("https://") || o.starts_with("http://")) && !o["https://".len().min(o.len())..].contains('/');
+            if !ok {
+                return Err(format!("API_SITE_ORIGINS: {o:?} isn't an origin like https://example.com (no path)"));
+            }
+            site_origins.push(o.to_string());
+        }
         Ok(Config {
+            site_origins,
             app_url: var("API_APP_URL")
                 .map(|v| store::url::AppUrls::parse(&v).map_err(|e| format!("API_APP_URL={e}")))
                 .transpose()?,

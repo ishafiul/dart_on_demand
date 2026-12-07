@@ -34,6 +34,9 @@ pub struct UserService {
     /// Invite requests lately: per client address (None: all of them),
     /// with when the count started.
     requests: Arc<Mutex<RequestCounts>>,
+    /// `API_SITE_ORIGINS`: other sites whose pages may send invite requests
+    /// (`https://example.com`), such as a landing page on another domain.
+    site_origins: Arc<Vec<String>>,
 }
 
 /// `Ada.Lovelace@Example.com` -> `ada.lovelace@example.com`, if it looks
@@ -58,7 +61,19 @@ impl UserService {
             mailer: Mailer::off(),
             public_url: public_url.trim_end_matches('/').to_string(),
             requests: Default::default(),
+            site_origins: Default::default(),
         }
+    }
+
+    /// Lets pages on these origins send invite requests from the browser.
+    pub fn with_site_origins(mut self, origins: Vec<String>) -> UserService {
+        self.site_origins = Arc::new(origins);
+        self
+    }
+
+    /// `origin`, if it's one of `API_SITE_ORIGINS`.
+    pub fn site_origin<'a>(&self, origin: Option<&'a str>) -> Option<&'a str> {
+        origin.filter(|o| self.site_origins.iter().any(|s| s == o))
     }
 
     /// Emails invite links and invite requests with this.

@@ -114,7 +114,8 @@ async fn run(cmd: Cmd) -> Result<(), String> {
     let (master, key_from) = cfg.master_key()?;
     let mail = api::mail::MailConfig::from_env()?;
     let state = AppState::new(db, bucket, master, cfg.tmp_dir.clone(), cfg.max_build, &cfg.public_url, cfg.app_url.clone())
-        .with_mailer(api::mail::Mailer::new(&mail)?);
+        .with_mailer(api::mail::Mailer::new(&mail)?)
+        .with_site_origins(cfg.site_origins.clone());
 
     match cmd {
         Cmd::Openapi => unreachable!(),
@@ -162,6 +163,9 @@ async fn run(cmd: Cmd) -> Result<(), String> {
             println!("  database {}", cfg.database_url);
             println!("  secrets  key from {key_from}");
             println!("  email    {}", mail.describe());
+            if !cfg.site_origins.is_empty() {
+                println!("  sites    {} may send invite requests (API_SITE_ORIGINS)", cfg.site_origins.join(", "));
+            }
             match &cfg.console_dir {
                 Some(d) => println!("  console  {} (at {})", d.display(), cfg.public_url),
                 None => println!("  console  not served (API_CONSOLE_DIR is unset): plain sign-in pages"),

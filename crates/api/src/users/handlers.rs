@@ -1,5 +1,7 @@
 use axum::extract::{Path, State};
-use axum::http::StatusCode;
+use axum::http::{header, HeaderMap, HeaderValue, StatusCode};
+use axum::response::{IntoResponse, Response};
+use axum::routing::options;
 use axum::Json;
 use utoipa_axum::router::OpenApiRouter;
 use utoipa_axum::routes;
@@ -11,18 +13,47 @@ use crate::login::throttle::ClientIp;
 use crate::state::AppState;
 
 pub fn router() -> OpenApiRouter<AppState> {
-    OpenApiRouter::new().routes(routes!(me)).routes(routes!(list_users, create_user)).routes(routes!(invite_user)).routes(routes!(request_invite))
+    OpenApiRouter::new().routes(routes!(me)).routes(routes!(list_users, create_user)).routes(routes!(invite_user))
+        .routes(routes!(request_invite))
+        .route("/invite-requests", options(request_invite_preflight))
+}
+
+/// CORS headers for a page on one of `API_SITE_ORIGINS`; none for any
+/// other origin, so the browser keeps other sites out.
+fn site_cors(s: &AppState, headers: &HeaderMap, resp: &mut Response) {
+    let origin = headers.get(header::ORIGIN).and_then(|v| v.to_str().ok());
+    let h = resp.headers_mut();
+    h.insert(header::VARY, HeaderValue::from_static("origin"));
+    if let Some(o) = s.users.site_origin(origin).and_then(|o| HeaderValue::from_str(o).ok()) {
+        h.insert(header::ACCESS_CONTROL_ALLOW_ORIGIN, o);
+        h.insert(header::ACCESS_CONTROL_ALLOW_METHODS, HeaderValue::from_static("POST"));
+        h.insert(header::ACCESS_CONTROL_ALLOW_HEADERS, HeaderValue::from_static("content-type"));
+        h.insert(header::ACCESS_CONTROL_MAX_AGE, HeaderValue::from_static("86400"));
+    }
+}
+
+/// The browser's check before a page on another site sends a request.
+async fn request_invite_preflight(State(s): State<AppState>, headers: HeaderMap) -> Response {
+    let mut resp = StatusCode::NO_CONTENT.into_response();
+    site_cors(&s, &headers, &mut resp);
+    resp
 }
 
 /// Ask for an account (no sign-in): the server's admins get an email with
 /// who asked and how to add them. 503 when the server doesn't send email.
+/// Pages on `API_SITE_ORIGINS` may call it from the browser.
 #[utoipa::path(post, path = "/invite-requests", tag = "users", request_body = InviteRequest,
     responses((status = 202, description = "Sent to the admins"), (status = 400, description = "Not an email address", body = ErrorBody),
         (status = 429, description = "Too many requests from this address lately; see Retry-After", body = ErrorBody),
         (status = 503, description = "This server doesn't send email", body = ErrorBody)))]
-async fn request_invite(State(s): State<AppState>, ClientIp(ip): ClientIp, Json(req): Json<InviteRequest>) -> ApiResult<StatusCode> {
-    s.users.request_invite(req, ip).await?;
-    Ok(StatusCode::ACCEPTED)
+async fn request_invite(State(s): State<AppState>, ClientIp(ip): ClientIp, headers: HeaderMap, Json(req): Json<InviteRequest>) -> Response {
+    let mut resp = match s.users.request_invite(req, ip).await {
+        Ok(()) => StatusCode::ACCEPTED.into_response(),
+        Err(e) => e.into_response(),
+    };
+    // Errors too, so the page can show why (429, 503).
+    site_cors(&s, &headers, &mut resp);
+    resp
 }
 
 /// Who you are signed in as, and your teams.
