@@ -60,4 +60,6 @@ A tag makes a release ([`release.yml`](../.github/workflows/release.yml)):
 git tag v0.4.0 && git push origin v0.4.0
 ```
 
+Creating the release on GitHub with a new tag works too: the tag starts the same build, and its files are added to your release when they're ready, a few minutes later. Until then the release has no files, and the installer can't download it.
+
 It builds the server bundle for linux-x64 and linux-arm64 (on Ubuntu 22.04, so it runs on older glibc too) and `dod` for macOS and Linux, then publishes them with `SHA256SUMS` and build attestations. The programs report the tag (`dod --version`). A tag with a `-` (`v0.4.0-rc.1`) is a prerelease, which the installer's default skips: try one with `install.sh --version v0.4.0-rc.1`. Only tags run it. To try a change to the workflow first, use "Run workflow" on its Actions page: it builds the same files from a branch without publishing them.
