@@ -1,6 +1,7 @@
-//! An app's static files: a folder (`assets = "public"` in `app.toml`) that
-//! `dod deploy` packs into one bundle next to the build. Nodes serve the
-//! files themselves, without waking the app.
+//! Bundles of files that go with a build: an app's static files (a folder,
+//! `assets = "public"` in `app.toml`, that nodes serve without waking the
+//! app), and its native libraries (what its packages' build hooks made,
+//! which the app loads at run time).
 //!
 //! A bundle is a plain tar of regular files, made the same way every time
 //! (sorted, no owners, times or modes), so the same folder always gives the
@@ -10,12 +11,38 @@ use std::fs::File;
 use std::io::{BufWriter, Read, Write};
 use std::path::{Component, Path, PathBuf};
 
-/// Most files in one bundle.
+/// Most files in one bundle of static files.
 pub const MAX_FILES: usize = 10_000;
-/// Largest single file.
+/// Largest single static file.
 pub const MAX_FILE: u64 = 25 << 20;
-/// Largest bundle, all files together.
+/// Largest bundle of static files, all files together.
 pub const MAX_BUNDLE: u64 = 100 << 20;
+
+/// What a kind of bundle may hold.
+#[derive(Clone, Copy, Debug)]
+pub struct Caps {
+    /// What the bundle is, for messages: `static files`.
+    pub what: &'static str,
+    pub files: usize,
+    /// Largest single file.
+    pub file: u64,
+    /// All files together.
+    pub total: u64,
+}
+
+impl Caps {
+    /// The most an upload of such a bundle can be: the files, plus the tar's
+    /// own headers.
+    pub fn max_tar(&self) -> u64 {
+        self.total + (self.files as u64) * 1024 + (1 << 20)
+    }
+}
+
+/// An app's static files.
+pub const ASSETS: Caps = Caps { what: "static files", files: MAX_FILES, file: MAX_FILE, total: MAX_BUNDLE };
+
+/// An app's native libraries: few files, some of them large.
+pub const LIBS: Caps = Caps { what: "native libraries", files: 256, file: 256 << 20, total: 512 << 20 };
 
 /// What [`pack`] put in a bundle.
 #[derive(Debug, PartialEq, Eq)]
@@ -71,14 +98,19 @@ fn list(dir: &Path) -> Result<Vec<(String, PathBuf)>, String> {
     Ok(out)
 }
 
-/// Packs the files under `dir` into the bundle `out`.
+/// Packs the static files under `dir` into the bundle `out`.
 pub fn pack(dir: &Path, out: &Path) -> Result<Packed, String> {
+    pack_with(dir, out, &ASSETS)
+}
+
+/// Packs the files under `dir` into the bundle `out`, within `caps`.
+pub fn pack_with(dir: &Path, out: &Path, caps: &Caps) -> Result<Packed, String> {
     if !dir.is_dir() {
         return Err(format!("{}: no such folder", dir.display()));
     }
     let files = list(dir)?;
-    if files.len() > MAX_FILES {
-        return Err(format!("{}: {} files, at most {MAX_FILES} can be served", dir.display(), files.len()));
+    if files.len() > caps.files {
+        return Err(format!("{}: {} files, at most {} {} can go in one bundle", dir.display(), files.len(), caps.files, caps.what));
     }
     let f = File::create(out).map_err(|e| format!("{}: {e}", out.display()))?;
     let mut tar = tar::Builder::new(BufWriter::new(f));
@@ -86,12 +118,12 @@ pub fn pack(dir: &Path, out: &Path) -> Result<Packed, String> {
     for (path, file) in &files {
         let src = File::open(file).map_err(|e| format!("{}: {e}", file.display()))?;
         let size = src.metadata().map_err(|e| format!("{}: {e}", file.display()))?.len();
-        if size > MAX_FILE {
-            return Err(format!("{}: {} MB, files can be at most {} MB", file.display(), size >> 20, MAX_FILE >> 20));
+        if size > caps.file {
+            return Err(format!("{}: {} MB, {} can be at most {} MB each", file.display(), size >> 20, caps.what, caps.file >> 20));
         }
         bytes += size;
-        if bytes > MAX_BUNDLE {
-            return Err(format!("{}: more than {} MB of files", dir.display(), MAX_BUNDLE >> 20));
+        if bytes > caps.total {
+            return Err(format!("{}: more than {} MB of {}", dir.display(), caps.total >> 20, caps.what));
         }
         let mut h = tar::Header::new_gnu();
         h.set_entry_type(tar::EntryType::Regular);
@@ -107,10 +139,15 @@ pub fn pack(dir: &Path, out: &Path) -> Result<Packed, String> {
     Ok(Packed { files: files.len(), bytes })
 }
 
-/// Unpacks a bundle into `dest`, which must not exist yet. Takes only
-/// regular files with [`valid_path`] names, within the limits; anything else
-/// fails the whole bundle.
+/// Unpacks a bundle of static files into `dest` (see [`unpack_with`]).
 pub fn unpack(bundle: &Path, dest: &Path) -> Result<Packed, String> {
+    unpack_with(bundle, dest, &ASSETS)
+}
+
+/// Unpacks a bundle into `dest`, which must not exist yet. Takes only
+/// regular files with [`valid_path`] names, within `caps`; anything else
+/// fails the whole bundle.
+pub fn unpack_with(bundle: &Path, dest: &Path, caps: &Caps) -> Result<Packed, String> {
     let f = File::open(bundle).map_err(|e| format!("{}: {e}", bundle.display()))?;
     std::fs::create_dir(dest).map_err(|e| format!("{}: {e}", dest.display()))?;
     let mut tar = tar::Archive::new(f);
@@ -119,13 +156,13 @@ pub fn unpack(bundle: &Path, dest: &Path) -> Result<Packed, String> {
         let mut entry = entry.map_err(|e| format!("{}: {e}", bundle.display()))?;
         let path = entry.path().map_err(|e| format!("{}: {e}", bundle.display()))?.to_string_lossy().into_owned();
         if entry.header().entry_type() != tar::EntryType::Regular || !valid_path(&path) {
-            return Err(format!("{}: {path:?} isn't a file that can be served", bundle.display()));
+            return Err(format!("{}: {path:?} isn't a plain file with a safe name", bundle.display()));
         }
         let size = entry.size();
         files += 1;
         bytes += size;
-        if files > MAX_FILES || size > MAX_FILE || bytes > MAX_BUNDLE {
-            return Err(format!("{}: over the limits for assets", bundle.display()));
+        if files > caps.files || size > caps.file || bytes > caps.total {
+            return Err(format!("{}: over the limits for {}", bundle.display(), caps.what));
         }
         let to = dest.join(&path);
         // valid_path already rules this out; checked again where it counts.
