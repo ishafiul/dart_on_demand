@@ -1,0 +1,17 @@
+name: orpc_todo
+description: A dart_orpc app on the runtime. One contract gives RPC, REST, OpenAPI docs and a typed client; todos live in the node's key-value store.
+publish_to: none
+environment:
+  sdk: ^3.14.0
+dependencies:
+  dart_orpc: ^0.1.0-dev.18
+  dod_platform:
+    path: ../../dod_platform
+  freezed_annotation: ^3.1.0
+  json_annotation: ^4.12.0
+dev_dependencies:
+  build_runner: ^2.16.2
+  dart_orpc_generator: ^0.1.0-dev.15
+  freezed: ^4.0.3
+  json_serializable: ^6.15.2
+  luthor_generator: ^1.1.0
