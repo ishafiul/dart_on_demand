@@ -13,27 +13,22 @@ name: Release
 #
 # Each file also gets a build attestation: `gh attestation verify <file>
 # --repo ishafiul/dart_on_demand` shows it was built here, from that tag.
-# Pull requests that touch the release run the builds without publishing.
+# It runs only for tags. "Run workflow" on the Actions page builds the same
+# files from a branch without publishing them, to try a change to this file.
 #
 # To release: git tag v0.4.0 && git push origin v0.4.0
 
 on:
   push:
     tags: ["v*"]
-  pull_request:
-    paths:
-      - .github/workflows/release.yml
-      - install.sh
-      - build.sh
-      - env.sh
-      - Cargo.lock
+  workflow_dispatch:
 
 permissions:
   contents: read
 
 concurrency:
   group: release-${{ github.ref }}
-  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+  cancel-in-progress: false
 
 jobs:
   server:
