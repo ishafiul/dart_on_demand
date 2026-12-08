@@ -9,7 +9,22 @@ A [dart_orpc](https://github.com/ishafiul/dart_orpc) app on the DOD runner. One 
 
 Inputs are checked before the controller runs (Luthor): an empty or unknown field is a `400 BAD_REQUEST`. Todos live in the node's key-value store (`Kv('TODOS')`, declared in `app.toml`), so they outlive the app stopping when it's idle. No runtime SDK needed: dart_orpc serves HTTP with rust_http, like the SDK, and `bin/server.dart` serves the app's private socket with `app.listenUnix(APP_SOCKET)`.
 
-**Live:** [orpc_todo.craftiq.studio/docs](https://orpc_todo.craftiq.studio/docs) (Scalar docs; try the calls there). The REST and RPC routes are at the same address:
+**Live:** [orpc_todo.craftiq.studio](https://orpc_todo.craftiq.studio) (open `/docs` to try the calls in Scalar)
+
+## Endpoints
+
+| Method | Path | What it does |
+|---|---|---|
+| GET | `/todos` | Every todo: `{items: [...]}` |
+| POST | `/todos` | Creates one from `{"title": "..."}` (1 to 200 characters): 201 |
+| GET | `/todos/<id>` | One todo, or 404 `NOT_FOUND` |
+| PATCH | `/todos/<id>` | Changes `title` and/or `done` |
+| DELETE | `/todos/<id>` | Deletes it and returns it |
+| POST | `/rpc` | The same procedures over RPC: `{"method": "todo.list" \| "todo.create" \| "todo.get" \| "todo.update" \| "todo.delete", "input": ...}`, answered as `{"data": ...}` |
+| GET | `/openapi.json` | The OpenAPI 3.0.3 document |
+| GET | `/docs` | Scalar API docs |
+
+## Try it
 
 ```sh
 URL=https://orpc_todo.craftiq.studio

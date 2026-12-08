@@ -1,10 +1,18 @@
 # sqlite_hello
 
-An app that uses SQLite through [`sqlite3`](https://pub.dev/packages/sqlite3). Live: [sqlite_hello.craftiq.studio](https://sqlite_hello.craftiq.studio).
+An app that uses SQLite through [`sqlite3`](https://pub.dev/packages/sqlite3).
+
+**Live:** [sqlite_hello.craftiq.studio](https://sqlite_hello.craftiq.studio)
 
 `sqlite3` ships its native library (`libsqlite3`) through a build hook. `dod deploy` runs the hook for the server's platform, uploads the library with the build, and the node puts it next to the snapshot, so it loads with nothing installed on the server (see [Native libraries](../../docs/apps.md#native-libraries)).
 
-Each request records its path and answers with SQLite's version and the most visited paths:
+## Endpoints
+
+| Method | Path | What it does |
+|---|---|---|
+| GET | `/<any path>` | Records the visit, then answers with SQLite's version and the five most visited paths |
+
+## Try it
 
 ```sh
 curl https://sqlite_hello.craftiq.studio/a
