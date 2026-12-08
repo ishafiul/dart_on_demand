@@ -2,11 +2,16 @@
 //! is set, e.g. with Docker:
 //!
 //! ```sh
-//! docker run -d --name dod-pg-test -e POSTGRES_PASSWORD=pw -e POSTGRES_USER=shop \
+//! PGPASSWORD=$(openssl rand -hex 12)   # a throwaway database's password
+//! docker run -d --name dod-pg-test -e POSTGRES_PASSWORD="$PGPASSWORD" -e POSTGRES_USER=shop \
 //!   -e POSTGRES_DB=orders -p 127.0.0.1:55432:5432 postgres:17
-//! PG_TEST_URL='postgres://shop:pw@127.0.0.1:55432/orders?sslmode=disable' \
+//! PG_TEST_URL="postgres://shop:$PGPASSWORD@127.0.0.1:55432/orders?sslmode=disable" \
 //!   cargo test -p pgpool --test pg_pool -- --test-threads=1
 //! ```
+//!
+//! The channel binding test needs a database with TLS and a role `plain`
+//! whose login method is cleartext (pg_hba `password`). Set PG_TLS_TEST_URL
+//! to `shop`'s URL without options (see `channel_binding_needs_a_bound_login`).
 
 use std::collections::BTreeMap;
 use std::sync::Arc;
@@ -152,6 +157,40 @@ async fn refuses_private_addresses_unless_allowed() {
     let e = c.connect(tokio_postgres::NoTls).await.err().expect("refused");
     let msg = e.as_db_error().map(|d| d.message().to_string()).unwrap_or_default();
     assert!(msg.contains("RUNTIME_PG_ALLOW_PRIVATE"), "{msg}");
+}
+
+#[tokio::test]
+async fn channel_binding_needs_a_bound_login() {
+    // E.g. postgres:17 with ssl=on, and in pg_hba.conf:
+    //   hostssl all plain 0.0.0.0/0 password
+    //   hostssl all all   0.0.0.0/0 scram-sha-256
+    let Some(base) = std::env::var("PG_TLS_TEST_URL").ok().filter(|u| !u.is_empty()) else {
+        return eprintln!("PG_TLS_TEST_URL not set: skipped");
+    };
+    let pg = Arc::new(Postgres::new(config()));
+    pg.listen().await.unwrap();
+    let query = |env: BTreeMap<String, String>| async move {
+        let mut c = tokio_postgres::Config::new();
+        c.host_path(&env["DB_SOCKET_DIR"]).port(5432).user(&env["DB_USER"]).dbname(&env["DB_NAME"]);
+        let (client, conn) = c.connect(tokio_postgres::NoTls).await.map_err(|e| format!("{e:?}"))?;
+        tokio::spawn(conn);
+        client.query_one("select 1", &[]).await.map(|r| r.get::<_, i32>(0)).map_err(|e| format!("{e:?}"))
+    };
+
+    // Neon's form: TLS without checking the certificate, and a bound login.
+    let (_s, env, _d) = serve(&pg, "bound", &format!("{base}?sslmode=require&channel_binding=require"), 2).await;
+    assert_eq!(query(env).await, Ok(1));
+    let (_s, env, _d) = serve(&pg, "prefer", &format!("{base}?sslmode=require"), 2).await;
+    assert_eq!(query(env).await, Ok(1), "binds when it can, by default");
+
+    // A server that takes a password without SCRAM can't prove the
+    // connection is the one it logged in on: refused with require only.
+    let plain = base.replacen("://shop:", "://plain:", 1);
+    let (_s, env, _d) = serve(&pg, "plain", &format!("{plain}?sslmode=require&channel_binding=require"), 2).await;
+    let err = query(env).await.unwrap_err();
+    assert!(err.contains("without SCRAM channel binding"), "{err}");
+    let (_s, env, _d) = serve(&pg, "plain2", &format!("{plain}?sslmode=require"), 2).await;
+    assert_eq!(query(env).await, Ok(1));
 }
 
 /// A temporary folder with a short path (Unix socket paths are limited).
