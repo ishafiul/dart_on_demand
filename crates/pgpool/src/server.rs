@@ -1,6 +1,9 @@
 //! Connections from the node to an app's real database: TCP to a checked
 //! address, TLS that checks the certificate (unless the URL says otherwise),
-//! and the login (password, MD5 or SCRAM-SHA-256).
+//! and the login (password, MD5 or SCRAM-SHA-256). Over TLS, a SCRAM login
+//! is bound to the connection when the database offers it
+//! (SCRAM-SHA-256-PLUS, `tls-server-end-point`): a man in the middle with
+//! another certificate can't relay it, even with `sslmode=require`.
 
 use std::sync::Arc;
 use std::time::{Duration, Instant};
@@ -13,7 +16,7 @@ use tokio::io::{AsyncRead, AsyncReadExt, AsyncWrite, AsyncWriteExt};
 use tokio::net::TcpStream;
 
 use super::addr;
-use super::url::{DbUrl, Tls};
+use super::url::{Binding, DbUrl, Tls};
 
 /// How long connecting and logging in may take.
 const CONNECT_TIMEOUT: Duration = Duration::from_secs(10);
@@ -54,6 +57,11 @@ impl Target {
 
     /// TCP (and TLS) to the database, before any login.
     async fn open(&self) -> Result<Box<dyn Io>, String> {
+        self.open_tls().await.map(|(io, _)| io)
+    }
+
+    /// [`Self::open`], and over TLS the server's certificate (DER).
+    async fn open_tls(&self) -> Result<(Box<dyn Io>, Option<Vec<u8>>), String> {
         let u = &self.url;
         let addrs = addr::resolve(&u.host, u.port, self.allow_private).await?;
         let mut last = String::new();
@@ -69,7 +77,7 @@ impl Target {
         }
         let mut tcp = tcp.ok_or(last)?;
         let _ = tcp.set_nodelay(true);
-        let Some(config) = &self.tls else { return Ok(Box::new(tcp)) };
+        let Some(config) = &self.tls else { return Ok((Box::new(tcp), None)) };
         let mut b = BytesMut::new();
         frontend::ssl_request(&mut b);
         tcp.write_all(&b).await.map_err(|e| e.to_string())?;
@@ -87,7 +95,8 @@ impl Target {
             .connect(name, tcp)
             .await
             .map_err(|e| format!("TLS with {}: {e}", u.host))?;
-        Ok(Box::new(tls))
+        let cert = tls.get_ref().1.peer_certificates().and_then(|c| c.first()).map(|c| c.as_ref().to_vec());
+        Ok((Box::new(tls), cert))
     }
 
     /// A new, logged-in connection.
@@ -99,7 +108,11 @@ impl Target {
 
     async fn login(&self) -> Result<ServerConn, String> {
         let u = &self.url;
-        let mut io = self.open().await?;
+        let (mut io, cert) = self.open_tls().await?;
+        // What a bound login sends: the hash of the certificate this
+        // connection got (None without TLS, or for a certificate whose
+        // signature names no hash, like Ed25519).
+        let end_point = cert.as_deref().and_then(end_point_hash);
         let app_name = format!("dod/{}", self.app);
         let mut b = BytesMut::new();
         frontend::startup_message(
@@ -112,9 +125,15 @@ impl Target {
         let mut params = Vec::new();
         let mut key = None;
         let mut scram: Option<ScramSha256> = None;
+        let mut bound = false;
         loop {
             let reply = match next(&mut io, &mut buf).await? {
-                Message::AuthenticationOk => None,
+                Message::AuthenticationOk => {
+                    if u.binding == Binding::Require && !bound {
+                        return Err("channel_binding=require, but the database let the login through without SCRAM channel binding".into());
+                    }
+                    None
+                }
                 Message::AuthenticationCleartextPassword => {
                     let mut b = BytesMut::new();
                     frontend::password_message(u.password.as_bytes(), &mut b).map_err(|e| e.to_string())?;
@@ -129,16 +148,31 @@ impl Target {
                 Message::AuthenticationSasl(body) => {
                     use fallible_iterator::FallibleIterator;
                     let mut mechanisms = body.mechanisms();
-                    let mut has = false;
+                    let (mut plain, mut plus) = (false, false);
                     while let Some(m) = mechanisms.next().map_err(|e| e.to_string())? {
-                        has |= m == "SCRAM-SHA-256";
+                        plain |= m == "SCRAM-SHA-256";
+                        plus |= m == "SCRAM-SHA-256-PLUS";
                     }
-                    if !has {
-                        return Err("the database asks for a login method the node doesn't support".into());
-                    }
-                    let s = ScramSha256::new(u.password.as_bytes(), ChannelBinding::unsupported());
+                    let (mechanism, binding) = match (u.binding, &end_point, plus) {
+                        (Binding::Prefer | Binding::Require, Some(hash), true) => {
+                            bound = true;
+                            ("SCRAM-SHA-256-PLUS", ChannelBinding::tls_server_end_point(hash.clone()))
+                        }
+                        (Binding::Require, None, _) if cert.is_some() => {
+                            return Err("channel_binding=require, but the database's certificate can't be bound (its signature names no hash)".into())
+                        }
+                        (Binding::Require, _, _) => {
+                            return Err("channel_binding=require, but the database doesn't offer SCRAM-SHA-256-PLUS".into())
+                        }
+                        // Over TLS, says it could bind: a server that offers
+                        // PLUS but had it stripped on the way then refuses.
+                        (Binding::Prefer, Some(_), false) if plain => ("SCRAM-SHA-256", ChannelBinding::unrequested()),
+                        _ if plain => ("SCRAM-SHA-256", ChannelBinding::unsupported()),
+                        _ => return Err("the database asks for a login method the node doesn't support".into()),
+                    };
+                    let s = ScramSha256::new(u.password.as_bytes(), binding);
                     let mut b = BytesMut::new();
-                    frontend::sasl_initial_response("SCRAM-SHA-256", s.message(), &mut b).map_err(|e| e.to_string())?;
+                    frontend::sasl_initial_response(mechanism, s.message(), &mut b).map_err(|e| e.to_string())?;
                     scram = Some(s);
                     Some(b)
                 }
@@ -230,6 +264,103 @@ impl ServerConn {
     }
 }
 
+/// The `tls-server-end-point` channel binding (RFC 5929) for a certificate:
+/// its hash with the hash function of its own signature, SHA-256 for MD5 or
+/// SHA-1. None if its signature names no hash (Ed25519) or one this can't do.
+pub fn end_point_hash(cert: &[u8]) -> Option<Vec<u8>> {
+    use ring::digest::{digest, SHA256, SHA384, SHA512};
+    let algo = match signature_hash(cert)? {
+        SigHash::Sha256 => &SHA256,
+        SigHash::Sha384 => &SHA384,
+        SigHash::Sha512 => &SHA512,
+    };
+    Some(digest(algo, cert).as_ref().to_vec())
+}
+
+#[derive(Debug, PartialEq)]
+enum SigHash {
+    Sha256,
+    Sha384,
+    Sha512,
+}
+
+/// The hash a certificate's `signatureAlgorithm` names, with MD5 and SHA-1
+/// raised to SHA-256 as RFC 5929 says.
+fn signature_hash(cert: &[u8]) -> Option<SigHash> {
+    // Certificate ::= SEQUENCE { tbsCertificate, signatureAlgorithm, signature }
+    let (_, body, _) = der(cert)?;
+    let (_, _, rest) = der(body)?; // tbsCertificate
+    let (tag, alg, _) = der(rest)?; // AlgorithmIdentifier ::= SEQUENCE { OID, params }
+    if tag != 0x30 {
+        return None;
+    }
+    let (tag, oid, params) = der(alg)?;
+    if tag != 0x06 {
+        return None;
+    }
+    const RSA: &[u8] = &[0x2a, 0x86, 0x48, 0x86, 0xf7, 0x0d, 0x01, 0x01]; // 1.2.840.113549.1.1
+    const ECDSA: &[u8] = &[0x2a, 0x86, 0x48, 0xce, 0x3d, 0x04]; // 1.2.840.10045.4
+    const DSA_SHA1: &[u8] = &[0x2a, 0x86, 0x48, 0xce, 0x38, 0x04, 0x03]; // 1.2.840.10040.4.3
+    const NIST_SIG: &[u8] = &[0x60, 0x86, 0x48, 0x01, 0x65, 0x03, 0x04, 0x03]; // 2.16.840.1.101.3.4.3
+    match oid {
+        [p @ .., last] if p == RSA => match last {
+            0x04 | 0x05 | 0x0b => Some(SigHash::Sha256), // md5, sha1, sha256 WithRSAEncryption
+            0x0c => Some(SigHash::Sha384),
+            0x0d => Some(SigHash::Sha512),
+            0x0a => pss_hash(params), // RSASSA-PSS: the hash is in its parameters
+            _ => None,
+        },
+        [p @ .., 0x01] if p == ECDSA => Some(SigHash::Sha256), // ecdsa-with-SHA1
+        [p @ .., 0x03, n] if p == ECDSA => match n {
+            0x02 => Some(SigHash::Sha256),
+            0x03 => Some(SigHash::Sha384),
+            0x04 => Some(SigHash::Sha512),
+            _ => None,
+        },
+        o if o == DSA_SHA1 => Some(SigHash::Sha256),
+        [p @ .., 0x02] if p == NIST_SIG => Some(SigHash::Sha256), // dsa-with-sha256
+        _ => None,
+    }
+}
+
+/// RSASSA-PSS-params ::= SEQUENCE { hashAlgorithm [0] AlgorithmIdentifier
+/// DEFAULT sha1, ... }: its hash, SHA-1 raised to SHA-256.
+fn pss_hash(params: &[u8]) -> Option<SigHash> {
+    let (tag, seq, _) = der(params)?;
+    if tag != 0x30 {
+        return None;
+    }
+    let Some((0xa0, explicit, _)) = der(seq) else { return Some(SigHash::Sha256) };
+    let (_, alg, _) = der(explicit)?;
+    let (tag, oid, _) = der(alg)?;
+    const SHA2: &[u8] = &[0x60, 0x86, 0x48, 0x01, 0x65, 0x03, 0x04, 0x02]; // 2.16.840.1.101.3.4.2
+    const SHA1: &[u8] = &[0x2b, 0x0e, 0x03, 0x02, 0x1a];
+    match oid {
+        _ if tag != 0x06 => None,
+        o if o == SHA1 => Some(SigHash::Sha256),
+        [p @ .., 0x01] if p == SHA2 => Some(SigHash::Sha256),
+        [p @ .., 0x02] if p == SHA2 => Some(SigHash::Sha384),
+        [p @ .., 0x03] if p == SHA2 => Some(SigHash::Sha512),
+        _ => None,
+    }
+}
+
+/// One DER element at the start of `b`: (tag, contents, what follows).
+fn der(b: &[u8]) -> Option<(u8, &[u8], &[u8])> {
+    let (&tag, b) = b.split_first()?;
+    let (&first, b) = b.split_first()?;
+    let (len, b) = if first < 0x80 {
+        (first as usize, b)
+    } else {
+        let n = (first & 0x7f) as usize;
+        if n == 0 || n > 4 || b.len() < n {
+            return None;
+        }
+        (b[..n].iter().fold(0usize, |acc, &x| (acc << 8) | x as usize), &b[n..])
+    };
+    (b.len() >= len).then(|| (tag, &b[..len], &b[len..]))
+}
+
 /// Reads the next whole message.
 async fn next(io: &mut Box<dyn Io>, buf: &mut BytesMut) -> Result<Message, String> {
     loop {
@@ -314,5 +445,44 @@ impl rustls::client::danger::ServerCertVerifier for NoVerify {
 
     fn supported_verify_schemes(&self) -> Vec<rustls::SignatureScheme> {
         rustls::crypto::ring::default_provider().signature_verification_algorithms.supported_schemes()
+    }
+}
+
+#[cfg(test)]
+mod binding_tests {
+    use super::end_point_hash;
+
+    fn hex(b: &[u8]) -> String {
+        b.iter().map(|x| format!("{x:02x}")).collect()
+    }
+
+    /// Self-signed test certificates (tests/certs), and the hash openssl
+    /// gives for each: `openssl dgst -<hash> <cert>.der`.
+    #[test]
+    fn hashes_each_certificate_with_its_signatures_hash() {
+        let cases: [(&[u8], &str); 4] = [
+            (include_bytes!("../tests/certs/rsa_sha256.der"), "9d2a24288f46ea768bee240253c54ece7e1c015e4fde158d7269846265034c2b"),
+            (
+                include_bytes!("../tests/certs/ecdsa_sha384.der"),
+                "f642b2a9a544b069e5e5f2264719b20c31e06e440d7e8c5ee30d9b9116a78c02ba3db52172955decece53354147c1b14",
+            ),
+            (
+                include_bytes!("../tests/certs/rsa_pss_sha512.der"),
+                "d4c5652e3df7811002663bd6c723eac398b48c592d49191ffaf58f2823ad72608a55503d4e5b351c707ce1127d062c1e2fde31d0eeef7a0299fe13f49df20cc7",
+            ),
+            // SHA-1 signatures bind with SHA-256 (RFC 5929).
+            (include_bytes!("../tests/certs/rsa_sha1.der"), "326c17c036fcaba3625cd6ebea8b85c892984dc29caf757600adc08fb60f6ac9"),
+        ];
+        for (cert, want) in cases {
+            assert_eq!(end_point_hash(cert).map(|h| hex(&h)).as_deref(), Some(want));
+        }
+    }
+
+    #[test]
+    fn cant_bind_what_names_no_hash() {
+        assert_eq!(end_point_hash(include_bytes!("../tests/certs/ed25519.der")), None);
+        for junk in [&b""[..], b"\x30", b"\x30\x84\xff\xff\xff\xff", b"\x30\x03\x02\x01\x00"] {
+            assert_eq!(end_point_hash(junk), None);
+        }
     }
 }

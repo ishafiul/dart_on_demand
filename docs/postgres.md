@@ -39,6 +39,14 @@ final db = Pool.withUrl(Platform.environment['DB']!);
 
 `examples/shelf_postgres` is a whole app.
 
+**Hosted databases** take their connection string as the provider gives it. Neon's, for example:
+
+```sh
+dod env set DB 'postgresql://neondb_owner:...@ep-cool-name-a1b2c3.eu-central-1.aws.neon.tech/neondb?sslmode=require&channel_binding=require'
+```
+
+Neon's compute sleeps after about 5 minutes without queries, and the pool closes connections idle for `RUNTIME_PG_IDLE` (5 minutes too): after a quiet spell, the first request waits for Neon to wake up, then the pool is warm again.
+
 ## What the app gets
 
 | Variable | Value |
@@ -78,6 +86,7 @@ A test on one machine, with the database in Docker: the first connection took 65
 
 - **The password stays in the node.** The app gets a socket in its own private folder, which no other app can reach; that's how the node knows who's connecting. Over TCP, the password in `DB_PASSWORD` is random and only identifies the app to the node.
 - **TLS to the database checks the certificate** by default (public CAs). For a private CA, as with AWS RDS, add `sslrootcert=/path/on/the/node.pem` to the URL. `sslmode=require` encrypts without checking. `sslmode=disable` doesn't encrypt, for a database on a private network. `prefer` and `allow` are refused, since the node never quietly falls back to no encryption.
+- **The login is bound to the TLS connection** when the database offers it (SCRAM-SHA-256-PLUS with `tls-server-end-point`, as libpq does): the node proves it logged in over the same connection whose certificate it saw, so a man in the middle with another certificate can't relay the login, even with `sslmode=require`. `channel_binding=require` makes it a must: the login fails if the database can't bind it, or lets the node in without SCRAM. `channel_binding=disable` turns it off; the default is `prefer`.
 - **Only safe addresses.** The node resolves the database's host itself and refuses link-local and cloud metadata addresses (`169.254.169.254`), always. It also refuses private and loopback addresses (`10.x`, `192.168.x`, `127.0.0.1`, ...) unless `RUNTIME_PG_ALLOW_PRIVATE=true`. Without this, an app with `network = false` could reach the machine's private network through its "database".
 - **One app can't use up the database:** `max_connections` caps its connections on each node.
 - **Not supported:** replication connections, and startup `options` other than `-c name=value`.

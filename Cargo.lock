@@ -2245,6 +2245,7 @@ dependencies = [
  "nodelog",
  "percent-encoding",
  "postgres-protocol",
+ "ring",
  "rustls",
  "rustls-pki-types",
  "store",
