@@ -16,7 +16,9 @@ name: Release
 # It runs only for tags. "Run workflow" on the Actions page builds the same
 # files from a branch without publishing them, to try a change to this file.
 #
-# To release: git tag v0.4.0 && git push origin v0.4.0
+# To release: git tag v0.4.0 && git push origin v0.4.0, or create the
+# release on GitHub with a new tag: the files are added to it when they're
+# built, a few minutes later.
 
 on:
   push:
@@ -181,4 +183,11 @@ jobs:
           # v0.4.0-rc.1 and the like are prereleases: install.sh's default
           # (the latest release) skips them.
           [[ "$tag" == *-* ]] && args+=(--prerelease)
-          gh release create "$tag" "${args[@]}" --repo "$GITHUB_REPOSITORY" dist/*.tar.gz dist/SHA256SUMS
+          files=(dist/*.tar.gz dist/SHA256SUMS)
+          if gh release view "$tag" --repo "$GITHUB_REPOSITORY" >/dev/null 2>&1; then
+            # Made by hand on GitHub ("Draft a new release" also makes the
+            # tag, which started this run): add the files to it.
+            gh release upload "$tag" --clobber --repo "$GITHUB_REPOSITORY" "${files[@]}"
+          else
+            gh release create "$tag" "${args[@]}" --repo "$GITHUB_REPOSITORY" "${files[@]}"
+          fi
