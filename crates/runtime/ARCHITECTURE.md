@@ -30,6 +30,7 @@ Bucket layout:
 
 ```
 builds/<sha256>.aot              a build, stored once by its hash
+libs/<sha256>.tar                its native libraries, also by hash
 apps/<name>/versions/<v>.json    a version: build hash + settings text (v = hash of both)
 apps/<name>/current.json         the live version; replacing it is the deploy's switch
 ```
@@ -56,8 +57,9 @@ runtime/src/
   telemetry/         used by every layer (log and format come from nodelog)
     procstat.rs      CPU time and RSS of a process (one syscall)
   catalog/           Catalog trait: which apps exist, what to run, which version is live
-    dir.rs           DirCatalog: apps/<name>.aot + optional apps/<name>.toml (development)
-    bucket.rs        BucketCatalog: apps from a bucket; index in memory, builds cached by hash
+    dir.rs           DirCatalog: apps/<name>.aot or apps/<name>/{bin,lib} + optional apps/<name>.toml (development)
+    bucket.rs        BucketCatalog: apps from a bucket; index in memory, builds cached by hash,
+                     builds with native libraries run from run/<build>-<libs>/{bin,lib}
   launcher/          Launcher trait: how a process is started and confined
     mod.rs           DartAot: clean env, private dir, rlimits; picks the sandbox
     macos.rs         sandbox-exec profile

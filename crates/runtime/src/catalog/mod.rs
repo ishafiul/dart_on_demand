@@ -27,6 +27,10 @@ pub struct AppSpec {
     pub name: String,
     /// The compiled snapshot (`.aot`), on local disk.
     pub artifact: PathBuf,
+    /// The folder it runs from when it has native libraries: `bin/` holds
+    /// the snapshot and `lib/` the libraries it loads (`../lib/` from the
+    /// snapshot). The app may read all of it. None: just the snapshot.
+    pub root: Option<PathBuf>,
     pub limits: Limits,
     /// Extra environment for the app (e.g. DATABASE_URL). The app gets only
     /// these plus the few the runtime sets, never the runtime's own.

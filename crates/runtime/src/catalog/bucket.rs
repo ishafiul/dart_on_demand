@@ -10,6 +10,9 @@
 //! On a cold start it reads the app's `current.json` and downloads the build
 //! into a local cache keyed by hash, checking the hash. An app's static
 //! files are downloaded the same way, and unpacked into `<cache>/assets/<sha256>/`.
+//! A build with native libraries runs from `<cache>/run/<build>-<libs>/`:
+//! the snapshot in `bin/` and the libraries unpacked into `lib/`, where the
+//! snapshot looks for them, so each version loads its own.
 
 use std::collections::HashMap;
 use std::path::PathBuf;
@@ -45,9 +48,19 @@ pub struct BucketCatalog {
     assets_ready: RwLock<std::collections::HashSet<String>>,
     /// One download of each bundle at a time.
     assets_fetching: std::sync::Mutex<()>,
+    /// One set-up of a build with native libraries at a time.
+    libs_fetching: std::sync::Mutex<()>,
 }
 
 static TMP_SEQ: AtomicU64 = AtomicU64::new(0);
+
+/// The snapshot's name in a run folder's `bin/`.
+const RUN_SNAPSHOT: &str = "app.aot";
+
+/// A run folder's name: which build with which libraries.
+fn run_name(m: &Manifest) -> String {
+    format!("{}-{}", m.build.get(..24).unwrap_or(&m.build), m.libs.get(..24).unwrap_or(&m.libs))
+}
 
 /// With a deploy service: re-read the whole bucket this often anyway.
 const FULL_EVERY: Duration = Duration::from_secs(300);
@@ -80,6 +93,7 @@ impl BucketCatalog {
                 loaded: Default::default(),
                 assets_ready: Default::default(),
                 assets_fetching: Default::default(),
+                libs_fetching: Default::default(),
             });
         // The bucket server may come up after the node: start anyway, the poller retries.
         if let Err(e) = c.refresh(false) {
@@ -302,7 +316,7 @@ impl BucketCatalog {
             .read()
             .unwrap()
             .iter()
-            .filter(|(_, m)| self.check_compatible(m).is_ok() && !self.has_build(m))
+            .filter(|(_, m)| self.check_compatible(m).is_ok() && (!self.has_build(m) || !self.has_run_dir(m)))
             .map(|(a, m)| (a.clone(), m.clone()))
             .collect();
         let assets: Vec<(String, Manifest)> = self
@@ -331,14 +345,15 @@ impl BucketCatalog {
         }
         for (app, m) in missing {
             let t0 = std::time::Instant::now();
-            match self.local_build(&m) {
+            match self.local_run(&m) {
                 Ok(_) => log(
                     Event::Info,
                     &app,
                     format!(
-                        "downloaded build {} ({}) in {}",
+                        "downloaded build {} ({}{}) in {}",
                         &m.build[..12],
-                        crate::telemetry::format::mb(m.size),
+                        crate::telemetry::format::mb(m.size + m.libs_size),
+                        if m.libs.is_empty() { "" } else { " with native libraries" },
                         crate::telemetry::format::ms(t0.elapsed())
                     ),
                 ),
@@ -373,6 +388,29 @@ impl BucketCatalog {
             log(Event::Info, "-", format!("removed {n} unused build(s) from the cache ({})", crate::telemetry::format::mb(bytes)));
         }
         self.prune_assets();
+        self.prune_runs();
+    }
+
+    /// Deletes run folders (builds with native libraries) that aren't live
+    /// and weren't used for [`KEEP_UNUSED`], and leftovers of set-ups that
+    /// broke off.
+    fn prune_runs(&self) {
+        let live: std::collections::HashSet<String> =
+            self.index.read().unwrap().values().filter(|m| !m.libs.is_empty()).map(run_name).collect();
+        let Ok(dir) = std::fs::read_dir(self.cache.join("run")) else { return };
+        let _one = self.libs_fetching.lock().unwrap();
+        let mut n = 0;
+        for e in dir.flatten() {
+            let name = e.file_name().to_string_lossy().into_owned();
+            let age = e.metadata().ok().and_then(|m| m.modified().ok()).and_then(|t| t.elapsed().ok()).unwrap_or_default();
+            let stale = name.starts_with(".tmp-") || (!live.contains(&name) && age > KEEP_UNUSED);
+            if stale && (std::fs::remove_dir_all(e.path()).is_ok() || std::fs::remove_file(e.path()).is_ok()) {
+                n += 1;
+            }
+        }
+        if n > 0 {
+            log(Event::Info, "-", format!("removed {n} unused build(s) with native libraries from the cache"));
+        }
     }
 
     /// Deletes unpacked static files that aren't live and were unpacked more
@@ -396,6 +434,67 @@ impl BucketCatalog {
         if n > 0 {
             log(Event::Info, "-", format!("removed {n} unused set(s) of static files from the cache"));
         }
+    }
+
+    fn run_dir(&self, m: &Manifest) -> PathBuf {
+        self.cache.join("run").join(run_name(m))
+    }
+
+    /// The build's run folder is set up, or it needs none.
+    fn has_run_dir(&self, m: &Manifest) -> bool {
+        m.libs.is_empty() || self.run_dir(m).is_dir()
+    }
+
+    /// Where the version runs from: its snapshot, and the folder with `bin/`
+    /// and `lib/` when it has native libraries. Downloads and unpacks what's
+    /// missing.
+    fn local_run(&self, m: &Manifest) -> Result<(PathBuf, Option<PathBuf>), String> {
+        let build = self.local_build(m)?;
+        if m.libs.is_empty() {
+            return Ok((build, None));
+        }
+        if !store::bucket::is_sha256(&m.libs) {
+            return Err(format!("version {}: bad native libraries hash", m.version));
+        }
+        let dir = self.run_dir(m);
+        let artifact = dir.join("bin").join(RUN_SNAPSHOT);
+        if dir.is_dir() {
+            // Mark it used, so pruning keeps it while it still starts.
+            let _ = std::fs::File::open(&dir).and_then(|f| f.set_modified(std::time::SystemTime::now()));
+            return Ok((artifact, Some(dir)));
+        }
+        let _one = self.libs_fetching.lock().unwrap();
+        if dir.is_dir() {
+            return Ok((artifact, Some(dir)));
+        }
+        let root = self.cache.join("run");
+        std::fs::create_dir_all(&root).map_err(|e| format!("{}: {e}", root.display()))?;
+        let seq = TMP_SEQ.fetch_add(1, Ordering::Relaxed);
+        let (tar, tmp) = (root.join(format!(".tmp-{}-{seq}.tar", std::process::id())), root.join(format!(".tmp-{}-{seq}", std::process::id())));
+        let result = (|| {
+            if !self.bucket.fetch_libs(&m.libs, &tar)? {
+                return Err(format!("native libraries {} are missing from the bucket", &m.libs[..12]));
+            }
+            let (sha, _) = sha256_file(&tar)?;
+            if sha != m.libs {
+                return Err(format!("native libraries {} are corrupt in the bucket (got {})", &m.libs[..12], &sha[..12]));
+            }
+            std::fs::create_dir(&tmp).map_err(|e| format!("{}: {e}", tmp.display()))?;
+            store::assets::unpack_with(&tar, &tmp.join("lib"), &store::assets::LIBS)?;
+            let bin = tmp.join("bin");
+            std::fs::create_dir(&bin).map_err(|e| format!("{}: {e}", bin.display()))?;
+            // Same disk: a link costs nothing; else a copy.
+            let snap = bin.join(RUN_SNAPSHOT);
+            std::fs::hard_link(&build, &snap)
+                .or_else(|_| std::fs::copy(&build, &snap).map(|_| ()))
+                .map_err(|e| format!("{}: {e}", snap.display()))?;
+            std::fs::rename(&tmp, &dir).map_err(|e| format!("{}: {e}", dir.display()))
+        })();
+        let _ = std::fs::remove_file(&tar);
+        if result.is_err() {
+            let _ = std::fs::remove_dir_all(&tmp);
+        }
+        result.map(|_| (artifact, Some(dir)))
     }
 
     fn has_build(&self, m: &Manifest) -> bool {
@@ -505,12 +604,13 @@ impl Catalog for BucketCatalog {
             )?;
             env.extend(client.fetch(name, m.secrets)?); // over the settings file's [env]
         }
-        let artifact = self.local_build(&m)?;
+        let (artifact, root) = self.local_run(&m)?;
         let version = Some(m.revision());
         self.index.write().unwrap().entry(name.to_string()).or_insert(m);
         Ok(Some(AppSpec {
             name: name.to_string(),
             artifact,
+            root,
             limits: s.limits,
             env,
             listen: s.listen,
@@ -618,7 +718,7 @@ mod tests {
         let (sha, size, _) = b.upload_assets(&root.join("site.tar")).unwrap();
         let plain = b.deploy("shop", &v1, "").unwrap().manifest;
         let a = store::bucket::Assets { sha: sha.clone(), size };
-        b.publish("shop", &plain.build, plain.size, "", &Built::default(), None, Some(&a)).unwrap();
+        b.publish("shop", &plain.build, plain.size, "", &Built::default(), None, Some(&a), None).unwrap();
         let node = Built { dart: String::new(), target: String::new() };
         let c = BucketCatalog::open(b.store.clone(), root.join("cache"), Limits::default(), node, None).unwrap();
 
@@ -641,6 +741,57 @@ mod tests {
         std::fs::File::open(&dir).unwrap().set_modified(week_ago).unwrap();
         c.prune();
         assert!(!dir.exists() && c.assets_ready(&sha).is_none());
+        let _ = std::fs::remove_dir_all(&root);
+    }
+
+    #[test]
+    fn runs_builds_with_their_own_native_libraries() {
+        let (b, root) = setup("libs");
+        let v1 = snapshot(&root, "v1.aot", b"one");
+        let upload = |name: &str, body: &[u8]| {
+            let dir = root.join(name);
+            std::fs::create_dir_all(&dir).unwrap();
+            std::fs::write(dir.join("librust_http.so"), body).unwrap();
+            let tar = root.join(format!("{name}.tar"));
+            store::assets::pack_with(&dir, &tar, &store::assets::LIBS).unwrap();
+            let (sha, size, _) = b.upload_libs(&tar).unwrap();
+            store::bucket::Assets { sha, size }
+        };
+        let (old, new) = (upload("abi5", b"ABI 5"), upload("abi6", b"ABI 6"));
+        let plain = b.deploy("old", &v1, "").unwrap().manifest;
+        b.publish("old", &plain.build, plain.size, "", &Built::default(), None, None, Some(&old)).unwrap();
+        b.publish("new", &plain.build, plain.size, "", &Built::default(), None, None, Some(&new)).unwrap();
+        let node = Built { dart: String::new(), target: String::new() };
+        let c = BucketCatalog::open(b.store.clone(), root.join("cache"), Limits::default(), node, None).unwrap();
+
+        // The same build, each with the libraries it was deployed with.
+        let lib = |app: &str| {
+            let spec = c.load(app).unwrap().unwrap();
+            let dir = spec.root.clone().expect("runs from a folder");
+            assert_eq!(spec.artifact, dir.join("bin/app.aot"));
+            assert_eq!(std::fs::read(&spec.artifact).unwrap(), std::fs::read(&v1).unwrap());
+            (dir.clone(), std::fs::read_to_string(dir.join("lib/librust_http.so")).unwrap())
+        };
+        let (old_dir, old_lib) = lib("old");
+        let (new_dir, new_lib) = lib("new");
+        assert_eq!((old_lib.as_str(), new_lib.as_str()), ("ABI 5", "ABI 6"));
+        assert_ne!(old_dir, new_dir);
+        assert_eq!(lib("old").0, old_dir, "set up once");
+
+        // Without libraries: just the snapshot, as before.
+        b.deploy("plain", &v1, "").unwrap();
+        c.refresh(false).unwrap();
+        assert!(c.load("plain").unwrap().unwrap().root.is_none());
+
+        // Unused for a week: removed, and set up again when needed.
+        b.deploy("old", &v1, "memory = \"64MB\"\n").unwrap();
+        c.refresh(false).unwrap();
+        let week_ago = std::time::SystemTime::now() - KEEP_UNUSED - Duration::from_secs(60);
+        std::fs::File::open(&old_dir).unwrap().set_modified(week_ago).unwrap();
+        std::fs::File::open(&new_dir).unwrap().set_modified(week_ago).unwrap();
+        c.prune();
+        assert!(!old_dir.exists(), "not live: removed");
+        assert!(new_dir.is_dir(), "live: kept");
         let _ = std::fs::remove_dir_all(&root);
     }
 
