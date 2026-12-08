@@ -1,7 +1,7 @@
 use chrono::Utc;
 use sea_orm::{ActiveModelTrait, ColumnTrait, ConnectionTrait, DbErr, EntityTrait, QueryFilter, QueryOrder, Set};
 
-use crate::entity::{app, build};
+use crate::entity::{app, asset_bundle, build};
 
 pub async fn by_name<C: ConnectionTrait>(db: &C, name: &str) -> Result<Option<app::Model>, DbErr> {
     app::Entity::find().filter(app::Column::Name.eq(name)).one(db).await
@@ -43,6 +43,33 @@ pub async fn insert_build<C: ConnectionTrait>(
         size: Set(size as i64),
         dart: Set(dart.to_string()),
         target: Set(target.to_string()),
+        created_at: Set(Utc::now()),
+        ..Default::default()
+    }
+    .insert(db)
+    .await
+}
+
+pub async fn assets<C: ConnectionTrait>(db: &C, team_id: i64, sha: &str) -> Result<Option<asset_bundle::Model>, DbErr> {
+    asset_bundle::Entity::find()
+        .filter(asset_bundle::Column::TeamId.eq(team_id))
+        .filter(asset_bundle::Column::Sha256.eq(sha))
+        .one(db)
+        .await
+}
+
+pub async fn insert_assets<C: ConnectionTrait>(
+    db: &C,
+    team_id: i64,
+    sha: &str,
+    size: u64,
+    files: usize,
+) -> Result<asset_bundle::Model, DbErr> {
+    asset_bundle::ActiveModel {
+        team_id: Set(team_id),
+        sha256: Set(sha.to_string()),
+        size: Set(size as i64),
+        files: Set(files as i64),
         created_at: Set(Utc::now()),
         ..Default::default()
     }

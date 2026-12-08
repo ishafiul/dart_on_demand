@@ -3,7 +3,7 @@ use serde::{Deserialize, Serialize};
 use store::bucket::Manifest;
 use utoipa::{IntoParams, ToSchema};
 
-use crate::entity::build;
+use crate::entity::{asset_bundle, build};
 
 fn at(secs: u64) -> DateTime<Utc> {
     Utc.timestamp_opt(secs as i64, 0).single().unwrap_or_default()
@@ -33,6 +33,8 @@ pub struct VersionDto {
     pub target: String,
     pub live: bool,
     pub settings: SettingsSummary,
+    /// sha256 of its static files' bundle, if it has one.
+    pub assets: Option<String>,
 }
 
 #[derive(Serialize, ToSchema)]
@@ -66,6 +68,7 @@ impl VersionDto {
             target: m.target.clone(),
             live,
             settings: SettingsSummary::of(&m.settings),
+            assets: Some(m.assets.clone()).filter(|a| !a.is_empty()),
         }
     }
 }
@@ -82,6 +85,21 @@ pub struct BuildDto {
 impl From<build::Model> for BuildDto {
     fn from(b: build::Model) -> BuildDto {
         BuildDto { sha256: b.sha256, size: b.size, dart: b.dart, target: b.target, uploaded_at: b.created_at }
+    }
+}
+
+/// A bundle of static files a team uploaded.
+#[derive(Serialize, ToSchema)]
+pub struct AssetsDto {
+    pub sha256: String,
+    pub size: i64,
+    pub files: i64,
+    pub uploaded_at: DateTime<Utc>,
+}
+
+impl From<asset_bundle::Model> for AssetsDto {
+    fn from(a: asset_bundle::Model) -> AssetsDto {
+        AssetsDto { sha256: a.sha256, size: a.size, files: a.files, uploaded_at: a.created_at }
     }
 }
 
@@ -106,6 +124,10 @@ pub struct DeployRequest {
     pub settings: String,
     /// The team that gets the app on its first deploy. Default: your only team.
     pub team: Option<String>,
+    /// sha256 of a bundle of static files this team uploaded, served with
+    /// this version. None: no static files.
+    #[serde(default)]
+    pub assets: Option<String>,
 }
 
 #[derive(Serialize, ToSchema)]

@@ -7,7 +7,7 @@ pub struct Migrator;
 #[async_trait::async_trait]
 impl MigratorTrait for Migrator {
     fn migrations() -> Vec<Box<dyn MigrationTrait>> {
-        vec![Box::new(M0001Accounts), Box::new(M0002Secrets), Box::new(M0003BrowserLogin), Box::new(M0004AppMinutes), Box::new(M0005RequestLogs), Box::new(M0006AppUsage)]
+        vec![Box::new(M0001Accounts), Box::new(M0002Secrets), Box::new(M0003BrowserLogin), Box::new(M0004AppMinutes), Box::new(M0005RequestLogs), Box::new(M0006AppUsage), Box::new(M0007AssetBundles)]
     }
 }
 
@@ -376,5 +376,43 @@ impl MigrationTrait for M0006AppUsage {
             m.alter_table(Table::alter().table("app_minutes").drop_column(c).to_owned()).await?;
         }
         Ok(())
+    }
+}
+
+/// Bundles of static files a team uploaded (`store::assets`). Like builds:
+/// stored once by hash in the bucket, deployed only by the team that
+/// uploaded them.
+pub struct M0007AssetBundles;
+
+impl MigrationName for M0007AssetBundles {
+    fn name(&self) -> &str {
+        "m0007_asset_bundles"
+    }
+}
+
+#[async_trait::async_trait]
+impl MigrationTrait for M0007AssetBundles {
+    async fn up(&self, m: &SchemaManager) -> Result<(), DbErr> {
+        m.create_table(
+            Table::create()
+                .table("asset_bundles")
+                .col(big_pk_auto("id"))
+                .col(big_integer("team_id"))
+                .col(string("sha256"))
+                .col(big_integer("size"))
+                .col(big_integer("files"))
+                .col(timestamp_with_time_zone("created_at"))
+                .foreign_key(&mut fk("asset_bundles", "team_id", "teams"))
+                .to_owned(),
+        )
+        .await?;
+        m.create_index(
+            Index::create().name("asset_bundles_team_sha").table("asset_bundles").col("team_id").col("sha256").unique().to_owned(),
+        )
+        .await
+    }
+
+    async fn down(&self, m: &SchemaManager) -> Result<(), DbErr> {
+        m.drop_table(Table::drop().table("asset_bundles").to_owned()).await
     }
 }

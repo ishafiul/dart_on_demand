@@ -97,6 +97,7 @@ export const getRequestInviteUrl = () => {
 /**
  * @summary Ask for an account (no sign-in): the server's admins get an email with
 who asked and how to add them. 503 when the server doesn't send email.
+Pages on `API_SITE_ORIGINS` may call it from the browser.
  */
 export const requestInvite = async (inviteRequest: InviteRequest, options?: Parameters<typeof apiFetch>[1]): Promise<void> => {
 
@@ -150,6 +151,7 @@ const {mutation: mutationOptions, request: requestOptions} = options ?
     /**
  * @summary Ask for an account (no sign-in): the server's admins get an email with
 who asked and how to add them. 503 when the server doesn't send email.
+Pages on `API_SITE_ORIGINS` may call it from the browser.
  */
 export const useRequestInvite = <TError = ErrorType<ErrorBody>,
     TContext = unknown>(options?: { mutation?:UseMutationOptions<Awaited<ReturnType<typeof requestInvite>>, TError,RequestInviteMutationVariables, TContext>, request?: SecondParameter<typeof apiFetch>}
