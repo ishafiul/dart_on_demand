@@ -1,0 +1,9 @@
+name: sqlite_hello
+description: An app that uses SQLite through sqlite3, a package whose build hook ships a native library.
+publish_to: none
+environment:
+  sdk: ^3.14.0
+dependencies:
+  runtime_sdk:
+    path: ../../sdk
+  sqlite3: ^3.0.0
