@@ -119,6 +119,9 @@ pub enum Listen {
 ///                      # default: the node's, half its cores)
 /// max_in_flight = 500  # requests one copy works on at once; more get 503
 ///                      # (default: the node's, 1000; WebSockets don't count)
+/// assets = "public"    # a folder of static files, next to this file: the
+///                      # node serves them for GET and HEAD without waking
+///                      # the app; other requests go to the app
 ///
 /// [[kv]]              # a key-value store the app reaches by this name
 /// binding = "CACHE"
@@ -151,6 +154,7 @@ pub struct AppFile {
     pub idle_timeout: Option<f64>,
     pub max_copies: Option<usize>,
     pub max_in_flight: Option<usize>,
+    pub assets: Option<String>,
     #[serde(default)]
     pub args: Vec<String>,
     #[serde(default)]
@@ -219,6 +223,9 @@ pub struct Settings {
     pub objects: Vec<String>,
     /// Its `[[postgres]]` databases.
     pub postgres: Vec<PostgresBinding>,
+    /// Its static files' folder, relative to the settings file. `dod deploy`
+    /// packs it; nodes only see the bundle.
+    pub assets: Option<String>,
 }
 
 /// Settings text (empty for none) over `defaults`.
@@ -254,6 +261,13 @@ pub fn parse_settings(text: &str, defaults: &Limits) -> Result<Settings, String>
     if let Some(n) = file.max_in_flight {
         if !MAX_IN_FLIGHT.contains(&n) {
             return Err(format!("max_in_flight must be {} to {}, got {n}", MAX_IN_FLIGHT.start(), MAX_IN_FLIGHT.end()));
+        }
+    }
+    if let Some(a) = &file.assets {
+        let a = a.trim_end_matches('/');
+        // Not "." either: that would publish the project's source.
+        if !crate::assets::valid_path(a) {
+            return Err(format!("assets {a:?}: give a folder inside the project, like \"public\""));
         }
     }
     let mut kv: Vec<String> = Vec::new();
@@ -302,7 +316,7 @@ pub fn parse_settings(text: &str, defaults: &Limits) -> Result<Settings, String>
         }
         objects.push(o.binding);
     }
-    Ok(Settings { limits, env: file.env, listen, args: file.args, idle_timeout, max_copies: file.max_copies, max_in_flight: file.max_in_flight, kv, objects, postgres })
+    Ok(Settings { limits, env: file.env, listen, args: file.args, idle_timeout, max_copies: file.max_copies, max_in_flight: file.max_in_flight, kv, objects, postgres, assets: file.assets })
 }
 
 /// A size in a settings file: `"256MB"`, `"1.5GB"`, `"none"`, or bytes.
@@ -355,6 +369,17 @@ mod tests {
         assert!(parse_settings("listen = \"port\"\nnetwork = false\n", &Limits::default()).is_err());
         assert!(parse_settings("listen = \"tcp\"\n", &Limits::default()).is_err());
         assert!(parse_settings("[env]\nPORT = \"80\"\n", &Limits::default()).is_err());
+    }
+
+    #[test]
+    fn assets_folder() {
+        assert_eq!(parse_settings("", &Limits::default()).unwrap().assets, None);
+        let s = parse_settings("assets = \"public\"\n", &Limits::default()).unwrap();
+        assert_eq!(s.assets.as_deref(), Some("public"));
+        assert!(parse_settings("assets = \"web/dist/\"\n", &Limits::default()).is_ok());
+        for bad in ["../site", "/var/www", "", "a/../b", ".", "./"] {
+            assert!(parse_settings(&format!("assets = {bad:?}\n"), &Limits::default()).is_err(), "{bad}");
+        }
     }
 
     #[test]

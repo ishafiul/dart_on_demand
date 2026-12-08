@@ -1,11 +1,13 @@
 //! The bucket format, shared by the runtime (which reads it) and the `dod`
 //! CLI (which writes it).
 //!
+//! - [`assets`]: an app's static files, packed into one bundle.
 //! - [`blob`]: the storage itself (today a directory; later S3, R2, GCS).
 //! - [`bucket`]: the layout on top of it: builds, versions, the live version.
 //! - [`settings`]: an app's limits and env, as written in its `.toml`.
 //! - [`url`]: each app's public address, from one pattern.
 
+pub mod assets;
 pub mod blob;
 pub mod bucket;
 pub mod kv;
