@@ -55,7 +55,7 @@ An app with `network = true` shares the server's network, so without more it cou
 So the installer adds a firewall rule (nftables) for the apps' cgroup only; the node itself isn't affected:
 
 - **Refused:** every address of this machine (loopback, and its public and private addresses too), link-local and cloud metadata addresses.
-- **Allowed on this machine:** DNS (port 53), the node's Postgres pool (`RUNTIME_PG_LISTEN`, 8090), and ports you list in `RUNTIME_APPS_LOCAL_PORTS` (`6379,9000`).
+- **Allowed on this machine:** DNS (port 53), the node's Postgres pool (`RUNTIME_PG_LISTEN`, 8090), and ports you list in `RUNTIME_APPS_LOCAL_PORTS` (`6379,9000`). Answers on connections the app didn't open pass too: that's the node reaching an app that serves a TCP port (`listen = "port"`).
 - Everything else outside is allowed, as before.
 
 The rule names the apps' cgroup, which is new each time the node starts, so systemd reloads it then (`/usr/local/lib/dod/apps-firewall`). The node starts no app until that script has said the rule is in place for it (`RUNTIME_APPS_FIREWALL`), and logs `apps firewall in place` when it has. A database on the same machine is best reached through the [Postgres pool](postgres.md), with `RUNTIME_PG_ALLOW_PRIVATE=true`.

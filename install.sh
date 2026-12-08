@@ -397,6 +397,10 @@ table inet dod_apps {
     socket cgroupv2 level $level "$apps" jump apps
   }
   chain apps {
+    # Answers on connections the app didn't open: the node reaching an app
+    # that serves a TCP port (listen = "port"). The app's own connections
+    # still go through the rules below.
+    ct direction reply accept
     ip daddr { 169.254.0.0/16, 100.100.100.200 } counter reject
     ip6 daddr { fe80::/10, fd00:ec2::254 } counter reject
     fib daddr type local meta l4proto { tcp, udp } th dport 53 accept

@@ -8,7 +8,8 @@
 - [Log format](logs.md): what the node prints
 
 **Building apps**
-- [Your app: frameworks and settings](apps.md): Shelf, Relic, Dart Frog, Dox, Serverpod, plain `dart:io`
+- [Your app: frameworks and settings](apps.md): Shelf, Relic, Dart Frog, Dox, dart_orpc, Serverpod, plain `dart:io`, and native libraries
+- [Examples](../examples/README.md): a working app for each, most of them live
 - [Deploying with dod](deploying.md): deploy, versions, rollback
 - [Static files](static-files.md): HTML, favicons, images, served without waking the app
 - [Env and secrets](secrets.md): `dod env`, encrypted and write-only
