@@ -6,7 +6,7 @@ use axum::body::Body;
 use futures_util::StreamExt;
 use sea_orm::DatabaseConnection;
 use sha2::{Digest, Sha256};
-use store::bucket::{is_sha256, Bucket, Built, Manifest};
+use store::bucket::{is_sha256, Assets, Bucket, Built, Manifest};
 use store::valid_name;
 use store::settings::{parse_settings, Limits};
 use store::url::AppUrls;
@@ -15,7 +15,7 @@ use crate::changes::ChangeFeed;
 use tokio::io::AsyncWriteExt;
 use tokio::sync::OwnedMutexGuard;
 
-use super::model::{AppDto, BuildDto, BuildQuery, DeployRequest, DeployResult, EventDto, RollbackResult, VersionDto};
+use super::model::{AppDto, AssetsDto, BuildDto, BuildQuery, DeployRequest, DeployResult, EventDto, RollbackResult, VersionDto};
 use super::repo;
 use crate::audit::{self, Event};
 use crate::auth::AuthUser;
@@ -178,9 +178,25 @@ impl AppService {
             return Ok(b.into());
         }
 
+        let tmp = self.receive(body, sha, ".aot", self.max_build, "builds").await?;
+        store::bucket::check_snapshot(tmp.path()).map_err(|_| ApiError::BadRequest("that's not an AOT snapshot".into()))?;
+
+        let (b, path) = (self.bucket.clone(), tmp.path().to_path_buf());
+        let (stored, size, _) = blocking(move || b.upload_build(&path)).await?;
+        debug_assert_eq!(stored, sha);
+        let row = repo::insert_build(&self.db, t.id, sha, size, &q.dart, &q.target).await?;
+        let detail = format!("{} ({size} bytes, {} {})", &sha[..12], q.dart, q.target);
+        audit::record(&self.db, Event { user_id: Some(me.id()), team_id: Some(t.id), app: None, action: "build.upload", detail })
+            .await?;
+        Ok(row.into())
+    }
+
+    /// Writes an upload to a temporary file, at most `max` bytes, and checks
+    /// that its sha256 is `sha`.
+    async fn receive(&self, body: Body, sha: &str, suffix: &str, max: u64, what: &str) -> ApiResult<tempfile::NamedTempFile> {
         let tmp = tempfile::Builder::new()
             .prefix("upload-")
-            .suffix(".aot")
+            .suffix(suffix)
             .tempfile_in(&self.tmp_dir)
             .map_err(|e| ApiError::Internal(format!("{}: {e}", self.tmp_dir.display())))?;
         let mut file = tokio::fs::File::from_std(tmp.reopen().map_err(|e| ApiError::Internal(e.to_string()))?);
@@ -190,8 +206,8 @@ impl AppService {
         while let Some(chunk) = stream.next().await {
             let chunk = chunk.map_err(|e| ApiError::BadRequest(format!("upload broke off: {e}")))?;
             size += chunk.len() as u64;
-            if size > self.max_build {
-                return Err(ApiError::TooLarge(format!("builds can be at most {} MB", self.max_build >> 20)));
+            if size > max {
+                return Err(ApiError::TooLarge(format!("{what} can be at most {} MB", max >> 20)));
             }
             hash.update(&chunk);
             file.write_all(&chunk).await.map_err(|e| ApiError::Internal(e.to_string()))?;
@@ -202,14 +218,46 @@ impl AppService {
         if got != sha {
             return Err(ApiError::BadRequest(format!("the upload's sha256 is {got}, not {sha}: it was changed or cut short")));
         }
-        store::bucket::check_snapshot(tmp.path()).map_err(|_| ApiError::BadRequest("that's not an AOT snapshot".into()))?;
+        Ok(tmp)
+    }
 
+    pub async fn assets(&self, me: &AuthUser, team: &str, sha: &str) -> ApiResult<AssetsDto> {
+        let t = self.teams.access(me, team, Role::Member).await?;
+        let a = repo::assets(&self.db, t.id, sha).await?;
+        a.map(Into::into).ok_or_else(|| ApiError::NotFound(format!("{team} has no assets {sha}")))
+    }
+
+    /// Stores an uploaded bundle of static files: checks its size and hash,
+    /// unpacks it to check every file, and puts it in the bucket. Uploading
+    /// one the team has is a no-op.
+    pub async fn upload_assets(&self, me: &AuthUser, team: &str, sha: &str, body: Body) -> ApiResult<AssetsDto> {
+        if !is_sha256(sha) {
+            return Err(ApiError::BadRequest(format!("{sha:?}: want the bundle's sha256 in lowercase hex")));
+        }
+        let t = self.teams.access(me, team, Role::Member).await?;
+        if let Some(a) = repo::assets(&self.db, t.id, sha).await? {
+            return Ok(a.into());
+        }
+        // The tar's own headers add a little to the files' bytes.
+        let max = store::assets::MAX_BUNDLE + (store::assets::MAX_FILES as u64) * 1024 + (1 << 20);
+        let tmp = self.receive(body, sha, ".tar", max, "static files").await?;
+        // Unpacked once here, so a bundle a node would refuse never deploys.
+        let (path, dir) = (tmp.path().to_path_buf(), self.tmp_dir.clone());
+        let checked = tokio::task::spawn_blocking(move || {
+            let check = tempfile::Builder::new().prefix("assets-").tempdir_in(&dir).map_err(|e| format!("{}: {e}", dir.display()))?;
+            Ok(store::assets::unpack(&path, &check.path().join("files")))
+        })
+        .await
+        .map_err(|e| ApiError::Internal(e.to_string()))?
+        .map_err(ApiError::Internal)?;
+        let files = checked
+            .map_err(|e| ApiError::BadRequest(format!("bad assets: {}", e.rsplit_once(": ").map_or(e.as_str(), |(_, why)| why))))?
+            .files;
         let (b, path) = (self.bucket.clone(), tmp.path().to_path_buf());
-        let (stored, _, _) = blocking(move || b.upload_build(&path)).await?;
-        debug_assert_eq!(stored, sha);
-        let row = repo::insert_build(&self.db, t.id, sha, size, &q.dart, &q.target).await?;
-        let detail = format!("{} ({size} bytes, {} {})", &sha[..12], q.dart, q.target);
-        audit::record(&self.db, Event { user_id: Some(me.id()), team_id: Some(t.id), app: None, action: "build.upload", detail })
+        let (_, size, _) = blocking(move || b.upload_assets(&path)).await?;
+        let row = repo::insert_assets(&self.db, t.id, sha, size, files).await?;
+        let detail = format!("assets {} ({files} files, {size} bytes)", &sha[..12]);
+        audit::record(&self.db, Event { user_id: Some(me.id()), team_id: Some(t.id), app: None, action: "assets.upload", detail })
             .await?;
         Ok(row.into())
     }
@@ -261,11 +309,20 @@ impl AppService {
             .await?
             .ok_or_else(|| ApiError::NotFound(format!("{} has no build {}: upload it first", team.name, req.build)))?;
 
+        let assets = match &req.assets {
+            Some(sha) => {
+                let a = repo::assets(&self.db, team.id, sha)
+                    .await?
+                    .ok_or_else(|| ApiError::NotFound(format!("{} has no assets {sha}: upload them first", team.name)))?;
+                Some(Assets { sha: a.sha256, size: a.size as u64 })
+            }
+            None => None,
+        };
         let (b, n, settings) = (self.bucket.clone(), name.to_string(), req.settings.clone());
         let built = Built { dart: build.dart.clone(), target: build.target.clone() };
         let (sha, size) = (build.sha256.clone(), build.size as u64);
         let secrets = existing.as_ref().map_or(0, |a| a.secrets_rev as u64);
-        let d = blocking(move || b.publish(&n, &sha, size, &settings, &built, Some(secrets))).await?;
+        let d = blocking(move || b.publish(&n, &sha, size, &settings, &built, Some(secrets), assets.as_ref())).await?;
         self.changes.changed(name);
         if existing.is_none() {
             repo::insert(&self.db, name, team.id).await?;

@@ -374,6 +374,16 @@ fn deploy_api(
     };
     store::bucket::check_snapshot(aot)?;
     let (sha, size) = store::bucket::sha256_file(aot)?;
+    // Its static files: `assets` in the settings, a folder next to them.
+    let assets_dir = match &settings_file {
+        Some(p) => {
+            let s = store::settings::parse_settings(&text, &store::settings::Limits::default())
+                .map_err(|e| format!("{}: {e}", p.display()))?;
+            s.assets.map(|a| p.parent().unwrap_or(Path::new(".")).join(a))
+        }
+        None => None,
+    };
+    let bundle = assets_dir.map(|dir| Bundle::pack(&dir)).transpose().map_err(|e| format!("assets: {e}"))?;
     let team = match (c.app(app)?, team) {
         (Some(a), Some(t)) if a.team != t => return Err(format!("{app} belongs to team {}, not {t}", a.team)),
         (Some(a), _) => a.team,
@@ -395,11 +405,19 @@ fn deploy_api(
     } else {
         println!("build {} is already uploaded", &sha[..12]);
     }
+    if let Some(b) = &bundle {
+        let what = format!("{} file{}, {}", b.packed.files, if b.packed.files == 1 { "" } else { "s" }, mb(b.packed.bytes));
+        if c.upload_assets(&team, &b.path, &b.sha)? {
+            println!("uploaded static files {} ({what})", &b.sha[..12]);
+        } else {
+            println!("static files {} are already uploaded ({what})", &b.sha[..12]);
+        }
+    }
     match &settings_file {
         Some(p) => println!("settings from {}", p.display()),
         None => println!("default settings"),
     }
-    let d = c.deploy(app, &team, &sha, &text).map_err(|e| match &settings_file {
+    let d = c.deploy(app, &team, &sha, &text, bundle.as_ref().map(|b| b.sha.as_str())).map_err(|e| match &settings_file {
         Some(p) if e.starts_with("settings:") => format!("{}: {}", p.display(), &e["settings: ".len()..]),
         _ => e,
     })?;
@@ -413,6 +431,32 @@ fn deploy_api(
         println!("  {url}");
     }
     Ok(())
+}
+
+/// An app's static files, packed into a temporary bundle that goes when
+/// this does.
+struct Bundle {
+    path: PathBuf,
+    sha: String,
+    packed: store::assets::Packed,
+}
+
+impl Bundle {
+    fn pack(dir: &Path) -> Result<Bundle, String> {
+        let path = std::env::temp_dir().join(format!("dod-assets-{}.tar", std::process::id()));
+        let packed = store::assets::pack(dir, &path);
+        // From here on Drop removes the file, also when packing failed.
+        let mut b = Bundle { path, sha: String::new(), packed: store::assets::Packed { files: 0, bytes: 0 } };
+        b.packed = packed?;
+        b.sha = store::bucket::sha256_file(&b.path)?.0;
+        Ok(b)
+    }
+}
+
+impl Drop for Bundle {
+    fn drop(&mut self) {
+        let _ = std::fs::remove_file(&self.path);
+    }
 }
 
 fn apps_api(c: &Client) -> Result<(), String> {

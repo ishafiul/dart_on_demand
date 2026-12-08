@@ -7,10 +7,12 @@
 //! - [`conn`]: state kept per client connection (its app, its app connection).
 //! - [`body`]: the response body wrapper that finishes a request when it ends.
 //! - [`reqlog`]: one log line per request.
+//! - `assets`: an app's static files, served without waking it.
 //!
 //! On several nodes, a router in front would use the same `resolve` rules and
 //! pick a node by the load each node reports.
 
+mod assets;
 pub mod body;
 pub mod conn;
 pub mod forward;

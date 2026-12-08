@@ -1,3 +1,6 @@
+# Static files the node serves without waking the app: / is public/index.html.
+assets = "public"
+
 # The key-value store the notes routes use, as Kv('NOTES').
 [[kv]]
 binding = "NOTES"

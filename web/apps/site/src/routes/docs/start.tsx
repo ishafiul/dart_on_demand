@@ -194,7 +194,19 @@ curl -X POST https://demo.craftiq.studio/count/visits  # {"name":"visits","count
         .
       </P>
 
-      <Note title="Already have a Shelf, Relic, Dart Frog or Serverpod app?">
+      <H2 id="static">8. Add static files</H2>
+      <P>
+        Pages, a favicon, images or CSS go in a folder named in <C>app.toml</C>:
+      </P>
+      <Code>{`assets = "public"`}</Code>
+      <P>
+        <C>dod deploy</C> uploads the folder with your app. The server sends{" "}
+        <C>public/favicon.ico</C> for <C>/favicon.ico</C> and <C>public/index.html</C> for{" "}
+        <C>/</C> without waking your app. Other requests, and paths with no file, still go to
+        your app.
+      </P>
+
+      <Note title="Already have a Shelf, Relic, Dart Frog, Dox or Serverpod app?">
         It runs too, usually with one line changed. KV and durable objects work the same in any
         framework. See the{" "}
         <a

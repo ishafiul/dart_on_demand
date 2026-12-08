@@ -76,7 +76,8 @@ struct Forwarded {
     in_flight: InFlight,
 }
 
-/// An error response, and the app label for its log line.
+/// A response the node makes itself (an error, or a static file), and the
+/// app label for its log line.
 pub(super) type Fail = (String, Response<Full<Bytes>>);
 
 pub(super) fn not_found(node: &Node, name: &str) -> Response<Full<Bytes>> {
@@ -112,6 +113,9 @@ async fn route(node: &Node, ctx: &ConnCtx, req: Request<Incoming>, rl: &mut ReqL
     };
     app.counters.requests.fetch_add(1, Ordering::Relaxed);
     rl.known = true;
+    if let Some(resp) = super::assets::serve(node, name, &req, rl).await {
+        return Err((name.to_string(), resp));
+    }
 
     let deadline = tokio::time::Instant::now() + node.cfg.request_timeout;
     let mut req = req;

@@ -96,6 +96,66 @@ fn snapshot(tag: &str) -> (Vec<u8>, String) {
     (data, sha)
 }
 
+/// A bundle of static files, packed as `dod deploy` packs it.
+fn bundle(files: &[(&str, &str)]) -> (Vec<u8>, String) {
+    let dir = tempfile::tempdir().unwrap();
+    for (path, body) in files {
+        let p = dir.path().join("site").join(path);
+        std::fs::create_dir_all(p.parent().unwrap()).unwrap();
+        std::fs::write(p, body).unwrap();
+    }
+    let out = dir.path().join("site.tar");
+    store::assets::pack(&dir.path().join("site"), &out).unwrap();
+    let data = std::fs::read(out).unwrap();
+    let sha = Sha256::digest(&data).iter().map(|b| format!("{b:02x}")).collect();
+    (data, sha)
+}
+
+#[tokio::test]
+async fn deploy_with_static_files() {
+    let (api, admin) = setup(1 << 20).await;
+    let bob = api.user(&admin, "bob@example.com").await;
+    let carol = api.user(&admin, "carol@example.com").await;
+    let (v1, sha1) = snapshot("one");
+    api.upload("bob", &bob, &sha1, &v1).await;
+    let (site, site_sha) = bundle(&[("index.html", "<h1>hi</h1>"), ("css/site.css", "body{}")]);
+    let put = |team: &'static str, token: String, sha: String, data: Vec<u8>| {
+        let api = &api;
+        async move {
+            let path = format!("/v1/teams/{team}/assets/{sha}");
+            api.call(Method::PUT, &path, Some(&token), Body::from(data), "application/x-tar").await
+        }
+    };
+
+    // Checked like builds: the hash, the team, and what's inside.
+    assert_eq!(put("bob", bob.clone(), sha1.clone(), site.clone()).await.0, StatusCode::BAD_REQUEST);
+    assert_eq!(put("bob", carol.clone(), site_sha.clone(), site.clone()).await.0, StatusCode::NOT_FOUND);
+    let junk = b"not a tar at all, just text".repeat(40);
+    let junk_sha: String = Sha256::digest(&junk).iter().map(|b| format!("{b:02x}")).collect();
+    let (s, e) = put("bob", bob.clone(), junk_sha, junk).await;
+    assert_eq!(s, StatusCode::BAD_REQUEST, "{e}");
+    assert!(e["error"].as_str().unwrap().starts_with("bad assets"), "{e}");
+
+    let path = format!("/v1/teams/bob/assets/{site_sha}");
+    assert_eq!(api.get(&path, &bob).await.0, StatusCode::NOT_FOUND);
+    let (s, a) = put("bob", bob.clone(), site_sha.clone(), site.clone()).await;
+    assert_eq!((s, a["files"].as_i64()), (StatusCode::OK, Some(2)), "{a}");
+    assert_eq!(api.get(&path, &bob).await.0, StatusCode::OK);
+    assert!(api.bucket.has_assets(&site_sha).unwrap());
+
+    // Carol can't serve bob's files, even knowing their hash.
+    api.upload("carol", &carol, &sha1, &v1).await;
+    let (s, _) = api.send(Method::POST, "/v1/apps/shop/deploys", &carol, json!({ "build": sha1, "assets": site_sha })).await;
+    assert_eq!(s, StatusCode::NOT_FOUND);
+
+    let (s, d) = api.send(Method::POST, "/v1/apps/site/deploys", &bob, json!({ "build": sha1, "assets": site_sha })).await;
+    assert_eq!(s, StatusCode::CREATED, "{d}");
+    let live = api.bucket.current("site").unwrap().unwrap();
+    assert_eq!(live.assets, site_sha);
+    let (_, versions) = api.get("/v1/apps/site/versions", &bob).await;
+    assert_eq!(versions[0]["assets"].as_str(), Some(site_sha.as_str()));
+}
+
 #[tokio::test]
 async fn tokens_sign_in() {
     let (api, admin) = setup(1 << 20).await;

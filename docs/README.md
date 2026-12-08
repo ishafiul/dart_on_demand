@@ -10,6 +10,7 @@
 **Building apps**
 - [Your app: frameworks and settings](apps.md): Shelf, Relic, Dart Frog, Dox, Serverpod, plain `dart:io`
 - [Deploying with dod](deploying.md): deploy, versions, rollback
+- [Static files](static-files.md): HTML, favicons, images, served without waking the app
 - [Env and secrets](secrets.md): `dod env`, encrypted and write-only
 - [Storing data (KV)](kv.md): key-value stores for your app
 - [Durable objects and WebSockets](durable-objects.md): exact state, alarms, sleeping sockets

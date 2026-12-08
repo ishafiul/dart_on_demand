@@ -29,6 +29,7 @@ import type {
 } from '@tanstack/react-query';
 
 import {
+  AssetsDto,
   BuildDto
 } from '../model';
 import type {
@@ -80,7 +81,257 @@ const withQueryKey = <T extends object, K>(query: T, queryKey: K): T & { queryKe
   return result;
 };
 
-export const getGetBuildUrl = (team: string,
+export const getGetAssetsUrl = (team: string,
+    sha256: string,) => {
+
+
+
+
+  return `/v1/teams/${team}/assets/${sha256}`
+}
+
+/**
+ * @summary Whether the team already uploaded this bundle of static files.
+ */
+export const getAssets = async (team: string,
+    sha256: string, options?: Parameters<typeof apiFetch>[1]): Promise<AssetsDto> => {
+
+  return apiFetch<AssetsDto>(getGetAssetsUrl(team,sha256),
+  {
+    ...options,
+    method: 'GET'
+
+    ,
+    schema: AssetsDto
+  }
+);}
+
+
+
+
+
+export const getGetAssetsQueryKey = (team: string,
+    sha256: string,) => {
+    return [
+    `/v1/teams/${team}/assets/${sha256}`
+    ] as const;
+    }
+
+
+export const getGetAssetsQueryOptions = <TData = Awaited<ReturnType<typeof getAssets>>, TError = ErrorType<ErrorBody>>(team: string,
+    sha256: string, options?: { query?:Partial<UseQueryOptions<Awaited<ReturnType<typeof getAssets>>, TError, TData>>, request?: SecondParameter<typeof apiFetch>}
+) => {
+
+const {query: queryOptions, request: requestOptions} = options ?? {};
+
+  const queryKey =  queryOptions?.queryKey ?? getGetAssetsQueryKey(team,sha256);
+
+
+
+    const queryFn: QueryFunction<Awaited<ReturnType<typeof getAssets>>> = ({ signal }) => getAssets(team,sha256, { signal, ...requestOptions });
+
+
+
+
+
+   return  { queryKey, queryFn, enabled: team !== null && team !== undefined && sha256 !== null && sha256 !== undefined, ...queryOptions} as UseQueryOptions<Awaited<ReturnType<typeof getAssets>>, TError, TData> & { queryKey: DataTag<QueryKey, TData, TError> }
+}
+
+export type GetAssetsQueryResult = NonNullable<Awaited<ReturnType<typeof getAssets>>>
+export type GetAssetsQueryError = ErrorType<ErrorBody>
+
+
+/** @summary Whether the team already uploaded this bundle of static files. */
+export function useGetAssets<TData = Awaited<ReturnType<typeof getAssets>>, TError = ErrorType<ErrorBody>>(
+ team: string,
+    sha256: string, options: { query:Partial<UseQueryOptions<Awaited<ReturnType<typeof getAssets>>, TError, TData>> & Pick<
+        DefinedInitialDataOptions<
+          Awaited<ReturnType<typeof getAssets>>,
+          TError,
+          Awaited<ReturnType<typeof getAssets>>
+        > , 'initialData'
+      >, request?: SecondParameter<typeof apiFetch>}
+ , queryClient?: QueryClient
+  ):  DefinedUseQueryResult<TData, TError> & { queryKey: DataTag<QueryKey, TData, TError> }
+/** @summary Whether the team already uploaded this bundle of static files. */
+export function useGetAssets<TData = Awaited<ReturnType<typeof getAssets>>, TError = ErrorType<ErrorBody>>(
+ team: string,
+    sha256: string, options?: { query?:Partial<UseQueryOptions<Awaited<ReturnType<typeof getAssets>>, TError, TData>> & Pick<
+        UndefinedInitialDataOptions<
+          Awaited<ReturnType<typeof getAssets>>,
+          TError,
+          Awaited<ReturnType<typeof getAssets>>
+        > , 'initialData'
+      >, request?: SecondParameter<typeof apiFetch>}
+ , queryClient?: QueryClient
+  ):  UseQueryResult<TData, TError> & { queryKey: DataTag<QueryKey, TData, TError> }
+/** @summary Whether the team already uploaded this bundle of static files. */
+export function useGetAssets<TData = Awaited<ReturnType<typeof getAssets>>, TError = ErrorType<ErrorBody>>(
+ team: string,
+    sha256: string, options?: { query?:Partial<UseQueryOptions<Awaited<ReturnType<typeof getAssets>>, TError, TData>>, request?: SecondParameter<typeof apiFetch>}
+ , queryClient?: QueryClient
+  ):  UseQueryResult<TData, TError> & { queryKey: DataTag<QueryKey, TData, TError> }
+/** @summary Whether the team already uploaded this bundle of static files. */
+export function useGetAssets<TData = Awaited<ReturnType<typeof getAssets>>, TError = ErrorType<ErrorBody>>(
+ team: string,
+    sha256: string, options?: { query?:Partial<UseQueryOptions<Awaited<ReturnType<typeof getAssets>>, TError, TData>>, request?: SecondParameter<typeof apiFetch>}
+ , queryClient?: QueryClient
+ ):  UseQueryResult<TData, TError> & { queryKey: DataTag<QueryKey, TData, TError> } {
+
+  const queryOptions = getGetAssetsQueryOptions(team,sha256,options)
+
+  const query = useQuery(queryOptions, queryClient) as  UseQueryResult<TData, TError> & { queryKey: DataTag<QueryKey, TData, TError> };
+
+  return withQueryKey(query, queryOptions.queryKey);
+}
+
+
+
+
+
+
+export const getGetAssetsSuspenseQueryOptions = <TData = Awaited<ReturnType<typeof getAssets>>, TError = ErrorType<ErrorBody>>(team: string,
+    sha256: string, options?: { query?:Partial<UseSuspenseQueryOptions<Awaited<ReturnType<typeof getAssets>>, TError, TData>>, request?: SecondParameter<typeof apiFetch>}
+) => {
+
+const {query: queryOptions, request: requestOptions} = options ?? {};
+
+  const queryKey =  queryOptions?.queryKey ?? getGetAssetsQueryKey(team,sha256);
+
+
+
+    const queryFn: QueryFunction<Awaited<ReturnType<typeof getAssets>>> = ({ signal }) => getAssets(team,sha256, { signal, ...requestOptions });
+
+
+
+
+
+   return  queryOptionsBuilder({ queryKey, ...queryOptions, queryFn: queryOptions?.queryFn ?? queryFn}) as UseSuspenseQueryOptions<Awaited<ReturnType<typeof getAssets>>, TError, TData> & { queryKey: DataTag<QueryKey, TData, TError> } & { throwOnError?: ((this: never, error: TError) => boolean) & { readonly __inferenceOnly: never } }
+}
+
+export type GetAssetsSuspenseQueryResult = NonNullable<Awaited<ReturnType<typeof getAssets>>>
+export type GetAssetsSuspenseQueryError = ErrorType<ErrorBody>
+
+
+/** @summary Whether the team already uploaded this bundle of static files. */
+export function useGetAssetsSuspense<TData = Awaited<ReturnType<typeof getAssets>>, TError = ErrorType<ErrorBody>>(
+ team: string,
+    sha256: string, options: { query:Partial<UseSuspenseQueryOptions<Awaited<ReturnType<typeof getAssets>>, TError, TData>>, request?: SecondParameter<typeof apiFetch>}
+ , queryClient?: QueryClient
+  ):  UseSuspenseQueryResult<TData, TError> & { queryKey: DataTag<QueryKey, TData, TError> }
+/** @summary Whether the team already uploaded this bundle of static files. */
+export function useGetAssetsSuspense<TData = Awaited<ReturnType<typeof getAssets>>, TError = ErrorType<ErrorBody>>(
+ team: string,
+    sha256: string, options?: { query?:Partial<UseSuspenseQueryOptions<Awaited<ReturnType<typeof getAssets>>, TError, TData>>, request?: SecondParameter<typeof apiFetch>}
+ , queryClient?: QueryClient
+  ):  UseSuspenseQueryResult<TData, TError> & { queryKey: DataTag<QueryKey, TData, TError> }
+/** @summary Whether the team already uploaded this bundle of static files. */
+export function useGetAssetsSuspense<TData = Awaited<ReturnType<typeof getAssets>>, TError = ErrorType<ErrorBody>>(
+ team: string,
+    sha256: string, options?: { query?:Partial<UseSuspenseQueryOptions<Awaited<ReturnType<typeof getAssets>>, TError, TData>>, request?: SecondParameter<typeof apiFetch>}
+ , queryClient?: QueryClient
+  ):  UseSuspenseQueryResult<TData, TError> & { queryKey: DataTag<QueryKey, TData, TError> }
+/** @summary Whether the team already uploaded this bundle of static files. */
+export function useGetAssetsSuspense<TData = Awaited<ReturnType<typeof getAssets>>, TError = ErrorType<ErrorBody>>(
+ team: string,
+    sha256: string, options?: { query?:Partial<UseSuspenseQueryOptions<Awaited<ReturnType<typeof getAssets>>, TError, TData>>, request?: SecondParameter<typeof apiFetch>}
+ , queryClient?: QueryClient
+ ):  UseSuspenseQueryResult<TData, TError> & { queryKey: DataTag<QueryKey, TData, TError> } {
+
+  const queryOptions = getGetAssetsSuspenseQueryOptions(team,sha256,options)
+
+  const query = useSuspenseQuery(queryOptions, queryClient) as  UseSuspenseQueryResult<TData, TError> & { queryKey: DataTag<QueryKey, TData, TError> };
+
+  return withQueryKey(query, queryOptions.queryKey);
+}
+
+
+
+
+
+
+export const getUploadAssetsUrl = (team: string,
+    sha256: string,) => {
+
+
+
+
+  return `/v1/teams/${team}/assets/${sha256}`
+}
+
+/**
+ * @summary Upload an app's static files: a tar that `dod deploy` packs from its
+`assets` folder, under its sha256. The server checks the hash, the size
+and every file in it before storing it.
+ */
+export const uploadAssets = async (team: string,
+    sha256: string,
+    uploadAssetsBody: number[], options?: Parameters<typeof apiFetch>[1]): Promise<AssetsDto> => {
+
+  return apiFetch<AssetsDto>(getUploadAssetsUrl(team,sha256),
+  {
+    ...options,
+    method: 'PUT',
+    headers: getHeaders({ 'Content-Type': 'application/x-tar' }, options?.headers),
+    body: JSON.stringify(uploadAssetsBody),
+    schema: AssetsDto
+  }
+);}
+
+
+
+
+
+export const getUploadAssetsMutationKey = () => ['uploadAssets'] as const;
+
+export const getUploadAssetsMutationOptions = <TError = ErrorType<ErrorBody>,
+    TContext = unknown>(options?: { mutation?:UseMutationOptions<Awaited<ReturnType<typeof uploadAssets>>, TError,UploadAssetsMutationVariables, TContext>, request?: SecondParameter<typeof apiFetch>}
+): UseMutationOptions<Awaited<ReturnType<typeof uploadAssets>>, TError,UploadAssetsMutationVariables, TContext> => {
+
+const mutationKey = getUploadAssetsMutationKey();
+const {mutation: mutationOptions, request: requestOptions} = options ?
+      options.mutation && 'mutationKey' in options.mutation && options.mutation.mutationKey ?
+      options
+      : {...options, mutation: {...options.mutation, mutationKey}}
+      : {mutation: { mutationKey, }, request: undefined};
+
+
+
+
+      const mutationFn: MutationFunction<Awaited<ReturnType<typeof uploadAssets>>, UploadAssetsMutationVariables> = (props) => {
+          const {team,sha256,data} = props ?? {};
+
+          return  uploadAssets(team,sha256,data,requestOptions)
+        }
+
+
+
+
+
+
+  return  { mutationFn, ...mutationOptions }}
+
+    export type UploadAssetsMutationResult = NonNullable<Awaited<ReturnType<typeof uploadAssets>>>
+    export type UploadAssetsMutationBody = number[]
+    export type UploadAssetsMutationError = ErrorType<ErrorBody>
+    export type UploadAssetsMutationVariables = {team: string;sha256: string;data: number[]}
+
+    /**
+ * @summary Upload an app's static files: a tar that `dod deploy` packs from its
+`assets` folder, under its sha256. The server checks the hash, the size
+and every file in it before storing it.
+ */
+export const useUploadAssets = <TError = ErrorType<ErrorBody>,
+    TContext = unknown>(options?: { mutation?:UseMutationOptions<Awaited<ReturnType<typeof uploadAssets>>, TError,UploadAssetsMutationVariables, TContext>, request?: SecondParameter<typeof apiFetch>}
+ , queryClient?: QueryClient): UseMutationResult<
+        Awaited<ReturnType<typeof uploadAssets>>,
+        TError,
+        UploadAssetsMutationVariables,
+        TContext
+      > => {
+      return useMutation(getUploadAssetsMutationOptions(options), queryClient);
+    }
+    export const getGetBuildUrl = (team: string,
     sha256: string,) => {
 
 

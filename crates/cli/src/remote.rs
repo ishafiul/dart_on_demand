@@ -344,8 +344,27 @@ impl Client {
         self.must::<serde_json::Value>(r).map(|_| true)
     }
 
-    pub fn deploy(&self, app: &str, team: &str, build: &str, settings: &str) -> Result<Deployed, String> {
-        let body = json!({ "build": build, "settings": settings, "team": team });
+    /// Uploads a bundle of static files unless the team has it. Ok(true) if
+    /// it was uploaded.
+    pub fn upload_assets(&self, team: &str, bundle: &Path, sha: &str) -> Result<bool, String> {
+        let path = format!("/teams/{}/assets/{sha}", seg(team));
+        let have: Option<serde_json::Value> =
+            self.read(self.agent.get(self.url(&path)).header("authorization", &self.auth).call())?;
+        if have.is_some() {
+            return Ok(false);
+        }
+        let data = std::fs::read(bundle).map_err(|e| format!("{}: {e}", bundle.display()))?;
+        let r = self
+            .agent
+            .put(self.url(&path))
+            .header("authorization", &self.auth)
+            .header("content-type", "application/x-tar")
+            .send(&data[..]);
+        self.must::<serde_json::Value>(r).map(|_| true)
+    }
+
+    pub fn deploy(&self, app: &str, team: &str, build: &str, settings: &str, assets: Option<&str>) -> Result<Deployed, String> {
+        let body = json!({ "build": build, "settings": settings, "team": team, "assets": assets });
         self.send("POST", &format!("/apps/{}/deploys", seg(app)), body)
     }
 

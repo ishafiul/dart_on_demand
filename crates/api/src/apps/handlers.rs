@@ -6,7 +6,7 @@ use utoipa_axum::router::OpenApiRouter;
 use utoipa_axum::routes;
 
 use super::model::{
-    AppDto, BuildDto, BuildQuery, DeployRequest, DeployResult, EventDto, RollbackRequest, RollbackResult, VersionDto,
+    AppDto, AssetsDto, BuildDto, BuildQuery, DeployRequest, DeployResult, EventDto, RollbackRequest, RollbackResult, VersionDto,
 };
 use crate::auth::scope::Scope;
 use crate::auth::AuthUser;
@@ -23,6 +23,7 @@ pub fn router() -> OpenApiRouter<AppState> {
         .routes(routes!(remove))
         .routes(routes!(list_events))
         .routes(routes!(get_build, upload_build))
+        .routes(routes!(get_assets, upload_assets))
 }
 
 /// Your teams' apps, with what's live.
@@ -135,4 +136,34 @@ async fn upload_build(
 ) -> ApiResult<Json<BuildDto>> {
     me.require(Scope::AppsDeploy)?;
     Ok(Json(s.apps.upload(&me, &team, &sha, q, body).await?))
+}
+
+/// Whether the team already uploaded this bundle of static files.
+#[utoipa::path(get, path = "/teams/{team}/assets/{sha256}", tag = "builds", security(("token" = [])),
+    params(("team" = String, Path), ("sha256" = String, Path)),
+    responses((status = 200, description = "OK", body = AssetsDto), (status = 404, description = "Not found", body = ErrorBody)))]
+async fn get_assets(
+    me: AuthUser,
+    State(s): State<AppState>,
+    Path((team, sha)): Path<(String, String)>,
+) -> ApiResult<Json<AssetsDto>> {
+    me.require(Scope::AppsRead)?;
+    Ok(Json(s.apps.assets(&me, &team, &sha).await?))
+}
+
+/// Upload an app's static files: a tar that `dod deploy` packs from its
+/// `assets` folder, under its sha256. The server checks the hash, the size
+/// and every file in it before storing it.
+#[utoipa::path(put, path = "/teams/{team}/assets/{sha256}", tag = "builds", security(("token" = [])),
+    params(("team" = String, Path), ("sha256" = String, Path)),
+    request_body(content = Vec<u8>, content_type = "application/x-tar"),
+    responses((status = 200, description = "OK", body = AssetsDto), (status = 400, description = "The request is invalid", body = ErrorBody), (status = 413, description = "Too large", body = ErrorBody)))]
+async fn upload_assets(
+    me: AuthUser,
+    State(s): State<AppState>,
+    Path((team, sha)): Path<(String, String)>,
+    body: Body,
+) -> ApiResult<Json<AssetsDto>> {
+    me.require(Scope::AppsDeploy)?;
+    Ok(Json(s.apps.upload_assets(&me, &team, &sha, body).await?))
 }

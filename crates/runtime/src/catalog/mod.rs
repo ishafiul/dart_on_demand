@@ -97,4 +97,19 @@ pub trait Catalog: Send + Sync {
     fn revision(&self, _name: &str) -> Revision {
         Revision::Unversioned
     }
+    /// The id (sha256) of the app's static files, from memory; None if it
+    /// has none.
+    fn assets(&self, _name: &str) -> Option<String> {
+        None
+    }
+    /// Where static files `id` are on local disk, if they're there already
+    /// (cheap: no disk access).
+    fn assets_ready(&self, _id: &str) -> Option<PathBuf> {
+        None
+    }
+    /// Downloads and unpacks static files `id`, if needed. Blocks: callers
+    /// on the async runtime use `spawn_blocking`.
+    fn fetch_assets(&self, id: &str) -> Result<PathBuf, String> {
+        Err(format!("assets {id}: this catalog has none"))
+    }
 }

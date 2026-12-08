@@ -4,6 +4,7 @@
 pub mod app;
 pub mod app_key;
 pub mod app_minute;
+pub mod asset_bundle;
 pub mod build;
 pub mod event;
 pub mod invite;

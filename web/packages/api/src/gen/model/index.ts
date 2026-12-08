@@ -16,6 +16,7 @@ export * from './appLogHistoryParams.zod';
 export * from './appReport.zod';
 export * from './appStats.zod';
 export * from './appStatsParams.zod';
+export * from './assetsDto.zod';
 export * from './buildDto.zod';
 export * from './changeEnvBody.zod';
 export * from './changes.zod';

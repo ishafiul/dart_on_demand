@@ -1,6 +1,6 @@
 # dox_hello
 
-A [Dox](https://github.com/dartondox/dox) app on the DOD runner: text, JSON with a path parameter (`/hello/<name>`), and notes in the node's key-value store (`PUT /notes/<name>` with `{"text": "..."}`, `GET /notes/<name>`). No runtime SDK needed.
+A [Dox](https://github.com/dartondox/dox) app on the DOD runner: a static home page and icon in `public/` (`assets = "public"` in `app.toml`: the node serves them without waking the app), JSON with a path parameter (`/hello/<name>`), and notes in the node's key-value store (`PUT /notes/<name>` with `{"text": "..."}`, `GET /notes/<name>`). No runtime SDK needed.
 
 Dox opens its server through a binder the app can give it (`CustomServer`). `bin/server.dart` gives one that serves on the app's private Unix socket (`APP_SOCKET`) with `dart:io`, so it runs with one isolate. Dox's own native server (`dox_http_native`) isn't used: its Rust library isn't on the node.
 

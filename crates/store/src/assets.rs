@@ -1,0 +1,267 @@
+//! An app's static files: a folder (`assets = "public"` in `app.toml`) that
+//! `dod deploy` packs into one bundle next to the build. Nodes serve the
+//! files themselves, without waking the app.
+//!
+//! A bundle is a plain tar of regular files, made the same way every time
+//! (sorted, no owners, times or modes), so the same folder always gives the
+//! same bundle and hash, and is uploaded once.
+
+use std::fs::File;
+use std::io::{BufWriter, Read, Write};
+use std::path::{Component, Path, PathBuf};
+
+/// Most files in one bundle.
+pub const MAX_FILES: usize = 10_000;
+/// Largest single file.
+pub const MAX_FILE: u64 = 25 << 20;
+/// Largest bundle, all files together.
+pub const MAX_BUNDLE: u64 = 100 << 20;
+
+/// What [`pack`] put in a bundle.
+#[derive(Debug, PartialEq, Eq)]
+pub struct Packed {
+    pub files: usize,
+    /// The files' bytes, without the tar's own.
+    pub bytes: u64,
+}
+
+/// A file path inside a bundle, `css/site.css`: relative, `/`-separated,
+/// with no empty, `.` or `..` part, no `\` and no NUL. URLs map onto these,
+/// so nothing that could reach outside the folder passes.
+pub fn valid_path(p: &str) -> bool {
+    !p.is_empty()
+        && p.len() <= 1024
+        && !p.contains(['\\', '\0'])
+        && p.split('/').all(|part| !part.is_empty() && part != "." && part != "..")
+}
+
+/// Hidden files and folders (`.git`, `.DS_Store`) stay out of a bundle, all
+/// but `.well-known`, which sites need for things like domain checks.
+fn skipped(name: &str) -> bool {
+    name.starts_with('.') && name != ".well-known"
+}
+
+/// The files under `dir`, as (path in the bundle, file), sorted by path.
+fn list(dir: &Path) -> Result<Vec<(String, PathBuf)>, String> {
+    let mut out = Vec::new();
+    let mut stack = vec![(String::new(), dir.to_path_buf())];
+    while let Some((prefix, d)) = stack.pop() {
+        let entries = std::fs::read_dir(&d).map_err(|e| format!("{}: {e}", d.display()))?;
+        for e in entries {
+            let e = e.map_err(|e| format!("{}: {e}", d.display()))?;
+            let name = e.file_name().into_string().map_err(|n| format!("{}: the name {n:?} isn't UTF-8", d.display()))?;
+            if skipped(&name) {
+                continue;
+            }
+            let path = if prefix.is_empty() { name } else { format!("{prefix}/{name}") };
+            let ft = e.file_type().map_err(|err| format!("{}: {err}", e.path().display()))?;
+            if ft.is_symlink() {
+                return Err(format!("{}: links aren't supported in assets; copy the file in", e.path().display()));
+            } else if ft.is_dir() {
+                stack.push((path, e.path()));
+            } else if ft.is_file() {
+                if !valid_path(&path) {
+                    return Err(format!("{}: can't be served under that name", e.path().display()));
+                }
+                out.push((path, e.path()));
+            }
+        }
+    }
+    out.sort();
+    Ok(out)
+}
+
+/// Packs the files under `dir` into the bundle `out`.
+pub fn pack(dir: &Path, out: &Path) -> Result<Packed, String> {
+    if !dir.is_dir() {
+        return Err(format!("{}: no such folder", dir.display()));
+    }
+    let files = list(dir)?;
+    if files.len() > MAX_FILES {
+        return Err(format!("{}: {} files, at most {MAX_FILES} can be served", dir.display(), files.len()));
+    }
+    let f = File::create(out).map_err(|e| format!("{}: {e}", out.display()))?;
+    let mut tar = tar::Builder::new(BufWriter::new(f));
+    let mut bytes = 0u64;
+    for (path, file) in &files {
+        let src = File::open(file).map_err(|e| format!("{}: {e}", file.display()))?;
+        let size = src.metadata().map_err(|e| format!("{}: {e}", file.display()))?.len();
+        if size > MAX_FILE {
+            return Err(format!("{}: {} MB, files can be at most {} MB", file.display(), size >> 20, MAX_FILE >> 20));
+        }
+        bytes += size;
+        if bytes > MAX_BUNDLE {
+            return Err(format!("{}: more than {} MB of files", dir.display(), MAX_BUNDLE >> 20));
+        }
+        let mut h = tar::Header::new_gnu();
+        h.set_entry_type(tar::EntryType::Regular);
+        h.set_size(size);
+        h.set_mode(0o644);
+        h.set_mtime(0);
+        h.set_uid(0);
+        h.set_gid(0);
+        tar.append_data(&mut h, path, src.take(size)).map_err(|e| format!("{}: {e}", file.display()))?;
+    }
+    let mut w = tar.into_inner().map_err(|e| format!("{}: {e}", out.display()))?;
+    w.flush().map_err(|e| format!("{}: {e}", out.display()))?;
+    Ok(Packed { files: files.len(), bytes })
+}
+
+/// Unpacks a bundle into `dest`, which must not exist yet. Takes only
+/// regular files with [`valid_path`] names, within the limits; anything else
+/// fails the whole bundle.
+pub fn unpack(bundle: &Path, dest: &Path) -> Result<Packed, String> {
+    let f = File::open(bundle).map_err(|e| format!("{}: {e}", bundle.display()))?;
+    std::fs::create_dir(dest).map_err(|e| format!("{}: {e}", dest.display()))?;
+    let mut tar = tar::Archive::new(f);
+    let (mut files, mut bytes) = (0usize, 0u64);
+    for entry in tar.entries().map_err(|e| format!("{}: {e}", bundle.display()))? {
+        let mut entry = entry.map_err(|e| format!("{}: {e}", bundle.display()))?;
+        let path = entry.path().map_err(|e| format!("{}: {e}", bundle.display()))?.to_string_lossy().into_owned();
+        if entry.header().entry_type() != tar::EntryType::Regular || !valid_path(&path) {
+            return Err(format!("{}: {path:?} isn't a file that can be served", bundle.display()));
+        }
+        let size = entry.size();
+        files += 1;
+        bytes += size;
+        if files > MAX_FILES || size > MAX_FILE || bytes > MAX_BUNDLE {
+            return Err(format!("{}: over the limits for assets", bundle.display()));
+        }
+        let to = dest.join(&path);
+        // valid_path already rules this out; checked again where it counts.
+        if !to.components().skip(dest.components().count()).all(|c| matches!(c, Component::Normal(_))) {
+            return Err(format!("{}: {path:?} is outside the folder", bundle.display()));
+        }
+        if let Some(parent) = to.parent() {
+            std::fs::create_dir_all(parent).map_err(|e| format!("{}: {e}", parent.display()))?;
+        }
+        let mut out = File::create(&to).map_err(|e| format!("{}: {e}", to.display()))?;
+        let copied = std::io::copy(&mut (&mut entry).take(size), &mut out).map_err(|e| format!("{}: {e}", to.display()))?;
+        if copied != size {
+            return Err(format!("{}: {path:?} is cut short", bundle.display()));
+        }
+    }
+    Ok(Packed { files, bytes })
+}
+
+/// The `content-type` for a file, by its extension.
+pub fn content_type(path: &str) -> &'static str {
+    let ext = path.rsplit_once('.').map(|(_, e)| e.to_ascii_lowercase()).unwrap_or_default();
+    match ext.as_str() {
+        "html" | "htm" => "text/html; charset=utf-8",
+        "css" => "text/css; charset=utf-8",
+        "js" | "mjs" => "text/javascript; charset=utf-8",
+        "json" | "map" => "application/json",
+        "webmanifest" => "application/manifest+json",
+        "txt" | "md" => "text/plain; charset=utf-8",
+        "csv" => "text/csv; charset=utf-8",
+        "xml" => "application/xml",
+        "yaml" | "yml" => "application/yaml",
+        "svg" => "image/svg+xml",
+        "png" => "image/png",
+        "jpg" | "jpeg" => "image/jpeg",
+        "gif" => "image/gif",
+        "webp" => "image/webp",
+        "avif" => "image/avif",
+        "ico" => "image/x-icon",
+        "woff" => "font/woff",
+        "woff2" => "font/woff2",
+        "ttf" => "font/ttf",
+        "otf" => "font/otf",
+        "wasm" => "application/wasm",
+        "pdf" => "application/pdf",
+        "mp4" => "video/mp4",
+        "webm" => "video/webm",
+        "mp3" => "audio/mpeg",
+        "ogg" => "audio/ogg",
+        "wav" => "audio/wav",
+        "zip" => "application/zip",
+        _ => "application/octet-stream",
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn dir(tag: &str) -> PathBuf {
+        let d = std::env::temp_dir().join(format!("assets-test-{tag}-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&d);
+        std::fs::create_dir_all(&d).unwrap();
+        d
+    }
+
+    fn write(root: &Path, path: &str, body: &str) {
+        let p = root.join(path);
+        std::fs::create_dir_all(p.parent().unwrap()).unwrap();
+        std::fs::write(p, body).unwrap();
+    }
+
+    #[test]
+    fn packs_the_same_folder_the_same_way() {
+        let root = dir("pack");
+        let site = root.join("public");
+        write(&site, "index.html", "<h1>hi</h1>");
+        write(&site, "css/site.css", "body{}");
+        write(&site, ".well-known/security.txt", "Contact: x");
+        write(&site, ".DS_Store", "junk");
+        write(&site, ".git/HEAD", "ref");
+
+        let (a, b) = (root.join("a.tar"), root.join("b.tar"));
+        assert_eq!(pack(&site, &a).unwrap(), Packed { files: 3, bytes: 27 });
+        // Newer times on disk: still the same bundle.
+        let later = std::time::SystemTime::now() + std::time::Duration::from_secs(60);
+        File::options().append(true).open(site.join("index.html")).unwrap().set_modified(later).unwrap();
+        pack(&site, &b).unwrap();
+        assert_eq!(std::fs::read(&a).unwrap(), std::fs::read(&b).unwrap());
+
+        let out = root.join("out");
+        assert_eq!(unpack(&a, &out).unwrap(), Packed { files: 3, bytes: 27 });
+        assert_eq!(std::fs::read_to_string(out.join("css/site.css")).unwrap(), "body{}");
+        assert!(out.join(".well-known/security.txt").is_file());
+        assert!(!out.join(".DS_Store").exists() && !out.join(".git").exists());
+        assert!(unpack(&a, &out).is_err(), "the folder exists already");
+        std::fs::remove_dir_all(root).unwrap();
+    }
+
+    #[test]
+    fn refuses_what_could_escape() {
+        let root = dir("escape");
+        for bad in ["", "/etc/passwd", "a/../b", "a//b", "./a", "a\\b", "..", "a\0b"] {
+            assert!(!valid_path(bad), "{bad:?}");
+        }
+        assert!(valid_path("index.html") && valid_path(".well-known/x") && valid_path("a/b/c.js"));
+
+        // A tar with "../x" in it: refused, and nothing is written outside.
+        let bundle = root.join("bad.tar");
+        let mut tar = tar::Builder::new(File::create(&bundle).unwrap());
+        let mut h = tar::Header::new_gnu();
+        h.set_size(1);
+        h.set_entry_type(tar::EntryType::Regular);
+        let name = b"../evil";
+        h.as_gnu_mut().unwrap().name[..name.len()].copy_from_slice(name);
+        h.set_cksum();
+        tar.append(&h, &b"x"[..]).unwrap();
+        tar.finish().unwrap();
+        drop(tar);
+        assert!(unpack(&bundle, &root.join("out")).is_err());
+        assert!(!root.join("evil").exists());
+
+        #[cfg(unix)]
+        {
+            let site = root.join("site");
+            std::fs::create_dir_all(&site).unwrap();
+            std::os::unix::fs::symlink("/etc/passwd", site.join("passwd")).unwrap();
+            assert!(pack(&site, &root.join("s.tar")).unwrap_err().contains("links"));
+        }
+        std::fs::remove_dir_all(root).unwrap();
+    }
+
+    #[test]
+    fn content_types() {
+        assert_eq!(content_type("index.html"), "text/html; charset=utf-8");
+        assert_eq!(content_type("a/B.SVG"), "image/svg+xml");
+        assert_eq!(content_type("favicon.ico"), "image/x-icon");
+        assert_eq!(content_type("LICENSE"), "application/octet-stream");
+    }
+}

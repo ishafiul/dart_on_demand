@@ -1003,7 +1003,7 @@
         "tags": [
           "users"
         ],
-        "summary": "Ask for an account (no sign-in): the server's admins get an email with\nwho asked and how to add them. 503 when the server doesn't send email.",
+        "summary": "Ask for an account (no sign-in): the server's admins get an email with\nwho asked and how to add them. 503 when the server doesn't send email.\nPages on `API_SITE_ORIGINS` may call it from the browser.",
         "operationId": "request_invite",
         "requestBody": {
           "content": {
@@ -1672,6 +1672,137 @@
           },
           "409": {
             "description": "Conflicts with the current state",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "token": []
+          }
+        ]
+      }
+    },
+    "/v1/teams/{team}/assets/{sha256}": {
+      "get": {
+        "tags": [
+          "builds"
+        ],
+        "summary": "Whether the team already uploaded this bundle of static files.",
+        "operationId": "get_assets",
+        "parameters": [
+          {
+            "name": "team",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "sha256",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "OK",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/AssetsDto"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "Not found",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "token": []
+          }
+        ]
+      },
+      "put": {
+        "tags": [
+          "builds"
+        ],
+        "summary": "Upload an app's static files: a tar that `dod deploy` packs from its\n`assets` folder, under its sha256. The server checks the hash, the size\nand every file in it before storing it.",
+        "operationId": "upload_assets",
+        "parameters": [
+          {
+            "name": "team",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "sha256",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/x-tar": {
+              "schema": {
+                "type": "array",
+                "items": {
+                  "type": "integer",
+                  "format": "int32",
+                  "minimum": 0
+                }
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "description": "OK",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/AssetsDto"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "The request is invalid",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
+          "413": {
+            "description": "Too large",
             "content": {
               "application/json": {
                 "schema": {
@@ -2694,6 +2825,33 @@
           }
         }
       },
+      "AssetsDto": {
+        "type": "object",
+        "description": "A bundle of static files a team uploaded.",
+        "required": [
+          "sha256",
+          "size",
+          "files",
+          "uploaded_at"
+        ],
+        "properties": {
+          "files": {
+            "type": "integer",
+            "format": "int64"
+          },
+          "sha256": {
+            "type": "string"
+          },
+          "size": {
+            "type": "integer",
+            "format": "int64"
+          },
+          "uploaded_at": {
+            "type": "string",
+            "format": "date-time"
+          }
+        }
+      },
       "BuildDto": {
         "type": "object",
         "required": [
@@ -2897,6 +3055,13 @@
           "build"
         ],
         "properties": {
+          "assets": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "sha256 of a bundle of static files this team uploaded, served with\nthis version. None: no static files."
+          },
           "build": {
             "type": "string",
             "description": "sha256 of a build this team uploaded."
@@ -4426,6 +4591,13 @@
           "settings"
         ],
         "properties": {
+          "assets": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "sha256 of its static files' bundle, if it has one."
+          },
           "build": {
             "type": "string",
             "description": "sha256 of the build."

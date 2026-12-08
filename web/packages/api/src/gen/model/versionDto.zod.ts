@@ -11,6 +11,7 @@ export const versionDtoSizeMin = 0;
 
 
 export const VersionDto = zod.object({
+  "assets": zod.string().nullish().describe('sha256 of its static files\' bundle, if it has one.'),
   "build": zod.string().describe('sha256 of the build.'),
   "dart": zod.string(),
   "deployed_at": zod.iso.datetime({"offset":true}),

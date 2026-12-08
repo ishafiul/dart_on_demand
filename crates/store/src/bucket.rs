@@ -4,6 +4,7 @@
 //!
 //! ```text
 //! builds/<sha256>.aot              a build, stored once by its hash
+//! assets/<sha256>.tar              static files (`store::assets`), also by hash
 //! apps/<name>/versions/<v>.json    a deployed version: build + settings
 //! apps/<name>/current.json         the live version (a copy of one above)
 //! ```
@@ -56,6 +57,20 @@ pub struct Manifest {
     /// revision restarts the app. The values are never in the bucket.
     #[serde(default, skip_serializing_if = "is_zero")]
     pub secrets: u64,
+    /// sha256 of its static files' bundle, hex; empty for none. Nodes serve
+    /// those files without starting the app.
+    #[serde(default, skip_serializing_if = "String::is_empty")]
+    pub assets: String,
+    /// The bundle's size.
+    #[serde(default, skip_serializing_if = "is_zero")]
+    pub assets_size: u64,
+}
+
+/// A bundle of static files to deploy with a build: its sha256 and size.
+#[derive(Clone, Debug, PartialEq)]
+pub struct Assets {
+    pub sha: String,
+    pub size: u64,
 }
 
 fn is_zero(n: &u64) -> bool {
@@ -112,6 +127,9 @@ fn version_key(app: &str, v: &str) -> String {
 }
 fn build_key(sha: &str) -> String {
     format!("builds/{sha}.aot")
+}
+fn assets_key(sha: &str) -> String {
+    format!("assets/{sha}.tar")
 }
 
 fn check_app(app: &str) -> Result<(), String> {
@@ -240,7 +258,7 @@ impl Bucket {
         check_app(app)?;
         parse_settings(settings, &Limits::default()).map_err(|e| format!("settings: {e}"))?;
         let (build, size, uploaded) = self.upload_build(aot)?;
-        let mut d = self.publish(app, &build, size, settings, built, None)?;
+        let mut d = self.publish(app, &build, size, settings, built, None, None)?;
         d.uploaded = uploaded;
         Ok(d)
     }
@@ -259,6 +277,33 @@ impl Bucket {
         Ok((build, size, uploaded))
     }
 
+    /// Stores a bundle of static files under its hash, unless the bucket has
+    /// it. Returns (sha256, size, uploaded).
+    pub fn upload_assets(&self, bundle: &Path) -> Result<(String, u64, bool), String> {
+        let (sha, size) = sha256_file(bundle)?;
+        self.store.prepare()?;
+        let key = assets_key(&sha);
+        let uploaded = !self.store.exists(&key)?;
+        if uploaded {
+            self.store.put_file(&key, bundle)?;
+        }
+        Ok((sha, size, uploaded))
+    }
+
+    /// True if the bucket has the static files' bundle with this sha256.
+    pub fn has_assets(&self, sha: &str) -> Result<bool, String> {
+        if !is_sha256(sha) {
+            return Err(format!("bad assets id {sha:?}: want a sha256 in hex"));
+        }
+        self.store.exists(&assets_key(sha))
+    }
+
+    /// Downloads a bundle of static files to `dest`. Ok(false) if the bucket
+    /// doesn't have it.
+    pub fn fetch_assets(&self, sha: &str, dest: &Path) -> Result<bool, String> {
+        self.store.fetch(&assets_key(sha), dest)
+    }
+
     /// True if the bucket has the build with this sha256.
     pub fn has_build(&self, sha: &str) -> Result<bool, String> {
         if !is_sha256(sha) {
@@ -270,6 +315,8 @@ impl Bucket {
     /// Makes a stored build live with `settings`: writes the version, then
     /// switches `current.json` to it. `uploaded` in the result is false.
     /// `secrets` is the app's secrets revision; None keeps the live one's.
+    /// `assets` are its static files, already in the bucket.
+    #[allow(clippy::too_many_arguments)]
     pub fn publish(
         &self,
         app: &str,
@@ -278,16 +325,27 @@ impl Bucket {
         settings: &str,
         built: &Built,
         secrets: Option<u64>,
+        assets: Option<&Assets>,
     ) -> Result<Deployed, String> {
         check_app(app)?;
         parse_settings(settings, &Limits::default()).map_err(|e| format!("settings: {e}"))?;
         if !self.has_build(build)? {
             return Err(format!("build {} is not in the bucket", &build[..12]));
         }
+        if let Some(a) = assets {
+            if !self.has_assets(&a.sha)? {
+                return Err(format!("assets {} are not in the bucket", &a.sha[..12]));
+            }
+        }
         let mut h = Sha256::new();
         h.update(build.as_bytes());
         h.update(b"\n");
         h.update(settings.as_bytes());
+        // Only when there are some, so versions without keep their ids.
+        if let Some(a) = assets {
+            h.update(b"\nassets ");
+            h.update(a.sha.as_bytes());
+        }
         let version = hex(&h.finalize())[..12].to_string();
 
         let previous = self.current(app)?;
@@ -301,6 +359,8 @@ impl Bucket {
             dart: built.dart.clone(),
             target: built.target.clone(),
             secrets: secrets.unwrap_or_else(|| previous.as_ref().map_or(0, |p| p.secrets)),
+            assets: assets.map(|a| a.sha.clone()).unwrap_or_default(),
+            assets_size: assets.map_or(0, |a| a.size),
         };
         let body = serde_json::to_vec_pretty(&manifest).map_err(|e| e.to_string())?;
         self.store.put(&version_key(app, &manifest.version), &body)?;
@@ -329,6 +389,9 @@ impl Bucket {
         };
         if !self.store.exists(&build_key(&target.build))? {
             return Err(format!("build {} of version {} is missing from the bucket", &target.build[..12], target.version));
+        }
+        if !target.assets.is_empty() && !self.has_assets(&target.assets)? {
+            return Err(format!("assets {} of version {} are missing from the bucket", &target.assets[..12], target.version));
         }
         let mut target = target.clone();
         target.secrets = secrets.unwrap_or_else(|| current.as_ref().map_or(target.secrets, |c| c.secrets));
@@ -429,6 +492,32 @@ mod tests {
         assert!(b.remove("hello").unwrap());
         assert!(!b.remove("hello").unwrap());
         assert_eq!(b.apps().unwrap(), vec!["other"]);
+        std::fs::remove_dir_all(root).unwrap();
+    }
+
+    #[test]
+    fn assets_go_with_a_version() {
+        let (b, root) = setup("assets");
+        let v1 = snapshot(&root, "v1.aot", b"one");
+        let bundle = root.join("site.tar");
+        std::fs::write(&bundle, b"not checked here").unwrap();
+        let plain = b.deploy("site", &v1, "").unwrap().manifest;
+        assert!(plain.assets.is_empty());
+
+        let (sha, size, uploaded) = b.upload_assets(&bundle).unwrap();
+        assert!(uploaded && !b.upload_assets(&bundle).unwrap().2);
+        assert!(b.has_assets(&sha).unwrap());
+        let a = Assets { sha: sha.clone(), size };
+        let with = b.publish("site", &plain.build, plain.size, "", &Built::default(), None, Some(&a)).unwrap().manifest;
+        assert_eq!((with.assets.as_str(), with.assets_size), (sha.as_str(), size));
+        assert_ne!(with.version, plain.version, "other files: another version");
+        let fetched = root.join("fetched.tar");
+        assert!(b.fetch_assets(&sha, &fetched).unwrap());
+        assert_eq!(std::fs::read(fetched).unwrap(), b"not checked here");
+
+        let missing = Assets { sha: "0".repeat(64), size: 1 };
+        let err = b.publish("site", &plain.build, plain.size, "", &Built::default(), None, Some(&missing)).unwrap_err();
+        assert!(err.contains("not in the bucket"), "{err}");
         std::fs::remove_dir_all(root).unwrap();
     }
 

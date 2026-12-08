@@ -16,6 +16,7 @@ dod login                             # opens the browser to sign in
 cd examples/shelf_hello && dod deploy # build this Dart project, upload it, make it live
 dod deploy examples/hello --name greet
 dod deploy --settings prod.toml       # limits/env; default: app.toml in the project
+                                      # assets = "public" in it ships static files (static-files.md)
 dod deploy apps/hello.aot             # an already built snapshot (name: hello)
 dod build                             # build only: .dart_tool/dod/<name>.aot
 dod apps                              # live version of each app
