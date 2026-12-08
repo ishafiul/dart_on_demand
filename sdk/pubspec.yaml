@@ -7,4 +7,4 @@ environment:
 dependencies:
   # Exactly the version the platform ships the native library for (build.sh
   # and install.sh fetch it): a newer one needs a newer library (its ABI).
-  rust_http: 0.1.0-dev.9
+  rust_http: 0.1.0-dev.10
