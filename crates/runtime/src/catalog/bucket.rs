@@ -8,7 +8,8 @@
 //! while the service is unreachable. Without one, it re-reads everything
 //! every `RUNTIME_DEPLOY_POLL`. Each read is an S3/R2 request, which R2 bills.
 //! On a cold start it reads the app's `current.json` and downloads the build
-//! into a local cache keyed by hash, checking the hash.
+//! into a local cache keyed by hash, checking the hash. An app's static
+//! files are downloaded the same way, and unpacked into `<cache>/assets/<sha256>/`.
 
 use std::collections::HashMap;
 use std::path::PathBuf;
@@ -40,6 +41,10 @@ pub struct BucketCatalog {
     removals: std::sync::OnceLock<Arc<dyn Removals>>,
     /// The whole bucket was read at least once.
     loaded: std::sync::atomic::AtomicBool,
+    /// Static files unpacked on disk, by id: requests check this, not the disk.
+    assets_ready: RwLock<std::collections::HashSet<String>>,
+    /// One download of each bundle at a time.
+    assets_fetching: std::sync::Mutex<()>,
 }
 
 static TMP_SEQ: AtomicU64 = AtomicU64::new(0);
@@ -73,6 +78,8 @@ impl BucketCatalog {
                 secrets,
                 removals: Default::default(),
                 loaded: Default::default(),
+                assets_ready: Default::default(),
+                assets_fetching: Default::default(),
             });
         // The bucket server may come up after the node: start anyway, the poller retries.
         if let Err(e) = c.refresh(false) {
@@ -298,6 +305,30 @@ impl BucketCatalog {
             .filter(|(_, m)| self.check_compatible(m).is_ok() && !self.has_build(m))
             .map(|(a, m)| (a.clone(), m.clone()))
             .collect();
+        let assets: Vec<(String, Manifest)> = self
+            .index
+            .read()
+            .unwrap()
+            .iter()
+            .filter(|(_, m)| !m.assets.is_empty() && !self.assets_ready.read().unwrap().contains(&m.assets))
+            .map(|(a, m)| (a.clone(), m.clone()))
+            .collect();
+        for (app, m) in assets {
+            let t0 = std::time::Instant::now();
+            match self.fetch_assets(&m.assets) {
+                Ok(_) => log(
+                    Event::Info,
+                    &app,
+                    format!(
+                        "static files {} ready ({}) in {}",
+                        &m.assets[..12],
+                        crate::telemetry::format::mb(m.assets_size),
+                        crate::telemetry::format::ms(t0.elapsed())
+                    ),
+                ),
+                Err(e) => log(Event::Warn, &app, format!("{e}; they download on the next request for one")),
+            }
+        }
         for (app, m) in missing {
             let t0 = std::time::Instant::now();
             match self.local_build(&m) {
@@ -341,6 +372,30 @@ impl BucketCatalog {
         if n > 0 {
             log(Event::Info, "-", format!("removed {n} unused build(s) from the cache ({})", crate::telemetry::format::mb(bytes)));
         }
+        self.prune_assets();
+    }
+
+    /// Deletes unpacked static files that aren't live and were unpacked more
+    /// than [`KEEP_UNUSED`] ago, and leftovers of unpacks that broke off.
+    fn prune_assets(&self) {
+        let live: std::collections::HashSet<String> = self.index.read().unwrap().values().map(|m| m.assets.clone()).collect();
+        let Ok(dir) = std::fs::read_dir(self.cache.join("assets")) else { return };
+        let _one = self.assets_fetching.lock().unwrap();
+        let mut n = 0;
+        for e in dir.flatten() {
+            let name = e.file_name().to_string_lossy().into_owned();
+            let age = e.metadata().ok().and_then(|m| m.modified().ok()).and_then(|t| t.elapsed().ok()).unwrap_or_default();
+            let stale = if name.starts_with(".tmp-") { true } else { !live.contains(&name) && age > KEEP_UNUSED };
+            if stale {
+                self.assets_ready.write().unwrap().remove(&name);
+                if std::fs::remove_dir_all(e.path()).is_ok() || std::fs::remove_file(e.path()).is_ok() {
+                    n += 1;
+                }
+            }
+        }
+        if n > 0 {
+            log(Event::Info, "-", format!("removed {n} unused set(s) of static files from the cache"));
+        }
     }
 
     fn has_build(&self, m: &Manifest) -> bool {
@@ -376,7 +431,55 @@ impl BucketCatalog {
     }
 }
 
+impl BucketCatalog {
+    fn assets_dir(&self, id: &str) -> PathBuf {
+        self.cache.join("assets").join(id)
+    }
+}
+
 impl Catalog for BucketCatalog {
+    fn assets(&self, name: &str) -> Option<String> {
+        self.index.read().unwrap().get(name).map(|m| m.assets.clone()).filter(|a| !a.is_empty())
+    }
+
+    fn assets_ready(&self, id: &str) -> Option<PathBuf> {
+        self.assets_ready.read().unwrap().contains(id).then(|| self.assets_dir(id))
+    }
+
+    fn fetch_assets(&self, id: &str) -> Result<PathBuf, String> {
+        if !store::bucket::is_sha256(id) {
+            return Err(format!("bad static files id {id:?}"));
+        }
+        let _one = self.assets_fetching.lock().unwrap();
+        let dir = self.assets_dir(id);
+        if dir.is_dir() {
+            self.assets_ready.write().unwrap().insert(id.to_string());
+            return Ok(dir);
+        }
+        let root = self.cache.join("assets");
+        std::fs::create_dir_all(&root).map_err(|e| format!("{}: {e}", root.display()))?;
+        let seq = TMP_SEQ.fetch_add(1, Ordering::Relaxed);
+        let (tar, tmp) = (root.join(format!(".tmp-{}-{seq}.tar", std::process::id())), root.join(format!(".tmp-{}-{seq}", std::process::id())));
+        let result = (|| {
+            if !self.bucket.fetch_assets(id, &tar)? {
+                return Err(format!("static files {} are missing from the bucket", &id[..12]));
+            }
+            let (sha, _) = sha256_file(&tar)?;
+            if sha != id {
+                return Err(format!("static files {} are corrupt in the bucket (got {})", &id[..12], &sha[..12]));
+            }
+            store::assets::unpack(&tar, &tmp)?;
+            std::fs::rename(&tmp, &dir).map_err(|e| format!("{}: {e}", dir.display()))
+        })();
+        let _ = std::fs::remove_file(&tar);
+        if result.is_err() {
+            let _ = std::fs::remove_dir_all(&tmp);
+        }
+        result?;
+        self.assets_ready.write().unwrap().insert(id.to_string());
+        Ok(dir)
+    }
+
     fn exists(&self, name: &str) -> bool {
         self.index.read().unwrap().contains_key(name)
     }
@@ -500,6 +603,44 @@ mod tests {
         assert!(!cached(&d1.manifest).exists(), "old and not live: removed");
         assert!(cached(&d2.manifest).exists(), "live: kept however old");
         assert!(!root.join("cache/.tmp-1-1").exists(), "a partial download: removed");
+        let _ = std::fs::remove_dir_all(&root);
+    }
+
+    #[test]
+    fn fetches_and_prunes_static_files() {
+        let (b, root) = setup("assets");
+        let v1 = snapshot(&root, "v1.aot", b"one");
+        let site = root.join("site");
+        std::fs::create_dir_all(site.join("css")).unwrap();
+        std::fs::write(site.join("index.html"), "<h1>hi</h1>").unwrap();
+        std::fs::write(site.join("css/site.css"), "body{}").unwrap();
+        store::assets::pack(&site, &root.join("site.tar")).unwrap();
+        let (sha, size, _) = b.upload_assets(&root.join("site.tar")).unwrap();
+        let plain = b.deploy("shop", &v1, "").unwrap().manifest;
+        let a = store::bucket::Assets { sha: sha.clone(), size };
+        b.publish("shop", &plain.build, plain.size, "", &Built::default(), None, Some(&a)).unwrap();
+        let node = Built { dart: String::new(), target: String::new() };
+        let c = BucketCatalog::open(b.store.clone(), root.join("cache"), Limits::default(), node, None).unwrap();
+
+        assert_eq!(c.assets("shop"), Some(sha.clone()));
+        assert_eq!(c.assets("nope"), None);
+        assert_eq!(c.assets_ready(&sha), None, "not downloaded yet");
+        c.prefetch();
+        let dir = c.assets_ready(&sha).expect("ready after prefetch");
+        assert_eq!(std::fs::read_to_string(dir.join("css/site.css")).unwrap(), "body{}");
+        assert_eq!(c.fetch_assets(&sha).unwrap(), dir, "already there: no download");
+
+        // A new version without them: kept a week, then removed.
+        std::thread::sleep(std::time::Duration::from_millis(1100));
+        b.deploy("shop", &v1, "memory = \"64MB\"\n").unwrap();
+        c.refresh(false).unwrap();
+        assert_eq!(c.assets("shop"), None);
+        c.prune();
+        assert!(dir.is_dir(), "recent: kept");
+        let week_ago = std::time::SystemTime::now() - KEEP_UNUSED - Duration::from_secs(60);
+        std::fs::File::open(&dir).unwrap().set_modified(week_ago).unwrap();
+        c.prune();
+        assert!(!dir.exists() && c.assets_ready(&sha).is_none());
         let _ = std::fs::remove_dir_all(&root);
     }
 
