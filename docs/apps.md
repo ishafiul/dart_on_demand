@@ -67,6 +67,20 @@ await Dox().startServer(server: CustomServer(bind));
 
 Dox's default server, `dox_http_native`, needs its own Rust library, which nodes don't have: give the binder.
 
+## dart_orpc
+
+A [dart_orpc](https://github.com/ishafiul/dart_orpc) app serves HTTP with rust_http, like the SDK, and can listen on a Unix socket, so it serves the app's private socket itself with no SDK:
+
+```dart
+final app = const AppModule().buildRpcApp(openApi: const OpenApiDocumentOptions(title: 'Todo API'));
+final socket = Platform.environment['APP_SOCKET'];
+final server = socket == null || socket.isEmpty
+    ? await app.listen(8081, hostname: '127.0.0.1')
+    : await app.listenUnix(socket); // was: await app.listen(3000)
+```
+
+Stop on SIGTERM with `server.close(gracePeriod: ...)`, then `exit(0)`. Run `build_runner` before `dod deploy` and keep the generated files: the deploy doesn't run it. Use `listen`/`listenUnix`, not `RpcHttpIsolateServer`: the node runs more copies of a busy app itself. Keep state in kv or a database, not in a service's memory: an idle app stops. See `examples/orpc_todo` (RPC and REST from one contract, validated DTOs, OpenAPI docs, todos in kv).
+
 ## Servers that open their own port (Serverpod, Dart Frog, plain `dart:io`)
 
 Apps that can't use `bindApp()` set `listen = "port"` in their settings. The runtime then gives the app a free loopback port in `PORT`, waits until it accepts connections, and proxies to it over TCP. No SDK is needed; a socket is a little faster, so the SDK stays the default. `"${PORT}"` in an `[env]` value becomes the port, for servers that read it from their own variable. The app's public address works the same way: `${APP_URL}` (`https://shop.dod.run`), `${APP_HOST}`, `${APP_PUBLIC_PORT}` and `${APP_SCHEME}`, from the node's `RUNTIME_PUBLIC_URL`. So no hostname is written into an app's settings, and one settings file fits every app. `args` passes command-line arguments. See `examples/port_server`.
