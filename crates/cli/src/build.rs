@@ -4,10 +4,11 @@
 //! `dart build cli` runs the build and link hooks for the target platform
 //! (prebuilt libraries are downloaded, so a Mac can build for Linux) and
 //! compiles the program with a map of where each library is: `../lib/<file>`
-//! from the program. It writes one executable (the Dart runtime with the
-//! snapshot inside) and `lib/`. Nodes run snapshots on their own shared
-//! `dartaotruntime`, so the snapshot is taken back out of the executable
-//! (see [`extract_snapshot`]) and laid out the same way:
+//! from the program. It writes an executable (the Dart runtime) and `lib/`;
+//! the snapshot is inside the executable, or on a Linux machine building for
+//! itself, `lib/libdartaot<program>.so`. Nodes run snapshots on their own
+//! shared `dartaotruntime`, so the snapshot is taken out (see [`lay_out`])
+//! and laid out the same way:
 //!
 //! ```text
 //! .dart_tool/dod/<name>/bin/<name>.aot   the snapshot
@@ -144,34 +145,48 @@ impl Project {
                 e
             }
         })?;
-        let bundle = cli.join("bundle");
-        let exe = only_file(&bundle.join("bin"))?;
-        let bin = out.join("bin");
-        std::fs::create_dir_all(&bin).map_err(|e| format!("{}: {e}", bin.display()))?;
-        let aot = bin.join(format!("{}.aot", self.name));
-        extract_snapshot(&exe, &aot)?;
-        let libs = match std::fs::read_dir(bundle.join("lib")) {
-            Ok(entries) => {
-                let lib = out.join("lib");
-                std::fs::create_dir_all(&lib).map_err(|e| format!("{}: {e}", lib.display()))?;
-                for e in entries {
-                    let e = e.map_err(|e| format!("{}: {e}", bundle.display()))?;
-                    let to = lib.join(e.file_name());
-                    std::fs::copy(e.path(), &to).map_err(|err| format!("{}: {err}", e.path().display()))?;
-                }
-                if std::fs::read_dir(&lib).map_err(|e| format!("{}: {e}", lib.display()))?.next().is_some() {
-                    Some(lib)
-                } else {
-                    let _ = std::fs::remove_dir(&lib);
-                    None
-                }
-            }
-            Err(e) if e.kind() == std::io::ErrorKind::NotFound => None,
-            Err(e) => return Err(format!("{}: {e}", bundle.join("lib").display())),
-        };
+        let (aot, libs) = lay_out(&cli.join("bundle"), &out, &self.name)?;
         let _ = std::fs::remove_dir_all(&cli);
         Ok(Output { aot, built: Built { dart: sdk.version.clone(), target: target.to_string() }, libs })
     }
+}
+
+/// Lays out `dart build cli`'s `bundle` in `out`: the snapshot as
+/// `bin/<name>.aot`, and the native libraries in `lib/` (None if there are
+/// none).
+fn lay_out(bundle: &Path, out: &Path, name: &str) -> Result<(PathBuf, Option<PathBuf>), String> {
+    let exe = only_file(&bundle.join("bin"))?;
+    let bin = out.join("bin");
+    std::fs::create_dir_all(&bin).map_err(|e| format!("{}: {e}", bin.display()))?;
+    let aot = bin.join(format!("{name}.aot"));
+    // A Linux machine building for itself leaves the snapshot beside the
+    // libraries, as a library the program loads: `../lib/libdartaot<program>.so`.
+    let stem = exe.file_stem().and_then(|s| s.to_str()).unwrap_or_default();
+    let beside = format!("libdartaot{stem}.so");
+    let from_lib = bundle.join("lib").join(&beside);
+    if from_lib.is_file() {
+        std::fs::copy(&from_lib, &aot).map_err(|e| format!("{}: {e}", from_lib.display()))?;
+        store::bucket::check_snapshot(&aot)?;
+    } else {
+        extract_snapshot(&exe, &aot)?;
+    }
+    let entries = match std::fs::read_dir(bundle.join("lib")) {
+        Ok(entries) => entries,
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => return Ok((aot, None)),
+        Err(e) => return Err(format!("{}: {e}", bundle.join("lib").display())),
+    };
+    let lib = out.join("lib");
+    let mut any = false;
+    for e in entries {
+        let e = e.map_err(|e| format!("{}: {e}", bundle.display()))?;
+        if e.file_name().to_str() == Some(beside.as_str()) {
+            continue;
+        }
+        std::fs::create_dir_all(&lib).map_err(|e| format!("{}: {e}", lib.display()))?;
+        std::fs::copy(e.path(), lib.join(e.file_name())).map_err(|err| format!("{}: {err}", e.path().display()))?;
+        any = true;
+    }
+    Ok((aot, any.then_some(lib)))
 }
 
 /// The one file in `dir` (`dart build cli` writes one executable).
@@ -359,7 +374,50 @@ fn on_path(name: &str) -> Option<PathBuf> {
 
 #[cfg(test)]
 mod tests {
-    use super::{pubspec_name, snapshot_in, split_target, workspace_members, Project};
+    use super::{lay_out, pubspec_name, snapshot_in, split_target, workspace_members, Project};
+
+    fn files(root: &std::path::Path, list: &[(&str, &[u8])]) {
+        for (path, body) in list {
+            let p = root.join(path);
+            std::fs::create_dir_all(p.parent().unwrap()).unwrap();
+            std::fs::write(p, body).unwrap();
+        }
+    }
+
+    #[test]
+    fn lays_out_a_snapshot_left_beside_the_libraries() {
+        // `dart build cli` on Linux for Linux: lib/libdartaot<program>.so.
+        let root = std::env::temp_dir().join(format!("dod-layout-native-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&root);
+        files(&root, &[
+            ("bundle/bin/server", b"\x7fELF the runtime, no snapshot inside"),
+            ("bundle/lib/libdartaotserver.so", b"\x7fELF the snapshot"),
+            ("bundle/lib/libsqlite3.so", b"\x7fELF sqlite"),
+        ]);
+        let (aot, lib) = lay_out(&root.join("bundle"), &root.join("out"), "shop").unwrap();
+        assert_eq!(aot, root.join("out/bin/shop.aot"));
+        assert_eq!(std::fs::read(&aot).unwrap(), b"\x7fELF the snapshot");
+        let lib = lib.expect("sqlite is a library");
+        let names: Vec<_> = std::fs::read_dir(&lib).unwrap().map(|e| e.unwrap().file_name()).collect();
+        assert_eq!(names, ["libsqlite3.so"], "the snapshot isn't a library");
+        let _ = std::fs::remove_dir_all(&root);
+    }
+
+    #[test]
+    fn lays_out_a_snapshot_inside_the_program() {
+        // Cross builds: the snapshot is appended to the program; no lib/.
+        let root = std::env::temp_dir().join(format!("dod-layout-cross-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&root);
+        let mut exe = b"\x7fELF runtime".to_vec();
+        exe.extend_from_slice(b"\x7fELF snap");
+        exe.extend_from_slice(&12u64.to_le_bytes());
+        exe.extend_from_slice(&0xf6f6_dcdcu64.to_le_bytes());
+        files(&root, &[("bundle/bin/server", &exe)]);
+        let (aot, lib) = lay_out(&root.join("bundle"), &root.join("out"), "shop").unwrap();
+        assert_eq!(std::fs::read(aot).unwrap(), b"\x7fELF snap");
+        assert!(lib.is_none() && !root.join("out/lib").exists());
+        let _ = std::fs::remove_dir_all(&root);
+    }
 
     #[test]
     fn splits_the_target() {
