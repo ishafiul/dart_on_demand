@@ -31,7 +31,7 @@ dod logout                                       # sign out and revoke this mach
       <H2 id="apps">Apps</H2>
       <Code>{`
 dod deploy                  # build this folder for the server, upload, make it live
-dod build                   # build only, into .dart_tool/dod/<name>.aot
+dod build                   # build only, into .dart_tool/dod/<name>/
 dod apps                    # your apps and their live versions
 dod versions demo           # an app's versions, newest first (* = live)
 dod rollback demo           # make the version before live again

@@ -15,6 +15,7 @@ export const VersionDto = zod.object({
   "build": zod.string().describe('sha256 of the build.'),
   "dart": zod.string(),
   "deployed_at": zod.iso.datetime({"offset":true}),
+  "libs": zod.string().nullish().describe('sha256 of its native libraries\' bundle, if it has one.'),
   "live": zod.boolean(),
   "settings": zod.object({
   "env": zod.array(zod.string()).describe('Names of env variables.'),

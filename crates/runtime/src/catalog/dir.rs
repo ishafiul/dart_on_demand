@@ -1,5 +1,6 @@
-//! Apps as files in one directory: `<name>.aot`, and optionally `<name>.toml`
-//! (format: `store::settings::AppFile`).
+//! Apps as files in one directory: `<name>.aot`, or `<name>/bin/<name>.aot`
+//! with its native libraries in `<name>/lib/` (what `dod build` makes), and
+//! optionally `<name>.toml` (format: `store::settings::AppFile`).
 
 use std::path::PathBuf;
 
@@ -14,21 +15,25 @@ pub struct DirCatalog {
 }
 
 impl DirCatalog {
-    fn artifact(&self, name: &str) -> PathBuf {
-        self.dir.join(format!("{name}.aot"))
+    /// The snapshot, and the folder it runs from if it's in one.
+    fn artifact(&self, name: &str) -> Option<(PathBuf, Option<PathBuf>)> {
+        let plain = self.dir.join(format!("{name}.aot"));
+        if plain.is_file() {
+            return Some((plain, None));
+        }
+        let root = self.dir.join(name);
+        let inside = root.join("bin").join(format!("{name}.aot"));
+        inside.is_file().then_some((inside, Some(root)))
     }
 }
 
 impl Catalog for DirCatalog {
     fn exists(&self, name: &str) -> bool {
-        self.artifact(name).is_file()
+        self.artifact(name).is_some()
     }
 
     fn load(&self, name: &str) -> Result<Option<AppSpec>, String> {
-        let artifact = self.artifact(name);
-        if !artifact.is_file() {
-            return Ok(None);
-        }
+        let Some((artifact, root)) = self.artifact(name) else { return Ok(None) };
         let settings = self.dir.join(format!("{name}.toml"));
         let text = match std::fs::read_to_string(&settings) {
             Ok(text) => text,
@@ -39,6 +44,7 @@ impl Catalog for DirCatalog {
         Ok(Some(AppSpec {
             name: name.to_string(),
             artifact,
+            root,
             limits: s.limits,
             env: s.env,
             listen: s.listen,
@@ -60,10 +66,15 @@ impl Catalog for DirCatalog {
             .flatten()
             .filter_map(|e| {
                 let p = e.path();
+                if p.is_dir() {
+                    let name = p.file_name()?.to_str()?.to_string();
+                    return p.join("bin").join(format!("{name}.aot")).is_file().then_some(name);
+                }
                 (p.extension()? == "aot").then(|| p.file_stem()?.to_str().map(String::from))?
             })
             .collect();
         v.sort();
+        v.dedup();
         v
     }
 
@@ -98,6 +109,22 @@ mod tests {
         assert!(!s.limits.network);
         assert_eq!(s.env.get("DATABASE_URL").map(String::as_str), Some("x"));
         assert!(c.load("missing").unwrap().is_none());
+        std::fs::remove_dir_all(dir).unwrap();
+    }
+
+    #[test]
+    fn runs_a_build_folder_from_its_bin() {
+        let (c, dir) = catalog(&[("plain.aot", ""), ("ffi.toml", "memory = \"64MB\"\n"), ("notes.txt", ""), ("more.txt", "")]);
+        for (path, body) in [("ffi/bin/ffi.aot", ""), ("ffi/lib/libsqlite3.so", "lib"), ("junk/readme", "")] {
+            std::fs::create_dir_all(dir.join(path).parent().unwrap()).unwrap();
+            std::fs::write(dir.join(path), body).unwrap();
+        }
+        assert_eq!(c.names(), ["ffi", "plain"]);
+        let s = c.load("ffi").unwrap().unwrap();
+        assert_eq!((s.artifact, s.root), (dir.join("ffi/bin/ffi.aot"), Some(dir.join("ffi"))));
+        assert_eq!(s.limits.memory, Some(64 << 20), "settings next to the folder");
+        assert!(c.load("plain").unwrap().unwrap().root.is_none());
+        assert!(c.load("junk").unwrap().is_none());
         std::fs::remove_dir_all(dir).unwrap();
     }
 

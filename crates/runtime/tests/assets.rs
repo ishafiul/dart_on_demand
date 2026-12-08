@@ -38,7 +38,7 @@ fn deploy(root: &Path) -> String {
     let (sha, size, _) = bucket.upload_assets(&root.join("site.tar")).unwrap();
     let d = bucket.deploy("site", &aot, "").unwrap().manifest;
     let assets = Assets { sha: sha.clone(), size };
-    bucket.publish("site", &d.build, d.size, "", &Built::default(), None, Some(&assets)).unwrap();
+    bucket.publish("site", &d.build, d.size, "", &Built::default(), None, Some(&assets), None).unwrap();
     sha
 }
 

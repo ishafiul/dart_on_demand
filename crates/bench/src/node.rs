@@ -121,7 +121,9 @@ impl Framework {
             return Err(format!("dod build {} failed", self.project()));
         }
         fs::create_dir_all(Self::build_dir()).map_err(|e| e.to_string())?;
-        let built = project.join(".dart_tool/dod").join(format!("{}.aot", self.package()));
+        // Only the snapshot: the node's RUST_HTTP_LIB serves every copy, so
+        // 1,000 apps share one library, as they share the Dart runtime.
+        let built = project.join(".dart_tool/dod").join(self.package()).join("bin").join(format!("{}.aot", self.package()));
         fs::copy(&built, self.aot()).map_err(|e| format!("{}: {e}", built.display()))?;
         let toml = project.join("app.toml");
         let out = Self::build_dir().join(format!("{}.toml", self.name()));

@@ -3,7 +3,7 @@ use serde::{Deserialize, Serialize};
 use store::bucket::Manifest;
 use utoipa::{IntoParams, ToSchema};
 
-use crate::entity::{asset_bundle, build};
+use crate::entity::{asset_bundle, build, lib_bundle};
 
 fn at(secs: u64) -> DateTime<Utc> {
     Utc.timestamp_opt(secs as i64, 0).single().unwrap_or_default()
@@ -35,6 +35,8 @@ pub struct VersionDto {
     pub settings: SettingsSummary,
     /// sha256 of its static files' bundle, if it has one.
     pub assets: Option<String>,
+    /// sha256 of its native libraries' bundle, if it has one.
+    pub libs: Option<String>,
 }
 
 #[derive(Serialize, ToSchema)]
@@ -69,6 +71,7 @@ impl VersionDto {
             live,
             settings: SettingsSummary::of(&m.settings),
             assets: Some(m.assets.clone()).filter(|a| !a.is_empty()),
+            libs: Some(m.libs.clone()).filter(|l| !l.is_empty()),
         }
     }
 }
@@ -103,6 +106,21 @@ impl From<asset_bundle::Model> for AssetsDto {
     }
 }
 
+/// A bundle of native libraries a team uploaded.
+#[derive(Serialize, ToSchema)]
+pub struct LibsDto {
+    pub sha256: String,
+    pub size: i64,
+    pub files: i64,
+    pub uploaded_at: DateTime<Utc>,
+}
+
+impl From<lib_bundle::Model> for LibsDto {
+    fn from(l: lib_bundle::Model) -> LibsDto {
+        LibsDto { sha256: l.sha256, size: l.size, files: l.files, uploaded_at: l.created_at }
+    }
+}
+
 /// What the build was compiled with; nodes refuse builds for another
 /// Dart version or platform.
 #[derive(Deserialize, IntoParams)]
@@ -128,6 +146,10 @@ pub struct DeployRequest {
     /// this version. None: no static files.
     #[serde(default)]
     pub assets: Option<String>,
+    /// sha256 of a bundle of native libraries this team uploaded, loaded by
+    /// this version's build. None: none.
+    #[serde(default)]
+    pub libs: Option<String>,
 }
 
 #[derive(Serialize, ToSchema)]

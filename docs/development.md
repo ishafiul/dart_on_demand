@@ -3,7 +3,8 @@
 Rust comes from [asdf](https://asdf-vm.com): `.tool-versions` pins it (`asdf install` once). Dart doesn't need asdf: `build.sh` downloads the SDK the apps need into `.cache/`.
 
 ```sh
-./build.sh          # builds the node and the dod CLI (target/release/), compiles examples/* -> apps/<name>.aot
+./build.sh          # builds the node and the dod CLI (target/release/), then each examples/<name> with `dod build`:
+                    # apps/<name>.aot, or apps/<name>/ (bin/<name>.aot + lib/) when it has native libraries
 ./run.sh            # listens on localhost:8080 (127.0.0.1 and ::1), serves apps/
 ```
 
@@ -14,13 +15,15 @@ Apps serve HTTP with [`rust_http`](https://pub.dev/packages/rust_http), which ne
   `dartaotruntime` runs the snapshots, so compiler and runtime always match.
 - **rust_http native library** (`RUST_HTTP_LIB`, default `.cache/lib/librust_http.dylib` or `.so`):
   the prebuilt file from the GitHub release named in rust_http's manifest, checked against its SHA-256.
-  `run.sh` exports it, and every app the runtime starts inherits it.
+  `run.sh` exports it to the apps. Apps built with `dod build` load their own copy from `lib/`
+  instead (see [Native libraries](apps.md#native-libraries)); this one is only the fallback for
+  snapshots without one.
 
 Set `DART_SDK` or `RUST_HTTP_LIB` yourself to use your own copies.
 
 ## Picking an app
 
-`apps/<name>.aot` is selected by either:
+`apps/<name>.aot` (or `apps/<name>/bin/<name>.aot`) is selected by either:
 
 ```sh
 curl hello.localhost:8080/some/path                 # Host subdomain

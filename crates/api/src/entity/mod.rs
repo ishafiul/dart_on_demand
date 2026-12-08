@@ -8,6 +8,7 @@ pub mod asset_bundle;
 pub mod build;
 pub mod event;
 pub mod invite;
+pub mod lib_bundle;
 pub mod member;
 pub mod node;
 pub mod oauth_code;

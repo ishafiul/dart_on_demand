@@ -31,9 +31,7 @@ await app.run(() async => IOAdapter(await bindApp())); // was: await app.serve()
 
 See `examples/relic_hello` (routes, path parameters, JSON, POST, middleware). No SDK is needed either: `examples/relic_plain` is the same app on plain `dart:io`, which can serve the runtime's socket itself (`HttpServer.bind(InternetAddress(APP_SOCKET, type: InternetAddressType.unix), 0)`), with its own SIGTERM handling and a `PORT` fallback. No settings file needed. WebSockets work too: the node passes the upgrade through (see [WebSockets](durable-objects.md#websockets)).
 
-Put it in `examples/myapp/` and run `./build.sh`. Plain `dart compile aot-snapshot` refuses
-packages with build hooks (rust_http has one), so `build.sh` runs the two steps it would run
-(`gen_kernel_aot`, then `gen_snapshot`). The app loads the library from `RUST_HTTP_LIB` instead.
+Put it in `examples/myapp/` and run `./build.sh`. It builds each example the way `dod deploy` does (see [Native libraries](#native-libraries)).
 
 ## Dart Frog
 
@@ -65,7 +63,7 @@ Dox().initialize(AppConfig(appKey: Platform.environment['APP_KEY'] ?? '', totalI
 await Dox().startServer(server: CustomServer(bind));
 ```
 
-Dox's default server, `dox_http_native`, needs its own Rust library, which nodes don't have: give the binder.
+Give the binder: it's what's tested here. (`dod deploy` ships `dox_http_native`'s library too, since `dox_core` depends on it, but the app doesn't load it.)
 
 ## dart_orpc
 
@@ -80,6 +78,23 @@ final server = socket == null || socket.isEmpty
 ```
 
 Stop on SIGTERM with `server.close(gracePeriod: ...)`, then `exit(0)`. Run `build_runner` before `dod deploy` and keep the generated files: the deploy doesn't run it. Use `listen`/`listenUnix`, not `RpcHttpIsolateServer`: the node runs more copies of a busy app itself. Keep state in kv or a database, not in a service's memory: an idle app stops. See `examples/orpc_todo` (RPC and REST from one contract, validated DTOs, OpenAPI docs, todos in kv).
+
+## Native libraries
+
+Packages with native code ship it through a [build hook](https://dart.dev/tools/hooks): `rust_http` (the HTTP server under the SDK and dart_orpc), `sqlite3`, and other Rust or C packages. `dod build` and `dod deploy` run those hooks for the platform they build for, with `dart build cli`, and keep what they make next to the snapshot:
+
+```text
+.dart_tool/dod/<name>/bin/<name>.aot   the snapshot
+.dart_tool/dod/<name>/lib/             its native libraries (librust_http.so, libsqlite3.so, ...)
+```
+
+`dod deploy` uploads `lib/` as its own bundle, stored once by hash like the build. A node unpacks it into `lib/` next to the snapshot's `bin/`, where the snapshot looks for it, so **each version loads the libraries it was built with**. Apps built with different versions of a package (say `rust_http` 0.1.0-dev.9 and dev.10) run side by side on one node, and updating a node never breaks an app that's already deployed. The sandbox lets the app read its own folder, nothing more.
+
+Building on a Mac for Linux nodes works when the hook downloads prebuilt libraries for the target, as `rust_http` and `sqlite3` do. A hook that compiles from source needs a compiler for the target: then build on a machine of that platform. `dod build --target linux-x64` shows what goes up without deploying. See `examples/sqlite_hello`.
+
+Versions deployed before builds carried their libraries still run: the node gives them its own `librust_http` (`RUST_HTTP_LIB`), which works while their `rust_http` matches the node's. Deploy them again to give them their own.
+
+Packages that load a library by path at run time, without a hook, aren't covered yet: their library isn't part of the build.
 
 ## Servers that open their own port (Serverpod, Dart Frog, plain `dart:io`)
 
@@ -101,4 +116,4 @@ SERVERPOD_API_SERVER_PUBLIC_SCHEME = "${APP_SCHEME}"
 
 Or let the node keep its database connections warm, so a woken server doesn't log in again: see [Postgres](postgres.md) (the `[[postgres]]` binding and the `SERVERPOD_DATABASE_*` lines).
 
-Leave the Insights and web server ports unset: only the API port is served. Run database migrations separately (`--apply-migrations`), not on every cold start. Future calls run only while the app is awake. Serverpod's SQLite needs a native library that `dod` builds leave out (build hooks), so use Postgres. A working project is in `examples/serverpod_hello`.
+Leave the Insights and web server ports unset: only the API port is served. Run database migrations separately (`--apply-migrations`), not on every cold start. Future calls run only while the app is awake. Serverpod is tested here with Postgres; SQLite needs a native library, which `dod deploy` now ships (see [Native libraries](#native-libraries)), but it isn't tested with Serverpod yet. A working project is in `examples/serverpod_hello`.

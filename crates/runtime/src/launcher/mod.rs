@@ -208,7 +208,11 @@ impl DartAot {
         // if it may not.
         let bin = self.aot_runtime.parent().unwrap_or(&self.aot_runtime);
         let sdk = if bin.file_name().is_some_and(|n| n == "bin") { bin.parent().unwrap_or(bin) } else { bin };
-        let mut v = vec![std::fs::canonicalize(&spec.artifact).unwrap_or_else(|_| spec.artifact.clone()), sdk.to_path_buf()];
+        let canon = |p: &Path| std::fs::canonicalize(p).unwrap_or_else(|_| p.to_path_buf());
+        // With native libraries, the folder with the snapshot in bin/ and the
+        // libraries in lib/.
+        let own = spec.root.as_deref().map_or_else(|| canon(&spec.artifact), canon);
+        let mut v = vec![own, sdk.to_path_buf()];
         v.extend(self.rust_http_lib.clone());
         v
     }

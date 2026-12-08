@@ -52,6 +52,7 @@ export * from './kvOverview.zod';
 export * from './kvStore.zod';
 export * from './kvValue.zod';
 export * from './kvValueParams.zod';
+export * from './libsDto.zod';
 export * from './logPage.zod';
 export * from './loggedRequest.zod';
 export * from './me.zod';

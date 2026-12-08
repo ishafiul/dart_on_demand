@@ -5,6 +5,7 @@
 //! ```text
 //! builds/<sha256>.aot              a build, stored once by its hash
 //! assets/<sha256>.tar              static files (`store::assets`), also by hash
+//! libs/<sha256>.tar                native libraries a build loads, also by hash
 //! apps/<name>/versions/<v>.json    a deployed version: build + settings
 //! apps/<name>/current.json         the live version (a copy of one above)
 //! ```
@@ -64,9 +65,19 @@ pub struct Manifest {
     /// The bundle's size.
     #[serde(default, skip_serializing_if = "is_zero")]
     pub assets_size: u64,
+    /// sha256 of its native libraries' bundle, hex; empty for none: what its
+    /// packages' build hooks made (`librust_http.so`, `libsqlite3.so`). A
+    /// node puts them in `lib/` next to the build's `bin/`, where the
+    /// snapshot looks for them, so each version loads its own.
+    #[serde(default, skip_serializing_if = "String::is_empty")]
+    pub libs: String,
+    /// That bundle's size.
+    #[serde(default, skip_serializing_if = "is_zero")]
+    pub libs_size: u64,
 }
 
-/// A bundle of static files to deploy with a build: its sha256 and size.
+/// A bundle of files (static files or native libraries) to deploy with a
+/// build: its sha256 and size.
 #[derive(Clone, Debug, PartialEq)]
 pub struct Assets {
     pub sha: String,
@@ -130,6 +141,9 @@ fn build_key(sha: &str) -> String {
 }
 fn assets_key(sha: &str) -> String {
     format!("assets/{sha}.tar")
+}
+fn libs_key(sha: &str) -> String {
+    format!("libs/{sha}.tar")
 }
 
 fn check_app(app: &str) -> Result<(), String> {
@@ -258,7 +272,7 @@ impl Bucket {
         check_app(app)?;
         parse_settings(settings, &Limits::default()).map_err(|e| format!("settings: {e}"))?;
         let (build, size, uploaded) = self.upload_build(aot)?;
-        let mut d = self.publish(app, &build, size, settings, built, None, None)?;
+        let mut d = self.publish(app, &build, size, settings, built, None, None, None)?;
         d.uploaded = uploaded;
         Ok(d)
     }
@@ -304,6 +318,33 @@ impl Bucket {
         self.store.fetch(&assets_key(sha), dest)
     }
 
+    /// Stores a bundle of native libraries under its hash, unless the bucket
+    /// has it. Returns (sha256, size, uploaded).
+    pub fn upload_libs(&self, bundle: &Path) -> Result<(String, u64, bool), String> {
+        let (sha, size) = sha256_file(bundle)?;
+        self.store.prepare()?;
+        let key = libs_key(&sha);
+        let uploaded = !self.store.exists(&key)?;
+        if uploaded {
+            self.store.put_file(&key, bundle)?;
+        }
+        Ok((sha, size, uploaded))
+    }
+
+    /// True if the bucket has the native libraries' bundle with this sha256.
+    pub fn has_libs(&self, sha: &str) -> Result<bool, String> {
+        if !is_sha256(sha) {
+            return Err(format!("bad libraries id {sha:?}: want a sha256 in hex"));
+        }
+        self.store.exists(&libs_key(sha))
+    }
+
+    /// Downloads a bundle of native libraries to `dest`. Ok(false) if the
+    /// bucket doesn't have it.
+    pub fn fetch_libs(&self, sha: &str, dest: &Path) -> Result<bool, String> {
+        self.store.fetch(&libs_key(sha), dest)
+    }
+
     /// True if the bucket has the build with this sha256.
     pub fn has_build(&self, sha: &str) -> Result<bool, String> {
         if !is_sha256(sha) {
@@ -315,7 +356,8 @@ impl Bucket {
     /// Makes a stored build live with `settings`: writes the version, then
     /// switches `current.json` to it. `uploaded` in the result is false.
     /// `secrets` is the app's secrets revision; None keeps the live one's.
-    /// `assets` are its static files, already in the bucket.
+    /// `assets` are its static files and `libs` its native libraries, both
+    /// already in the bucket.
     #[allow(clippy::too_many_arguments)]
     pub fn publish(
         &self,
@@ -326,6 +368,7 @@ impl Bucket {
         built: &Built,
         secrets: Option<u64>,
         assets: Option<&Assets>,
+        libs: Option<&Assets>,
     ) -> Result<Deployed, String> {
         check_app(app)?;
         parse_settings(settings, &Limits::default()).map_err(|e| format!("settings: {e}"))?;
@@ -337,6 +380,11 @@ impl Bucket {
                 return Err(format!("assets {} are not in the bucket", &a.sha[..12]));
             }
         }
+        if let Some(l) = libs {
+            if !self.has_libs(&l.sha)? {
+                return Err(format!("native libraries {} are not in the bucket", &l.sha[..12]));
+            }
+        }
         let mut h = Sha256::new();
         h.update(build.as_bytes());
         h.update(b"\n");
@@ -345,6 +393,10 @@ impl Bucket {
         if let Some(a) = assets {
             h.update(b"\nassets ");
             h.update(a.sha.as_bytes());
+        }
+        if let Some(l) = libs {
+            h.update(b"\nlibs ");
+            h.update(l.sha.as_bytes());
         }
         let version = hex(&h.finalize())[..12].to_string();
 
@@ -361,6 +413,8 @@ impl Bucket {
             secrets: secrets.unwrap_or_else(|| previous.as_ref().map_or(0, |p| p.secrets)),
             assets: assets.map(|a| a.sha.clone()).unwrap_or_default(),
             assets_size: assets.map_or(0, |a| a.size),
+            libs: libs.map(|l| l.sha.clone()).unwrap_or_default(),
+            libs_size: libs.map_or(0, |l| l.size),
         };
         let body = serde_json::to_vec_pretty(&manifest).map_err(|e| e.to_string())?;
         self.store.put(&version_key(app, &manifest.version), &body)?;
@@ -392,6 +446,9 @@ impl Bucket {
         }
         if !target.assets.is_empty() && !self.has_assets(&target.assets)? {
             return Err(format!("assets {} of version {} are missing from the bucket", &target.assets[..12], target.version));
+        }
+        if !target.libs.is_empty() && !self.has_libs(&target.libs)? {
+            return Err(format!("native libraries {} of version {} are missing from the bucket", &target.libs[..12], target.version));
         }
         let mut target = target.clone();
         target.secrets = secrets.unwrap_or_else(|| current.as_ref().map_or(target.secrets, |c| c.secrets));
@@ -508,7 +565,7 @@ mod tests {
         assert!(uploaded && !b.upload_assets(&bundle).unwrap().2);
         assert!(b.has_assets(&sha).unwrap());
         let a = Assets { sha: sha.clone(), size };
-        let with = b.publish("site", &plain.build, plain.size, "", &Built::default(), None, Some(&a)).unwrap().manifest;
+        let with = b.publish("site", &plain.build, plain.size, "", &Built::default(), None, Some(&a), None).unwrap().manifest;
         assert_eq!((with.assets.as_str(), with.assets_size), (sha.as_str(), size));
         assert_ne!(with.version, plain.version, "other files: another version");
         let fetched = root.join("fetched.tar");
@@ -516,7 +573,39 @@ mod tests {
         assert_eq!(std::fs::read(fetched).unwrap(), b"not checked here");
 
         let missing = Assets { sha: "0".repeat(64), size: 1 };
-        let err = b.publish("site", &plain.build, plain.size, "", &Built::default(), None, Some(&missing)).unwrap_err();
+        let err = b.publish("site", &plain.build, plain.size, "", &Built::default(), None, Some(&missing), None).unwrap_err();
+        assert!(err.contains("not in the bucket"), "{err}");
+        std::fs::remove_dir_all(root).unwrap();
+    }
+
+    #[test]
+    fn libs_go_with_a_version() {
+        let (b, root) = setup("libs");
+        let v1 = snapshot(&root, "v1.aot", b"one");
+        let bundle = root.join("libs.tar");
+        std::fs::write(&bundle, b"native").unwrap();
+        let plain = b.deploy("ffi", &v1, "").unwrap().manifest;
+        assert!(plain.libs.is_empty());
+
+        let (sha, size, uploaded) = b.upload_libs(&bundle).unwrap();
+        assert!(uploaded && !b.upload_libs(&bundle).unwrap().2);
+        assert!(b.has_libs(&sha).unwrap() && !b.has_assets(&sha).unwrap(), "kept apart from static files");
+        let l = Assets { sha: sha.clone(), size };
+        let with = b.publish("ffi", &plain.build, plain.size, "", &Built::default(), None, None, Some(&l)).unwrap().manifest;
+        assert_eq!((with.libs.as_str(), with.libs_size), (sha.as_str(), size));
+        assert_ne!(with.version, plain.version, "other libraries: another version");
+        let fetched = root.join("fetched.tar");
+        assert!(b.fetch_libs(&sha, &fetched).unwrap());
+        assert_eq!(std::fs::read(fetched).unwrap(), b"native");
+
+        // Back and forth: each version keeps its own libraries.
+        let (_, to) = b.rollback("ffi", Some(&plain.version), None).unwrap();
+        assert!(to.libs.is_empty());
+        let (_, to) = b.rollback("ffi", Some(&with.version), None).unwrap();
+        assert_eq!(to.libs, sha);
+
+        let missing = Assets { sha: "0".repeat(64), size: 1 };
+        let err = b.publish("ffi", &plain.build, plain.size, "", &Built::default(), None, None, Some(&missing)).unwrap_err();
         assert!(err.contains("not in the bucket"), "{err}");
         std::fs::remove_dir_all(root).unwrap();
     }
