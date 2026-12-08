@@ -48,6 +48,25 @@ Future<HttpServer> run(Handler handler, InternetAddress ip, int port) {
 }
 ```
 
+## Dox
+
+A [Dox](https://github.com/dartondox/dox) app takes a binder for its server, so it can serve the app's private socket with `dart:io` and no SDK. Keep one isolate, and set a 32-character `APP_KEY` (`dod env set APP_KEY=$(openssl rand -hex 16)`); see `examples/dox_hello`:
+
+```dart
+Future<HttpServer> bind(int port, Object? address) async {
+  final socket = Platform.environment['APP_SOCKET'];
+  if (socket == null || socket.isEmpty) {
+    return HttpServer.bind(InternetAddress.loopbackIPv4, port, shared: true);
+  }
+  return HttpServer.bind(InternetAddress(socket, type: InternetAddressType.unix), 0);
+}
+
+Dox().initialize(AppConfig(appKey: Platform.environment['APP_KEY'] ?? '', totalIsolate: 1, routers: [WebRouter()]));
+await Dox().startServer(server: CustomServer(bind));
+```
+
+Dox's default server, `dox_http_native`, needs its own Rust library, which nodes don't have: give the binder.
+
 ## Servers that open their own port (Serverpod, Dart Frog, plain `dart:io`)
 
 Apps that can't use `bindApp()` set `listen = "port"` in their settings. The runtime then gives the app a free loopback port in `PORT`, waits until it accepts connections, and proxies to it over TCP. No SDK is needed; a socket is a little faster, so the SDK stays the default. `"${PORT}"` in an `[env]` value becomes the port, for servers that read it from their own variable. The app's public address works the same way: `${APP_URL}` (`https://shop.dod.run`), `${APP_HOST}`, `${APP_PUBLIC_PORT}` and `${APP_SCHEME}`, from the node's `RUNTIME_PUBLIC_URL`. So no hostname is written into an app's settings, and one settings file fits every app. `args` passes command-line arguments. See `examples/port_server`.

@@ -51,7 +51,7 @@ Measured on an M4 Mac and in a Linux test server. Details in [Performance](docs/
 
 ## What works today
 
-**Frameworks:** [Shelf](https://pub.dev/packages/shelf), [Relic](https://pub.dev/packages/relic), [Dart Frog](https://dart-frog.dev), [Serverpod](https://serverpod.dev) and plain `dart:io`. Any Dart server that listens on a port works.
+**Frameworks:** [Shelf](https://pub.dev/packages/shelf), [Relic](https://pub.dev/packages/relic), [Dart Frog](https://dart-frog.dev), [Dox](https://github.com/dartondox/dox), [Serverpod](https://serverpod.dev) and plain `dart:io`. Any Dart server that listens on a port works.
 
 **For your apps**
 - ✅ Deploy, list versions and roll back with the `dod` CLI
@@ -125,7 +125,7 @@ import 'package:runtime_sdk/runtime_sdk.dart';
 Future<void> main() => serveApp((req) => Response.ok('hello'));
 ```
 
-Already have a Shelf, Relic, Dart Frog or Serverpod app? Usually one line changes, or nothing at all. See [Your app](docs/apps.md).
+Already have a Shelf, Relic, Dart Frog, Dox or Serverpod app? Usually one line changes, or nothing at all. See [Your app](docs/apps.md).
 
 ## Docs
 
