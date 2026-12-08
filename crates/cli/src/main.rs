@@ -22,7 +22,7 @@ use store::bucket::Built;
 use remote::Client;
 
 #[derive(Parser)]
-#[command(name = "dod", version, about = "Deploy and manage apps for the runtime", long_about = None)]
+#[command(name = "dod", version = store::VERSION, about = "Deploy and manage apps for the runtime", long_about = None)]
 struct Cli {
     #[command(subcommand)]
     cmd: Cmd,

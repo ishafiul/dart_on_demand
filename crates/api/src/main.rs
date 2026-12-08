@@ -17,7 +17,7 @@ use api::users::model::CreateUser;
 use store::bucket::Bucket;
 
 #[derive(Parser)]
-#[command(name = "api", version, about = "The deploy service for dod")]
+#[command(name = "api", version = store::VERSION, about = "The deploy service for dod")]
 struct Cli {
     #[command(subcommand)]
     cmd: Option<Cmd>,

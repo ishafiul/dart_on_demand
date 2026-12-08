@@ -22,7 +22,7 @@ async fn run() {
     let _ = dotenvy::dotenv();
     if let Some(arg) = std::env::args().nth(1) {
         match arg.as_str() {
-            "-V" | "--version" => return println!("runtime {}", env!("CARGO_PKG_VERSION")),
+            "-V" | "--version" => return println!("runtime {}", store::VERSION),
             _ => fatal(format!(
                 "unexpected argument {arg:?}: settings come from RUNTIME_* variables (see README); deploys use the `dod` CLI"
             )),
