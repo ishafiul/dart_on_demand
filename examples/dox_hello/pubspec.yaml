@@ -1,0 +1,9 @@
+name: dox_hello
+description: A Dox app on the DOD runner, served on the app's private socket, with notes in the node's key-value store.
+publish_to: none
+environment:
+  sdk: ^3.13.0
+dependencies:
+  dod_platform:
+    path: ../../dod_platform
+  dox_core: ^3.2.14

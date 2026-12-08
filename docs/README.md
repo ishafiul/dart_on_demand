@@ -8,7 +8,7 @@
 - [Log format](logs.md): what the node prints
 
 **Building apps**
-- [Your app: frameworks and settings](apps.md): Shelf, Relic, Dart Frog, Serverpod, plain `dart:io`
+- [Your app: frameworks and settings](apps.md): Shelf, Relic, Dart Frog, Dox, Serverpod, plain `dart:io`
 - [Deploying with dod](deploying.md): deploy, versions, rollback
 - [Env and secrets](secrets.md): `dod env`, encrypted and write-only
 - [Storing data (KV)](kv.md): key-value stores for your app
