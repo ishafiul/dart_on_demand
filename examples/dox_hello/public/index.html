@@ -1,0 +1,23 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Dox on Dart on Demand</title>
+  <link rel="icon" href="/favicon.svg" type="image/svg+xml">
+  <style>
+    body { font: 16px/1.6 system-ui, sans-serif; max-width: 40rem; margin: 4rem auto; padding: 0 1.25rem; color: #1f2937; }
+    h1 { font-size: 1.75rem; margin-bottom: .25rem; }
+    code { background: #f3f4f6; padding: .1rem .35rem; border-radius: .3rem; }
+    li { margin: .35rem 0; }
+  </style>
+</head>
+<body>
+  <h1>Dox on Dart on Demand</h1>
+  <p>This page and its icon are static files. The node serves them without waking the Dart app; the links below wake it.</p>
+  <ul>
+    <li><a href="/hello/dart"><code>GET /hello/dart</code></a>: JSON from a Dox route</li>
+    <li><code>PUT /notes/&lt;name&gt;</code> with <code>{"text": "..."}</code>, then <code>GET /notes/&lt;name&gt;</code>: notes in the node's key-value store</li>
+  </ul>
+</body>
+</html>
