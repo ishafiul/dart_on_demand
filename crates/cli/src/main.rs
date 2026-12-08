@@ -73,7 +73,7 @@ enum Cmd {
         #[arg(long, value_name = "PLATFORM")]
         target: Option<String>,
     },
-    /// Build a Dart project into .dart_tool/dod/<name>.aot without uploading it.
+    /// Build a Dart project into .dart_tool/dod/<name>/ (bin/<name>.aot, and lib/ with its native libraries) without uploading it.
     Build {
         /// A Dart project folder (default: this one).
         path: Option<PathBuf>,
@@ -223,6 +223,9 @@ fn run(cmd: Cmd, env_dir: Option<&Path>) -> Result<(), String> {
             let out = project.build(&build::Sdk::find(env_dir)?, &target)?;
             let size = std::fs::metadata(&out.aot).map(|m| m.len()).unwrap_or(0);
             println!("built {} ({}, {})", out.aot.display(), mb(size), out.built.target);
+            if let Some(lib) = &out.libs {
+                println!("native libraries in {}", lib.display());
+            }
             Ok(())
         }
         Cmd::Login { api, token, paste } => sign_in(api, token, paste),
@@ -243,27 +246,29 @@ fn run(cmd: Cmd, env_dir: Option<&Path>) -> Result<(), String> {
             let c = client()?; // before building: without an account there's nothing to deploy to
             let path = path.unwrap_or_else(|| ".".into());
             let is_aot = path.extension().is_some_and(|e| e == "aot");
-            let (app, aot, built, default_settings) = if is_aot {
+            let (app, aot, built, libs, default_settings) = if is_aot {
                 if entry.is_some() {
                     return Err("--entry is for building a project, not for an .aot file".into());
                 }
                 let stem = path.file_stem().and_then(|s| s.to_str()).unwrap_or_default().to_string();
                 let app = name.unwrap_or(stem);
-                (app, path.clone(), Built::default(), path.with_extension("toml"))
+                // `dod build`'s layout: <dir>/bin/<name>.aot and <dir>/lib/.
+                let libs = path.parent().and_then(Path::parent).map(|d| d.join("lib")).filter(|l| l.is_dir());
+                (app, path.clone(), Built::default(), libs, path.with_extension("toml"))
             } else {
                 let project = build::Project::open(&path, entry.as_deref())?;
                 let sdk = build::Sdk::find(env_dir)?;
                 let target = build_target(&c, &sdk, target)?;
                 let out = project.build(&sdk, &target)?;
                 let app = name.unwrap_or_else(|| project.name.clone());
-                (app, out.aot, out.built, project.dir.join("app.toml"))
+                (app, out.aot, out.built, out.libs, project.dir.join("app.toml"))
             };
             let settings = match (settings, no_settings) {
                 (_, true) => None,
                 (Some(p), _) => Some(p),
                 (None, _) => Some(default_settings).filter(|p| p.is_file()),
             };
-            deploy_api(&c, &app, &aot, settings, &built, team)
+            deploy_api(&c, &app, &aot, libs.as_deref(), settings, &built, team)
         }
         Cmd::Apps => apps_api(&client()?),
         Cmd::Versions { app } => versions_api(&client()?, &app),
@@ -364,6 +369,7 @@ fn deploy_api(
     c: &Client,
     app: &str,
     aot: &Path,
+    libs_dir: Option<&Path>,
     settings_file: Option<PathBuf>,
     built: &Built,
     team: Option<String>,
@@ -383,7 +389,8 @@ fn deploy_api(
         }
         None => None,
     };
-    let bundle = assets_dir.map(|dir| Bundle::pack(&dir)).transpose().map_err(|e| format!("assets: {e}"))?;
+    let bundle = assets_dir.map(|dir| Bundle::pack(&dir, &store::assets::ASSETS)).transpose().map_err(|e| format!("assets: {e}"))?;
+    let libs = libs_dir.map(|dir| Bundle::pack(dir, &store::assets::LIBS)).transpose().map_err(|e| format!("native libraries: {e}"))?;
     let team = match (c.app(app)?, team) {
         (Some(a), Some(t)) if a.team != t => return Err(format!("{app} belongs to team {}, not {t}", a.team)),
         (Some(a), _) => a.team,
@@ -406,18 +413,26 @@ fn deploy_api(
         println!("build {} is already uploaded", &sha[..12]);
     }
     if let Some(b) = &bundle {
-        let what = format!("{} file{}, {}", b.packed.files, if b.packed.files == 1 { "" } else { "s" }, mb(b.packed.bytes));
+        let what = b.describe();
         if c.upload_assets(&team, &b.path, &b.sha)? {
             println!("uploaded static files {} ({what})", &b.sha[..12]);
         } else {
             println!("static files {} are already uploaded ({what})", &b.sha[..12]);
         }
     }
+    if let Some(b) = &libs {
+        let what = b.describe();
+        if c.upload_libs(&team, &b.path, &b.sha)? {
+            println!("uploaded native libraries {} ({what})", &b.sha[..12]);
+        } else {
+            println!("native libraries {} are already uploaded ({what})", &b.sha[..12]);
+        }
+    }
     match &settings_file {
         Some(p) => println!("settings from {}", p.display()),
         None => println!("default settings"),
     }
-    let d = c.deploy(app, &team, &sha, &text, bundle.as_ref().map(|b| b.sha.as_str())).map_err(|e| match &settings_file {
+    let d = c.deploy(app, &team, &sha, &text, bundle.as_ref().map(|b| b.sha.as_str()), libs.as_ref().map(|b| b.sha.as_str())).map_err(|e| match &settings_file {
         Some(p) if e.starts_with("settings:") => format!("{}: {}", p.display(), &e["settings: ".len()..]),
         _ => e,
     })?;
@@ -433,8 +448,8 @@ fn deploy_api(
     Ok(())
 }
 
-/// An app's static files, packed into a temporary bundle that goes when
-/// this does.
+/// An app's static files or native libraries, packed into a temporary
+/// bundle that goes when this does.
 struct Bundle {
     path: PathBuf,
     sha: String,
@@ -442,14 +457,21 @@ struct Bundle {
 }
 
 impl Bundle {
-    fn pack(dir: &Path) -> Result<Bundle, String> {
-        let path = std::env::temp_dir().join(format!("dod-assets-{}.tar", std::process::id()));
-        let packed = store::assets::pack(dir, &path);
+    fn pack(dir: &Path, caps: &store::assets::Caps) -> Result<Bundle, String> {
+        let kind = if caps.what == store::assets::LIBS.what { "libs" } else { "assets" };
+        let path = std::env::temp_dir().join(format!("dod-{kind}-{}.tar", std::process::id()));
+        let packed = store::assets::pack_with(dir, &path, caps);
         // From here on Drop removes the file, also when packing failed.
         let mut b = Bundle { path, sha: String::new(), packed: store::assets::Packed { files: 0, bytes: 0 } };
         b.packed = packed?;
         b.sha = store::bucket::sha256_file(&b.path)?.0;
         Ok(b)
+    }
+}
+
+impl Bundle {
+    fn describe(&self) -> String {
+        format!("{} file{}, {}", self.packed.files, if self.packed.files == 1 { "" } else { "s" }, mb(self.packed.bytes))
     }
 }
 

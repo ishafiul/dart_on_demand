@@ -1,6 +1,7 @@
 #!/usr/bin/env bash
-# Build the runtime and compile every examples/<name> into apps/<name>.aot.
-# Also fetches Dart and the prebuilt rust_http library into .cache/ when missing.
+# Build the runtime and compile every examples/<name> into apps/ (see below).
+# Also fetches Dart and the prebuilt rust_http library into .cache/ when missing:
+# the node's fallback for builds made before apps carried their own libraries.
 # BUILD_EXAMPLES=0 skips the examples (install.sh: a server deploys with dod).
 set -euo pipefail
 cd "$(dirname "$0")"
@@ -20,38 +21,37 @@ sha256() { if command -v sha256sum >/dev/null; then sha256sum "$1"; else shasum 
 
 cargo build --release --workspace   # target/release/runtime (the node), dod (the CLI) and api (the deploy service)
 
-# `dart compile aot-snapshot` refuses packages with build hooks (rust_http has one),
-# so run the two steps it runs itself: AOT kernel, then gen_snapshot.
-# The hook isn't needed: the app loads the library from RUST_HTTP_LIB at run time.
-aot() { # <package dir> <out.aot>
-  local dill
-  dill=$(mktemp "${TMPDIR:-/tmp}/runtime-aot.XXXXXX")
-  (cd "$1" && "$DART" pub get >/dev/null &&
-    "$DART_SDK/bin/dartaotruntime" "$DART_SDK/bin/snapshots/gen_kernel_aot.dart.snapshot" \
-      --platform "$DART_SDK/lib/_internal/vm_platform_product.dill" \
-      --aot --tfa -Ddart.vm.product=true \
-      --packages .dart_tool/package_config.json -o "$dill" bin/server.dart)
-  # dartaotruntime loads a Mach-O dylib on macOS (Dart 3.14 refuses an ELF there).
-  if [[ "$(uname)" == Darwin ]]; then
-    "$DART_SDK/bin/utils/gen_snapshot" --snapshot_kind=app-aot-macho-dylib --macho="$2" "$dill"
-  else
-    "$DART_SDK/bin/utils/gen_snapshot" --snapshot_kind=app-aot-elf --elf="$2" "$dill"
-  fi
-  rm -f "$dill"
-}
+# Each example builds with `dod build`, as `dod deploy` builds it: the snapshot,
+# and the native libraries its packages' build hooks make (rust_http, sqlite3).
+# Without libraries it becomes apps/<name>.aot; with them, apps/<name>/ with
+# the snapshot in bin/<name>.aot and the libraries in lib/, which the node runs
+# as it runs deployed versions.
 mkdir -p apps
 [[ "${BUILD_EXAMPLES:-1}" == 0 ]] || for dir in examples/*/; do
   name=$(basename "$dir")
-  # Workspaces (serverpod_hello) and Dart Frog projects build with `dod build`.
+  # Workspaces (serverpod_hello) and Dart Frog projects build with `dod deploy`.
   [[ -f "$dir/bin/server.dart" ]] || { echo "skipping $name (no bin/server.dart)"; continue; }
-  echo "compiling $name -> apps/$name.aot"
-  aot "$dir" "apps/$name.aot"
+  pkg=$(sed -n 's/^name:[[:space:]]*\([A-Za-z0-9_]*\).*/\1/p' "$dir/pubspec.yaml")
+  out="$dir/.dart_tool/dod/$pkg"
+  ./target/release/dod build "$dir" >/dev/null || { echo "dod build $dir failed" >&2; exit 1; }
+  rm -rf "apps/$name" "apps/$name.aot"
+  if [[ -d "$out/lib" ]]; then
+    echo "compiling $name -> apps/$name/ (native libraries: $(ls "$out/lib" | tr '\n' ' '))"
+    mkdir -p "apps/$name/bin"
+    cp "$out/bin/$pkg.aot" "apps/$name/bin/$name.aot"
+    cp -R "$out/lib" "apps/$name/lib"
+  else
+    echo "compiling $name -> apps/$name.aot"
+    cp "$out/bin/$pkg.aot" "apps/$name.aot"
+  fi
   # Its settings, e.g. listen = "port".
   if [[ -f "$dir/app.toml" ]]; then cp "$dir/app.toml" "apps/$name.toml"; fi
 done
 
-# rust_http's prebuilt library. `dart compile aot-snapshot` runs no build hooks,
-# so take the release tag and SHA-256 from the rust_http version pub resolved.
+# rust_http's prebuilt library, for the node's RUST_HTTP_LIB: the fallback for
+# snapshots that carry no libraries of their own (versions deployed before
+# they did, and the benchmark's apps, which share one). Take the release tag
+# and SHA-256 from the rust_http version pub resolved.
 if [[ ! -f "$RUST_HTTP_LIB" || "$RUST_HTTP_LIB" == "$CACHE/lib/"* ]]; then
   (cd sdk && "$DART" pub get >/dev/null)
   pkg=$("$DART" run tool/rust_http_dir.dart sdk)

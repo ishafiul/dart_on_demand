@@ -363,8 +363,41 @@ impl Client {
         self.must::<serde_json::Value>(r).map(|_| true)
     }
 
-    pub fn deploy(&self, app: &str, team: &str, build: &str, settings: &str, assets: Option<&str>) -> Result<Deployed, String> {
-        let body = json!({ "build": build, "settings": settings, "team": team, "assets": assets });
+    /// Uploads a bundle of native libraries unless the team has it. Ok(true)
+    /// if it was uploaded.
+    pub fn upload_libs(&self, team: &str, bundle: &Path, sha: &str) -> Result<bool, String> {
+        let path = format!("/teams/{}/libs/{sha}", seg(team));
+        let have: Option<serde_json::Value> =
+            self.read(self.agent.get(self.url(&path)).header("authorization", &self.auth).call())?;
+        if have.is_some() {
+            return Ok(false);
+        }
+        let data = std::fs::read(bundle).map_err(|e| format!("{}: {e}", bundle.display()))?;
+        let r = self
+            .agent
+            .put(self.url(&path))
+            .header("authorization", &self.auth)
+            .header("content-type", "application/x-tar")
+            .send(&data[..]);
+        self.must::<serde_json::Value>(r).map(|_| true).map_err(|e| {
+            if e.contains("404") || e.contains("Not Found") {
+                format!("{e} (the deploy service is older than this dod and can't take native libraries: update it)")
+            } else {
+                e
+            }
+        })
+    }
+
+    pub fn deploy(
+        &self,
+        app: &str,
+        team: &str,
+        build: &str,
+        settings: &str,
+        assets: Option<&str>,
+        libs: Option<&str>,
+    ) -> Result<Deployed, String> {
+        let body = json!({ "build": build, "settings": settings, "team": team, "assets": assets, "libs": libs });
         self.send("POST", &format!("/apps/{}/deploys", seg(app)), body)
     }
 
