@@ -125,7 +125,11 @@ import 'package:runtime_sdk/runtime_sdk.dart';
 Future<void> main() => serveApp((req) => Response.ok('hello'));
 ```
 
-Already have a Shelf, Relic, Dart Frog, Dox or Serverpod app? Usually one line changes, or nothing at all. See [Your app](docs/apps.md).
+Already have a Shelf, Relic, Dart Frog, Dox, dart_orpc or Serverpod app? Usually one line changes, or nothing at all. See [Your app](docs/apps.md). Packages with native code, like `sqlite3`, work too: their libraries ship with the build.
+
+## Examples
+
+[examples/](examples/README.md) has a working app for each framework and feature, most of them live on a demo server: [hello](https://hello.craftiq.studio), [a dart_orpc API with docs](https://orpc_todo.craftiq.studio/docs), [SQLite](https://sqlite_hello.craftiq.studio), [Dox with static files](https://dox_hello.craftiq.studio), and more.
 
 ## Docs
 
