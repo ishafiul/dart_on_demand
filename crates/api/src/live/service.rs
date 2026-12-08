@@ -42,8 +42,11 @@ pub struct LiveService {
     /// The kv write limit the last reporting node uses.
     kv_limit: Arc<Mutex<Option<Option<u64>>>>,
     /// node -> when it last reported, its platform and Dart version.
-    platforms: Arc<Mutex<HashMap<String, (DateTime<Utc>, String, String)>>>,
+    platforms: Arc<Mutex<HashMap<String, NodePlatform>>>,
 }
+
+/// When a node last reported, its platform (`linux-x64`) and Dart version.
+type NodePlatform = (DateTime<Utc>, String, String);
 
 /// One console watching an app's live logs. Dropping it (the page closed,
 /// reloaded, or the stream ended) stops it.

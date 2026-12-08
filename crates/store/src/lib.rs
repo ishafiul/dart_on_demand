@@ -19,3 +19,11 @@ pub mod url;
 pub fn valid_name(n: &str) -> bool {
     !n.is_empty() && n.len() <= 64 && n.chars().all(|c| c.is_ascii_alphanumeric() || c == '-' || c == '_')
 }
+
+/// This build's version: the release tag CI builds it for (`DOD_VERSION`,
+/// like `v0.4.0`), else the crate version with `-dev`. The same for `dod`,
+/// the node and the deploy service.
+pub const VERSION: &str = match option_env!("DOD_VERSION") {
+    Some(v) => v,
+    None => concat!(env!("CARGO_PKG_VERSION"), "-dev"),
+};

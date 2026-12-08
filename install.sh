@@ -11,11 +11,13 @@
 #     --public-url https://deploy.example.com \
 #     --apps-url 'https://{app}.example.com'
 #
-# Run it again to update to the latest main. Your settings and data are kept.
+# Run it again to update to the latest release. Your settings and data are
+# kept, and the last three releases stay in /opt/dod/releases for rollback.
 #
-# For now it builds from source (Rust, Node and Dart are fetched into
-# /opt/dod/toolchain), which takes several minutes and about 4 GB of memory.
-# Release builds will replace that step later.
+# It downloads a release built by GitHub Actions (.github/workflows/release.yml)
+# and checks it against the release's SHA256SUMS: a few seconds, no compilers.
+# --from-source builds instead, as before: Rust and Node go into
+# /opt/dod/toolchain, and it takes several minutes and about 4 GB of memory.
 #
 # Options (or the environment variable in brackets):
 #   --admin-email EMAIL   the first admin, on a first install [DOD_ADMIN_EMAIL]
@@ -34,6 +36,10 @@
 # http://<server ip>:8100 and apps at http://<app>.<server ip>.sslip.io:8080
 # (sslip.io turns those names into your IP, no DNS setup). Plain HTTP, for
 # trying it out; add a domain later in /etc/dod/dod.env.
+#   --version TAG         install this release, like v0.4.0 [DOD_VERSION],
+#                         default: the latest one
+#   --from-source         build from source instead of downloading a release
+#                         [DOD_FROM_SOURCE=1]; --branch and --src imply it
 #   --branch NAME         the git branch to build [DOD_BRANCH], default main
 #   --repo URL            the git repository [DOD_REPO]
 #   --src DIR             build this source tree instead of cloning (development)
@@ -45,7 +51,8 @@
 #
 # What goes where:
 #   /opt/dod/current        the installed release (bin/, console/, dart-sdk, lib/)
-#   /opt/dod/src            the source it was built from
+#   /opt/dod/releases       it and the two before it
+#   /opt/dod/src            the source, with --from-source
 #   /etc/dod/dod.env        settings for both services (edit, then restart)
 #   /etc/dod/node.env       this node's token for the deploy service
 #   /var/lib/dod            data: accounts, secrets key, bucket, app data
@@ -56,6 +63,10 @@ set -euo pipefail
 
 REPO="${DOD_REPO:-https://github.com/ishafiul/dart_on_demand.git}"
 BRANCH="${DOD_BRANCH:-main}"
+WANTED="${DOD_VERSION:-latest}"
+FROM_SOURCE="${DOD_FROM_SOURCE:-0}"
+# Where releases are downloaded from (another fork's, or a mirror).
+RELEASES="${DOD_RELEASES:-https://github.com/ishafiul/dart_on_demand/releases}"
 ADMIN_EMAIL="${DOD_ADMIN_EMAIL:-}"
 PUBLIC_URL="${DOD_PUBLIC_URL:-}"
 APPS_URL="${DOD_APPS_URL:-}"
@@ -88,9 +99,11 @@ while [[ $# -gt 0 ]]; do
     --apps-url) APPS_URL="${2:?}"; shift 2 ;;
     --listen) LISTEN="${2:?}"; shift 2 ;;
     --public-ip) PUBLIC_IP="${2:?}"; shift 2 ;;
-    --branch) BRANCH="${2:?}"; shift 2 ;;
+    --version) WANTED="${2:?}"; shift 2 ;;
+    --from-source) FROM_SOURCE=1; shift ;;
+    --branch) BRANCH="${2:?}"; FROM_SOURCE=1; shift 2 ;;
     --repo) REPO="${2:?}"; shift 2 ;;
-    --src) SRC_DIR="${2:?}"; shift 2 ;;
+    --src) SRC_DIR="${2:?}"; FROM_SOURCE=1; shift 2 ;;
     --no-sandbox) NO_SANDBOX=1; shift ;;
     --uninstall) UNINSTALL=1; shift ;;
     --purge) PURGE=1; shift ;;
@@ -142,95 +155,148 @@ say "Installing system packages"
 if command -v apt-get >/dev/null; then
   export DEBIAN_FRONTEND=noninteractive
   apt-get update -qq
-  apt-get install -y -qq git curl ca-certificates unzip tar xz-utils build-essential pkg-config bubblewrap util-linux nftables >/dev/null
+  pkgs=(curl ca-certificates unzip tar bubblewrap util-linux nftables)
+  [[ "$FROM_SOURCE" == 1 ]] && pkgs+=(git xz-utils build-essential pkg-config)
+  apt-get install -y -qq "${pkgs[@]}" >/dev/null
 elif command -v dnf >/dev/null; then
-  dnf install -y -q git curl ca-certificates unzip tar xz gcc gcc-c++ make pkgconf-pkg-config bubblewrap util-linux nftables
+  pkgs=(curl ca-certificates unzip tar bubblewrap util-linux nftables)
+  [[ "$FROM_SOURCE" == 1 ]] && pkgs+=(git xz gcc gcc-c++ make pkgconf-pkg-config)
+  dnf install -y -q "${pkgs[@]}"
 else
-  die "no apt-get or dnf here: install git, curl, unzip, tar, xz, a C compiler and bubblewrap, then run this again"
+  die "no apt-get or dnf here: install curl, unzip, tar and bubblewrap (and git, xz and a C compiler for --from-source), then run this again"
 fi
 
-# --- source -----------------------------------------------------------------
+# --- a release, or the source -----------------------------------------------
 
 mkdir -p "$PREFIX"
-if [[ -n "$SRC_DIR" ]]; then
-  SRC="$(cd "$SRC_DIR" && pwd)"
-  say "Building the source in $SRC"
-else
-  SRC="$PREFIX/src"
-  if [[ -d "$SRC/.git" ]]; then
-    say "Updating the source ($BRANCH)"
-    git -C "$SRC" remote set-url origin "$REPO"
-    git -C "$SRC" fetch --depth 1 origin "$BRANCH"
-    git -C "$SRC" checkout -q -B "$BRANCH" FETCH_HEAD
-    git -C "$SRC" reset -q --hard FETCH_HEAD
-  else
-    say "Getting the source ($REPO, $BRANCH)"
-    rm -rf "$SRC"
-    git clone -q --depth 1 --branch "$BRANCH" "$REPO" "$SRC"
+TMP="$(mktemp -d)"
+trap 'rm -rf "$TMP"' EXIT
+
+# Downloads $1 to $2, or explains why it can't.
+fetch() { curl -fsSL --retry 3 -o "$2" "$1" || die "can't download $1"; }
+
+if [[ "$FROM_SOURCE" == 0 ]]; then
+  asset="dod-server-linux-$NODE_ARCH.tar.gz"
+  if [[ "$WANTED" == latest ]]; then base="$RELEASES/latest/download"; else base="$RELEASES/download/$WANTED"; fi
+  say "Downloading Dart on Demand ($WANTED, linux-$NODE_ARCH)"
+  curl -fsSL --retry 3 -o "$TMP/$asset" "$base/$asset" ||
+    die "can't download $base/$asset: is $WANTED a release? They're listed at $RELEASES (or install with --from-source)"
+  fetch "$base/SHA256SUMS" "$TMP/SHA256SUMS"
+  want="$(awk -v f="$asset" '$2 == f || $2 == "*" f { print $1 }' "$TMP/SHA256SUMS")"
+  got="$(sha256sum "$TMP/$asset" | cut -d' ' -f1)"
+  [[ -n "$want" && "$want" == "$got" ]] || die "$asset doesn't match the release's SHA256SUMS: not installing it"
+  tar -xzf "$TMP/$asset" -C "$TMP"
+  PKG="$TMP/dod-server-linux-$NODE_ARCH"
+  VERSION="$(cat "$PKG/VERSION")"
+  DART_VERSION="$(cat "$PKG/DART_VERSION")"
+  BIN_DIR="$PKG/bin"
+  CONSOLE_DIR="$PKG/console"
+  RUST_HTTP_SO="$PKG/lib/librust_http.so"
+
+  # The Dart SDK the node runs apps with, from Dart's own archive.
+  DART_HOME="$PREFIX/dart/$DART_VERSION"
+  if [[ ! -x "$DART_HOME/bin/dartaotruntime" ]]; then
+    say "Downloading Dart $DART_VERSION"
+    zip="dartsdk-linux-$NODE_ARCH-release.zip"
+    url="https://storage.googleapis.com/dart-archive/channels/stable/release/$DART_VERSION/sdk/$zip"
+    fetch "$url" "$TMP/$zip"
+    fetch "$url.sha256sum" "$TMP/$zip.sha256sum"
+    [[ "$(cut -d' ' -f1 "$TMP/$zip.sha256sum")" == "$(sha256sum "$TMP/$zip" | cut -d' ' -f1)" ]] ||
+      die "$zip doesn't match its published SHA-256: not installing it"
+    unzip -q "$TMP/$zip" -d "$TMP/dart"
+    mkdir -p "$PREFIX/dart"
+    rm -rf "$DART_HOME"
+    mv "$TMP/dart/dart-sdk" "$DART_HOME"
   fi
-fi
-VERSION="$(git -C "$SRC" rev-parse --short HEAD 2>/dev/null || echo local)"
-
-tool_version() { awk -v t="$1" '$1 == t { print $2 }' "$SRC/.tool-versions"; }
-RUST_VERSION="$(tool_version rust)"
-NODE_VERSION="$(tool_version nodejs)"
-PNPM_VERSION="$(tool_version pnpm)"
-[[ -n "$RUST_VERSION" && -n "$NODE_VERSION" && -n "$PNPM_VERSION" ]] || die "can't read the tool versions from $SRC/.tool-versions"
-
-# --- toolchains (kept in /opt/dod/toolchain, not on the system PATH) --------
-
-TOOLS="$PREFIX/toolchain"
-export RUSTUP_HOME="$TOOLS/rustup" CARGO_HOME="$TOOLS/cargo"
-NODE_HOME="$TOOLS/node-$NODE_VERSION"
-export PATH="$CARGO_HOME/bin:$NODE_HOME/bin:$PATH"
-
-if [[ ! -x "$CARGO_HOME/bin/rustup" ]]; then
-  say "Installing Rust $RUST_VERSION"
-  curl -fsSL https://sh.rustup.rs | sh -s -- -y -q --no-modify-path --profile minimal --default-toolchain "$RUST_VERSION" >/dev/null
+  if [[ -d "$PREFIX/toolchain" || -d "$PREFIX/src" ]]; then
+    echo "  (only --from-source uses $PREFIX/toolchain and $PREFIX/src: remove them to free a few GB)"
+  fi
 else
-  rustup toolchain list | grep -q "^$RUST_VERSION" || { say "Installing Rust $RUST_VERSION"; rustup toolchain install -q --profile minimal "$RUST_VERSION"; }
-  rustup default "$RUST_VERSION" >/dev/null
+  # --- source -----------------------------------------------------------------
+
+  if [[ -n "$SRC_DIR" ]]; then
+    SRC="$(cd "$SRC_DIR" && pwd)"
+    say "Building the source in $SRC"
+  else
+    SRC="$PREFIX/src"
+    if [[ -d "$SRC/.git" ]]; then
+      say "Updating the source ($BRANCH)"
+      git -C "$SRC" remote set-url origin "$REPO"
+      git -C "$SRC" fetch --depth 1 origin "$BRANCH"
+      git -C "$SRC" checkout -q -B "$BRANCH" FETCH_HEAD
+      git -C "$SRC" reset -q --hard FETCH_HEAD
+    else
+      say "Getting the source ($REPO, $BRANCH)"
+      rm -rf "$SRC"
+      git clone -q --depth 1 --branch "$BRANCH" "$REPO" "$SRC"
+    fi
+  fi
+  VERSION="$(git -C "$SRC" rev-parse --short HEAD 2>/dev/null || echo local)"
+
+  tool_version() { awk -v t="$1" '$1 == t { print $2 }' "$SRC/.tool-versions"; }
+  RUST_VERSION="$(tool_version rust)"
+  NODE_VERSION="$(tool_version nodejs)"
+  PNPM_VERSION="$(tool_version pnpm)"
+  [[ -n "$RUST_VERSION" && -n "$NODE_VERSION" && -n "$PNPM_VERSION" ]] || die "can't read the tool versions from $SRC/.tool-versions"
+
+  # --- toolchains (kept in /opt/dod/toolchain, not on the system PATH) --------
+
+  TOOLS="$PREFIX/toolchain"
+  export RUSTUP_HOME="$TOOLS/rustup" CARGO_HOME="$TOOLS/cargo"
+  NODE_HOME="$TOOLS/node-$NODE_VERSION"
+  export PATH="$CARGO_HOME/bin:$NODE_HOME/bin:$PATH"
+
+  if [[ ! -x "$CARGO_HOME/bin/rustup" ]]; then
+    say "Installing Rust $RUST_VERSION"
+    curl -fsSL https://sh.rustup.rs | sh -s -- -y -q --no-modify-path --profile minimal --default-toolchain "$RUST_VERSION" >/dev/null
+  else
+    rustup toolchain list | grep -q "^$RUST_VERSION" || { say "Installing Rust $RUST_VERSION"; rustup toolchain install -q --profile minimal "$RUST_VERSION"; }
+    rustup default "$RUST_VERSION" >/dev/null
+  fi
+
+  if [[ ! -x "$NODE_HOME/bin/node" ]]; then
+    say "Installing Node $NODE_VERSION"
+    tmp="$(mktemp -d)"
+    curl -fsSL "https://nodejs.org/dist/v$NODE_VERSION/node-v$NODE_VERSION-linux-$NODE_ARCH.tar.xz" | tar -xJ -C "$tmp"
+    rm -rf "$NODE_HOME"
+    mv "$tmp/node-v$NODE_VERSION-linux-$NODE_ARCH" "$NODE_HOME"
+    rmdir "$tmp"
+  fi
+  if [[ "$(pnpm --version 2>/dev/null || true)" != "$PNPM_VERSION" ]]; then
+    say "Installing pnpm $PNPM_VERSION"
+    npm install -g --silent "pnpm@$PNPM_VERSION" >/dev/null
+  fi
+
+  # --- build ------------------------------------------------------------------
+
+  say "Building the services (several minutes the first time)"
+  (cd "$SRC" && BUILD_EXAMPLES=0 ./build.sh)
+
+  say "Building the console"
+  (cd "$SRC/web" && CI=1 pnpm install --frozen-lockfile --silent && pnpm --filter console build >/dev/null)
+
+  # The Dart SDK the build used (env.sh picks its version).
+  # shellcheck disable=SC1091
+  DART_VERSION="$(cd "$SRC" && unset DART_SDK RUST_HTTP_LIB && source ./env.sh && echo "$DART_VERSION")"
+  DART_HOME="$PREFIX/dart/$DART_VERSION"
+  if [[ ! -x "$DART_HOME/bin/dartaotruntime" ]]; then
+    mkdir -p "$PREFIX/dart"
+    rm -rf "$DART_HOME"
+    cp -a "$SRC/.cache/dart-sdk" "$DART_HOME"
+  fi
+  BIN_DIR="$SRC/target/release"
+  CONSOLE_DIR="$SRC/web/apps/console/dist/client"
+  RUST_HTTP_SO="$SRC/.cache/lib/librust_http.so"
 fi
-
-if [[ ! -x "$NODE_HOME/bin/node" ]]; then
-  say "Installing Node $NODE_VERSION"
-  tmp="$(mktemp -d)"
-  curl -fsSL "https://nodejs.org/dist/v$NODE_VERSION/node-v$NODE_VERSION-linux-$NODE_ARCH.tar.xz" | tar -xJ -C "$tmp"
-  rm -rf "$NODE_HOME"
-  mv "$tmp/node-v$NODE_VERSION-linux-$NODE_ARCH" "$NODE_HOME"
-  rmdir "$tmp"
-fi
-if [[ "$(pnpm --version 2>/dev/null || true)" != "$PNPM_VERSION" ]]; then
-  say "Installing pnpm $PNPM_VERSION"
-  npm install -g --silent "pnpm@$PNPM_VERSION" >/dev/null
-fi
-
-# --- build ------------------------------------------------------------------
-
-say "Building the services (several minutes the first time)"
-(cd "$SRC" && BUILD_EXAMPLES=0 ./build.sh)
-
-say "Building the console"
-(cd "$SRC/web" && CI=1 pnpm install --frozen-lockfile --silent && pnpm --filter console build >/dev/null)
 
 # --- install the release ----------------------------------------------------
-
-# The versions the build used (env.sh picks them).
-# shellcheck disable=SC1091
-DART_VERSION="$(cd "$SRC" && unset DART_SDK RUST_HTTP_LIB && source ./env.sh && echo "$DART_VERSION")"
-DART_HOME="$PREFIX/dart/$DART_VERSION"
-if [[ ! -x "$DART_HOME/bin/dartaotruntime" ]]; then
-  mkdir -p "$PREFIX/dart"
-  rm -rf "$DART_HOME"
-  cp -a "$SRC/.cache/dart-sdk" "$DART_HOME"
-fi
 
 RELEASE="$PREFIX/releases/$VERSION-$(date +%Y%m%d%H%M%S)"
 say "Installing release $(basename "$RELEASE")"
 mkdir -p "$RELEASE/bin" "$RELEASE/lib"
-for b in api runtime dod; do install -m 755 "$SRC/target/release/$b" "$RELEASE/bin/$b"; done
-cp -a "$SRC/web/apps/console/dist/client" "$RELEASE/console"
-install -m 644 "$SRC/.cache/lib/librust_http.so" "$RELEASE/lib/librust_http.so"
+for b in api runtime dod; do install -m 755 "$BIN_DIR/$b" "$RELEASE/bin/$b"; done
+cp -a "$CONSOLE_DIR" "$RELEASE/console"
+install -m 644 "$RUST_HTTP_SO" "$RELEASE/lib/librust_http.so"
 ln -s "$DART_HOME" "$RELEASE/dart-sdk"
 ln -sfn "$RELEASE" "$PREFIX/current.new"
 mv -T "$PREFIX/current.new" "$PREFIX/current"

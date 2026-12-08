@@ -1,0 +1,105 @@
+name: CI
+
+# Every pull request: the Rust tests (the Postgres pool's against a real
+# database, the seccomp filter's on a real kernel), clippy, a Linux build of
+# two examples with `dod build`, and the web apps' type checks.
+
+on:
+  pull_request:
+  push:
+    branches: [main]
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ci-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  rust:
+    runs-on: ubuntu-latest
+    timeout-minutes: 40
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: dtolnay/rust-toolchain@master
+        with:
+          toolchain: 1.99.0 # .tool-versions
+          components: clippy
+
+      - uses: Swatinem/rust-cache@v2
+
+      - name: Clippy
+        run: cargo clippy --workspace --all-targets --locked -- -D warnings
+
+      # A throwaway database with a password made for this run, for the pool's tests.
+      - name: Postgres
+        run: |
+          pw="$(openssl rand -hex 12)"
+          docker run -d --name pg -e POSTGRES_USER=shop -e POSTGRES_DB=orders -e POSTGRES_PASSWORD="$pw" \
+            -p 127.0.0.1:55432:5432 postgres:17
+          for i in $(seq 1 60); do docker exec pg pg_isready -U shop >/dev/null 2>&1 && break; sleep 1; done
+          sleep 2
+          echo "PG_TEST_URL=postgres://shop:$pw@127.0.0.1:55432/orders?sslmode=disable" >> "$GITHUB_ENV"
+
+      - name: Tests
+        run: cargo test --workspace --locked -- --test-threads=4
+
+  examples:
+    # What `dod deploy` does on a Linux machine: build hooks, the snapshot
+    # left in lib/, native libraries beside it.
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: dtolnay/rust-toolchain@master
+        with:
+          toolchain: 1.99.0 # .tool-versions
+
+      - uses: Swatinem/rust-cache@v2
+
+      - name: Cache Dart
+        uses: actions/cache@v4
+        with:
+          path: .cache/dart-sdk
+          key: dart-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('env.sh') }}
+
+      - name: Build dod and the node
+        run: BUILD_EXAMPLES=0 ./build.sh
+
+      - name: dod build, and run the result
+        run: |
+          source ./env.sh
+          for app in hello sqlite_hello; do
+            ./target/release/dod build "examples/$app"
+            out="examples/$app/.dart_tool/dod/$app"
+            ls -l "$out/bin" "$out/lib"
+            PORT=8091 "$DART_SDK/bin/dartaotruntime" "$out/bin/$app.aot" &
+            for i in $(seq 1 50); do curl -s -o /dev/null 127.0.0.1:8091 && break; sleep 0.2; done
+            curl -fsS 127.0.0.1:8091/ci
+            kill %1; wait || true
+          done
+
+  web:
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    defaults:
+      run:
+        working-directory: web
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: pnpm/action-setup@v4
+        with:
+          version: 10.33.0 # .tool-versions
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 25.9.0 # .tool-versions
+          cache: pnpm
+          cache-dependency-path: web/pnpm-lock.yaml
+
+      - run: pnpm install --frozen-lockfile
+      - run: pnpm -r typecheck

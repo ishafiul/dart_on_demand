@@ -1,0 +1,184 @@
+name: Release
+
+# Builds what install.sh and developers download, so a server installs or
+# updates in seconds instead of compiling Rust and the console on the spot.
+#
+# A tag like v0.4.0 builds and publishes a GitHub release:
+#
+#   dod-server-linux-x64.tar.gz     the node, the deploy service, dod, the
+#   dod-server-linux-arm64.tar.gz   console and the fallback librust_http.so,
+#                                   laid out as install.sh installs them
+#   dod-cli-<os>-<arch>.tar.gz      dod alone, for developers' machines
+#   SHA256SUMS                      install.sh checks every download with it
+#
+# Each file also gets a build attestation: `gh attestation verify <file>
+# --repo ishafiul/dart_on_demand` shows it was built here, from that tag.
+# It runs only for tags. "Run workflow" on the Actions page builds the same
+# files from a branch without publishing them, to try a change to this file.
+#
+# To release: git tag v0.4.0 && git push origin v0.4.0
+
+on:
+  push:
+    tags: ["v*"]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: release-${{ github.ref }}
+  cancel-in-progress: false
+
+jobs:
+  server:
+    name: server (linux-${{ matrix.arch }})
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          # 22.04: an older glibc, so the programs run on most current distributions.
+          - { arch: x64, runner: ubuntu-22.04 }
+          - { arch: arm64, runner: ubuntu-22.04-arm }
+    runs-on: ${{ matrix.runner }}
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Version
+        run: |
+          if [[ "$GITHUB_REF_TYPE" == tag ]]; then v="$GITHUB_REF_NAME"; else v="dev-${GITHUB_SHA::7}"; fi
+          echo "DOD_VERSION=$v" >> "$GITHUB_ENV"
+
+      - uses: dtolnay/rust-toolchain@master
+        with:
+          toolchain: 1.99.0 # .tool-versions
+
+      - uses: Swatinem/rust-cache@v2
+        with:
+          key: release
+
+      - uses: pnpm/action-setup@v4
+        with:
+          version: 10.33.0 # .tool-versions
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 25.9.0 # .tool-versions
+          cache: pnpm
+          cache-dependency-path: web/pnpm-lock.yaml
+
+      - name: Cache Dart
+        uses: actions/cache@v4
+        with:
+          path: .cache/dart-sdk
+          key: dart-${{ runner.os }}-${{ matrix.arch }}-${{ hashFiles('env.sh') }}
+
+      # Builds the node, the deploy service and dod, and fetches the
+      # rust_http library the node falls back to (and the Dart SDK it needs
+      # to find which one).
+      - name: Build the services
+        run: BUILD_EXAMPLES=0 ./build.sh
+
+      - name: Build the console
+        working-directory: web
+        run: |
+          pnpm install --frozen-lockfile
+          pnpm --filter console build
+
+      - name: Package
+        run: |
+          source ./env.sh
+          out="dod-server-linux-${{ matrix.arch }}"
+          mkdir -p "dist/$out/bin" "dist/$out/lib"
+          for b in api runtime dod; do install -m 755 "target/release/$b" "dist/$out/bin/$b"; done
+          install -m 644 .cache/lib/librust_http.so "dist/$out/lib/librust_http.so"
+          cp -a web/apps/console/dist/client "dist/$out/console"
+          echo "$DOD_VERSION" > "dist/$out/VERSION"
+          # The node runs apps on this Dart's dartaotruntime; install.sh fetches it.
+          echo "$DART_VERSION" > "dist/$out/DART_VERSION"
+          tar -C dist -czf "dist/$out.tar.gz" "$out"
+          tar -C target/release -czf "dist/dod-cli-linux-${{ matrix.arch }}.tar.gz" dod
+
+      - name: Check the programs
+        run: |
+          d="dist/dod-server-linux-${{ matrix.arch }}"
+          for b in api runtime dod; do "$d/bin/$b" --version; done
+          "$d/bin/runtime" --version | grep -qF "$DOD_VERSION"
+          ldd "$d/bin/runtime" "$d/bin/api"
+          objdump -T "$d/bin/runtime" "$d/bin/api" "$d/bin/dod" | grep -o 'GLIBC_[0-9.]*' | sort -uV | tail -1
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: server-linux-${{ matrix.arch }}
+          path: dist/*.tar.gz
+          if-no-files-found: error
+
+  cli-macos:
+    name: cli (macos)
+    runs-on: macos-latest # Apple silicon; builds both Mac targets
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Version
+        run: |
+          if [[ "$GITHUB_REF_TYPE" == tag ]]; then v="$GITHUB_REF_NAME"; else v="dev-${GITHUB_SHA::7}"; fi
+          echo "DOD_VERSION=$v" >> "$GITHUB_ENV"
+
+      - uses: dtolnay/rust-toolchain@master
+        with:
+          toolchain: 1.99.0 # .tool-versions
+          targets: aarch64-apple-darwin,x86_64-apple-darwin
+
+      - uses: Swatinem/rust-cache@v2
+        with:
+          key: release-cli
+
+      - name: Build dod for Apple silicon and Intel
+        run: |
+          mkdir -p dist
+          for t in aarch64-apple-darwin:arm64 x86_64-apple-darwin:x64; do
+            cargo build --release --locked -p dod --target "${t%%:*}"
+            tar -C "target/${t%%:*}/release" -czf "dist/dod-cli-macos-${t##*:}.tar.gz" dod
+          done
+          target/aarch64-apple-darwin/release/dod --version
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: cli-macos
+          path: dist/*.tar.gz
+          if-no-files-found: error
+
+  publish:
+    if: github.ref_type == 'tag'
+    needs: [server, cli-macos]
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write # the release
+      id-token: write # the attestations
+      attestations: write
+    steps:
+      - uses: actions/download-artifact@v4
+        with:
+          path: dist
+          merge-multiple: true
+
+      - name: Checksums
+        working-directory: dist
+        run: sha256sum *.tar.gz | tee SHA256SUMS
+
+      - uses: actions/attest-build-provenance@v2
+        with:
+          subject-path: dist/*.tar.gz
+
+      - name: Publish the release
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          tag="$GITHUB_REF_NAME"
+          args=(--title "$tag" --generate-notes --verify-tag)
+          # v0.4.0-rc.1 and the like are prereleases: install.sh's default
+          # (the latest release) skips them.
+          [[ "$tag" == *-* ]] && args+=(--prerelease)
+          gh release create "$tag" "${args[@]}" --repo "$GITHUB_REPOSITORY" dist/*.tar.gz dist/SHA256SUMS
