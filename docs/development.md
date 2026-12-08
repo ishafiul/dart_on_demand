@@ -49,3 +49,15 @@ The repo root is a Cargo workspace; binaries go to `target/release/`:
 - `web/`: the landing page and the control panel. It uses TanStack Start, a shadcn/ui design system, and an API client that Orval generates from `crates/api`'s OpenAPI document. See [web/README.md](../web/README.md).
 
  [crates/runtime/ARCHITECTURE.md](../crates/runtime/ARCHITECTURE.md) shows how a request flows, the rules that keep it correct, and where planned features (load shedding, several instances, deploys, isolation, several nodes) plug in. Run the unit tests with `cargo test --workspace`. The Postgres pool's tests need a database: see the top of `crates/pgpool/tests/pg_pool.rs`.
+
+## CI and releases
+
+Every pull request runs [`ci.yml`](../.github/workflows/ci.yml): clippy (warnings fail it), the Rust tests, the Postgres pool's against a real database, a Linux `dod build` of two examples that are then started, and the web apps' type checks.
+
+A tag makes a release ([`release.yml`](../.github/workflows/release.yml)):
+
+```sh
+git tag v0.4.0 && git push origin v0.4.0
+```
+
+It builds the server bundle for linux-x64 and linux-arm64 (on Ubuntu 22.04, so it runs on older glibc too) and `dod` for macOS and Linux, then publishes them with `SHA256SUMS` and build attestations. The programs report the tag (`dod --version`). A tag with a `-` (`v0.4.0-rc.1`) is a prerelease, which the installer's default skips: try one with `install.sh --version v0.4.0-rc.1`. Pull requests that change the release workflow, `install.sh`, `build.sh`, `env.sh` or `Cargo.lock` run the builds without publishing.

@@ -94,7 +94,7 @@ curl -fsSL https://raw.githubusercontent.com/ishafiul/dart_on_demand/main/instal
   --apps-url 'https://{app}.example.com'
 ```
 
-It installs everything, starts the services and prints a link to set your admin password.
+It downloads the latest release (checked against its checksums), starts the services and prints a link to set your admin password. It takes seconds, and the same command updates it later; `--version v0.4.0` installs a given release.
 
 **No domain yet?** Run it with just `--listen 0.0.0.0`. The console is then at `http://<server ip>:8100` and apps at `http://<app>.<server ip>.sslip.io:8080`, with no DNS setup. See [No domain yet](docs/install.md#no-domain-yet).
 

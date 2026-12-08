@@ -1,6 +1,6 @@
 # Install on a server
 
-You need a Linux server with systemd: Debian, Ubuntu or Fedora, on x86_64 or arm64, with about 4 GB of memory for the build.
+You need a Linux server with systemd: Debian, Ubuntu or Fedora (any current release), on x86_64 or arm64. 1 GB of memory is enough to run it; the apps need what they use on top.
 
 **No domain yet?** Start without one (see [No domain yet](#no-domain-yet)):
 
@@ -17,7 +17,15 @@ curl -fsSL https://raw.githubusercontent.com/ishafiul/dart_on_demand/main/instal
   --apps-url 'https://{app}.example.com'
 ```
 
-For now the installer builds `main` from source. Rust, Node and Dart are downloaded into `/opt/dod/toolchain`, away from the rest of the system. The first install takes several minutes. Ready-made release builds will replace this step.
+The installer downloads the latest [release](https://github.com/ishafiul/dart_on_demand/releases): the node, the deploy service, `dod` and the console, built by GitHub Actions. It checks the download against the release's `SHA256SUMS`, and the Dart SDK the node runs apps with against the checksum Dart publishes, so it installs nothing it didn't verify. It takes seconds, and needs no compilers.
+
+Each release also has a build attestation, if you want to check where a file came from:
+
+```sh
+gh attestation verify dod-server-linux-x64.tar.gz --repo ishafiul/dart_on_demand
+```
+
+`--from-source` builds instead, as before: Rust and Node are downloaded into `/opt/dod/toolchain`, away from the rest of the system, and the first build takes several minutes and about 4 GB of memory.
 
 When it's done, it prints a link for the admin to set a password, and two services are running:
 
@@ -35,7 +43,9 @@ When it's done, it prints a link for the admin to set a password, and two servic
 | `--apps-url PATTERN` | where apps are reached, with `{app}` for the name | `http://{app}.<ip>.sslip.io:8080` with `--listen 0.0.0.0`, else `http://{app}.localhost:8080` |
 | `--listen ADDR` | the address both services listen on | `127.0.0.1` |
 | `--public-ip IP` | the server's public IPv4 address, used with `--listen 0.0.0.0` | found by the installer |
-| `--branch NAME` | the git branch to build | `main` |
+| `--version TAG` | the release to install, like `v0.4.0` | the latest |
+| `--from-source` | build from source instead of downloading a release | |
+| `--branch NAME` | the git branch to build (implies `--from-source`) | `main` |
 | `--no-sandbox` | installs even where apps can't be sandboxed (only for apps you trust) | refuses |
 | `--uninstall` | removes the services and programs, keeps settings and data | |
 | `--uninstall --purge` | removes everything | |
@@ -68,10 +78,17 @@ Caddy, nginx and Cloudflare Tunnel all work. Apps need a wildcard DNS record and
 
 ## Your first deploy
 
-On your own computer, build the CLI from this repository (ready-made builds are planned):
+On your own computer, get `dod` from the latest release (`macos-arm64`, `macos-x64`, `linux-x64` or `linux-arm64`):
 
 ```sh
-cargo install --path crates/cli
+curl -fsSL https://github.com/ishafiul/dart_on_demand/releases/latest/download/dod-cli-macos-arm64.tar.gz \
+  | sudo tar -xz -C /usr/local/bin dod
+dod --version
+```
+
+Or build it from this repository: `cargo install --path crates/cli`. Then:
+
+```sh
 dod login --api https://deploy.example.com    # opens the browser to sign in
 cd my_server && dod deploy                     # prints the app's address when it's live
 ```
@@ -83,8 +100,10 @@ cd my_server && dod deploy                     # prints the app's address when i
 - **Add people:** `sudo dod-server user add bob@example.com` prints a link for them to set a password. Admins can also run `dod user add`. See [Accounts, teams and the console](accounts.md).
 - **Logs:** `journalctl -u dod-api -u dod-node -f`.
 - **Change settings:** edit `/etc/dod/dod.env`, then `sudo systemctl restart dod-api dod-node`. Every setting is in [Settings](settings.md).
-- **Update:** run the installer again. Settings and data stay.
-- **Roll back the install:** the last three releases are in `/opt/dod/releases`. Point `/opt/dod/current` at an older one and restart the services.
+- **Update:** run the installer again: it installs the latest release. Settings and data stay. `--version v0.4.0` installs a given one, older ones included.
+- **Which version:** `dod-server --version`, or `readlink /opt/dod/current`.
+- **Roll back the install:** the last three releases are in `/opt/dod/releases`. Point `/opt/dod/current` at an older one and restart the services, or run the installer with `--version`.
+- **Moving from a source install:** run the installer without `--from-source`. `/opt/dod/toolchain` and `/opt/dod/src` aren't used after that; remove them to free a few GB.
 
 ## What goes where
 
@@ -93,8 +112,9 @@ cd my_server && dod deploy                     # prints the app's address when i
 | `/etc/dod/dod.env` | settings for both services |
 | `/etc/dod/node.env` | this machine's node token |
 | `/var/lib/dod` | data: accounts (`api.db`), the secrets key (`secret.key`), apps and their stored data. Back up `api.db` and `secret.key` |
-| `/opt/dod/current` | the installed programs and console |
-| `/opt/dod/src` | the source they were built from |
+| `/opt/dod/current` | the installed release: programs, console, the Dart SDK apps run on |
+| `/opt/dod/releases` | it and the two before it |
+| `/opt/dod/src` | the source, with `--from-source` |
 | `/usr/local/bin/dod-server` | the deploy service's admin commands (`dod-server --help`) |
 | `/usr/local/bin/dod` | the CLI |
 
