@@ -18,13 +18,13 @@ Most of them are live on a demo server, deployed with `dod deploy`. The first re
 | [shelf_kv](shelf_kv) | State in the node's key-value store, kept while the app sleeps | [shelf_kv.craftiq.studio](https://shelf_kv.craftiq.studio) |
 | [shelf_do](shelf_do) | Durable objects: exact counters, a guestbook, alarms, chat rooms over WebSockets | [shelf_do.craftiq.studio](https://shelf_do.craftiq.studio) |
 | [port_server](port_server) | A plain `dart:io` server on its own TCP port (`listen = "port"`) | [port_server.craftiq.studio](https://port_server.craftiq.studio) |
-| [shelf_postgres](shelf_postgres) | Postgres through the node's connection pool | — |
+| [shelf_postgres](shelf_postgres) | Postgres (Neon) through the node's connection pool | [shelf_postgres.craftiq.studio](https://shelf_postgres.craftiq.studio) |
 | [busy](busy) | Burns CPU and holds memory on request, to watch limits and copies | — |
 | [probe](probe) | Tries what the sandbox should block (files, env, network, programs) | — |
 
 Each example's README lists its endpoints, with commands to try them.
 
-Not deployed: `shelf_postgres` needs a database, and `busy` and `probe` stay local, since a public copy would let anyone load the server or map its sandbox.
+Not deployed: `busy` and `probe` stay local, since a public copy would let anyone load the server or map its sandbox. `shelf_postgres` runs on a Neon database far from the demo server, so its queries are slow; its README explains each delay.
 
 `serverpod_hello`, `shelf_kv`, `shelf_do` and `port_server` serve their own TCP port (`listen = "port"`). They answer once the server runs `install.sh` from this version: older installs drop an app's answers on its own port.
 
