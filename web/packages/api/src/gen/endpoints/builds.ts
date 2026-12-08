@@ -30,7 +30,8 @@ import type {
 
 import {
   AssetsDto,
-  BuildDto
+  BuildDto,
+  LibsDto
 } from '../model';
 import type {
   ErrorBody,
@@ -587,4 +588,254 @@ export const useUploadBuild = <TError = ErrorType<ErrorBody>,
         TContext
       > => {
       return useMutation(getUploadBuildMutationOptions(options), queryClient);
+    }
+    export const getGetLibsUrl = (team: string,
+    sha256: string,) => {
+
+
+
+
+  return `/v1/teams/${team}/libs/${sha256}`
+}
+
+/**
+ * @summary Whether the team already uploaded this bundle of native libraries.
+ */
+export const getLibs = async (team: string,
+    sha256: string, options?: Parameters<typeof apiFetch>[1]): Promise<LibsDto> => {
+
+  return apiFetch<LibsDto>(getGetLibsUrl(team,sha256),
+  {
+    ...options,
+    method: 'GET'
+
+    ,
+    schema: LibsDto
+  }
+);}
+
+
+
+
+
+export const getGetLibsQueryKey = (team: string,
+    sha256: string,) => {
+    return [
+    `/v1/teams/${team}/libs/${sha256}`
+    ] as const;
+    }
+
+
+export const getGetLibsQueryOptions = <TData = Awaited<ReturnType<typeof getLibs>>, TError = ErrorType<ErrorBody>>(team: string,
+    sha256: string, options?: { query?:Partial<UseQueryOptions<Awaited<ReturnType<typeof getLibs>>, TError, TData>>, request?: SecondParameter<typeof apiFetch>}
+) => {
+
+const {query: queryOptions, request: requestOptions} = options ?? {};
+
+  const queryKey =  queryOptions?.queryKey ?? getGetLibsQueryKey(team,sha256);
+
+
+
+    const queryFn: QueryFunction<Awaited<ReturnType<typeof getLibs>>> = ({ signal }) => getLibs(team,sha256, { signal, ...requestOptions });
+
+
+
+
+
+   return  { queryKey, queryFn, enabled: team !== null && team !== undefined && sha256 !== null && sha256 !== undefined, ...queryOptions} as UseQueryOptions<Awaited<ReturnType<typeof getLibs>>, TError, TData> & { queryKey: DataTag<QueryKey, TData, TError> }
+}
+
+export type GetLibsQueryResult = NonNullable<Awaited<ReturnType<typeof getLibs>>>
+export type GetLibsQueryError = ErrorType<ErrorBody>
+
+
+/** @summary Whether the team already uploaded this bundle of native libraries. */
+export function useGetLibs<TData = Awaited<ReturnType<typeof getLibs>>, TError = ErrorType<ErrorBody>>(
+ team: string,
+    sha256: string, options: { query:Partial<UseQueryOptions<Awaited<ReturnType<typeof getLibs>>, TError, TData>> & Pick<
+        DefinedInitialDataOptions<
+          Awaited<ReturnType<typeof getLibs>>,
+          TError,
+          Awaited<ReturnType<typeof getLibs>>
+        > , 'initialData'
+      >, request?: SecondParameter<typeof apiFetch>}
+ , queryClient?: QueryClient
+  ):  DefinedUseQueryResult<TData, TError> & { queryKey: DataTag<QueryKey, TData, TError> }
+/** @summary Whether the team already uploaded this bundle of native libraries. */
+export function useGetLibs<TData = Awaited<ReturnType<typeof getLibs>>, TError = ErrorType<ErrorBody>>(
+ team: string,
+    sha256: string, options?: { query?:Partial<UseQueryOptions<Awaited<ReturnType<typeof getLibs>>, TError, TData>> & Pick<
+        UndefinedInitialDataOptions<
+          Awaited<ReturnType<typeof getLibs>>,
+          TError,
+          Awaited<ReturnType<typeof getLibs>>
+        > , 'initialData'
+      >, request?: SecondParameter<typeof apiFetch>}
+ , queryClient?: QueryClient
+  ):  UseQueryResult<TData, TError> & { queryKey: DataTag<QueryKey, TData, TError> }
+/** @summary Whether the team already uploaded this bundle of native libraries. */
+export function useGetLibs<TData = Awaited<ReturnType<typeof getLibs>>, TError = ErrorType<ErrorBody>>(
+ team: string,
+    sha256: string, options?: { query?:Partial<UseQueryOptions<Awaited<ReturnType<typeof getLibs>>, TError, TData>>, request?: SecondParameter<typeof apiFetch>}
+ , queryClient?: QueryClient
+  ):  UseQueryResult<TData, TError> & { queryKey: DataTag<QueryKey, TData, TError> }
+/** @summary Whether the team already uploaded this bundle of native libraries. */
+export function useGetLibs<TData = Awaited<ReturnType<typeof getLibs>>, TError = ErrorType<ErrorBody>>(
+ team: string,
+    sha256: string, options?: { query?:Partial<UseQueryOptions<Awaited<ReturnType<typeof getLibs>>, TError, TData>>, request?: SecondParameter<typeof apiFetch>}
+ , queryClient?: QueryClient
+ ):  UseQueryResult<TData, TError> & { queryKey: DataTag<QueryKey, TData, TError> } {
+
+  const queryOptions = getGetLibsQueryOptions(team,sha256,options)
+
+  const query = useQuery(queryOptions, queryClient) as  UseQueryResult<TData, TError> & { queryKey: DataTag<QueryKey, TData, TError> };
+
+  return withQueryKey(query, queryOptions.queryKey);
+}
+
+
+
+
+
+
+export const getGetLibsSuspenseQueryOptions = <TData = Awaited<ReturnType<typeof getLibs>>, TError = ErrorType<ErrorBody>>(team: string,
+    sha256: string, options?: { query?:Partial<UseSuspenseQueryOptions<Awaited<ReturnType<typeof getLibs>>, TError, TData>>, request?: SecondParameter<typeof apiFetch>}
+) => {
+
+const {query: queryOptions, request: requestOptions} = options ?? {};
+
+  const queryKey =  queryOptions?.queryKey ?? getGetLibsQueryKey(team,sha256);
+
+
+
+    const queryFn: QueryFunction<Awaited<ReturnType<typeof getLibs>>> = ({ signal }) => getLibs(team,sha256, { signal, ...requestOptions });
+
+
+
+
+
+   return  queryOptionsBuilder({ queryKey, ...queryOptions, queryFn: queryOptions?.queryFn ?? queryFn}) as UseSuspenseQueryOptions<Awaited<ReturnType<typeof getLibs>>, TError, TData> & { queryKey: DataTag<QueryKey, TData, TError> } & { throwOnError?: ((this: never, error: TError) => boolean) & { readonly __inferenceOnly: never } }
+}
+
+export type GetLibsSuspenseQueryResult = NonNullable<Awaited<ReturnType<typeof getLibs>>>
+export type GetLibsSuspenseQueryError = ErrorType<ErrorBody>
+
+
+/** @summary Whether the team already uploaded this bundle of native libraries. */
+export function useGetLibsSuspense<TData = Awaited<ReturnType<typeof getLibs>>, TError = ErrorType<ErrorBody>>(
+ team: string,
+    sha256: string, options: { query:Partial<UseSuspenseQueryOptions<Awaited<ReturnType<typeof getLibs>>, TError, TData>>, request?: SecondParameter<typeof apiFetch>}
+ , queryClient?: QueryClient
+  ):  UseSuspenseQueryResult<TData, TError> & { queryKey: DataTag<QueryKey, TData, TError> }
+/** @summary Whether the team already uploaded this bundle of native libraries. */
+export function useGetLibsSuspense<TData = Awaited<ReturnType<typeof getLibs>>, TError = ErrorType<ErrorBody>>(
+ team: string,
+    sha256: string, options?: { query?:Partial<UseSuspenseQueryOptions<Awaited<ReturnType<typeof getLibs>>, TError, TData>>, request?: SecondParameter<typeof apiFetch>}
+ , queryClient?: QueryClient
+  ):  UseSuspenseQueryResult<TData, TError> & { queryKey: DataTag<QueryKey, TData, TError> }
+/** @summary Whether the team already uploaded this bundle of native libraries. */
+export function useGetLibsSuspense<TData = Awaited<ReturnType<typeof getLibs>>, TError = ErrorType<ErrorBody>>(
+ team: string,
+    sha256: string, options?: { query?:Partial<UseSuspenseQueryOptions<Awaited<ReturnType<typeof getLibs>>, TError, TData>>, request?: SecondParameter<typeof apiFetch>}
+ , queryClient?: QueryClient
+  ):  UseSuspenseQueryResult<TData, TError> & { queryKey: DataTag<QueryKey, TData, TError> }
+/** @summary Whether the team already uploaded this bundle of native libraries. */
+export function useGetLibsSuspense<TData = Awaited<ReturnType<typeof getLibs>>, TError = ErrorType<ErrorBody>>(
+ team: string,
+    sha256: string, options?: { query?:Partial<UseSuspenseQueryOptions<Awaited<ReturnType<typeof getLibs>>, TError, TData>>, request?: SecondParameter<typeof apiFetch>}
+ , queryClient?: QueryClient
+ ):  UseSuspenseQueryResult<TData, TError> & { queryKey: DataTag<QueryKey, TData, TError> } {
+
+  const queryOptions = getGetLibsSuspenseQueryOptions(team,sha256,options)
+
+  const query = useSuspenseQuery(queryOptions, queryClient) as  UseSuspenseQueryResult<TData, TError> & { queryKey: DataTag<QueryKey, TData, TError> };
+
+  return withQueryKey(query, queryOptions.queryKey);
+}
+
+
+
+
+
+
+export const getUploadLibsUrl = (team: string,
+    sha256: string,) => {
+
+
+
+
+  return `/v1/teams/${team}/libs/${sha256}`
+}
+
+/**
+ * @summary Upload a build's native libraries: a tar of what its packages' build
+hooks made (`dod deploy` packs it), under its sha256. The server checks
+the hash, the size and every file in it before storing it.
+ */
+export const uploadLibs = async (team: string,
+    sha256: string,
+    uploadLibsBody: number[], options?: Parameters<typeof apiFetch>[1]): Promise<LibsDto> => {
+
+  return apiFetch<LibsDto>(getUploadLibsUrl(team,sha256),
+  {
+    ...options,
+    method: 'PUT',
+    headers: getHeaders({ 'Content-Type': 'application/x-tar' }, options?.headers),
+    body: JSON.stringify(uploadLibsBody),
+    schema: LibsDto
+  }
+);}
+
+
+
+
+
+export const getUploadLibsMutationKey = () => ['uploadLibs'] as const;
+
+export const getUploadLibsMutationOptions = <TError = ErrorType<ErrorBody>,
+    TContext = unknown>(options?: { mutation?:UseMutationOptions<Awaited<ReturnType<typeof uploadLibs>>, TError,UploadLibsMutationVariables, TContext>, request?: SecondParameter<typeof apiFetch>}
+): UseMutationOptions<Awaited<ReturnType<typeof uploadLibs>>, TError,UploadLibsMutationVariables, TContext> => {
+
+const mutationKey = getUploadLibsMutationKey();
+const {mutation: mutationOptions, request: requestOptions} = options ?
+      options.mutation && 'mutationKey' in options.mutation && options.mutation.mutationKey ?
+      options
+      : {...options, mutation: {...options.mutation, mutationKey}}
+      : {mutation: { mutationKey, }, request: undefined};
+
+
+
+
+      const mutationFn: MutationFunction<Awaited<ReturnType<typeof uploadLibs>>, UploadLibsMutationVariables> = (props) => {
+          const {team,sha256,data} = props ?? {};
+
+          return  uploadLibs(team,sha256,data,requestOptions)
+        }
+
+
+
+
+
+
+  return  { mutationFn, ...mutationOptions }}
+
+    export type UploadLibsMutationResult = NonNullable<Awaited<ReturnType<typeof uploadLibs>>>
+    export type UploadLibsMutationBody = number[]
+    export type UploadLibsMutationError = ErrorType<ErrorBody>
+    export type UploadLibsMutationVariables = {team: string;sha256: string;data: number[]}
+
+    /**
+ * @summary Upload a build's native libraries: a tar of what its packages' build
+hooks made (`dod deploy` packs it), under its sha256. The server checks
+the hash, the size and every file in it before storing it.
+ */
+export const useUploadLibs = <TError = ErrorType<ErrorBody>,
+    TContext = unknown>(options?: { mutation?:UseMutationOptions<Awaited<ReturnType<typeof uploadLibs>>, TError,UploadLibsMutationVariables, TContext>, request?: SecondParameter<typeof apiFetch>}
+ , queryClient?: QueryClient): UseMutationResult<
+        Awaited<ReturnType<typeof uploadLibs>>,
+        TError,
+        UploadLibsMutationVariables,
+        TContext
+      > => {
+      return useMutation(getUploadLibsMutationOptions(options), queryClient);
     }

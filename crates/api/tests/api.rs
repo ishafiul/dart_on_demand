@@ -156,6 +156,67 @@ async fn deploy_with_static_files() {
     assert_eq!(versions[0]["assets"].as_str(), Some(site_sha.as_str()));
 }
 
+/// A bundle of native libraries, packed as `dod deploy` packs `lib/`.
+fn libs_bundle(files: &[(&str, &[u8])]) -> (Vec<u8>, String) {
+    let dir = tempfile::tempdir().unwrap();
+    for (path, body) in files {
+        let p = dir.path().join("lib").join(path);
+        std::fs::create_dir_all(p.parent().unwrap()).unwrap();
+        std::fs::write(p, body).unwrap();
+    }
+    let out = dir.path().join("lib.tar");
+    store::assets::pack_with(&dir.path().join("lib"), &out, &store::assets::LIBS).unwrap();
+    let data = std::fs::read(out).unwrap();
+    let sha = Sha256::digest(&data).iter().map(|b| format!("{b:02x}")).collect();
+    (data, sha)
+}
+
+#[tokio::test]
+async fn deploy_with_native_libraries() {
+    let (api, admin) = setup(1 << 20).await;
+    let bob = api.user(&admin, "bob@example.com").await;
+    let carol = api.user(&admin, "carol@example.com").await;
+    let (v1, sha1) = snapshot("one");
+    api.upload("bob", &bob, &sha1, &v1).await;
+    let (libs, libs_sha) = libs_bundle(&[("libsqlite3.so", b"\x7fELF sqlite"), ("linux-x64-librust_http.so", b"\x7fELF http")]);
+    let put = |team: &'static str, token: String, sha: String, data: Vec<u8>| {
+        let api = &api;
+        async move {
+            let path = format!("/v1/teams/{team}/libs/{sha}");
+            api.call(Method::PUT, &path, Some(&token), Body::from(data), "application/x-tar").await
+        }
+    };
+
+    // Checked like static files: the hash, the team, and what's inside.
+    assert_eq!(put("bob", bob.clone(), sha1.clone(), libs.clone()).await.0, StatusCode::BAD_REQUEST);
+    assert_eq!(put("bob", carol.clone(), libs_sha.clone(), libs.clone()).await.0, StatusCode::NOT_FOUND);
+    let junk = b"not a tar at all, just text".repeat(40);
+    let junk_sha: String = Sha256::digest(&junk).iter().map(|b| format!("{b:02x}")).collect();
+    let (s, e) = put("bob", bob.clone(), junk_sha, junk).await;
+    assert_eq!(s, StatusCode::BAD_REQUEST, "{e}");
+    assert!(e["error"].as_str().unwrap().starts_with("bad native libraries"), "{e}");
+
+    let path = format!("/v1/teams/bob/libs/{libs_sha}");
+    assert_eq!(api.get(&path, &bob).await.0, StatusCode::NOT_FOUND);
+    let (s, l) = put("bob", bob.clone(), libs_sha.clone(), libs.clone()).await;
+    assert_eq!((s, l["files"].as_i64()), (StatusCode::OK, Some(2)), "{l}");
+    assert_eq!(api.get(&path, &bob).await.0, StatusCode::OK);
+    assert!(api.bucket.has_libs(&libs_sha).unwrap());
+    assert!(!api.bucket.has_assets(&libs_sha).unwrap(), "not served as static files");
+
+    // Carol can't load bob's libraries, even knowing their hash.
+    api.upload("carol", &carol, &sha1, &v1).await;
+    let (s, _) = api.send(Method::POST, "/v1/apps/shop/deploys", &carol, json!({ "build": sha1, "libs": libs_sha })).await;
+    assert_eq!(s, StatusCode::NOT_FOUND);
+
+    let (s, d) = api.send(Method::POST, "/v1/apps/ffi/deploys", &bob, json!({ "build": sha1, "libs": libs_sha })).await;
+    assert_eq!(s, StatusCode::CREATED, "{d}");
+    let live = api.bucket.current("ffi").unwrap().unwrap();
+    assert_eq!((live.libs.as_str(), live.libs_size), (libs_sha.as_str(), libs.len() as u64));
+    let (_, versions) = api.get("/v1/apps/ffi/versions", &bob).await;
+    assert_eq!(versions[0]["libs"].as_str(), Some(libs_sha.as_str()));
+}
+
 #[tokio::test]
 async fn tokens_sign_in() {
     let (api, admin) = setup(1 << 20).await;

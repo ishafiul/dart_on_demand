@@ -10,6 +10,7 @@ import * as zod from 'zod';
 export const DeployBody = zod.object({
   "assets": zod.string().nullish().describe('sha256 of a bundle of static files this team uploaded, served with\nthis version. None: no static files.'),
   "build": zod.string().describe('sha256 of a build this team uploaded.'),
+  "libs": zod.string().nullish().describe('sha256 of a bundle of native libraries this team uploaded, loaded by\nthis version\'s build. None: none.'),
   "settings": zod.string().optional().describe('The app\'s settings file (TOML: limits and `[env]`); empty for defaults.'),
   "team": zod.string().nullish().describe('The team that gets the app on its first deploy. Default: your only team.')
 })

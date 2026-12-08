@@ -6,7 +6,8 @@ use utoipa_axum::router::OpenApiRouter;
 use utoipa_axum::routes;
 
 use super::model::{
-    AppDto, AssetsDto, BuildDto, BuildQuery, DeployRequest, DeployResult, EventDto, RollbackRequest, RollbackResult, VersionDto,
+    AppDto, AssetsDto, BuildDto, BuildQuery, DeployRequest, DeployResult, EventDto, LibsDto, RollbackRequest, RollbackResult,
+    VersionDto,
 };
 use crate::auth::scope::Scope;
 use crate::auth::AuthUser;
@@ -24,6 +25,7 @@ pub fn router() -> OpenApiRouter<AppState> {
         .routes(routes!(list_events))
         .routes(routes!(get_build, upload_build))
         .routes(routes!(get_assets, upload_assets))
+        .routes(routes!(get_libs, upload_libs))
 }
 
 /// Your teams' apps, with what's live.
@@ -166,4 +168,34 @@ async fn upload_assets(
 ) -> ApiResult<Json<AssetsDto>> {
     me.require(Scope::AppsDeploy)?;
     Ok(Json(s.apps.upload_assets(&me, &team, &sha, body).await?))
+}
+
+/// Whether the team already uploaded this bundle of native libraries.
+#[utoipa::path(get, path = "/teams/{team}/libs/{sha256}", tag = "builds", security(("token" = [])),
+    params(("team" = String, Path), ("sha256" = String, Path)),
+    responses((status = 200, description = "OK", body = LibsDto), (status = 404, description = "Not found", body = ErrorBody)))]
+async fn get_libs(
+    me: AuthUser,
+    State(s): State<AppState>,
+    Path((team, sha)): Path<(String, String)>,
+) -> ApiResult<Json<LibsDto>> {
+    me.require(Scope::AppsRead)?;
+    Ok(Json(s.apps.libs(&me, &team, &sha).await?))
+}
+
+/// Upload a build's native libraries: a tar of what its packages' build
+/// hooks made (`dod deploy` packs it), under its sha256. The server checks
+/// the hash, the size and every file in it before storing it.
+#[utoipa::path(put, path = "/teams/{team}/libs/{sha256}", tag = "builds", security(("token" = [])),
+    params(("team" = String, Path), ("sha256" = String, Path)),
+    request_body(content = Vec<u8>, content_type = "application/x-tar"),
+    responses((status = 200, description = "OK", body = LibsDto), (status = 400, description = "The request is invalid", body = ErrorBody), (status = 413, description = "Too large", body = ErrorBody)))]
+async fn upload_libs(
+    me: AuthUser,
+    State(s): State<AppState>,
+    Path((team, sha)): Path<(String, String)>,
+    body: Body,
+) -> ApiResult<Json<LibsDto>> {
+    me.require(Scope::AppsDeploy)?;
+    Ok(Json(s.apps.upload_libs(&me, &team, &sha, body).await?))
 }

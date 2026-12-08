@@ -1968,6 +1968,137 @@
         ]
       }
     },
+    "/v1/teams/{team}/libs/{sha256}": {
+      "get": {
+        "tags": [
+          "builds"
+        ],
+        "summary": "Whether the team already uploaded this bundle of native libraries.",
+        "operationId": "get_libs",
+        "parameters": [
+          {
+            "name": "team",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "sha256",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "OK",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/LibsDto"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "Not found",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "token": []
+          }
+        ]
+      },
+      "put": {
+        "tags": [
+          "builds"
+        ],
+        "summary": "Upload a build's native libraries: a tar of what its packages' build\nhooks made (`dod deploy` packs it), under its sha256. The server checks\nthe hash, the size and every file in it before storing it.",
+        "operationId": "upload_libs",
+        "parameters": [
+          {
+            "name": "team",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "sha256",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/x-tar": {
+              "schema": {
+                "type": "array",
+                "items": {
+                  "type": "integer",
+                  "format": "int32",
+                  "minimum": 0
+                }
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "description": "OK",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/LibsDto"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "The request is invalid",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
+          "413": {
+            "description": "Too large",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "token": []
+          }
+        ]
+      }
+    },
     "/v1/teams/{team}/members": {
       "get": {
         "tags": [
@@ -3066,6 +3197,13 @@
             "type": "string",
             "description": "sha256 of a build this team uploaded."
           },
+          "libs": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "sha256 of a bundle of native libraries this team uploaded, loaded by\nthis version's build. None: none."
+          },
           "settings": {
             "type": "string",
             "description": "The app's settings file (TOML: limits and `[env]`); empty for defaults."
@@ -3583,6 +3721,33 @@
           "truncated": {
             "type": "boolean",
             "description": "Only the start is shown."
+          }
+        }
+      },
+      "LibsDto": {
+        "type": "object",
+        "description": "A bundle of native libraries a team uploaded.",
+        "required": [
+          "sha256",
+          "size",
+          "files",
+          "uploaded_at"
+        ],
+        "properties": {
+          "files": {
+            "type": "integer",
+            "format": "int64"
+          },
+          "sha256": {
+            "type": "string"
+          },
+          "size": {
+            "type": "integer",
+            "format": "int64"
+          },
+          "uploaded_at": {
+            "type": "string",
+            "format": "date-time"
           }
         }
       },
@@ -4608,6 +4773,13 @@
           "deployed_at": {
             "type": "string",
             "format": "date-time"
+          },
+          "libs": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "sha256 of its native libraries' bundle, if it has one."
           },
           "live": {
             "type": "boolean"

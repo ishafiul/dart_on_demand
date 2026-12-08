@@ -15,7 +15,9 @@ use crate::changes::ChangeFeed;
 use tokio::io::AsyncWriteExt;
 use tokio::sync::OwnedMutexGuard;
 
-use super::model::{AppDto, AssetsDto, BuildDto, BuildQuery, DeployRequest, DeployResult, EventDto, RollbackResult, VersionDto};
+use super::model::{
+    AppDto, AssetsDto, BuildDto, BuildQuery, DeployRequest, DeployResult, EventDto, LibsDto, RollbackResult, VersionDto,
+};
 use super::repo;
 use crate::audit::{self, Event};
 use crate::auth::AuthUser;
@@ -238,21 +240,7 @@ impl AppService {
         if let Some(a) = repo::assets(&self.db, t.id, sha).await? {
             return Ok(a.into());
         }
-        // The tar's own headers add a little to the files' bytes.
-        let max = store::assets::MAX_BUNDLE + (store::assets::MAX_FILES as u64) * 1024 + (1 << 20);
-        let tmp = self.receive(body, sha, ".tar", max, "static files").await?;
-        // Unpacked once here, so a bundle a node would refuse never deploys.
-        let (path, dir) = (tmp.path().to_path_buf(), self.tmp_dir.clone());
-        let checked = tokio::task::spawn_blocking(move || {
-            let check = tempfile::Builder::new().prefix("assets-").tempdir_in(&dir).map_err(|e| format!("{}: {e}", dir.display()))?;
-            Ok(store::assets::unpack(&path, &check.path().join("files")))
-        })
-        .await
-        .map_err(|e| ApiError::Internal(e.to_string()))?
-        .map_err(ApiError::Internal)?;
-        let files = checked
-            .map_err(|e| ApiError::BadRequest(format!("bad assets: {}", e.rsplit_once(": ").map_or(e.as_str(), |(_, why)| why))))?
-            .files;
+        let (tmp, files) = self.receive_bundle(body, sha, &store::assets::ASSETS, "assets").await?;
         let (b, path) = (self.bucket.clone(), tmp.path().to_path_buf());
         let (_, size, _) = blocking(move || b.upload_assets(&path)).await?;
         let row = repo::insert_assets(&self.db, t.id, sha, size, files).await?;
@@ -260,6 +248,57 @@ impl AppService {
         audit::record(&self.db, Event { user_id: Some(me.id()), team_id: Some(t.id), app: None, action: "assets.upload", detail })
             .await?;
         Ok(row.into())
+    }
+
+    pub async fn libs(&self, me: &AuthUser, team: &str, sha: &str) -> ApiResult<LibsDto> {
+        let t = self.teams.access(me, team, Role::Member).await?;
+        let l = repo::libs(&self.db, t.id, sha).await?;
+        l.map(Into::into).ok_or_else(|| ApiError::NotFound(format!("{team} has no native libraries {sha}")))
+    }
+
+    /// Stores an uploaded bundle of native libraries, checked like static
+    /// files. Uploading one the team has is a no-op.
+    pub async fn upload_libs(&self, me: &AuthUser, team: &str, sha: &str, body: Body) -> ApiResult<LibsDto> {
+        if !is_sha256(sha) {
+            return Err(ApiError::BadRequest(format!("{sha:?}: want the bundle's sha256 in lowercase hex")));
+        }
+        let t = self.teams.access(me, team, Role::Member).await?;
+        if let Some(l) = repo::libs(&self.db, t.id, sha).await? {
+            return Ok(l.into());
+        }
+        let (tmp, files) = self.receive_bundle(body, sha, &store::assets::LIBS, "native libraries").await?;
+        let (b, path) = (self.bucket.clone(), tmp.path().to_path_buf());
+        let (_, size, _) = blocking(move || b.upload_libs(&path)).await?;
+        let row = repo::insert_libs(&self.db, t.id, sha, size, files).await?;
+        let detail = format!("native libraries {} ({files} files, {size} bytes)", &sha[..12]);
+        audit::record(&self.db, Event { user_id: Some(me.id()), team_id: Some(t.id), app: None, action: "libs.upload", detail })
+            .await?;
+        Ok(row.into())
+    }
+
+    /// Receives a bundle (see [`Self::receive`]) and unpacks it once within
+    /// `caps`, so a bundle a node would refuse never deploys. Returns it and
+    /// how many files it holds.
+    async fn receive_bundle(
+        &self,
+        body: Body,
+        sha: &str,
+        caps: &'static store::assets::Caps,
+        what: &str,
+    ) -> ApiResult<(tempfile::NamedTempFile, usize)> {
+        let tmp = self.receive(body, sha, ".tar", caps.max_tar(), caps.what).await?;
+        let (path, dir) = (tmp.path().to_path_buf(), self.tmp_dir.clone());
+        let checked = tokio::task::spawn_blocking(move || {
+            let check = tempfile::Builder::new().prefix("bundle-").tempdir_in(&dir).map_err(|e| format!("{}: {e}", dir.display()))?;
+            Ok(store::assets::unpack_with(&path, &check.path().join("files"), caps))
+        })
+        .await
+        .map_err(|e| ApiError::Internal(e.to_string()))?
+        .map_err(ApiError::Internal)?;
+        let files = checked
+            .map_err(|e| ApiError::BadRequest(format!("bad {what}: {}", e.rsplit_once(": ").map_or(e.as_str(), |(_, why)| why))))?
+            .files;
+        Ok((tmp, files))
     }
 
     /// The app `name` if it exists (and `me` is in its team), else the team
@@ -318,11 +357,20 @@ impl AppService {
             }
             None => None,
         };
+        let libs = match &req.libs {
+            Some(sha) => {
+                let l = repo::libs(&self.db, team.id, sha).await?.ok_or_else(|| {
+                    ApiError::NotFound(format!("{} has no native libraries {sha}: upload them first", team.name))
+                })?;
+                Some(Assets { sha: l.sha256, size: l.size as u64 })
+            }
+            None => None,
+        };
         let (b, n, settings) = (self.bucket.clone(), name.to_string(), req.settings.clone());
         let built = Built { dart: build.dart.clone(), target: build.target.clone() };
         let (sha, size) = (build.sha256.clone(), build.size as u64);
         let secrets = existing.as_ref().map_or(0, |a| a.secrets_rev as u64);
-        let d = blocking(move || b.publish(&n, &sha, size, &settings, &built, Some(secrets), assets.as_ref())).await?;
+        let d = blocking(move || b.publish(&n, &sha, size, &settings, &built, Some(secrets), assets.as_ref(), libs.as_ref())).await?;
         self.changes.changed(name);
         if existing.is_none() {
             repo::insert(&self.db, name, team.id).await?;

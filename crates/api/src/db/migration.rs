@@ -7,7 +7,7 @@ pub struct Migrator;
 #[async_trait::async_trait]
 impl MigratorTrait for Migrator {
     fn migrations() -> Vec<Box<dyn MigrationTrait>> {
-        vec![Box::new(M0001Accounts), Box::new(M0002Secrets), Box::new(M0003BrowserLogin), Box::new(M0004AppMinutes), Box::new(M0005RequestLogs), Box::new(M0006AppUsage), Box::new(M0007AssetBundles)]
+        vec![Box::new(M0001Accounts), Box::new(M0002Secrets), Box::new(M0003BrowserLogin), Box::new(M0004AppMinutes), Box::new(M0005RequestLogs), Box::new(M0006AppUsage), Box::new(M0007AssetBundles), Box::new(M0008LibBundles)]
     }
 }
 
@@ -414,5 +414,40 @@ impl MigrationTrait for M0007AssetBundles {
 
     async fn down(&self, m: &SchemaManager) -> Result<(), DbErr> {
         m.drop_table(Table::drop().table("asset_bundles").to_owned()).await
+    }
+}
+
+/// Bundles of native libraries a team uploaded with its builds (what the
+/// packages' build hooks made). Stored and checked like static files.
+pub struct M0008LibBundles;
+
+impl MigrationName for M0008LibBundles {
+    fn name(&self) -> &str {
+        "m0008_lib_bundles"
+    }
+}
+
+#[async_trait::async_trait]
+impl MigrationTrait for M0008LibBundles {
+    async fn up(&self, m: &SchemaManager) -> Result<(), DbErr> {
+        m.create_table(
+            Table::create()
+                .table("lib_bundles")
+                .col(big_pk_auto("id"))
+                .col(big_integer("team_id"))
+                .col(string("sha256"))
+                .col(big_integer("size"))
+                .col(big_integer("files"))
+                .col(timestamp_with_time_zone("created_at"))
+                .foreign_key(&mut fk("lib_bundles", "team_id", "teams"))
+                .to_owned(),
+        )
+        .await?;
+        m.create_index(Index::create().name("lib_bundles_team_sha").table("lib_bundles").col("team_id").col("sha256").unique().to_owned())
+            .await
+    }
+
+    async fn down(&self, m: &SchemaManager) -> Result<(), DbErr> {
+        m.drop_table(Table::drop().table("lib_bundles").to_owned()).await
     }
 }
