@@ -12,6 +12,9 @@ pub struct NodeDto {
     pub last_seen_at: Option<DateTime<Utc>>,
     /// Paused by an admin: it stops its apps and serves none until resumed.
     pub paused: bool,
+    /// The node on the deploy service's own machine: it can't be paused or
+    /// removed.
+    pub main: bool,
     /// What it said in its last report, if it reported since the deploy
     /// service started.
     pub live: Option<NodeLive>,
@@ -19,7 +22,7 @@ pub struct NodeDto {
 
 impl From<node::Model> for NodeDto {
     fn from(n: node::Model) -> NodeDto {
-        NodeDto { name: n.name, created_at: n.created_at, last_seen_at: n.last_seen_at, paused: n.paused, live: None }
+        NodeDto { name: n.name, created_at: n.created_at, last_seen_at: n.last_seen_at, paused: n.paused, main: n.main, live: None }
     }
 }
 

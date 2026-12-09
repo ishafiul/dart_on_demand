@@ -12,6 +12,7 @@ pub async fn insert<C: ConnectionTrait>(db: &C, name: &str, hash: &str) -> Resul
         created_at: Set(Utc::now()),
         last_seen_at: Set(None),
         paused: Set(false),
+        main: Set(false),
         ..Default::default()
     }
     .insert(db)
@@ -38,6 +39,18 @@ pub async fn touch<C: ConnectionTrait>(db: &C, n: node::Model) -> Result<(), DbE
 
 pub async fn set_paused<C: ConnectionTrait>(db: &C, id: i64, paused: bool) -> Result<(), DbErr> {
     node::Entity::update_many().col_expr(node::Column::Paused, paused.into()).filter(node::Column::Id.eq(id)).exec(db).await.map(|_| ())
+}
+
+/// Makes `id` the main node, and no other.
+pub async fn set_main<C: ConnectionTrait>(db: &C, id: i64) -> Result<(), DbErr> {
+    node::Entity::update_many().col_expr(node::Column::Main, false.into()).filter(node::Column::Id.ne(id)).exec(db).await?;
+    node::Entity::update_many()
+        .col_expr(node::Column::Main, true.into())
+        .col_expr(node::Column::Paused, false.into())
+        .filter(node::Column::Id.eq(id))
+        .exec(db)
+        .await
+        .map(|_| ())
 }
 
 pub async fn delete<C: ConnectionTrait>(db: &C, name: &str) -> Result<bool, DbErr> {

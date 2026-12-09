@@ -4489,7 +4489,8 @@
         "required": [
           "name",
           "created_at",
-          "paused"
+          "paused",
+          "main"
         ],
         "properties": {
           "created_at": {
@@ -4514,6 +4515,10 @@
                 "type": "null"
               }
             ]
+          },
+          "main": {
+            "type": "boolean",
+            "description": "The node on the deploy service's own machine: it can't be paused or\nremoved."
           },
           "name": {
             "type": "string"

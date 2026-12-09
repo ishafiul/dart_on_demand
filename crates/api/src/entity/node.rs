@@ -16,6 +16,8 @@ pub struct Model {
     pub last_seen_at: Option<DateTimeUtc>,
     /// Paused by an admin: its apps are stopped and it serves none.
     pub paused: bool,
+    /// The node on the deploy service's own machine: never paused or removed.
+    pub main: bool,
 }
 
 impl ActiveModelBehavior for ActiveModel {}
