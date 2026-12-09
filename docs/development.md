@@ -2,6 +2,17 @@
 
 Rust comes from [asdf](https://asdf-vm.com): `.tool-versions` pins it (`asdf install` once). Dart doesn't need asdf: `build.sh` downloads the SDK the apps need into `.cache/`.
 
+**Everything at once:** `./dev.sh` runs the deploy service, a node and the console together, with no `.env` needed. Apps are stored in `.data/bucket`. The first time, it builds what's missing and prints a link to create your admin account in the browser.
+
+```sh
+./dev.sh            # console on http://localhost:3000, API on :8100, apps on http://<app>.localhost:8080
+./target/release/dod login && ./target/release/dod deploy examples/hello
+```
+
+Delete `.data` to start over. Settings in `.env` or the shell still win, for example `RUNTIME_BUCKET=s3://apps` with the RustFS container in `compose.yaml`.
+
+**Just the node**, serving the examples straight from `apps/`:
+
 ```sh
 ./build.sh          # builds the node and the dod CLI (target/release/), then each examples/<name> with `dod build`:
                     # apps/<name>.aot, or apps/<name>/ (bin/<name>.aot + lib/) when it has native libraries
