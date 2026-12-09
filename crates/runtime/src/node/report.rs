@@ -209,10 +209,12 @@ pub async fn run(node: Arc<Node>, api: String, token: String) {
                 let now = node.supervisor.paused.load(Ordering::SeqCst);
                 if answer.paused && !now {
                     log(Event::Info, "-", "paused from the console: stopping every app, starting none");
+                    node.remember_paused(true);
                     let n = node.clone();
                     tokio::spawn(async move { n.supervisor.pause(&n.apps).await });
                 } else if !answer.paused && now {
                     log(Event::Info, "-", "resumed from the console: apps start on their next request");
+                    node.remember_paused(false);
                     node.supervisor.resume();
                 }
                 Ok(())
