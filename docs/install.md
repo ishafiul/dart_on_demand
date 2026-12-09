@@ -119,9 +119,18 @@ With the apps in S3, any Linux machine can run them too:
 
 The node shows up on the Fleet page within seconds, with its version, platform, apps running, CPU and memory. From there:
 
-- **Pause:** the node finishes the requests it's on, stops every app, and answers 503 (with `Retry-After`) until resumed, so a load balancer's health check moves traffic to the others. Use it before maintenance. It follows within a few seconds, and the page shows *Pausing…* until it has.
+- **Pause:** the node finishes the requests it's on, stops every app, and answers 503 (with `Retry-After`) until resumed, so a load balancer's health check moves traffic to the others. Use it before maintenance. It follows within a few seconds, and the page shows *Pausing…* until it has. A paused node stays paused when it restarts.
 - **Resume:** apps start again on their next request.
 - **Remove:** its token stops working at once. Uninstall it on the machine with `install.sh --uninstall`.
+
+The **main** node, the one on the machine with the deploy service and console, can't be paused or removed: the installer marks it. Only machines that joined can be.
+
+**When the main server is down,** joined machines keep serving:
+
+- apps without secrets, as usual; they re-read the bucket every few seconds instead of hearing about changes;
+- apps with secrets (`dod env`), with the values they last fetched, kept in memory only (never on disk), as long as the secrets haven't changed since. A machine that restarted during the outage has nothing remembered, so those apps start once the main server is back.
+
+Deploys, rollbacks and pausing wait for it.
 
 `dod node list`, `dod node pause <name>` and `dod node resume <name>` do the same from the CLI.
 
