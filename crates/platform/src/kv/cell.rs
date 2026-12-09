@@ -640,6 +640,11 @@ fn write_loop(s: &Shared, jobs: mpsc::Receiver<Job>) {
             }
         }
         if !batch.is_empty() {
+            // Held through the commit: the shipper may upload this txid the
+            // moment it's committed, and its answer() must find these
+            // replies waiting. Taken after the commit, an upload in between
+            // answers before they're there, and nothing answers them later.
+            let mut waiting = (s.durability == Durability::Bucket).then(|| s.waiting.lock().unwrap());
             let result = if s.lease.valid() {
                 let ops: Vec<Op> = batch.iter().flat_map(|(ops, _)| ops.iter().cloned()).collect();
                 s.commit(&ops)
@@ -649,7 +654,7 @@ fn write_loop(s: &Shared, jobs: mpsc::Receiver<Job>) {
             match (result, s.durability) {
                 (Ok(txid), Durability::Bucket) => {
                     let now = Instant::now();
-                    s.waiting.lock().unwrap().extend(batch.into_iter().map(|(_, r)| (txid, now, r)));
+                    waiting.take().expect("held for bucket durability").extend(batch.into_iter().map(|(_, r)| (txid, now, r)));
                 }
                 (Ok(_), Durability::Local) => {
                     for (_, r) in batch {
@@ -657,11 +662,13 @@ fn write_loop(s: &Shared, jobs: mpsc::Receiver<Job>) {
                     }
                 }
                 (Err(e), _) => {
+                    drop(waiting.take());
                     for (_, r) in batch {
                         let _ = r.send(Err(e.clone()));
                     }
                 }
             }
+            drop(waiting);
             s.kick();
         }
         if stop {
