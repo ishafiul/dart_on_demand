@@ -55,30 +55,6 @@ pub struct CreatedToken {
 }
 
 #[derive(Deserialize)]
-pub struct User {
-    pub email: String,
-    pub admin: bool,
-    pub created_at: DateTime<Utc>,
-}
-
-#[derive(Deserialize)]
-pub struct CreatedUser {
-    pub user: User,
-    pub team: String,
-    pub setup_url: String,
-    /// False from servers that don't send email (or older ones).
-    #[serde(default)]
-    pub emailed: bool,
-}
-
-#[derive(Deserialize)]
-pub struct Invite {
-    pub setup_url: String,
-    #[serde(default)]
-    pub emailed: bool,
-}
-
-#[derive(Deserialize)]
 pub struct Member {
     pub email: String,
     pub role: String,
@@ -142,6 +118,9 @@ pub struct Node {
     pub name: String,
     pub created_at: DateTime<Utc>,
     pub last_seen_at: Option<DateTime<Utc>>,
+    /// False from servers older than pausing.
+    #[serde(default)]
+    pub paused: bool,
 }
 
 /// What builds must be made for (`GET /v1/platform`).
@@ -161,6 +140,9 @@ pub struct PlatformBuild {
 pub struct CreatedNode {
     pub name: String,
     pub token: String,
+    /// The install command for a new machine; absent from older servers.
+    #[serde(default)]
+    pub join_command: Option<String>,
 }
 
 #[derive(Deserialize)]
@@ -270,20 +252,8 @@ impl Client {
         self.delete("/tokens/current")
     }
 
-    pub fn invite(&self, email: &str) -> Result<Invite, String> {
-        self.send::<Invite>("POST", &format!("/users/{}/invite", seg(email)), json!({}))
-    }
-
     pub fn revoke_token(&self, id: i64) -> Result<(), String> {
         self.delete(&format!("/tokens/{id}"))
-    }
-
-    pub fn users(&self) -> Result<Vec<User>, String> {
-        self.get("/users")
-    }
-
-    pub fn create_user(&self, email: &str, admin: bool) -> Result<CreatedUser, String> {
-        self.send("POST", "/users", json!({ "email": email, "admin": admin }))
     }
 
     pub fn teams(&self) -> Result<Vec<Team>, String> {
@@ -430,6 +400,10 @@ impl Client {
 
     pub fn create_node(&self, name: &str) -> Result<CreatedNode, String> {
         self.send("POST", "/nodes", json!({ "name": name }))
+    }
+
+    pub fn pause_node(&self, name: &str, paused: bool) -> Result<Node, String> {
+        self.send("PATCH", &format!("/nodes/{}", seg(name)), json!({ "paused": paused }))
     }
 
     pub fn remove_node(&self, name: &str) -> Result<(), String> {

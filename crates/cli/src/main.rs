@@ -103,9 +103,6 @@ enum Cmd {
     /// Teams own apps; owners add members.
     #[command(subcommand)]
     Team(TeamCmd),
-    /// Accounts (admins only).
-    #[command(subcommand)]
-    User(UserCmd),
     /// Runtime nodes that may fetch app secrets (admins only).
     #[command(subcommand)]
     Node(NodeCmd),
@@ -145,6 +142,10 @@ enum NodeCmd {
     List,
     /// Add a node; prints the token for its RUNTIME_NODE_TOKEN.
     Add { name: String },
+    /// Pause a node: it stops its apps and answers 503 until resumed.
+    Pause { name: String },
+    /// Resume a paused node.
+    Resume { name: String },
     /// Remove a node; its token stops working.
     Remove { name: String },
 }
@@ -182,20 +183,6 @@ enum TeamCmd {
     },
     /// Remove someone from a team (or yourself, to leave it).
     Remove { team: String, email: String },
-}
-
-#[derive(Subcommand)]
-enum UserCmd {
-    /// List every account.
-    List,
-    /// Add an account; prints a link for them to set a password.
-    Add {
-        email: String,
-        #[arg(long)]
-        admin: bool,
-    },
-    /// A new password link for someone (they forgot it, or the first expired).
-    Invite { email: String },
 }
 
 /// The deploy service, as the signed-in user.
@@ -297,7 +284,6 @@ fn run(cmd: Cmd, env_dir: Option<&Path>) -> Result<(), String> {
         Cmd::Node(cmd) => nodes(&client()?, cmd),
         Cmd::Token(cmd) => tokens(&client()?, cmd),
         Cmd::Team(cmd) => teams(&client()?, cmd),
-        Cmd::User(cmd) => users(&client()?, cmd),
     }
 }
 
@@ -596,14 +582,26 @@ fn nodes(c: &Client, cmd: NodeCmd) -> Result<(), String> {
             println!("{:<24} {:<14} LAST SEEN", "NODE", "ADDED");
             for n in c.nodes()? {
                 let seen = n.last_seen_at.map(since).unwrap_or_else(|| "never".into());
-                println!("{:<24} {:<14} {seen}", n.name, since(n.created_at));
+                let paused = if n.paused { "  (paused)" } else { "" };
+                println!("{:<24} {:<14} {seen}{paused}", n.name, since(n.created_at));
             }
         }
         NodeCmd::Add { name } => {
             let n = c.create_node(&name)?;
             println!("added node {}", n.name);
             println!("token: {}", n.token);
-            println!("it's shown only now. On the node: RUNTIME_API={} RUNTIME_NODE_TOKEN=<token>", c.describe());
+            match &n.join_command {
+                Some(cmd) => println!("it's shown only now. On the new machine, as root:\n  {cmd}"),
+                None => println!("it's shown only now. On the node: RUNTIME_API={} RUNTIME_NODE_TOKEN=<token>", c.describe()),
+            }
+        }
+        NodeCmd::Pause { name } => {
+            c.pause_node(&name, true)?;
+            println!("{name} pauses within seconds: it stops its apps and answers 503 until `dod node resume {name}`");
+        }
+        NodeCmd::Resume { name } => {
+            c.pause_node(&name, false)?;
+            println!("{name} resumes within seconds: apps start on their next request");
         }
         NodeCmd::Remove { name } => {
             c.remove_node(&name)?;
@@ -663,32 +661,6 @@ fn teams(c: &Client, cmd: TeamCmd) -> Result<(), String> {
         TeamCmd::Remove { team, email } => {
             c.remove_member(&team, &email)?;
             println!("{email} removed from {team}");
-        }
-    }
-    Ok(())
-}
-
-fn users(c: &Client, cmd: UserCmd) -> Result<(), String> {
-    match cmd {
-        UserCmd::List => {
-            for u in c.users()? {
-                println!("{:<32} {:<6} added {}", u.email, if u.admin { "admin" } else { "" }, since(u.created_at));
-            }
-        }
-        UserCmd::Add { email, admin } => {
-            let u = c.create_user(&email, admin)?;
-            println!("added {} (team {}){}", u.user.email, u.team, if u.user.admin { ", admin" } else { "" });
-            if u.emailed {
-                println!("emailed them a link to set a password (good for 7 days):\n  {}", u.setup_url);
-            } else {
-                println!("send them this link to set a password (good for 7 days):\n  {}", u.setup_url);
-            }
-            println!("then they run: dod login --api {}", c.describe());
-        }
-        UserCmd::Invite { email } => {
-            let i = c.invite(&email)?;
-            let what = if i.emailed { "emailed" } else { "send" };
-            println!("{what} {email} this link to set a password (good for 7 days):\n  {}", i.setup_url);
         }
     }
     Ok(())
