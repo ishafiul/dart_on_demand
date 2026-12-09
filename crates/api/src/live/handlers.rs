@@ -35,7 +35,7 @@ pub fn router() -> OpenApiRouter<AppState> {
 #[utoipa::path(post, path = "/node/report", tag = "nodes", security(("node_token" = [])), request_body = NodeReport,
     responses((status = 200, description = "Kept", body = ReportAnswer), (status = 401, description = "Not a node token", body = ErrorBody)))]
 async fn report(node: AuthNode, State(s): State<AppState>, Json(r): Json<NodeReport>) -> ApiResult<Json<ReportAnswer>> {
-    Ok(Json(ReportAnswer { watch: s.live.ingest(&node.node.name, r).await? }))
+    Ok(Json(ReportAnswer { watch: s.live.ingest(&node.node.name, r).await?, paused: node.node.paused }))
 }
 
 /// What builds must be made for: the platform (`linux-x64`) and Dart

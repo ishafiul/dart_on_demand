@@ -90,7 +90,7 @@ impl TeamService {
         let email = req.email.trim().to_lowercase();
         let user = users::repo::by_email(&self.db, &email)
             .await?
-            .ok_or_else(|| ApiError::NotFound(format!("no account for {email}: an admin adds it first (dod user add)")))?;
+            .ok_or_else(|| ApiError::NotFound(format!("no account for {email}: an admin adds it first, under Users in the console")))?;
         let tx = self.db.begin().await?;
         match repo::role(&tx, t.id, user.id).await? {
             None => repo::add_member(&tx, t.id, user.id, req.role).await?,

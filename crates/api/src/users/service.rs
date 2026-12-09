@@ -5,10 +5,11 @@ use std::time::{Duration, Instant};
 
 use sea_orm::{DatabaseConnection, TransactionTrait};
 
-use super::model::{CreateUser, CreatedUser, InviteRequest, Me, UserDto};
+use super::model::{Account, ChangePassword, CreateUser, CreatedUser, InviteRequest, Me, UpdateUser};
 use super::repo;
 use crate::audit::{self, Event};
-use crate::auth::{token, AuthUser};
+use crate::auth::{password, token, AuthUser};
+use crate::entity::user;
 use crate::error::{ApiError, ApiResult};
 use crate::login::LoginService;
 use crate::mail::{self, Mailer};
@@ -162,11 +163,15 @@ impl UserService {
         Ok(())
     }
 
-    /// Sets a password from the server itself (`api user password`).
-    pub async fn set_password(&self, email: &str, pw: &str) -> ApiResult<()> {
-        let email = normalize_email(email)?;
-        let u = repo::by_email(&self.db, &email).await?.ok_or_else(|| ApiError::NotFound(format!("no account for {email}")))?;
-        self.login.set_password(u, pw).await
+    /// Changes your own password; the current one must be right (and
+    /// wrong guesses count as failed sign-ins).
+    pub async fn change_password(&self, me: &AuthUser, req: ChangePassword, client: Option<IpAddr>) -> ApiResult<()> {
+        password::check(&req.new).map_err(ApiError::BadRequest)?;
+        let u = match self.login.password_login(&me.user.email, &req.current, client).await {
+            Err(ApiError::Unauthorized) => return Err(ApiError::BadRequest("your current password isn't right".into())),
+            r => r?,
+        };
+        self.login.set_password(u, &req.new).await
     }
 
     pub async fn me(&self, me: &AuthUser) -> ApiResult<Me> {
@@ -175,29 +180,115 @@ impl UserService {
         Ok(Me { user: me.user.clone().into(), teams: teams.into_iter().map(Into::into).collect(), scopes })
     }
 
-    pub async fn list(&self, me: &AuthUser) -> ApiResult<Vec<UserDto>> {
+    pub async fn list(&self, me: &AuthUser) -> ApiResult<Vec<Account>> {
         me.require_admin()?;
-        Ok(repo::all(&self.db).await?.into_iter().map(Into::into).collect())
+        let teams = teams::repo::all_memberships(&self.db).await?;
+        Ok(repo::all(&self.db)
+            .await?
+            .into_iter()
+            .map(|u| Account {
+                has_password: u.password_hash.is_some(),
+                teams: teams.iter().filter(|(id, _)| *id == u.id).map(|(_, t)| t.clone()).collect(),
+                user: u.into(),
+            })
+            .collect())
+    }
+
+    async fn find(&self, email: &str) -> ApiResult<user::Model> {
+        let email = normalize_email(email)?;
+        repo::by_email(&self.db, &email).await?.ok_or_else(|| ApiError::NotFound(format!("no account for {email}")))
+    }
+
+    /// Makes someone an admin, or not (admins). There's always one admin left.
+    pub async fn update(&self, me: &AuthUser, email: &str, req: UpdateUser) -> ApiResult<Account> {
+        me.require_admin()?;
+        let u = self.find(email).await?;
+        let tx = self.db.begin().await?;
+        if let Some(admin) = req.admin.filter(|a| *a != u.admin) {
+            if !admin && repo::admins(&tx).await? <= 1 {
+                return Err(ApiError::Conflict(format!("{} is the only admin: make someone else an admin first", u.email)));
+            }
+            repo::set_admin(&tx, u.id, admin).await?;
+            let detail = format!("{} {}", u.email, if admin { "is an admin" } else { "is no longer an admin" });
+            audit::record(&tx, Event { user_id: Some(me.id()), team_id: None, app: None, action: "user.admin", detail }).await?;
+        }
+        tx.commit().await?;
+        self.list(me).await?.into_iter().find(|a| a.user.id == u.id).ok_or_else(|| ApiError::NotFound(format!("no account for {email}")))
+    }
+
+    /// Removes an account (admins), with its tokens and sessions. Refused
+    /// while it's the last owner of a team someone else is in, or the only
+    /// member of a team that still has apps: those would be left with no
+    /// one to run them. Its teams with nothing left in them go too.
+    pub async fn delete(&self, me: &AuthUser, email: &str) -> ApiResult<()> {
+        me.require_admin()?;
+        let u = self.find(email).await?;
+        if u.id == me.id() {
+            return Err(ApiError::Conflict("you can't remove your own account: ask another admin".into()));
+        }
+        let tx = self.db.begin().await?;
+        let theirs = teams::repo::for_user(&tx, u.id).await?;
+        for (t, role) in &theirs {
+            let members = teams::repo::member_count(&tx, t.id).await?;
+            if members > 1 && *role == Role::Owner && teams::repo::owners(&tx, t.id).await? <= 1 {
+                return Err(ApiError::Conflict(format!(
+                    "{} is the only owner of team {}: make someone else an owner first",
+                    u.email, t.name
+                )));
+            }
+            if members == 1 {
+                let apps = teams::repo::app_names(&tx, t.id).await?;
+                if !apps.is_empty() {
+                    return Err(ApiError::Conflict(format!(
+                        "{} is the only one in team {}, which still has apps ({}): add someone to it, or remove the apps first",
+                        u.email,
+                        t.name,
+                        apps.join(", ")
+                    )));
+                }
+            }
+        }
+        repo::delete(&tx, u.id).await?;
+        for (t, _) in &theirs {
+            teams::repo::delete_if_unused(&tx, t.id).await?;
+        }
+        audit::record(&tx, Event { user_id: Some(me.id()), team_id: None, app: None, action: "user.delete", detail: u.email })
+            .await?;
+        tx.commit().await?;
+        Ok(())
     }
 
     pub async fn count(&self) -> ApiResult<u64> {
         Ok(repo::count(&self.db).await?)
     }
 
+    /// The first admin, from the first-run page: only while there are no
+    /// accounts. They can sign in at once with this password.
+    pub async fn first_admin(&self, email: &str, pw: &str) -> ApiResult<user::Model> {
+        password::check(pw).map_err(ApiError::BadRequest)?;
+        let email = normalize_email(email)?;
+        let tx = self.db.begin().await?;
+        if repo::count(&tx).await? > 0 {
+            return Err(ApiError::Conflict("this server is already set up: sign in instead".into()));
+        }
+        let (user, team) = insert_account(&tx, &email, true).await?;
+        let detail = format!("{email} (admin, first run)");
+        audit::record(&tx, Event { user_id: Some(user.id), team_id: Some(team.id), app: None, action: "user.create", detail })
+            .await?;
+        tx.commit().await?;
+        self.login.set_password(user.clone(), pw).await?;
+        repo::by_id(&self.db, user.id).await?.ok_or_else(|| ApiError::Internal("the new admin is gone".into()))
+    }
+
     /// Adds a user with a personal team and a first token. `by` is the admin
-    /// doing it; None for the server's own `api user add` command.
+    /// doing it; None in tests and server-side setup.
     pub async fn create(&self, by: Option<&AuthUser>, req: CreateUser) -> ApiResult<CreatedUser> {
         if let Some(by) = by {
             by.require_admin()?;
         }
         let email = normalize_email(&req.email)?;
         let tx = self.db.begin().await?;
-        if repo::by_email(&tx, &email).await?.is_some() {
-            return Err(ApiError::Conflict(format!("{email} already has an account")));
-        }
-        let user = repo::insert(&tx, &email, req.admin).await?;
-        let team = teams::repo::insert_unique(&tx, &teams::personal_name(&email)).await?;
-        teams::repo::add_member(&tx, team.id, user.id, Role::Owner).await?;
+        let (user, team) = insert_account(&tx, &email, req.admin).await?;
         let new = token::generate();
         tokens::repo::insert(&tx, user.id, "first token", &new, None, "*").await?;
         let detail = format!("{email}{}", if req.admin { " (admin)" } else { "" });
@@ -208,6 +299,17 @@ impl UserService {
         let emailed = self.mailer.try_send(mail::invite_email(&email, &setup_url, &self.public_url, true)).await;
         Ok(CreatedUser { user: user.into(), team: team.name, setup_url, token: new.raw, emailed })
     }
+}
+
+/// A new account and its personal team, which it owns.
+async fn insert_account<C: sea_orm::ConnectionTrait>(tx: &C, email: &str, admin: bool) -> ApiResult<(user::Model, crate::entity::team::Model)> {
+    if repo::by_email(tx, email).await?.is_some() {
+        return Err(ApiError::Conflict(format!("{email} already has an account")));
+    }
+    let user = repo::insert(tx, email, admin).await?;
+    let team = teams::repo::insert_unique(tx, &teams::personal_name(email)).await?;
+    teams::repo::add_member(tx, team.id, user.id, Role::Owner).await?;
+    Ok((user, team))
 }
 
 #[cfg(test)]

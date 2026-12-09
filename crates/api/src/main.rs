@@ -2,10 +2,15 @@
 //!
 //! ```text
 //! api                            serve (API_ADDR, default 127.0.0.1:8100)
-//! api user add <email> [--admin] add a user and print their first token
 //! api node add <name>            add a node and print its token
+//! api bucket copy <to>           copy every object to another bucket
+//! api bucket check <url>         create the bucket if needed, write and read a test object
+//! api app adopt <team> [names]   give a team the apps no team owns
 //! api openapi                    print the OpenAPI document
 //! ```
+//!
+//! People are managed in the console. On a server with no accounts, `api`
+//! prints a link to create the first admin in the browser (see `setup`).
 
 
 use clap::{Parser, Subcommand};
@@ -13,7 +18,6 @@ use clap::{Parser, Subcommand};
 use api::config::Config;
 use api::nodes::model::CreateNode;
 use api::state::AppState;
-use api::users::model::CreateUser;
 use store::bucket::Bucket;
 
 #[derive(Parser)]
@@ -27,11 +31,6 @@ struct Cli {
 enum Cmd {
     /// Serve the API (the default).
     Serve,
-    /// Manage users from the server itself (the first admin starts here).
-    User {
-        #[command(subcommand)]
-        cmd: UserCmd,
-    },
     /// Manage apps from the server itself.
     App {
         #[command(subcommand)]
@@ -42,8 +41,27 @@ enum Cmd {
         #[command(subcommand)]
         cmd: NodeCmd,
     },
+    /// Copy apps between buckets.
+    Bucket {
+        #[command(subcommand)]
+        cmd: BucketCmd,
+    },
     /// Print the OpenAPI document (JSON).
     Openapi,
+}
+
+#[derive(Subcommand)]
+enum BucketCmd {
+    /// Copy every object from RUNTIME_BUCKET to <to>: s3://<name>, with
+    /// TO_S3_ENDPOINT, TO_AWS_REGION, TO_AWS_ACCESS_KEY_ID and
+    /// TO_AWS_SECRET_ACCESS_KEY (or the usual S3 settings), or a folder.
+    /// Stop the services first, so nothing changes meanwhile. Safe to run
+    /// again; it changes no settings (`dod-server bucket move` does).
+    Copy { to: String },
+    /// Check a bucket works before using it: creates it if it doesn't
+    /// exist, then writes, reads and deletes a test object. An s3:// bucket
+    /// uses the usual S3 settings (S3_ENDPOINT, AWS_REGION, AWS_*).
+    Check { url: String },
 }
 
 #[derive(Subcommand)]
@@ -57,35 +75,6 @@ enum AppCmd {
     /// Give a team the apps in the bucket that no team owns yet (deployed
     /// straight to the bucket): all of them, or the ones named.
     Adopt { team: String, names: Vec<String> },
-}
-
-#[derive(Subcommand)]
-enum UserCmd {
-    /// Add a user with a personal team, and print their first token.
-    Add {
-        email: String,
-        /// Can manage users and every team.
-        #[arg(long)]
-        admin: bool,
-    },
-    /// Set someone's password: typed without echo, or read from stdin.
-    Password { email: String },
-}
-
-/// A new password: typed twice without echo, or one line from stdin.
-fn read_password(email: &str) -> Result<String, String> {
-    use std::io::IsTerminal;
-    if !std::io::stdin().is_terminal() {
-        let mut line = String::new();
-        std::io::stdin().read_line(&mut line).map_err(|e| format!("reading the password: {e}"))?;
-        return Ok(line.trim_end_matches(['\r', '\n']).to_string());
-    }
-    let pw = rpassword::prompt_password(format!("new password for {email}: ")).map_err(|e| e.to_string())?;
-    let again = rpassword::prompt_password("again: ").map_err(|e| e.to_string())?;
-    if pw != again {
-        return Err("the two passwords differ".into());
-    }
-    Ok(pw)
 }
 
 #[tokio::main]
@@ -108,34 +97,33 @@ async fn run(cmd: Cmd) -> Result<(), String> {
         return Ok(());
     }
     let cfg = Config::from_env()?;
+    if let Cmd::Bucket { cmd: BucketCmd::Copy { to } } = &cmd {
+        return copy_bucket(&cfg, to);
+    }
+    if let Cmd::Bucket { cmd: BucketCmd::Check { url } } = &cmd {
+        return check_bucket(url);
+    }
     let db = api::db::open(&cfg.database_url).await.map_err(|e| format!("database {}: {e}", cfg.database_url))?;
     let bucket = Bucket::new(store::blob::open(&cfg.bucket)?);
     let describe = bucket.store.describe();
     let (master, key_from) = cfg.master_key()?;
     let mail = api::mail::MailConfig::from_env()?;
+    let fleet = api::nodes::Fleet {
+        bucket: cfg.bucket.clone(),
+        s3: match cfg.bucket.starts_with("s3://") {
+            true => Some(store::blob::S3Config::from_env_prefixed("")?),
+            false => None,
+        },
+        apps_url: cfg.app_url.as_ref().map(|u| u.pattern().to_string()),
+        public_url: cfg.public_url.clone(),
+    };
     let state = AppState::new(db, bucket, master, cfg.tmp_dir.clone(), cfg.max_build, &cfg.public_url, cfg.app_url.clone())
+        .with_fleet(fleet)
         .with_mailer(api::mail::Mailer::new(&mail)?)
         .with_site_origins(cfg.site_origins.clone());
 
     match cmd {
-        Cmd::Openapi => unreachable!(),
-        Cmd::User { cmd: UserCmd::Add { email, admin } } => {
-            let u = state.users.create(None, CreateUser { email, admin }).await.map_err(|e| e.to_string())?;
-            println!("added {}{} (team {})", u.user.email, if admin { ", admin" } else { "" }, u.team);
-            if u.emailed {
-                println!("emailed {} a link to set a password", u.user.email);
-            }
-            println!("set a password (link good for 7 days): {}", u.setup_url);
-            println!("then sign in from a terminal: dod login --api {}", cfg.public_url);
-            println!("(no browser on that machine? dod login --token {})", u.token);
-            Ok(())
-        }
-        Cmd::User { cmd: UserCmd::Password { email } } => {
-            let pw = read_password(&email)?;
-            state.users.set_password(&email, &pw).await.map_err(|e| e.to_string())?;
-            println!("password set for {}", email.trim().to_lowercase());
-            Ok(())
-        }
+        Cmd::Openapi | Cmd::Bucket { .. } => unreachable!(),
         Cmd::App { cmd: AppCmd::Adopt { team, names } } => {
             let adopted = state.apps.adopt(&team, names).await.map_err(|e| e.to_string())?;
             match adopted.as_slice() {
@@ -152,7 +140,8 @@ async fn run(cmd: Cmd) -> Result<(), String> {
             Ok(())
         }
         Cmd::Serve => {
-            let users = state.users.count().await.map_err(|e| e.to_string())?;
+            let code_file = cfg.secret_key_file.parent().map(|d| d.join(api::setup::CODE_FILE));
+            let setup_code = state.setup.prepare(code_file.as_deref()).await.map_err(|e| e.to_string())?;
             let listener = tokio::net::TcpListener::bind(cfg.addr).await.map_err(|e| format!("{}: {e}", cfg.addr))?;
             println!("api on http://{} (docs: /docs)", cfg.addr);
             println!("  public   {}", cfg.public_url);
@@ -170,8 +159,11 @@ async fn run(cmd: Cmd) -> Result<(), String> {
                 Some(d) => println!("  console  {} (at {})", d.display(), cfg.public_url),
                 None => println!("  console  not served (API_CONSOLE_DIR is unset): plain sign-in pages"),
             }
-            if users == 0 {
-                println!("  no users yet: add the first admin with `api user add you@example.com --admin`");
+            if let Some(code) = &setup_code {
+                println!();
+                println!("  No accounts yet. Create the first admin in the browser:");
+                println!("    {}/welcome?code={code}", cfg.public_url.trim_end_matches('/'));
+                println!();
             }
             let app = api::app::with_console(state, cfg.console_dir.as_deref());
             // Connect info: the client's address, for throttling sign-ins.
@@ -183,4 +175,45 @@ async fn run(cmd: Cmd) -> Result<(), String> {
                 .map_err(|e| e.to_string())
         }
     }
+}
+
+/// `api bucket copy <to>`: every object from RUNTIME_BUCKET into `to`.
+fn copy_bucket(cfg: &Config, to: &str) -> Result<(), String> {
+    let from = store::blob::open(&cfg.bucket)?;
+    let s3 = match to.starts_with("s3://") {
+        // TO_* when given, else the usual S3 settings.
+        true => Some(
+            store::blob::S3Config::from_env_prefixed("TO_").or_else(|_| store::blob::S3Config::from_env_prefixed(""))?,
+        ),
+        false => None,
+    };
+    let dest = store::blob::open_with(to, s3.as_ref())?;
+    if from.describe() == dest.describe() {
+        return Err(format!("{to} is the bucket in use already"));
+    }
+    println!("copying {} -> {}", from.describe(), dest.describe());
+    let mut last = std::time::Instant::now();
+    let n = store::blob::copy_all(&*from, &*dest, &cfg.tmp_dir, |done, total, key| {
+        if done == total || last.elapsed() > std::time::Duration::from_secs(2) {
+            println!("  {done}/{total}  {key}");
+            last = std::time::Instant::now();
+        }
+    })?;
+    println!("copied {n} objects, each checked in {}", dest.describe());
+    Ok(())
+}
+
+/// `api bucket check <url>`: the bucket exists (or is made) and takes writes.
+fn check_bucket(url: &str) -> Result<(), String> {
+    let b = store::blob::open(url)?;
+    b.prepare()?;
+    let key = format!("dod-check-{}", std::process::id());
+    b.put(&key, b"ok")?;
+    let back = b.get(&key)?;
+    b.delete(&key)?;
+    if back.as_deref() != Some(b"ok".as_slice()) {
+        return Err(format!("{}: wrote a test object but couldn't read it back", b.describe()));
+    }
+    println!("{} works: created if missing, written, read and cleaned up", b.describe());
+    Ok(())
 }

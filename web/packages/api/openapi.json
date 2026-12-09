@@ -1181,6 +1181,55 @@
         ]
       }
     },
+    "/v1/me/password": {
+      "put": {
+        "tags": [
+          "users"
+        ],
+        "summary": "Change your own password. A wrong current password counts as a failed\nsign-in.",
+        "operationId": "change_password",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/ChangePassword"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "204": {
+            "description": "Changed"
+          },
+          "400": {
+            "description": "The current password is wrong, or the new one too weak",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
+          "429": {
+            "description": "Too many failed attempts; see Retry-After",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "token": []
+          }
+        ]
+      }
+    },
     "/v1/node/apps/{name}/env": {
       "get": {
         "tags": [
@@ -1299,6 +1348,52 @@
           },
           "401": {
             "description": "Not a node token",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "node_token": []
+          }
+        ]
+      }
+    },
+    "/v1/node/config": {
+      "get": {
+        "tags": [
+          "nodes"
+        ],
+        "summary": "For nodes (node token): the shared bucket and its keys, so a new\nmachine can join (`install.sh --join`). 409 while apps are in a folder.",
+        "operationId": "node_config",
+        "responses": {
+          "200": {
+            "description": "OK",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/NodeConfig"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Not a node token",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "Apps are in a folder on the server, which other machines can't read",
             "content": {
               "application/json": {
                 "schema": {
@@ -1491,6 +1586,70 @@
             "token": []
           }
         ]
+      },
+      "patch": {
+        "tags": [
+          "nodes"
+        ],
+        "summary": "Pause a node (it stops its apps and serves none) or resume it (admins\nonly). The node follows within a few seconds.",
+        "operationId": "update_node",
+        "parameters": [
+          {
+            "name": "name",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/UpdateNode"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "description": "OK",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/NodeDto"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Not allowed",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "Not found",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "token": []
+          }
+        ]
       }
     },
     "/v1/platform": {
@@ -1593,6 +1752,115 @@
             }
           }
         }
+      }
+    },
+    "/v1/setup": {
+      "get": {
+        "tags": [
+          "setup"
+        ],
+        "summary": "Whether the server still needs its first admin (no sign-in needed).",
+        "operationId": "setup_status",
+        "responses": {
+          "200": {
+            "description": "OK",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/SetupStatus"
+                }
+              }
+            }
+          }
+        }
+      },
+      "post": {
+        "tags": [
+          "setup"
+        ],
+        "summary": "Create the first admin with the setup code, and sign in to the console.\nWorks once, while there are no accounts.",
+        "operationId": "create_admin",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/FirstAdmin"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "204": {
+            "description": "Created and signed in"
+          },
+          "400": {
+            "description": "Not an email address, or the password is too weak",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Wrong setup code",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "Already set up",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/v1/storage": {
+      "get": {
+        "tags": [
+          "nodes"
+        ],
+        "summary": "Where apps are stored (admins only). Never the keys.",
+        "operationId": "storage",
+        "responses": {
+          "200": {
+            "description": "OK",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/StorageDto"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Not allowed",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "token": []
+          }
+        ]
       }
     },
     "/v1/teams": {
@@ -2436,7 +2704,7 @@
         "tags": [
           "users"
         ],
-        "summary": "Every user (admins only).",
+        "summary": "Every user, with their teams (admins only).",
         "operationId": "list_users",
         "responses": {
           "200": {
@@ -2446,7 +2714,7 @@
                 "schema": {
                   "type": "array",
                   "items": {
-                    "$ref": "#/components/schemas/UserDto"
+                    "$ref": "#/components/schemas/Account"
                   }
                 }
               }
@@ -2508,6 +2776,139 @@
           },
           "409": {
             "description": "Conflicts with the current state",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "token": []
+          }
+        ]
+      }
+    },
+    "/v1/users/{email}": {
+      "delete": {
+        "tags": [
+          "users"
+        ],
+        "summary": "Remove an account, its tokens and sessions (admins only). Refused for\nyourself, for the only owner of a team others are in, and for the only\nmember of a team that still has apps.",
+        "operationId": "delete_user",
+        "parameters": [
+          {
+            "name": "email",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "204": {
+            "description": "Removed"
+          },
+          "403": {
+            "description": "Not allowed",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "Not found",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "Would leave a team without anyone to run it",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "token": []
+          }
+        ]
+      },
+      "patch": {
+        "tags": [
+          "users"
+        ],
+        "summary": "Make someone an admin, or not (admins only). The last admin stays one.",
+        "operationId": "update_user",
+        "parameters": [
+          {
+            "name": "email",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/UpdateUser"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "description": "OK",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Account"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Not allowed",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "Not found",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "They're the only admin",
             "content": {
               "application/json": {
                 "schema": {
@@ -2594,6 +2995,34 @@
             "type": "string"
           }
         }
+      },
+      "Account": {
+        "allOf": [
+          {
+            "$ref": "#/components/schemas/UserDto"
+          },
+          {
+            "type": "object",
+            "required": [
+              "has_password",
+              "teams"
+            ],
+            "properties": {
+              "has_password": {
+                "type": "boolean",
+                "description": "False until they set a password from their invite link."
+              },
+              "teams": {
+                "type": "array",
+                "items": {
+                  "type": "string"
+                },
+                "description": "The teams they're in, by name."
+              }
+            }
+          }
+        ],
+        "description": "An account as admins see it in the list."
       },
       "AddMember": {
         "type": "object",
@@ -3012,6 +3441,23 @@
           }
         }
       },
+      "ChangePassword": {
+        "type": "object",
+        "description": "`PUT /v1/me/password`.",
+        "required": [
+          "current",
+          "new"
+        ],
+        "properties": {
+          "current": {
+            "type": "string"
+          },
+          "new": {
+            "type": "string",
+            "description": "At least 10 characters."
+          }
+        }
+      },
       "Changes": {
         "type": "object",
         "description": "What changed since a node's last look.",
@@ -3119,9 +3565,14 @@
           {
             "type": "object",
             "required": [
-              "token"
+              "token",
+              "join_command"
             ],
             "properties": {
+              "join_command": {
+                "type": "string",
+                "description": "Run on the new machine to install the node and join it. Shown only now."
+              },
               "token": {
                 "type": "string",
                 "description": "For the node's RUNTIME_NODE_TOKEN. Shown only now."
@@ -3389,6 +3840,28 @@
           },
           "detail": {
             "type": "string"
+          }
+        }
+      },
+      "FirstAdmin": {
+        "type": "object",
+        "description": "`POST /v1/setup`: the first admin.",
+        "required": [
+          "code",
+          "email",
+          "password"
+        ],
+        "properties": {
+          "code": {
+            "type": "string",
+            "description": "The setup code from the link the server printed."
+          },
+          "email": {
+            "type": "string"
+          },
+          "password": {
+            "type": "string",
+            "description": "At least 10 characters."
           }
         }
       },
@@ -3975,11 +4448,48 @@
         ],
         "description": "The app on one node."
       },
+      "NodeConfig": {
+        "type": "object",
+        "description": "`GET /v1/node/config`: what a joining node needs to serve the apps.",
+        "required": [
+          "bucket",
+          "s3_endpoint",
+          "s3_region",
+          "s3_access_key_id",
+          "s3_secret_access_key"
+        ],
+        "properties": {
+          "apps_url": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "Where apps are reached, with `{app}`, if the server knows."
+          },
+          "bucket": {
+            "type": "string",
+            "description": "`s3://apps`."
+          },
+          "s3_access_key_id": {
+            "type": "string"
+          },
+          "s3_endpoint": {
+            "type": "string"
+          },
+          "s3_region": {
+            "type": "string"
+          },
+          "s3_secret_access_key": {
+            "type": "string"
+          }
+        }
+      },
       "NodeDto": {
         "type": "object",
         "required": [
           "name",
-          "created_at"
+          "created_at",
+          "paused"
         ],
         "properties": {
           "created_at": {
@@ -3992,10 +4502,25 @@
               "null"
             ],
             "format": "date-time",
-            "description": "The last time it fetched secrets."
+            "description": "The last time it called the deploy service."
+          },
+          "live": {
+            "oneOf": [
+              {
+                "$ref": "#/components/schemas/NodeLive",
+                "description": "What it said in its last report, if it reported since the deploy\nservice started."
+              },
+              {
+                "type": "null"
+              }
+            ]
           },
           "name": {
             "type": "string"
+          },
+          "paused": {
+            "type": "boolean",
+            "description": "Paused by an admin: it stops its apps and serves none until resumed."
           }
         }
       },
@@ -4038,6 +4563,74 @@
             "format": "int64",
             "description": "Writes allowed per app per month; none means no limit.",
             "minimum": 0
+          }
+        }
+      },
+      "NodeLive": {
+        "type": "object",
+        "description": "A node's last report. Nodes report every 2 seconds.",
+        "required": [
+          "reported_at",
+          "online",
+          "version",
+          "target",
+          "dart",
+          "cores",
+          "apps",
+          "apps_running",
+          "cpu_percent",
+          "mem_bytes",
+          "paused"
+        ],
+        "properties": {
+          "apps": {
+            "type": "integer",
+            "format": "int32",
+            "description": "Apps it knows of, and how many of them run now.",
+            "minimum": 0
+          },
+          "apps_running": {
+            "type": "integer",
+            "format": "int32",
+            "minimum": 0
+          },
+          "cores": {
+            "type": "integer",
+            "format": "int32",
+            "minimum": 0
+          },
+          "cpu_percent": {
+            "type": "number",
+            "format": "float",
+            "description": "All its apps together; per core (200 = two cores)."
+          },
+          "dart": {
+            "type": "string"
+          },
+          "mem_bytes": {
+            "type": "integer",
+            "format": "int64",
+            "minimum": 0
+          },
+          "online": {
+            "type": "boolean",
+            "description": "Reported in the last 15 seconds."
+          },
+          "paused": {
+            "type": "boolean",
+            "description": "Whether the node itself says it's paused (it follows within seconds)."
+          },
+          "reported_at": {
+            "type": "string",
+            "format": "date-time"
+          },
+          "target": {
+            "type": "string",
+            "description": "`linux-x64`, `macos-arm64`."
+          },
+          "version": {
+            "type": "string",
+            "description": "Its release, like `v0.4.0`; empty from older nodes."
           }
         }
       },
@@ -4102,6 +4695,10 @@
             },
             "description": "Per-minute summaries that finished since the last report."
           },
+          "paused": {
+            "type": "boolean",
+            "description": "Whether it's paused now."
+          },
           "requests": {
             "type": "object",
             "description": "Live-log requests of the apps someone watches, oldest first.",
@@ -4118,6 +4715,10 @@
           "target": {
             "type": "string",
             "description": "The platform builds must be made for, like `linux-x64`; empty from\nnodes older than this field."
+          },
+          "version": {
+            "type": "string",
+            "description": "The node's release (`v0.4.0`); empty from older nodes."
           }
         }
       },
@@ -4182,9 +4783,14 @@
         "type": "object",
         "description": "The answer to a node's report.",
         "required": [
-          "watch"
+          "watch",
+          "paused"
         ],
         "properties": {
+          "paused": {
+            "type": "boolean",
+            "description": "An admin paused this node: stop every app and serve none."
+          },
           "watch": {
             "type": "array",
             "items": {
@@ -4401,6 +5007,19 @@
           }
         }
       },
+      "SetupStatus": {
+        "type": "object",
+        "description": "`GET /v1/setup`.",
+        "required": [
+          "needed"
+        ],
+        "properties": {
+          "needed": {
+            "type": "boolean",
+            "description": "True until the first admin exists."
+          }
+        }
+      },
       "SignIn": {
         "type": "object",
         "description": "`POST /v1/session`: sign in to the console.",
@@ -4589,6 +5208,31 @@
           }
         }
       },
+      "StorageDto": {
+        "type": "object",
+        "description": "Where apps are stored, as the console shows it (never the keys).",
+        "required": [
+          "bucket",
+          "shared"
+        ],
+        "properties": {
+          "bucket": {
+            "type": "string",
+            "description": "`s3://apps`, or the folder on this server."
+          },
+          "endpoint": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "The S3 endpoint, for an S3 bucket."
+          },
+          "shared": {
+            "type": "boolean",
+            "description": "True for an S3 bucket, which nodes on other machines can share; a\nfolder is only on this server's disk."
+          }
+        }
+      },
       "TeamDto": {
         "type": "object",
         "required": [
@@ -4717,6 +5361,32 @@
           }
         }
       },
+      "UpdateNode": {
+        "type": "object",
+        "description": "`PATCH /v1/nodes/{name}`.",
+        "properties": {
+          "paused": {
+            "type": [
+              "boolean",
+              "null"
+            ],
+            "description": "Pause (stop its apps, serve none) or resume."
+          }
+        }
+      },
+      "UpdateUser": {
+        "type": "object",
+        "description": "`PATCH /v1/users/{email}`: what to change.",
+        "properties": {
+          "admin": {
+            "type": [
+              "boolean",
+              "null"
+            ],
+            "description": "Make them an admin, or not. The last admin stays one."
+          }
+        }
+      },
       "UserDto": {
         "type": "object",
         "required": [
@@ -4816,6 +5486,10 @@
     {
       "name": "login",
       "description": "Browser login for dod (OAuth 2 with PKCE)"
+    },
+    {
+      "name": "setup",
+      "description": "First run: the first admin"
     },
     {
       "name": "users",

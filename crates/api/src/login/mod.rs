@@ -15,7 +15,7 @@
 
 mod handlers;
 pub mod model;
-mod pages;
+pub(crate) mod pages;
 pub mod repo;
 mod service;
 pub mod throttle;

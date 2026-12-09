@@ -17,7 +17,7 @@ use utoipa_axum::router::OpenApiRouter;
 use utoipa_scalar::{Scalar, Servable};
 
 use crate::state::AppState;
-use crate::{apps, kv, live, login, nodes, secrets, teams, tokens, users};
+use crate::{apps, kv, live, login, nodes, secrets, setup, teams, tokens, users};
 
 #[derive(OpenApi)]
 #[openapi(
@@ -25,6 +25,7 @@ use crate::{apps, kv, live, login, nodes, secrets, teams, tokens, users};
     modifiers(&BearerToken),
     tags(
         (name = "login", description = "Browser login for dod (OAuth 2 with PKCE)"),
+        (name = "setup", description = "First run: the first admin"),
         (name = "users", description = "Accounts"),
         (name = "tokens", description = "API tokens"),
         (name = "teams", description = "Teams own apps"),
@@ -62,6 +63,7 @@ fn routes() -> OpenApiRouter<AppState> {
         .merge(secrets::router())
         .merge(nodes::router())
         .merge(login::console_router())
+        .merge(setup::router())
         .merge(live::router())
         .merge(kv::router());
     OpenApiRouter::with_openapi(ApiDoc::openapi()).nest("/v1", v1).merge(login::oauth_router())
@@ -85,7 +87,7 @@ pub fn with_console(state: AppState, console: Option<&Path>) -> Router {
         .route("/openapi.json", get(move || async move { Json(spec) }))
         .merge(Scalar::with_url("/docs", api));
     let router = match console {
-        None => router.merge(login::web_router()),
+        None => router.merge(login::web_router()).merge(setup::web_router()),
         Some(dir) => {
             let files = ServeDir::new(dir).fallback(ServeFile::new(dir.join(SHELL)));
             router.merge(login::consent_router()).fallback(move |req: Request| {

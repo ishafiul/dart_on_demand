@@ -136,7 +136,7 @@ impl LoginService {
         users::repo::by_id(&self.db, i.user_id).await?.ok_or_else(bad)
     }
 
-    /// Sets `u`'s password directly (the server's `api user password`).
+    /// Sets `u`'s password directly (first run, or a password change).
     pub async fn set_password(&self, u: user::Model, pw: &str) -> ApiResult<()> {
         password::check(pw).map_err(ApiError::BadRequest)?;
         let pw = pw.to_string();

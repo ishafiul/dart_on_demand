@@ -5,7 +5,7 @@
 //! | `API_ADDR` | `127.0.0.1:8100` | where to listen |
 //! | `API_PUBLIC_URL` | `http://<API_ADDR>` | where people reach it (behind a proxy: `https://deploy.example.com`) |
 //! | `DATABASE_URL` | `sqlite://.data/api.db?mode=rwc` | users, teams, tokens, audit log |
-//! | `RUNTIME_BUCKET` | required | the bucket the nodes serve (see the store crate) |
+//! | `RUNTIME_BUCKET` | `.data/bucket` | the bucket the nodes serve: a directory, or `s3://name` (see the store crate) |
 //! | `API_MAX_BUILD` | `256MB` | largest build upload |
 //! | `API_TMP` | system temp dir | where uploads are staged |
 //! | `API_SECRET_KEY` | from `API_SECRET_KEY_FILE` | 64 hex digits: the master key for app secrets |
@@ -65,8 +65,8 @@ impl Config {
             public_url: var("API_PUBLIC_URL").unwrap_or_else(|| format!("http://{addr}")),
             addr,
             database_url: var("DATABASE_URL").unwrap_or_else(|| "sqlite://.data/api.db?mode=rwc".into()),
-            bucket: var("RUNTIME_BUCKET")
-                .ok_or("RUNTIME_BUCKET is not set: the bucket the nodes serve, e.g. s3://apps (see .env.example)")?,
+            // A directory beside the database: one machine needs nothing else.
+            bucket: var("RUNTIME_BUCKET").unwrap_or_else(|| ".data/bucket".into()),
             max_build,
             tmp_dir: var("API_TMP").map(PathBuf::from).unwrap_or_else(std::env::temp_dir),
             secret_key: var("API_SECRET_KEY"),

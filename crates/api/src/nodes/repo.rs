@@ -11,6 +11,7 @@ pub async fn insert<C: ConnectionTrait>(db: &C, name: &str, hash: &str) -> Resul
         hash: Set(hash.to_string()),
         created_at: Set(Utc::now()),
         last_seen_at: Set(None),
+        paused: Set(false),
         ..Default::default()
     }
     .insert(db)
@@ -33,6 +34,10 @@ pub async fn touch<C: ConnectionTrait>(db: &C, n: node::Model) -> Result<(), DbE
     let mut a = n.into_active_model();
     a.last_seen_at = Set(Some(Utc::now()));
     a.update(db).await.map(|_| ())
+}
+
+pub async fn set_paused<C: ConnectionTrait>(db: &C, id: i64, paused: bool) -> Result<(), DbErr> {
+    node::Entity::update_many().col_expr(node::Column::Paused, paused.into()).filter(node::Column::Id.eq(id)).exec(db).await.map(|_| ())
 }
 
 pub async fn delete<C: ConnectionTrait>(db: &C, name: &str) -> Result<bool, DbErr> {

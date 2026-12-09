@@ -149,6 +149,7 @@ export const ReportBody = zod.object({
   "s5xx": zod.int(),
   "samples": zod.int().optional().describe('The process sampled while it ran: how many times, the sums and peaks\nof CPU (hundredths of a percent of one core) and memory (bytes).')
 }).describe('One app\'s requests in one minute, from a node.')).optional().describe('Per-minute summaries that finished since the last report.'),
+  "paused": zod.boolean().optional().describe('Whether it\'s paused now.'),
   "requests": zod.record(zod.string(), zod.array(zod.object({
   "app": zod.string().optional(),
   "at": zod.int().min(reportBodyRequestsItemAtMin).describe('Unix time in milliseconds.'),
@@ -172,7 +173,8 @@ export const ReportBody = zod.object({
   "status": zod.int().min(reportBodyRequestsItemStatusMin),
   "user_agent": zod.string().nullish()
 }).describe('One finished request: Cloudflare-style request fields. Headers come only\nin live logs, and are never stored.'))).optional().describe('Live-log requests of the apps someone watches, oldest first.'),
-  "target": zod.string().optional().describe('The platform builds must be made for, like `linux-x64`; empty from\nnodes older than this field.')
+  "target": zod.string().optional().describe('The platform builds must be made for, like `linux-x64`; empty from\nnodes older than this field.'),
+  "version": zod.string().optional().describe('The node\'s release (`v0.4.0`); empty from older nodes.')
 }).describe('`POST /v1/node/report`: what a node sees now.')
 
 export type ReportBody = zod.input<typeof ReportBody>;

@@ -19,6 +19,33 @@ impl From<user::Model> for UserDto {
     }
 }
 
+/// An account as admins see it in the list.
+#[derive(Serialize, ToSchema)]
+pub struct Account {
+    #[serde(flatten)]
+    pub user: UserDto,
+    /// False until they set a password from their invite link.
+    pub has_password: bool,
+    /// The teams they're in, by name.
+    pub teams: Vec<String>,
+}
+
+/// `PATCH /v1/users/{email}`: what to change.
+#[derive(Deserialize, ToSchema)]
+pub struct UpdateUser {
+    /// Make them an admin, or not. The last admin stays one.
+    #[serde(default)]
+    pub admin: Option<bool>,
+}
+
+/// `PUT /v1/me/password`.
+#[derive(Deserialize, ToSchema)]
+pub struct ChangePassword {
+    pub current: String,
+    /// At least 10 characters.
+    pub new: String,
+}
+
 #[derive(Serialize, ToSchema)]
 pub struct Me {
     #[serde(flatten)]

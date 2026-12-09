@@ -24,6 +24,8 @@ pub struct AppState {
     pub nodes: NodeService,
     pub secrets: SecretService,
     pub login: LoginService,
+    /// The first admin, on a server with no accounts yet.
+    pub setup: crate::setup::SetupService,
     pub live: crate::live::LiveService,
     pub kv: crate::kv::KvService,
 }
@@ -46,11 +48,14 @@ impl AppState {
         let bucket = Arc::new(bucket);
         let kv = crate::kv::KvService::new(bucket.clone());
         let apps = AppService::new(db.clone(), bucket, teams.clone(), tmp_dir, max_build, app_url);
+        let users = UserService::new(db.clone(), login.clone(), public_url);
         AppState {
-            users: UserService::new(db.clone(), login.clone(), public_url),
+            setup: crate::setup::SetupService::new(users.clone()),
+            users,
             login,
             tokens: TokenService::new(db.clone()),
-            nodes: NodeService::new(db.clone()),
+            nodes: NodeService::new(db.clone())
+                .with_fleet(crate::nodes::Fleet { public_url: public_url.to_string(), ..Default::default() }),
             secrets: SecretService::new(db.clone(), master, apps.clone()),
             live: crate::live::LiveService::new(db, apps.clone()),
             apps,
@@ -63,12 +68,20 @@ impl AppState {
     /// requests from the browser (`API_SITE_ORIGINS`).
     pub fn with_site_origins(mut self, origins: Vec<String>) -> AppState {
         self.users = self.users.with_site_origins(origins);
+        self.setup = crate::setup::SetupService::new(self.users.clone());
+        self
+    }
+
+    /// Where apps are stored, for the console and nodes that join.
+    pub fn with_fleet(mut self, fleet: crate::nodes::Fleet) -> AppState {
+        self.nodes = self.nodes.with_fleet(fleet);
         self
     }
 
     /// Sends invite links and invite requests by email.
     pub fn with_mailer(mut self, mailer: crate::mail::Mailer) -> AppState {
         self.users = self.users.with_mailer(mailer);
+        self.setup = crate::setup::SetupService::new(self.users.clone());
         self
     }
 }

@@ -7,7 +7,7 @@ pub struct Migrator;
 #[async_trait::async_trait]
 impl MigratorTrait for Migrator {
     fn migrations() -> Vec<Box<dyn MigrationTrait>> {
-        vec![Box::new(M0001Accounts), Box::new(M0002Secrets), Box::new(M0003BrowserLogin), Box::new(M0004AppMinutes), Box::new(M0005RequestLogs), Box::new(M0006AppUsage), Box::new(M0007AssetBundles), Box::new(M0008LibBundles)]
+        vec![Box::new(M0001Accounts), Box::new(M0002Secrets), Box::new(M0003BrowserLogin), Box::new(M0004AppMinutes), Box::new(M0005RequestLogs), Box::new(M0006AppUsage), Box::new(M0007AssetBundles), Box::new(M0008LibBundles), Box::new(M0009NodePause)]
     }
 }
 
@@ -449,5 +449,25 @@ impl MigrationTrait for M0008LibBundles {
 
     async fn down(&self, m: &SchemaManager) -> Result<(), DbErr> {
         m.drop_table(Table::drop().table("lib_bundles").to_owned()).await
+    }
+}
+
+/// A node an admin paused: it stops its apps and serves none until resumed.
+pub struct M0009NodePause;
+
+impl MigrationName for M0009NodePause {
+    fn name(&self) -> &str {
+        "m0009_node_pause"
+    }
+}
+
+#[async_trait::async_trait]
+impl MigrationTrait for M0009NodePause {
+    async fn up(&self, m: &SchemaManager) -> Result<(), DbErr> {
+        m.alter_table(Table::alter().table("nodes").add_column(boolean("paused").default(false)).to_owned()).await
+    }
+
+    async fn down(&self, m: &SchemaManager) -> Result<(), DbErr> {
+        m.alter_table(Table::alter().table("nodes").drop_column("paused").to_owned()).await
     }
 }

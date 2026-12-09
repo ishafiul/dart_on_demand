@@ -1015,7 +1015,7 @@ async fn invite_requests_go_to_the_admins() {
     let mails = sent.lock().unwrap().clone();
     assert_eq!(mails.len(), 1);
     assert_eq!((mails[0].to.as_str(), mails[0].subject.as_str()), ("admin@example.com", "Invite request from carol@example.com"));
-    assert!(mails[0].text.contains("dod user add carol@example.com"), "{}", mails[0].text);
+    assert!(mails[0].text.contains("/console/users?invite=carol%40example.com"), "{}", mails[0].text);
     assert!(mails[0].text.contains("side project"));
     assert!(!mails[0].text.contains("\r\nBcc"), "the name is one line: {}", mails[0].text);
 
@@ -1101,4 +1101,145 @@ async fn the_landing_page_may_send_invite_requests() {
     let (s, allowed) = from_site(&api, Method::OPTIONS, "https://evil.example.com", None).await;
     // Then the browser gets no permission
     assert_eq!((s, allowed), (StatusCode::NO_CONTENT, None));
+}
+
+/// A server with no accounts yet, as after a fresh install.
+async fn fresh() -> (Api, AppState) {
+    let dir = tempfile::tempdir().unwrap();
+    let store: Arc<dyn BlobStore> = Arc::new(FsStore::open(&dir.path().join("bucket")).unwrap());
+    let bucket = Bucket::new(store);
+    let db = api::db::open("sqlite::memory:").await.unwrap();
+    let master = api::secrets::crypto::MasterKey::from_hex(&"5e".repeat(32)).unwrap();
+    let state = AppState::new(db, bucket.clone(), master, dir.path().to_path_buf(), 1 << 20, "http://deploy.test", None);
+    (Api { router: api::app::router(state.clone()), bucket, _dir: dir }, state)
+}
+
+#[tokio::test]
+async fn first_run_creates_the_admin_in_the_browser() {
+    let (api, state) = fresh().await;
+    let file = api._dir.path().join("setup-code");
+    let (s, _, v) = console(&api, Method::GET, "/v1/setup", None, false, None).await;
+    assert_eq!((s, v["needed"].as_bool()), (StatusCode::OK, Some(true)));
+    let (s, headers, _) = api.web(Method::GET, "/login", None, None).await;
+    assert_eq!((s, headers["location"].to_str().unwrap()), (StatusCode::SEE_OTHER, "/welcome"), "no accounts: sign-in goes to setup");
+
+    // The code is saved, and a restart keeps it, so a printed link still works.
+    let code = state.setup.prepare(Some(&file)).await.unwrap().expect("a setup code");
+    assert_eq!(std::fs::read_to_string(&file).unwrap().trim(), code);
+    assert_eq!(state.setup.prepare(Some(&file)).await.unwrap().as_deref(), Some(code.as_str()));
+
+    let pw = "correct horse battery staple";
+    let admin = |code: &str, pw: &str| Some(json!({ "code": code, "email": "Ada@Example.com", "password": pw }));
+    let (s, _, _) = console(&api, Method::POST, "/v1/setup", None, false, admin("0".repeat(32).as_str(), pw)).await;
+    assert_eq!(s, StatusCode::FORBIDDEN, "a wrong code");
+    let (s, _, _) = console(&api, Method::POST, "/v1/setup", None, false, admin(&code, "short")).await;
+    assert_eq!(s, StatusCode::BAD_REQUEST, "a weak password");
+    assert_eq!(console(&api, Method::GET, "/v1/setup", None, false, None).await.2["needed"], json!(true), "nothing made yet");
+    let (s, cookie, _) = console(&api, Method::POST, "/v1/setup", None, false, admin(&code, pw)).await;
+    assert_eq!(s, StatusCode::NO_CONTENT);
+    let cookie = cookie.expect("signed in");
+    let (_, _, me) = console(&api, Method::GET, "/v1/me", Some(&cookie), false, None).await;
+    assert_eq!((me["email"].as_str(), me["admin"].as_bool()), (Some("ada@example.com"), Some(true)));
+    assert_eq!(me["teams"][0]["name"], json!("ada"));
+    assert!(!file.exists(), "the code is gone once used");
+    assert_eq!(console(&api, Method::GET, "/v1/setup", None, false, None).await.2["needed"], json!(false));
+    let (s, _, _) = console(&api, Method::POST, "/v1/setup", None, false, admin(&code, pw)).await;
+    assert_eq!(s, StatusCode::CONFLICT, "only once");
+
+    // A restart with accounts makes no code.
+    assert_eq!(state.setup.prepare(Some(&file)).await.unwrap(), None);
+
+    // Changing the password needs the current one.
+    let change = |current: &str, new: &str| Some(json!({ "current": current, "new": new }));
+    let (s, _, _) = console(&api, Method::PUT, "/v1/me/password", Some(&cookie), true, change("wrong one!!", "a new long password")).await;
+    assert_eq!(s, StatusCode::BAD_REQUEST);
+    let (s, _, _) = console(&api, Method::PUT, "/v1/me/password", Some(&cookie), true, change(pw, "a new long password")).await;
+    assert_eq!(s, StatusCode::NO_CONTENT);
+    let again = Some(json!({ "email": "ada@example.com", "password": "a new long password" }));
+    assert_eq!(console(&api, Method::POST, "/v1/session", None, false, again).await.0, StatusCode::NO_CONTENT);
+}
+
+#[tokio::test]
+async fn admins_manage_accounts() {
+    let (api, admin) = setup(1 << 20).await;
+    let bob = api.user(&admin, "bob@example.com").await;
+    let carol = api.user(&admin, "carol@example.com").await;
+    let dave = api.user(&admin, "dave@example.com").await;
+
+    let (s, list) = api.get("/v1/users", &admin).await;
+    assert_eq!(s, StatusCode::OK);
+    let bob_row = list.as_array().unwrap().iter().find(|u| u["email"] == "bob@example.com").unwrap().clone();
+    assert_eq!((bob_row["has_password"].clone(), bob_row["teams"].clone()), (json!(false), json!(["bob"])));
+    assert_eq!(api.get("/v1/users", &bob).await.0, StatusCode::FORBIDDEN);
+
+    // Admin or not; the last admin stays one.
+    let (s, v) = api.patch("/v1/users/bob@example.com", &admin, json!({ "admin": true })).await;
+    assert_eq!((s, v["admin"].clone()), (StatusCode::OK, json!(true)));
+    let (s, _) = api.patch("/v1/users/bob@example.com", &admin, json!({ "admin": false })).await;
+    assert_eq!(s, StatusCode::OK);
+    let (s, v) = api.patch("/v1/users/admin@example.com", &admin, json!({ "admin": false })).await;
+    assert_eq!(s, StatusCode::CONFLICT, "{v}");
+    assert_eq!(api.patch("/v1/users/carol@example.com", &bob, json!({ "admin": true })).await.0, StatusCode::FORBIDDEN);
+
+    // Removing: not yourself; not the only owner of a team others are in;
+    // not the only one in a team with apps.
+    assert_eq!(api.send(Method::DELETE, "/v1/users/admin@example.com", &admin, json!({})).await.0, StatusCode::CONFLICT);
+    assert_eq!(api.send(Method::POST, "/v1/teams", &carol, json!({ "name": "acme" })).await.0, StatusCode::CREATED);
+    let add = json!({ "email": "dave@example.com" });
+    assert_eq!(api.send(Method::POST, "/v1/teams/acme/members", &carol, add).await.0, StatusCode::OK);
+    let (s, v) = api.send(Method::DELETE, "/v1/users/carol@example.com", &admin, json!({})).await;
+    assert_eq!(s, StatusCode::CONFLICT);
+    assert!(v["error"].as_str().unwrap().contains("acme"), "{v}");
+    let (data, sha) = snapshot("bobs");
+    api.upload("bob", &bob, &sha, &data).await;
+    assert_eq!(api.send(Method::POST, "/v1/apps/shop/deploys", &bob, json!({ "build": sha })).await.0, StatusCode::CREATED);
+    let (s, v) = api.send(Method::DELETE, "/v1/users/bob@example.com", &admin, json!({})).await;
+    assert_eq!(s, StatusCode::CONFLICT);
+    assert!(v["error"].as_str().unwrap().contains("shop"), "{v}");
+
+    // Dave goes: his token stops working, his empty personal team goes, and
+    // acme keeps carol.
+    assert_eq!(api.send(Method::DELETE, "/v1/users/dave@example.com", &admin, json!({})).await.0, StatusCode::NO_CONTENT);
+    assert_eq!(api.get("/v1/me", &dave).await.0, StatusCode::UNAUTHORIZED);
+    assert_eq!(api.get("/v1/teams/dave/members", &admin).await.0, StatusCode::NOT_FOUND);
+    let (_, members) = api.get("/v1/teams/acme/members", &carol).await;
+    assert_eq!(members.as_array().unwrap().len(), 1);
+    assert_eq!(api.send(Method::DELETE, "/v1/users/dave@example.com", &admin, json!({})).await.0, StatusCode::NOT_FOUND);
+}
+
+#[tokio::test]
+async fn admins_pause_and_resume_nodes() {
+    let (api, admin) = setup(1 << 20).await;
+    let bob = api.user(&admin, "bob@example.com").await;
+    let (s, n) = api.send(Method::POST, "/v1/nodes", &admin, json!({ "name": "eu-1" })).await;
+    assert_eq!(s, StatusCode::CREATED, "{n}");
+    let node = n["token"].as_str().unwrap().to_string();
+    assert!(n["join_command"].as_str().unwrap().contains(&format!("--join http://deploy.test --token {node}")), "{n}");
+    let report = json!({ "cores": 4, "idle_timeout_secs": 20, "target": "linux-x64", "dart": "3.14.1", "version": "v0.5.0",
+        "apps": [{ "name": "shop", "state": "idle", "cpu_percent": 2.0, "mem_bytes": 1000, "in_flight": 0, "idle_secs": 1, "requests": 5, "starts": 1, "crashes": 0 },
+                 { "name": "blog", "state": "stopped", "in_flight": 0, "idle_secs": 99, "requests": 0, "starts": 0, "crashes": 0 }] });
+    let (_, answer) = api.send(Method::POST, "/v1/node/report", &node, report.clone()).await;
+    assert_eq!(answer["paused"], json!(false));
+
+    // The fleet: what each node said last.
+    let (s, nodes) = api.get("/v1/nodes", &admin).await;
+    assert_eq!(s, StatusCode::OK);
+    let live = &nodes[0]["live"];
+    assert_eq!((live["online"].clone(), live["version"].clone(), live["apps"].clone(), live["apps_running"].clone()), (json!(true), json!("v0.5.0"), json!(2), json!(1)));
+    assert_eq!(api.get("/v1/nodes", &bob).await.0, StatusCode::FORBIDDEN);
+
+    // Paused: the node hears it in its next report's answer.
+    assert_eq!(api.patch("/v1/nodes/eu-1", &bob, json!({ "paused": true })).await.0, StatusCode::FORBIDDEN);
+    let (s, v) = api.patch("/v1/nodes/eu-1", &admin, json!({ "paused": true })).await;
+    assert_eq!((s, v["paused"].clone()), (StatusCode::OK, json!(true)));
+    assert_eq!(api.send(Method::POST, "/v1/node/report", &node, report.clone()).await.1["paused"], json!(true));
+    api.patch("/v1/nodes/eu-1", &admin, json!({ "paused": false })).await;
+    assert_eq!(api.send(Method::POST, "/v1/node/report", &node, report).await.1["paused"], json!(false));
+    assert_eq!(api.patch("/v1/nodes/nope", &admin, json!({ "paused": true })).await.0, StatusCode::NOT_FOUND);
+
+    // Apps in a folder: no shared storage, so no machine can join yet.
+    let (_, storage) = api.get("/v1/storage", &admin).await;
+    assert_eq!(storage["shared"], json!(false));
+    assert_eq!(api.get("/v1/node/config", &node).await.0, StatusCode::CONFLICT);
+    assert_eq!(api.get("/v1/node/config", &admin).await.0, StatusCode::UNAUTHORIZED);
 }
