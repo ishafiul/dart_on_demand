@@ -37,14 +37,41 @@ fn env(name: &str) -> Option<String> {
     std::env::var(name).ok().filter(|v| !v.is_empty())
 }
 
+/// Where an S3-compatible bucket is, and the keys to it.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct S3Config {
+    pub endpoint: String,
+    pub region: String,
+    pub access_key_id: String,
+    pub secret_access_key: String,
+}
+
+impl S3Config {
+    /// From `S3_ENDPOINT`, `AWS_REGION`, `AWS_ACCESS_KEY_ID` and
+    /// `AWS_SECRET_ACCESS_KEY`, each read as `<prefix><name>`: no prefix for
+    /// the bucket in use, `TO_` for the one `api bucket copy` copies to.
+    pub fn from_env_prefixed(prefix: &str) -> Result<S3Config, String> {
+        let var = |n: &str| env(&format!("{prefix}{n}"));
+        let region = var("AWS_REGION").or_else(|| var("AWS_DEFAULT_REGION")).unwrap_or_else(|| "us-east-1".into());
+        let endpoint = var("S3_ENDPOINT").unwrap_or_else(|| format!("https://s3.{region}.amazonaws.com"));
+        let access_key_id =
+            var("AWS_ACCESS_KEY_ID").ok_or(format!("{prefix}AWS_ACCESS_KEY_ID is not set (put it in .env, see .env.example)"))?;
+        let secret_access_key = var("AWS_SECRET_ACCESS_KEY")
+            .ok_or(format!("{prefix}AWS_SECRET_ACCESS_KEY is not set (put it in .env, see .env.example)"))?;
+        Ok(S3Config { endpoint, region, access_key_id, secret_access_key })
+    }
+}
+
 impl S3Store {
     /// The bucket `name`, with the endpoint and credentials from the environment.
     pub fn from_env(name: &str) -> Result<S3Store, String> {
-        let region = env("AWS_REGION").or_else(|| env("AWS_DEFAULT_REGION")).unwrap_or_else(|| "us-east-1".into());
-        let endpoint = env("S3_ENDPOINT").unwrap_or_else(|| format!("https://s3.{region}.amazonaws.com"));
-        let key = env("AWS_ACCESS_KEY_ID").ok_or("AWS_ACCESS_KEY_ID is not set (put it in .env, see .env.example)")?;
-        let secret =
-            env("AWS_SECRET_ACCESS_KEY").ok_or("AWS_SECRET_ACCESS_KEY is not set (put it in .env, see .env.example)")?;
+        S3Store::new(name, &S3Config::from_env_prefixed("")?)
+    }
+
+    /// The bucket `name` at `cfg`.
+    pub fn new(name: &str, cfg: &S3Config) -> Result<S3Store, String> {
+        let (region, endpoint) = (cfg.region.clone(), cfg.endpoint.clone());
+        let (key, secret) = (cfg.access_key_id.clone(), cfg.secret_access_key.clone());
         if name.is_empty() || name.contains('/') {
             return Err(format!("bucket \"s3://{name}\": use s3://<bucket-name>"));
         }
@@ -159,12 +186,17 @@ impl BlobStore for S3Store {
     }
 
     fn children(&self, prefix: &str) -> Result<Vec<String>, String> {
-        check_key(prefix.trim_end_matches('/'))?;
+        // "" lists the top of the bucket.
+        if !prefix.is_empty() {
+            check_key(prefix.trim_end_matches('/'))?;
+        }
         let mut names = Vec::new();
         let mut token: Option<String> = None;
         loop {
             let mut action = self.bucket.list_objects_v2(Some(&self.creds));
-            action.with_prefix(prefix);
+            if !prefix.is_empty() {
+                action.with_prefix(prefix);
+            }
             action.with_delimiter("/");
             if let Some(t) = &token {
                 action.with_continuation_token(t.clone());
