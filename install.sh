@@ -754,6 +754,13 @@ systemctl restart dod-node.service
 sleep 1
 systemctl is-active -q dod-node.service || die "dod-node didn't start: journalctl -u dod-node -n 50"
 
+# This machine's node is the main one: the console can't pause or remove it.
+# Also on updates, for servers installed before nodes had a main one.
+if [[ "$NODE_ONLY" == 0 ]]; then
+  ( set -a; . "$ETC/node.env"; set +a; dod-server node main >/dev/null ) ||
+    warn "couldn't mark this machine's node as the main one: sudo bash -c 'set -a; . $ETC/node.env; dod-server node main'"
+fi
+
 # --- done -------------------------------------------------------------------
 
 set -a; . "$ETC/dod.env"; set +a
