@@ -1,0 +1,406 @@
+import { useState } from "react"
+import { useQueryClient } from "@tanstack/react-query"
+import { createFileRoute, useNavigate } from "@tanstack/react-router"
+import {
+  getListUsersQueryKey,
+  useCreateUser,
+  useDeleteUser,
+  useInviteUser,
+  useListUsers,
+  useMe,
+  useUpdateUser,
+} from "@workspace/api/endpoints/users"
+import type { Account } from "@workspace/api/model"
+import { Alert, AlertDescription } from "@workspace/ui/components/alert"
+import {
+  AlertDialog,
+  AlertDialogAction,
+  AlertDialogCancel,
+  AlertDialogContent,
+  AlertDialogDescription,
+  AlertDialogFooter,
+  AlertDialogHeader,
+  AlertDialogTitle,
+  AlertDialogTrigger,
+} from "@workspace/ui/components/alert-dialog"
+import { Badge } from "@workspace/ui/components/badge"
+import { Button } from "@workspace/ui/components/button"
+import { Card, CardContent } from "@workspace/ui/components/card"
+import { Checkbox } from "@workspace/ui/components/checkbox"
+import {
+  Dialog,
+  DialogContent,
+  DialogDescription,
+  DialogFooter,
+  DialogHeader,
+  DialogTitle,
+  DialogTrigger,
+} from "@workspace/ui/components/dialog"
+import {
+  Field,
+  FieldDescription,
+  FieldGroup,
+  FieldLabel,
+} from "@workspace/ui/components/field"
+import { Input } from "@workspace/ui/components/input"
+import { Skeleton } from "@workspace/ui/components/skeleton"
+import {
+  Table,
+  TableBody,
+  TableCaption,
+  TableCell,
+  TableHead,
+  TableHeader,
+  TableRow,
+} from "@workspace/ui/components/table"
+import { UserPlus } from "lucide-react"
+
+import { ApiErrorAlert } from "@/components/api-error"
+import { CopyField } from "@/components/copy-field"
+import { PageHeader } from "@/components/page-header"
+import { ago } from "@/lib/format"
+
+export const Route = createFileRoute("/console/users")({
+  // ?invite=bob@example.com opens the invite form for them (the link in an
+  // invite request's email).
+  validateSearch: (s: Record<string, unknown>): { invite?: string } =>
+    typeof s.invite === "string" ? { invite: s.invite } : {},
+  head: () => ({ meta: [{ title: "Users · Dart on Demand" }] }),
+  component: Users,
+})
+
+function Users() {
+  const me = useMe()
+  const users = useListUsers({ query: { enabled: me.data?.admin === true } })
+
+  if (me.data && !me.data.admin) {
+    return (
+      <div className="flex flex-col gap-6">
+        <PageHeader title="Users" description="Accounts on this server." />
+        <Alert>
+          <AlertDescription>
+            Only admins manage accounts. Ask an admin to invite people.
+          </AlertDescription>
+        </Alert>
+      </div>
+    )
+  }
+
+  return (
+    <div className="flex flex-col gap-6">
+      <PageHeader
+        title="Users"
+        description="Everyone who can sign in. Each person gets a personal team; invite links work once, for 7 days."
+        action={<InviteUser />}
+      />
+      {users.isPending ? (
+        <Skeleton className="h-32 w-full" />
+      ) : users.isError ? (
+        <ApiErrorAlert error={users.error} />
+      ) : (
+        <Card>
+          <CardContent>
+            <Table>
+              <TableCaption>
+                {users.data.length} {users.data.length === 1 ? "account" : "accounts"}
+              </TableCaption>
+              <TableHeader>
+                <TableRow>
+                  <TableHead>Email</TableHead>
+                  <TableHead>Status</TableHead>
+                  <TableHead>Teams</TableHead>
+                  <TableHead>Added</TableHead>
+                  <TableHead>
+                    <span className="sr-only">Actions</span>
+                  </TableHead>
+                </TableRow>
+              </TableHeader>
+              <TableBody>
+                {users.data.map((u) => (
+                  <UserRow key={u.id} user={u} isMe={u.id === me.data?.id} />
+                ))}
+              </TableBody>
+            </Table>
+          </CardContent>
+        </Card>
+      )}
+    </div>
+  )
+}
+
+function UserRow({ user, isMe }: { user: Account; isMe: boolean }) {
+  return (
+    <TableRow>
+      <TableHead scope="row">
+        <span className="font-medium">{user.email}</span>
+        {isMe && <span className="text-muted-foreground"> (you)</span>}
+      </TableHead>
+      <TableCell>
+        <div className="flex flex-wrap gap-1">
+          {user.admin && <Badge>Admin</Badge>}
+          {user.has_password ? (
+            <Badge variant="outline">Active</Badge>
+          ) : (
+            <Badge variant="secondary">Invited</Badge>
+          )}
+        </div>
+      </TableCell>
+      <TableCell>
+        <span className="text-muted-foreground">
+          {user.teams.length ? user.teams.join(", ") : "None"}
+        </span>
+      </TableCell>
+      <TableCell>
+        <span className="text-muted-foreground">{ago(user.created_at)}</span>
+      </TableCell>
+      <TableCell className="text-right">
+        <div className="flex justify-end gap-1">
+          <NewLink email={user.email} invited={!user.has_password} />
+          {!isMe && <ToggleAdmin user={user} />}
+          {!isMe && <RemoveUser email={user.email} />}
+        </div>
+      </TableCell>
+    </TableRow>
+  )
+}
+
+function InviteUser() {
+  const { invite } = Route.useSearch()
+  const navigate = useNavigate()
+  const [open, setOpen] = useState(invite !== undefined)
+  const create = useCreateUser()
+  const queryClient = useQueryClient()
+
+  const change = (o: boolean) => {
+    setOpen(o)
+    if (o) create.reset()
+    // Opened from an invite request's link: drop it from the address.
+    if (!o && invite !== undefined) void navigate({ to: "/console/users", search: {}, replace: true })
+  }
+
+  const submit = (e: React.FormEvent<HTMLFormElement>) => {
+    e.preventDefault()
+    const form = new FormData(e.currentTarget)
+    create.mutate(
+      { data: { email: String(form.get("email") ?? ""), admin: form.get("admin") === "on" } },
+      { onSuccess: () => void queryClient.invalidateQueries({ queryKey: getListUsersQueryKey() }) }
+    )
+  }
+
+  return (
+    <Dialog open={open} onOpenChange={change}>
+      <DialogTrigger asChild>
+        <Button>
+          <UserPlus />
+          Invite someone
+        </Button>
+      </DialogTrigger>
+      <DialogContent>
+        {create.isSuccess ? (
+          <>
+            <DialogHeader>
+              <DialogTitle>{create.data.user.email} is invited</DialogTitle>
+              <DialogDescription>
+                {create.data.emailed
+                  ? "We emailed them this link to set a password. You can also send it yourself."
+                  : "Send them this link to set a password. This server doesn't send email."}
+              </DialogDescription>
+            </DialogHeader>
+            <CopyField label="invite link" value={create.data.setup_url} />
+            <DialogFooter>
+              <Button onClick={() => change(false)}>Done</Button>
+            </DialogFooter>
+          </>
+        ) : (
+          <form onSubmit={submit} className="flex flex-col gap-4">
+            <DialogHeader>
+              <DialogTitle>Invite someone</DialogTitle>
+              <DialogDescription>
+                They get an account with a personal team, and a link to set
+                their password.
+              </DialogDescription>
+            </DialogHeader>
+            {create.isError && (
+              <Alert variant="destructive">
+                <AlertDescription>{create.error.message}</AlertDescription>
+              </Alert>
+            )}
+            <FieldGroup>
+              <Field>
+                <FieldLabel htmlFor="invite-email">Email</FieldLabel>
+                <Input
+                  id="invite-email"
+                  name="email"
+                  type="email"
+                  required
+                  spellCheck={false}
+                  autoComplete="off"
+                  defaultValue={invite ?? ""}
+                />
+              </Field>
+              <Field orientation="horizontal">
+                <Checkbox id="invite-admin" name="admin" />
+                <FieldLabel htmlFor="invite-admin">
+                  Admin: can manage accounts and every team
+                </FieldLabel>
+              </Field>
+            </FieldGroup>
+            <DialogFooter>
+              <Button type="button" variant="outline" onClick={() => change(false)}>
+                Cancel
+              </Button>
+              <Button type="submit" disabled={create.isPending}>
+                {create.isPending ? "Inviting…" : "Send invite"}
+              </Button>
+            </DialogFooter>
+          </form>
+        )}
+      </DialogContent>
+    </Dialog>
+  )
+}
+
+/** A new link to set (or reset) their password. */
+function NewLink({ email, invited }: { email: string; invited: boolean }) {
+  const [open, setOpen] = useState(false)
+  const invite = useInviteUser()
+  return (
+    <Dialog
+      open={open}
+      onOpenChange={(o) => {
+        setOpen(o)
+        if (o) invite.reset()
+      }}
+    >
+      <DialogTrigger asChild>
+        <Button variant="ghost" size="sm">
+          {invited ? "New invite link" : "Reset password"}
+        </Button>
+      </DialogTrigger>
+      <DialogContent>
+        <DialogHeader>
+          <DialogTitle>
+            {invited ? "A new invite link" : "Reset the password"} for {email}
+          </DialogTitle>
+          <DialogDescription>
+            {invited
+              ? "For when the first link expired or got lost. Older links keep working until they expire."
+              : "They set a new password from the link. Their current password works until then."}
+          </DialogDescription>
+        </DialogHeader>
+        {invite.isError && <ApiErrorAlert error={invite.error} />}
+        {invite.isSuccess ? (
+          <>
+            <FieldDescription>
+              {invite.data.emailed
+                ? "Emailed to them. You can also send it yourself:"
+                : "Send them this link (good for 7 days):"}
+            </FieldDescription>
+            <CopyField label={`password link for ${email}`} value={invite.data.setup_url} />
+            <DialogFooter>
+              <Button onClick={() => setOpen(false)}>Done</Button>
+            </DialogFooter>
+          </>
+        ) : (
+          <DialogFooter>
+            <Button variant="outline" onClick={() => setOpen(false)}>
+              Cancel
+            </Button>
+            <Button disabled={invite.isPending} onClick={() => invite.mutate({ email })}>
+              {invite.isPending ? "Making it…" : "Make the link"}
+            </Button>
+          </DialogFooter>
+        )}
+      </DialogContent>
+    </Dialog>
+  )
+}
+
+function ToggleAdmin({ user }: { user: Account }) {
+  const update = useUpdateUser()
+  const queryClient = useQueryClient()
+  const make = !user.admin
+  return (
+    <AlertDialog onOpenChange={(o) => o && update.reset()}>
+      <AlertDialogTrigger asChild>
+        <Button variant="ghost" size="sm">
+          {make ? "Make admin" : "Remove admin"}
+        </Button>
+      </AlertDialogTrigger>
+      <AlertDialogContent>
+        <AlertDialogHeader>
+          <AlertDialogTitle>
+            {make ? `Make ${user.email} an admin?` : `${user.email} stops being an admin?`}
+          </AlertDialogTitle>
+          <AlertDialogDescription>
+            {make
+              ? "Admins manage every account and act as owners of every team."
+              : "They keep their teams and apps, but can no longer manage accounts or other teams."}
+          </AlertDialogDescription>
+        </AlertDialogHeader>
+        {update.isError && <ApiErrorAlert error={update.error} />}
+        <AlertDialogFooter>
+          <AlertDialogCancel>Cancel</AlertDialogCancel>
+          <AlertDialogAction
+            onClick={(e) => {
+              // Stay open on an error, so it can be read.
+              e.preventDefault()
+              update.mutate(
+                { email: user.email, data: { admin: make } },
+                {
+                  onSuccess: () => {
+                    void queryClient.invalidateQueries({ queryKey: getListUsersQueryKey() })
+                  },
+                }
+              )
+            }}
+            disabled={update.isPending || update.isSuccess}
+          >
+            {update.isSuccess ? "Done" : make ? "Make admin" : "Remove admin"}
+          </AlertDialogAction>
+        </AlertDialogFooter>
+      </AlertDialogContent>
+    </AlertDialog>
+  )
+}
+
+function RemoveUser({ email }: { email: string }) {
+  const remove = useDeleteUser()
+  const queryClient = useQueryClient()
+  return (
+    <AlertDialog onOpenChange={(o) => o && remove.reset()}>
+      <AlertDialogTrigger asChild>
+        <Button variant="ghost" size="sm">
+          Remove
+        </Button>
+      </AlertDialogTrigger>
+      <AlertDialogContent>
+        <AlertDialogHeader>
+          <AlertDialogTitle>Remove {email}?</AlertDialogTitle>
+          <AlertDialogDescription>
+            They're signed out everywhere, their tokens stop working, and they
+            leave their teams. Their personal team goes too if nothing is left
+            in it. This can't be undone, but you can invite them again.
+          </AlertDialogDescription>
+        </AlertDialogHeader>
+        {remove.isError && <ApiErrorAlert error={remove.error} />}
+        <AlertDialogFooter>
+          <AlertDialogCancel>Cancel</AlertDialogCancel>
+          <AlertDialogAction
+            variant="destructive"
+            disabled={remove.isPending}
+            onClick={(e) => {
+              e.preventDefault()
+              remove.mutate(
+                { email },
+                { onSuccess: () => void queryClient.invalidateQueries({ queryKey: getListUsersQueryKey() }) }
+              )
+            }}
+          >
+            {remove.isPending ? "Removing…" : "Remove account"}
+          </AlertDialogAction>
+        </AlertDialogFooter>
+      </AlertDialogContent>
+    </AlertDialog>
+  )
+}
