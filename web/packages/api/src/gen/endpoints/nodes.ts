@@ -31,16 +31,19 @@ import type {
 import {
   Changes,
   CreatedNode,
+  NodeConfig,
   NodeDto,
   NodeEnv,
   Platform,
-  ReportAnswer
+  ReportAnswer,
+  StorageDto
 } from '../model';
 import type {
   ChangesParams,
   CreateNode,
   ErrorBody,
-  NodeReport
+  NodeReport,
+  UpdateNode
 } from '../model';
 
 import * as zod from 'zod';
@@ -451,6 +454,187 @@ export function useChangesSuspense<TData = Awaited<ReturnType<typeof changes>>, 
 
 
 
+export const getNodeConfigUrl = () => {
+
+
+
+
+  return `/v1/node/config`
+}
+
+/**
+ * @summary For nodes (node token): the shared bucket and its keys, so a new
+machine can join (`install.sh --join`). 409 while apps are in a folder.
+ */
+export const nodeConfig = async ( options?: Parameters<typeof apiFetch>[1]): Promise<NodeConfig> => {
+
+  return apiFetch<NodeConfig>(getNodeConfigUrl(),
+  {
+    ...options,
+    method: 'GET'
+
+    ,
+    schema: NodeConfig
+  }
+);}
+
+
+
+
+
+export const getNodeConfigQueryKey = () => {
+    return [
+    `/v1/node/config`
+    ] as const;
+    }
+
+
+export const getNodeConfigQueryOptions = <TData = Awaited<ReturnType<typeof nodeConfig>>, TError = ErrorType<ErrorBody>>( options?: { query?:Partial<UseQueryOptions<Awaited<ReturnType<typeof nodeConfig>>, TError, TData>>, request?: SecondParameter<typeof apiFetch>}
+) => {
+
+const {query: queryOptions, request: requestOptions} = options ?? {};
+
+  const queryKey =  queryOptions?.queryKey ?? getNodeConfigQueryKey();
+
+
+
+    const queryFn: QueryFunction<Awaited<ReturnType<typeof nodeConfig>>> = ({ signal }) => nodeConfig({ signal, ...requestOptions });
+
+
+
+
+
+   return  { queryKey, queryFn, ...queryOptions} as UseQueryOptions<Awaited<ReturnType<typeof nodeConfig>>, TError, TData> & { queryKey: DataTag<QueryKey, TData, TError> }
+}
+
+export type NodeConfigQueryResult = NonNullable<Awaited<ReturnType<typeof nodeConfig>>>
+export type NodeConfigQueryError = ErrorType<ErrorBody>
+
+
+/**
+ * @summary For nodes (node token): the shared bucket and its keys, so a new
+machine can join (`install.sh --join`). 409 while apps are in a folder.
+ */
+export function useNodeConfig<TData = Awaited<ReturnType<typeof nodeConfig>>, TError = ErrorType<ErrorBody>>(
+  options: { query:Partial<UseQueryOptions<Awaited<ReturnType<typeof nodeConfig>>, TError, TData>> & Pick<
+        DefinedInitialDataOptions<
+          Awaited<ReturnType<typeof nodeConfig>>,
+          TError,
+          Awaited<ReturnType<typeof nodeConfig>>
+        > , 'initialData'
+      >, request?: SecondParameter<typeof apiFetch>}
+ , queryClient?: QueryClient
+  ):  DefinedUseQueryResult<TData, TError> & { queryKey: DataTag<QueryKey, TData, TError> }
+/**
+ * @summary For nodes (node token): the shared bucket and its keys, so a new
+machine can join (`install.sh --join`). 409 while apps are in a folder.
+ */
+export function useNodeConfig<TData = Awaited<ReturnType<typeof nodeConfig>>, TError = ErrorType<ErrorBody>>(
+  options?: { query?:Partial<UseQueryOptions<Awaited<ReturnType<typeof nodeConfig>>, TError, TData>> & Pick<
+        UndefinedInitialDataOptions<
+          Awaited<ReturnType<typeof nodeConfig>>,
+          TError,
+          Awaited<ReturnType<typeof nodeConfig>>
+        > , 'initialData'
+      >, request?: SecondParameter<typeof apiFetch>}
+ , queryClient?: QueryClient
+  ):  UseQueryResult<TData, TError> & { queryKey: DataTag<QueryKey, TData, TError> }
+/**
+ * @summary For nodes (node token): the shared bucket and its keys, so a new
+machine can join (`install.sh --join`). 409 while apps are in a folder.
+ */
+export function useNodeConfig<TData = Awaited<ReturnType<typeof nodeConfig>>, TError = ErrorType<ErrorBody>>(
+  options?: { query?:Partial<UseQueryOptions<Awaited<ReturnType<typeof nodeConfig>>, TError, TData>>, request?: SecondParameter<typeof apiFetch>}
+ , queryClient?: QueryClient
+  ):  UseQueryResult<TData, TError> & { queryKey: DataTag<QueryKey, TData, TError> }
+/**
+ * @summary For nodes (node token): the shared bucket and its keys, so a new
+machine can join (`install.sh --join`). 409 while apps are in a folder.
+ */
+export function useNodeConfig<TData = Awaited<ReturnType<typeof nodeConfig>>, TError = ErrorType<ErrorBody>>(
+  options?: { query?:Partial<UseQueryOptions<Awaited<ReturnType<typeof nodeConfig>>, TError, TData>>, request?: SecondParameter<typeof apiFetch>}
+ , queryClient?: QueryClient
+ ):  UseQueryResult<TData, TError> & { queryKey: DataTag<QueryKey, TData, TError> } {
+
+  const queryOptions = getNodeConfigQueryOptions(options)
+
+  const query = useQuery(queryOptions, queryClient) as  UseQueryResult<TData, TError> & { queryKey: DataTag<QueryKey, TData, TError> };
+
+  return withQueryKey(query, queryOptions.queryKey);
+}
+
+
+
+
+
+
+export const getNodeConfigSuspenseQueryOptions = <TData = Awaited<ReturnType<typeof nodeConfig>>, TError = ErrorType<ErrorBody>>( options?: { query?:Partial<UseSuspenseQueryOptions<Awaited<ReturnType<typeof nodeConfig>>, TError, TData>>, request?: SecondParameter<typeof apiFetch>}
+) => {
+
+const {query: queryOptions, request: requestOptions} = options ?? {};
+
+  const queryKey =  queryOptions?.queryKey ?? getNodeConfigQueryKey();
+
+
+
+    const queryFn: QueryFunction<Awaited<ReturnType<typeof nodeConfig>>> = ({ signal }) => nodeConfig({ signal, ...requestOptions });
+
+
+
+
+
+   return  queryOptionsBuilder({ queryKey, ...queryOptions, queryFn: queryOptions?.queryFn ?? queryFn}) as UseSuspenseQueryOptions<Awaited<ReturnType<typeof nodeConfig>>, TError, TData> & { queryKey: DataTag<QueryKey, TData, TError> } & { throwOnError?: ((this: never, error: TError) => boolean) & { readonly __inferenceOnly: never } }
+}
+
+export type NodeConfigSuspenseQueryResult = NonNullable<Awaited<ReturnType<typeof nodeConfig>>>
+export type NodeConfigSuspenseQueryError = ErrorType<ErrorBody>
+
+
+/**
+ * @summary For nodes (node token): the shared bucket and its keys, so a new
+machine can join (`install.sh --join`). 409 while apps are in a folder.
+ */
+export function useNodeConfigSuspense<TData = Awaited<ReturnType<typeof nodeConfig>>, TError = ErrorType<ErrorBody>>(
+  options: { query:Partial<UseSuspenseQueryOptions<Awaited<ReturnType<typeof nodeConfig>>, TError, TData>>, request?: SecondParameter<typeof apiFetch>}
+ , queryClient?: QueryClient
+  ):  UseSuspenseQueryResult<TData, TError> & { queryKey: DataTag<QueryKey, TData, TError> }
+/**
+ * @summary For nodes (node token): the shared bucket and its keys, so a new
+machine can join (`install.sh --join`). 409 while apps are in a folder.
+ */
+export function useNodeConfigSuspense<TData = Awaited<ReturnType<typeof nodeConfig>>, TError = ErrorType<ErrorBody>>(
+  options?: { query?:Partial<UseSuspenseQueryOptions<Awaited<ReturnType<typeof nodeConfig>>, TError, TData>>, request?: SecondParameter<typeof apiFetch>}
+ , queryClient?: QueryClient
+  ):  UseSuspenseQueryResult<TData, TError> & { queryKey: DataTag<QueryKey, TData, TError> }
+/**
+ * @summary For nodes (node token): the shared bucket and its keys, so a new
+machine can join (`install.sh --join`). 409 while apps are in a folder.
+ */
+export function useNodeConfigSuspense<TData = Awaited<ReturnType<typeof nodeConfig>>, TError = ErrorType<ErrorBody>>(
+  options?: { query?:Partial<UseSuspenseQueryOptions<Awaited<ReturnType<typeof nodeConfig>>, TError, TData>>, request?: SecondParameter<typeof apiFetch>}
+ , queryClient?: QueryClient
+  ):  UseSuspenseQueryResult<TData, TError> & { queryKey: DataTag<QueryKey, TData, TError> }
+/**
+ * @summary For nodes (node token): the shared bucket and its keys, so a new
+machine can join (`install.sh --join`). 409 while apps are in a folder.
+ */
+export function useNodeConfigSuspense<TData = Awaited<ReturnType<typeof nodeConfig>>, TError = ErrorType<ErrorBody>>(
+  options?: { query?:Partial<UseSuspenseQueryOptions<Awaited<ReturnType<typeof nodeConfig>>, TError, TData>>, request?: SecondParameter<typeof apiFetch>}
+ , queryClient?: QueryClient
+ ):  UseSuspenseQueryResult<TData, TError> & { queryKey: DataTag<QueryKey, TData, TError> } {
+
+  const queryOptions = getNodeConfigSuspenseQueryOptions(options)
+
+  const query = useSuspenseQuery(queryOptions, queryClient) as  UseSuspenseQueryResult<TData, TError> & { queryKey: DataTag<QueryKey, TData, TError> };
+
+  return withQueryKey(query, queryOptions.queryKey);
+}
+
+
+
+
+
+
 export const getReportUrl = () => {
 
 
@@ -830,6 +1014,83 @@ export const useRemoveNode = <TError = ErrorType<ErrorBody>,
       > => {
       return useMutation(getRemoveNodeMutationOptions(options), queryClient);
     }
+    export const getUpdateNodeUrl = (name: string,) => {
+
+
+
+
+  return `/v1/nodes/${name}`
+}
+
+/**
+ * @summary Pause a node (it stops its apps and serves none) or resume it (admins
+only). The node follows within a few seconds.
+ */
+export const updateNode = async (name: string,
+    updateNodeBody: UpdateNode, options?: Parameters<typeof apiFetch>[1]): Promise<NodeDto> => {
+
+  return apiFetch<NodeDto>(getUpdateNodeUrl(name),
+  {
+    ...options,
+    method: 'PATCH',
+    headers: getHeaders({ 'Content-Type': 'application/json' }, options?.headers),
+    body: JSON.stringify(updateNodeBody),
+    schema: NodeDto
+  }
+);}
+
+
+
+
+
+export const getUpdateNodeMutationKey = () => ['updateNode'] as const;
+
+export const getUpdateNodeMutationOptions = <TError = ErrorType<ErrorBody>,
+    TContext = unknown>(options?: { mutation?:UseMutationOptions<Awaited<ReturnType<typeof updateNode>>, TError,UpdateNodeMutationVariables, TContext>, request?: SecondParameter<typeof apiFetch>}
+): UseMutationOptions<Awaited<ReturnType<typeof updateNode>>, TError,UpdateNodeMutationVariables, TContext> => {
+
+const mutationKey = getUpdateNodeMutationKey();
+const {mutation: mutationOptions, request: requestOptions} = options ?
+      options.mutation && 'mutationKey' in options.mutation && options.mutation.mutationKey ?
+      options
+      : {...options, mutation: {...options.mutation, mutationKey}}
+      : {mutation: { mutationKey, }, request: undefined};
+
+
+
+
+      const mutationFn: MutationFunction<Awaited<ReturnType<typeof updateNode>>, UpdateNodeMutationVariables> = (props) => {
+          const {name,data} = props ?? {};
+
+          return  updateNode(name,data,requestOptions)
+        }
+
+
+
+
+
+
+  return  { mutationFn, ...mutationOptions }}
+
+    export type UpdateNodeMutationResult = NonNullable<Awaited<ReturnType<typeof updateNode>>>
+    export type UpdateNodeMutationBody = UpdateNode
+    export type UpdateNodeMutationError = ErrorType<ErrorBody>
+    export type UpdateNodeMutationVariables = {name: string;data: UpdateNode}
+
+    /**
+ * @summary Pause a node (it stops its apps and serves none) or resume it (admins
+only). The node follows within a few seconds.
+ */
+export const useUpdateNode = <TError = ErrorType<ErrorBody>,
+    TContext = unknown>(options?: { mutation?:UseMutationOptions<Awaited<ReturnType<typeof updateNode>>, TError,UpdateNodeMutationVariables, TContext>, request?: SecondParameter<typeof apiFetch>}
+ , queryClient?: QueryClient): UseMutationResult<
+        Awaited<ReturnType<typeof updateNode>>,
+        TError,
+        UpdateNodeMutationVariables,
+        TContext
+      > => {
+      return useMutation(getUpdateNodeMutationOptions(options), queryClient);
+    }
     export const getPlatformUrl = () => {
 
 
@@ -1009,6 +1270,162 @@ export function usePlatformSuspense<TData = Awaited<ReturnType<typeof platform>>
  ):  UseSuspenseQueryResult<TData, TError> & { queryKey: DataTag<QueryKey, TData, TError> } {
 
   const queryOptions = getPlatformSuspenseQueryOptions(options)
+
+  const query = useSuspenseQuery(queryOptions, queryClient) as  UseSuspenseQueryResult<TData, TError> & { queryKey: DataTag<QueryKey, TData, TError> };
+
+  return withQueryKey(query, queryOptions.queryKey);
+}
+
+
+
+
+
+
+export const getStorageUrl = () => {
+
+
+
+
+  return `/v1/storage`
+}
+
+/**
+ * @summary Where apps are stored (admins only). Never the keys.
+ */
+export const storage = async ( options?: Parameters<typeof apiFetch>[1]): Promise<StorageDto> => {
+
+  return apiFetch<StorageDto>(getStorageUrl(),
+  {
+    ...options,
+    method: 'GET'
+
+    ,
+    schema: StorageDto
+  }
+);}
+
+
+
+
+
+export const getStorageQueryKey = () => {
+    return [
+    `/v1/storage`
+    ] as const;
+    }
+
+
+export const getStorageQueryOptions = <TData = Awaited<ReturnType<typeof storage>>, TError = ErrorType<ErrorBody>>( options?: { query?:Partial<UseQueryOptions<Awaited<ReturnType<typeof storage>>, TError, TData>>, request?: SecondParameter<typeof apiFetch>}
+) => {
+
+const {query: queryOptions, request: requestOptions} = options ?? {};
+
+  const queryKey =  queryOptions?.queryKey ?? getStorageQueryKey();
+
+
+
+    const queryFn: QueryFunction<Awaited<ReturnType<typeof storage>>> = ({ signal }) => storage({ signal, ...requestOptions });
+
+
+
+
+
+   return  { queryKey, queryFn, ...queryOptions} as UseQueryOptions<Awaited<ReturnType<typeof storage>>, TError, TData> & { queryKey: DataTag<QueryKey, TData, TError> }
+}
+
+export type StorageQueryResult = NonNullable<Awaited<ReturnType<typeof storage>>>
+export type StorageQueryError = ErrorType<ErrorBody>
+
+
+/** @summary Where apps are stored (admins only). Never the keys. */
+export function useStorage<TData = Awaited<ReturnType<typeof storage>>, TError = ErrorType<ErrorBody>>(
+  options: { query:Partial<UseQueryOptions<Awaited<ReturnType<typeof storage>>, TError, TData>> & Pick<
+        DefinedInitialDataOptions<
+          Awaited<ReturnType<typeof storage>>,
+          TError,
+          Awaited<ReturnType<typeof storage>>
+        > , 'initialData'
+      >, request?: SecondParameter<typeof apiFetch>}
+ , queryClient?: QueryClient
+  ):  DefinedUseQueryResult<TData, TError> & { queryKey: DataTag<QueryKey, TData, TError> }
+/** @summary Where apps are stored (admins only). Never the keys. */
+export function useStorage<TData = Awaited<ReturnType<typeof storage>>, TError = ErrorType<ErrorBody>>(
+  options?: { query?:Partial<UseQueryOptions<Awaited<ReturnType<typeof storage>>, TError, TData>> & Pick<
+        UndefinedInitialDataOptions<
+          Awaited<ReturnType<typeof storage>>,
+          TError,
+          Awaited<ReturnType<typeof storage>>
+        > , 'initialData'
+      >, request?: SecondParameter<typeof apiFetch>}
+ , queryClient?: QueryClient
+  ):  UseQueryResult<TData, TError> & { queryKey: DataTag<QueryKey, TData, TError> }
+/** @summary Where apps are stored (admins only). Never the keys. */
+export function useStorage<TData = Awaited<ReturnType<typeof storage>>, TError = ErrorType<ErrorBody>>(
+  options?: { query?:Partial<UseQueryOptions<Awaited<ReturnType<typeof storage>>, TError, TData>>, request?: SecondParameter<typeof apiFetch>}
+ , queryClient?: QueryClient
+  ):  UseQueryResult<TData, TError> & { queryKey: DataTag<QueryKey, TData, TError> }
+/** @summary Where apps are stored (admins only). Never the keys. */
+export function useStorage<TData = Awaited<ReturnType<typeof storage>>, TError = ErrorType<ErrorBody>>(
+  options?: { query?:Partial<UseQueryOptions<Awaited<ReturnType<typeof storage>>, TError, TData>>, request?: SecondParameter<typeof apiFetch>}
+ , queryClient?: QueryClient
+ ):  UseQueryResult<TData, TError> & { queryKey: DataTag<QueryKey, TData, TError> } {
+
+  const queryOptions = getStorageQueryOptions(options)
+
+  const query = useQuery(queryOptions, queryClient) as  UseQueryResult<TData, TError> & { queryKey: DataTag<QueryKey, TData, TError> };
+
+  return withQueryKey(query, queryOptions.queryKey);
+}
+
+
+
+
+
+
+export const getStorageSuspenseQueryOptions = <TData = Awaited<ReturnType<typeof storage>>, TError = ErrorType<ErrorBody>>( options?: { query?:Partial<UseSuspenseQueryOptions<Awaited<ReturnType<typeof storage>>, TError, TData>>, request?: SecondParameter<typeof apiFetch>}
+) => {
+
+const {query: queryOptions, request: requestOptions} = options ?? {};
+
+  const queryKey =  queryOptions?.queryKey ?? getStorageQueryKey();
+
+
+
+    const queryFn: QueryFunction<Awaited<ReturnType<typeof storage>>> = ({ signal }) => storage({ signal, ...requestOptions });
+
+
+
+
+
+   return  queryOptionsBuilder({ queryKey, ...queryOptions, queryFn: queryOptions?.queryFn ?? queryFn}) as UseSuspenseQueryOptions<Awaited<ReturnType<typeof storage>>, TError, TData> & { queryKey: DataTag<QueryKey, TData, TError> } & { throwOnError?: ((this: never, error: TError) => boolean) & { readonly __inferenceOnly: never } }
+}
+
+export type StorageSuspenseQueryResult = NonNullable<Awaited<ReturnType<typeof storage>>>
+export type StorageSuspenseQueryError = ErrorType<ErrorBody>
+
+
+/** @summary Where apps are stored (admins only). Never the keys. */
+export function useStorageSuspense<TData = Awaited<ReturnType<typeof storage>>, TError = ErrorType<ErrorBody>>(
+  options: { query:Partial<UseSuspenseQueryOptions<Awaited<ReturnType<typeof storage>>, TError, TData>>, request?: SecondParameter<typeof apiFetch>}
+ , queryClient?: QueryClient
+  ):  UseSuspenseQueryResult<TData, TError> & { queryKey: DataTag<QueryKey, TData, TError> }
+/** @summary Where apps are stored (admins only). Never the keys. */
+export function useStorageSuspense<TData = Awaited<ReturnType<typeof storage>>, TError = ErrorType<ErrorBody>>(
+  options?: { query?:Partial<UseSuspenseQueryOptions<Awaited<ReturnType<typeof storage>>, TError, TData>>, request?: SecondParameter<typeof apiFetch>}
+ , queryClient?: QueryClient
+  ):  UseSuspenseQueryResult<TData, TError> & { queryKey: DataTag<QueryKey, TData, TError> }
+/** @summary Where apps are stored (admins only). Never the keys. */
+export function useStorageSuspense<TData = Awaited<ReturnType<typeof storage>>, TError = ErrorType<ErrorBody>>(
+  options?: { query?:Partial<UseSuspenseQueryOptions<Awaited<ReturnType<typeof storage>>, TError, TData>>, request?: SecondParameter<typeof apiFetch>}
+ , queryClient?: QueryClient
+  ):  UseSuspenseQueryResult<TData, TError> & { queryKey: DataTag<QueryKey, TData, TError> }
+/** @summary Where apps are stored (admins only). Never the keys. */
+export function useStorageSuspense<TData = Awaited<ReturnType<typeof storage>>, TError = ErrorType<ErrorBody>>(
+  options?: { query?:Partial<UseSuspenseQueryOptions<Awaited<ReturnType<typeof storage>>, TError, TData>>, request?: SecondParameter<typeof apiFetch>}
+ , queryClient?: QueryClient
+ ):  UseSuspenseQueryResult<TData, TError> & { queryKey: DataTag<QueryKey, TData, TError> } {
+
+  const queryOptions = getStorageSuspenseQueryOptions(options)
 
   const query = useSuspenseQuery(queryOptions, queryClient) as  UseSuspenseQueryResult<TData, TError> & { queryKey: DataTag<QueryKey, TData, TError> };
 

@@ -3,7 +3,7 @@
 //!
 //! Reading your own account and teams needs no scope. A token's scopes are
 //! stored as text (`apps:read apps:deploy`); `*` means all of them, as for
-//! tokens made before scopes existed and the server's own `api user add`.
+//! tokens made before scopes existed and each account's first token.
 
 use std::fmt;
 

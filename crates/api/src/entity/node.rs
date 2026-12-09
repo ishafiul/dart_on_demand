@@ -14,6 +14,8 @@ pub struct Model {
     pub hash: String,
     pub created_at: DateTimeUtc,
     pub last_seen_at: Option<DateTimeUtc>,
+    /// Paused by an admin: its apps are stopped and it serves none.
+    pub paused: bool,
 }
 
 impl ActiveModelBehavior for ActiveModel {}

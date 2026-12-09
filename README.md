@@ -65,20 +65,22 @@ Measured on an M4 Mac and in a Linux test server. Details in [Performance](docs/
 - ✅ A flood gets a quick "busy, try again" instead of slowing everything down
 
 **For you, running it**
-- ✅ A one-line installer for Linux servers
+- ✅ A one-line installer for Linux servers, from verified release builds
+- ✅ First run in the browser: the installer prints a link to create your admin, no terminal commands
 - ✅ A web console: your apps, versions, logs, charts, secrets, storage and tokens
-- ✅ Accounts and teams, with browser sign-in for the CLI (like `gh` or `wrangler`)
+- ✅ People and teams in the console: invite people, make admins, add team members and owners, reset passwords
+- ✅ A fleet in two commands: install the first server on a bucket, then each new machine joins with one command from the Fleet page, which shows every machine's status, apps, CPU and memory, and pauses or resumes them
+- ✅ Apps in a folder on one server, or in any S3-compatible bucket (RustFS, Cloudflare R2, AWS S3) shared by several: install on it from the start, or move there with one command
+- ✅ Browser sign-in for the CLI (like `gh` or `wrangler`)
 - ✅ Tokens for CI, with only the permissions you give them
-- ✅ Several nodes sharing one S3-compatible bucket (Cloudflare R2, AWS S3, RustFS)
+- ✅ `./dev.sh`: the whole thing on your own machine with one command
 
 **Runs on:** Linux servers (x86_64 and arm64). macOS works for development.
 
 ## What's planned
 
-- 📦 Ready-made release builds, so installing doesn't need to compile anything
 - 🎯 The SDK packages on pub.dev
-- 🖥️ Adding more machines to a running setup with one command
-- 👥 Managing users and teams in the console, with optional open sign-up
+- 👥 Optional open sign-up
 - 🔐 HTTPS set up by the installer
 - 📈 Moving apps between machines without a pause
 - 🛡️ A stronger sandbox: a separate user per app, and disk and bandwidth limits
@@ -89,12 +91,11 @@ On a Linux server (Debian, Ubuntu or Fedora) with systemd:
 
 ```sh
 curl -fsSL https://raw.githubusercontent.com/ishafiul/dart_on_demand/main/install.sh | sudo bash -s -- \
-  --admin-email you@example.com \
   --public-url https://deploy.example.com \
   --apps-url 'https://{app}.example.com'
 ```
 
-It downloads the latest release (checked against its checksums), starts the services and prints a link to set your admin password. It takes seconds, and the same command updates it later; `--version v0.4.0` installs a given release.
+It downloads the latest release (checked against its checksums), starts the services and prints a link: open it to create your admin account in the browser. You invite everyone else from the console. It takes seconds, and the same command updates it later; `--version v0.4.0` installs a given release.
 
 **No domain yet?** Run it with just `--listen 0.0.0.0`. The console is then at `http://<server ip>:8100` and apps at `http://<app>.<server ip>.sslip.io:8080`, with no DNS setup. See [No domain yet](docs/install.md#no-domain-yet).
 
@@ -106,6 +107,30 @@ cd my_server && dod deploy
 ```
 
 The full guide, with HTTPS, updates and adding people, is in [Install on a server](docs/install.md).
+
+### Storage and more machines
+
+A server keeps apps in a folder on its disk unless told otherwise, which is all one machine needs. To run apps on several machines, they go in an S3-compatible bucket every machine reaches (RustFS, Cloudflare R2, AWS S3), with any bucket name.
+
+**Start on S3:** install the first server with its bucket. It asks for the keys, and checks the bucket works (creating it if needed) before anything starts:
+
+```sh
+curl -fsSL https://raw.githubusercontent.com/ishafiul/dart_on_demand/main/install.sh | sudo bash -s -- \
+  --public-url https://deploy.example.com \
+  --bucket s3://dod-production --s3-endpoint http://10.0.0.5:9000
+```
+
+**Or move later:** on a server already running on the folder, `sudo dod-server bucket move s3://dod-production` copies every app (checking each file), switches the settings in `/etc/dod/dod.env` and restarts. Apps are down while it copies.
+
+**Add machines:** on the console's **Fleet** page, **Add a machine** gives you one command to run on the new server: it installs only the node and joins. Pause a machine to take it out of rotation (it stops its apps and answers 503), and resume it after. See [Storage](docs/install.md#storage-a-folder-or-s3) and [More machines](docs/install.md#more-machines).
+
+### On your own machine
+
+```sh
+./dev.sh    # the deploy service, a node and the console, with no .env: http://localhost:3000
+```
+
+The first run builds what's missing and prints a link to create your admin. Apps are stored in `.data/bucket`. See [Develop locally](docs/development.md).
 
 ## Your first app
 

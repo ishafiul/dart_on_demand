@@ -29,15 +29,17 @@ import type {
 } from '@tanstack/react-query';
 
 import {
+  Account,
   CreatedUser,
   Invite,
-  Me,
-  UserDto
+  Me
 } from '../model';
 import type {
+  ChangePassword,
   CreateUser,
   ErrorBody,
-  InviteRequest
+  InviteRequest,
+  UpdateUser
 } from '../model';
 
 import * as zod from 'zod';
@@ -319,7 +321,82 @@ export function useMeSuspense<TData = Awaited<ReturnType<typeof me>>, TError = E
 
 
 
-export const getListUsersUrl = () => {
+export const getChangePasswordUrl = () => {
+
+
+
+
+  return `/v1/me/password`
+}
+
+/**
+ * @summary Change your own password. A wrong current password counts as a failed
+sign-in.
+ */
+export const changePassword = async (changePasswordBody: ChangePassword, options?: Parameters<typeof apiFetch>[1]): Promise<void> => {
+
+  return apiFetch<void>(getChangePasswordUrl(),
+  {
+    ...options,
+    method: 'PUT',
+    headers: getHeaders({ 'Content-Type': 'application/json' }, options?.headers),
+    body: JSON.stringify(changePasswordBody)
+  }
+);}
+
+
+
+
+
+export const getChangePasswordMutationKey = () => ['changePassword'] as const;
+
+export const getChangePasswordMutationOptions = <TError = ErrorType<ErrorBody>,
+    TContext = unknown>(options?: { mutation?:UseMutationOptions<Awaited<ReturnType<typeof changePassword>>, TError,ChangePasswordMutationVariables, TContext>, request?: SecondParameter<typeof apiFetch>}
+): UseMutationOptions<Awaited<ReturnType<typeof changePassword>>, TError,ChangePasswordMutationVariables, TContext> => {
+
+const mutationKey = getChangePasswordMutationKey();
+const {mutation: mutationOptions, request: requestOptions} = options ?
+      options.mutation && 'mutationKey' in options.mutation && options.mutation.mutationKey ?
+      options
+      : {...options, mutation: {...options.mutation, mutationKey}}
+      : {mutation: { mutationKey, }, request: undefined};
+
+
+
+
+      const mutationFn: MutationFunction<Awaited<ReturnType<typeof changePassword>>, ChangePasswordMutationVariables> = (props) => {
+          const {data} = props ?? {};
+
+          return  changePassword(data,requestOptions)
+        }
+
+
+
+
+
+
+  return  { mutationFn, ...mutationOptions }}
+
+    export type ChangePasswordMutationResult = NonNullable<Awaited<ReturnType<typeof changePassword>>>
+    export type ChangePasswordMutationBody = ChangePassword
+    export type ChangePasswordMutationError = ErrorType<ErrorBody>
+    export type ChangePasswordMutationVariables = {data: ChangePassword}
+
+    /**
+ * @summary Change your own password. A wrong current password counts as a failed
+sign-in.
+ */
+export const useChangePassword = <TError = ErrorType<ErrorBody>,
+    TContext = unknown>(options?: { mutation?:UseMutationOptions<Awaited<ReturnType<typeof changePassword>>, TError,ChangePasswordMutationVariables, TContext>, request?: SecondParameter<typeof apiFetch>}
+ , queryClient?: QueryClient): UseMutationResult<
+        Awaited<ReturnType<typeof changePassword>>,
+        TError,
+        ChangePasswordMutationVariables,
+        TContext
+      > => {
+      return useMutation(getChangePasswordMutationOptions(options), queryClient);
+    }
+    export const getListUsersUrl = () => {
 
 
 
@@ -328,17 +405,17 @@ export const getListUsersUrl = () => {
 }
 
 /**
- * @summary Every user (admins only).
+ * @summary Every user, with their teams (admins only).
  */
-export const listUsers = async ( options?: Parameters<typeof apiFetch>[1]): Promise<UserDto[]> => {
+export const listUsers = async ( options?: Parameters<typeof apiFetch>[1]): Promise<Account[]> => {
 
-  return apiFetch<UserDto[]>(getListUsersUrl(),
+  return apiFetch<Account[]>(getListUsersUrl(),
   {
     ...options,
     method: 'GET'
 
     ,
-    schema: zod.array(UserDto)
+    schema: zod.array(Account)
   }
 );}
 
@@ -375,7 +452,7 @@ export type ListUsersQueryResult = NonNullable<Awaited<ReturnType<typeof listUse
 export type ListUsersQueryError = ErrorType<ErrorBody>
 
 
-/** @summary Every user (admins only). */
+/** @summary Every user, with their teams (admins only). */
 export function useListUsers<TData = Awaited<ReturnType<typeof listUsers>>, TError = ErrorType<ErrorBody>>(
   options: { query:Partial<UseQueryOptions<Awaited<ReturnType<typeof listUsers>>, TError, TData>> & Pick<
         DefinedInitialDataOptions<
@@ -386,7 +463,7 @@ export function useListUsers<TData = Awaited<ReturnType<typeof listUsers>>, TErr
       >, request?: SecondParameter<typeof apiFetch>}
  , queryClient?: QueryClient
   ):  DefinedUseQueryResult<TData, TError> & { queryKey: DataTag<QueryKey, TData, TError> }
-/** @summary Every user (admins only). */
+/** @summary Every user, with their teams (admins only). */
 export function useListUsers<TData = Awaited<ReturnType<typeof listUsers>>, TError = ErrorType<ErrorBody>>(
   options?: { query?:Partial<UseQueryOptions<Awaited<ReturnType<typeof listUsers>>, TError, TData>> & Pick<
         UndefinedInitialDataOptions<
@@ -397,12 +474,12 @@ export function useListUsers<TData = Awaited<ReturnType<typeof listUsers>>, TErr
       >, request?: SecondParameter<typeof apiFetch>}
  , queryClient?: QueryClient
   ):  UseQueryResult<TData, TError> & { queryKey: DataTag<QueryKey, TData, TError> }
-/** @summary Every user (admins only). */
+/** @summary Every user, with their teams (admins only). */
 export function useListUsers<TData = Awaited<ReturnType<typeof listUsers>>, TError = ErrorType<ErrorBody>>(
   options?: { query?:Partial<UseQueryOptions<Awaited<ReturnType<typeof listUsers>>, TError, TData>>, request?: SecondParameter<typeof apiFetch>}
  , queryClient?: QueryClient
   ):  UseQueryResult<TData, TError> & { queryKey: DataTag<QueryKey, TData, TError> }
-/** @summary Every user (admins only). */
+/** @summary Every user, with their teams (admins only). */
 export function useListUsers<TData = Awaited<ReturnType<typeof listUsers>>, TError = ErrorType<ErrorBody>>(
   options?: { query?:Partial<UseQueryOptions<Awaited<ReturnType<typeof listUsers>>, TError, TData>>, request?: SecondParameter<typeof apiFetch>}
  , queryClient?: QueryClient
@@ -442,22 +519,22 @@ export type ListUsersSuspenseQueryResult = NonNullable<Awaited<ReturnType<typeof
 export type ListUsersSuspenseQueryError = ErrorType<ErrorBody>
 
 
-/** @summary Every user (admins only). */
+/** @summary Every user, with their teams (admins only). */
 export function useListUsersSuspense<TData = Awaited<ReturnType<typeof listUsers>>, TError = ErrorType<ErrorBody>>(
   options: { query:Partial<UseSuspenseQueryOptions<Awaited<ReturnType<typeof listUsers>>, TError, TData>>, request?: SecondParameter<typeof apiFetch>}
  , queryClient?: QueryClient
   ):  UseSuspenseQueryResult<TData, TError> & { queryKey: DataTag<QueryKey, TData, TError> }
-/** @summary Every user (admins only). */
+/** @summary Every user, with their teams (admins only). */
 export function useListUsersSuspense<TData = Awaited<ReturnType<typeof listUsers>>, TError = ErrorType<ErrorBody>>(
   options?: { query?:Partial<UseSuspenseQueryOptions<Awaited<ReturnType<typeof listUsers>>, TError, TData>>, request?: SecondParameter<typeof apiFetch>}
  , queryClient?: QueryClient
   ):  UseSuspenseQueryResult<TData, TError> & { queryKey: DataTag<QueryKey, TData, TError> }
-/** @summary Every user (admins only). */
+/** @summary Every user, with their teams (admins only). */
 export function useListUsersSuspense<TData = Awaited<ReturnType<typeof listUsers>>, TError = ErrorType<ErrorBody>>(
   options?: { query?:Partial<UseSuspenseQueryOptions<Awaited<ReturnType<typeof listUsers>>, TError, TData>>, request?: SecondParameter<typeof apiFetch>}
  , queryClient?: QueryClient
   ):  UseSuspenseQueryResult<TData, TError> & { queryKey: DataTag<QueryKey, TData, TError> }
-/** @summary Every user (admins only). */
+/** @summary Every user, with their teams (admins only). */
 export function useListUsersSuspense<TData = Awaited<ReturnType<typeof listUsers>>, TError = ErrorType<ErrorBody>>(
   options?: { query?:Partial<UseSuspenseQueryOptions<Awaited<ReturnType<typeof listUsers>>, TError, TData>>, request?: SecondParameter<typeof apiFetch>}
  , queryClient?: QueryClient
@@ -552,6 +629,156 @@ export const useCreateUser = <TError = ErrorType<ErrorBody>,
         TContext
       > => {
       return useMutation(getCreateUserMutationOptions(options), queryClient);
+    }
+    export const getDeleteUserUrl = (email: string,) => {
+
+
+
+
+  return `/v1/users/${email}`
+}
+
+/**
+ * @summary Remove an account, its tokens and sessions (admins only). Refused for
+yourself, for the only owner of a team others are in, and for the only
+member of a team that still has apps.
+ */
+export const deleteUser = async (email: string, options?: Parameters<typeof apiFetch>[1]): Promise<void> => {
+
+  return apiFetch<void>(getDeleteUserUrl(email),
+  {
+    ...options,
+    method: 'DELETE'
+
+
+  }
+);}
+
+
+
+
+
+export const getDeleteUserMutationKey = () => ['deleteUser'] as const;
+
+export const getDeleteUserMutationOptions = <TError = ErrorType<ErrorBody>,
+    TContext = unknown>(options?: { mutation?:UseMutationOptions<Awaited<ReturnType<typeof deleteUser>>, TError,DeleteUserMutationVariables, TContext>, request?: SecondParameter<typeof apiFetch>}
+): UseMutationOptions<Awaited<ReturnType<typeof deleteUser>>, TError,DeleteUserMutationVariables, TContext> => {
+
+const mutationKey = getDeleteUserMutationKey();
+const {mutation: mutationOptions, request: requestOptions} = options ?
+      options.mutation && 'mutationKey' in options.mutation && options.mutation.mutationKey ?
+      options
+      : {...options, mutation: {...options.mutation, mutationKey}}
+      : {mutation: { mutationKey, }, request: undefined};
+
+
+
+
+      const mutationFn: MutationFunction<Awaited<ReturnType<typeof deleteUser>>, DeleteUserMutationVariables> = (props) => {
+          const {email} = props ?? {};
+
+          return  deleteUser(email,requestOptions)
+        }
+
+
+
+
+
+
+  return  { mutationFn, ...mutationOptions }}
+
+    export type DeleteUserMutationResult = NonNullable<Awaited<ReturnType<typeof deleteUser>>>
+
+    export type DeleteUserMutationError = ErrorType<ErrorBody>
+    export type DeleteUserMutationVariables = {email: string}
+
+    /**
+ * @summary Remove an account, its tokens and sessions (admins only). Refused for
+yourself, for the only owner of a team others are in, and for the only
+member of a team that still has apps.
+ */
+export const useDeleteUser = <TError = ErrorType<ErrorBody>,
+    TContext = unknown>(options?: { mutation?:UseMutationOptions<Awaited<ReturnType<typeof deleteUser>>, TError,DeleteUserMutationVariables, TContext>, request?: SecondParameter<typeof apiFetch>}
+ , queryClient?: QueryClient): UseMutationResult<
+        Awaited<ReturnType<typeof deleteUser>>,
+        TError,
+        DeleteUserMutationVariables,
+        TContext
+      > => {
+      return useMutation(getDeleteUserMutationOptions(options), queryClient);
+    }
+    export const getUpdateUserUrl = (email: string,) => {
+
+
+
+
+  return `/v1/users/${email}`
+}
+
+/**
+ * @summary Make someone an admin, or not (admins only). The last admin stays one.
+ */
+export const updateUser = async (email: string,
+    updateUserBody: UpdateUser, options?: Parameters<typeof apiFetch>[1]): Promise<Account> => {
+
+  return apiFetch<Account>(getUpdateUserUrl(email),
+  {
+    ...options,
+    method: 'PATCH',
+    headers: getHeaders({ 'Content-Type': 'application/json' }, options?.headers),
+    body: JSON.stringify(updateUserBody),
+    schema: Account
+  }
+);}
+
+
+
+
+
+export const getUpdateUserMutationKey = () => ['updateUser'] as const;
+
+export const getUpdateUserMutationOptions = <TError = ErrorType<ErrorBody>,
+    TContext = unknown>(options?: { mutation?:UseMutationOptions<Awaited<ReturnType<typeof updateUser>>, TError,UpdateUserMutationVariables, TContext>, request?: SecondParameter<typeof apiFetch>}
+): UseMutationOptions<Awaited<ReturnType<typeof updateUser>>, TError,UpdateUserMutationVariables, TContext> => {
+
+const mutationKey = getUpdateUserMutationKey();
+const {mutation: mutationOptions, request: requestOptions} = options ?
+      options.mutation && 'mutationKey' in options.mutation && options.mutation.mutationKey ?
+      options
+      : {...options, mutation: {...options.mutation, mutationKey}}
+      : {mutation: { mutationKey, }, request: undefined};
+
+
+
+
+      const mutationFn: MutationFunction<Awaited<ReturnType<typeof updateUser>>, UpdateUserMutationVariables> = (props) => {
+          const {email,data} = props ?? {};
+
+          return  updateUser(email,data,requestOptions)
+        }
+
+
+
+
+
+
+  return  { mutationFn, ...mutationOptions }}
+
+    export type UpdateUserMutationResult = NonNullable<Awaited<ReturnType<typeof updateUser>>>
+    export type UpdateUserMutationBody = UpdateUser
+    export type UpdateUserMutationError = ErrorType<ErrorBody>
+    export type UpdateUserMutationVariables = {email: string;data: UpdateUser}
+
+    /** @summary Make someone an admin, or not (admins only). The last admin stays one. */
+export const useUpdateUser = <TError = ErrorType<ErrorBody>,
+    TContext = unknown>(options?: { mutation?:UseMutationOptions<Awaited<ReturnType<typeof updateUser>>, TError,UpdateUserMutationVariables, TContext>, request?: SecondParameter<typeof apiFetch>}
+ , queryClient?: QueryClient): UseMutationResult<
+        Awaited<ReturnType<typeof updateUser>>,
+        TError,
+        UpdateUserMutationVariables,
+        TContext
+      > => {
+      return useMutation(getUpdateUserMutationOptions(options), queryClient);
     }
     export const getInviteUserUrl = (email: string,) => {
 

@@ -1,20 +1,93 @@
 use chrono::{Duration, Utc};
 use sea_orm::DatabaseConnection;
 
-use super::model::{CreateNode, CreatedNode, NodeDto};
+use std::sync::Arc;
+
+use store::blob::S3Config;
+
+use super::model::{CreateNode, CreatedNode, NodeConfig, NodeDto, StorageDto, UpdateNode};
 use super::repo;
 use crate::audit::{self, Event};
 use crate::auth::{token, AuthNode, AuthUser};
 use crate::error::{ApiError, ApiResult};
 
+/// Where apps are stored, for nodes that join and for the console.
+#[derive(Clone, Default)]
+pub struct Fleet {
+    /// `RUNTIME_BUCKET`.
+    pub bucket: String,
+    /// Its S3 settings, for an `s3://` bucket.
+    pub s3: Option<S3Config>,
+    /// `API_APP_URL`, with `{app}`.
+    pub apps_url: Option<String>,
+    /// `API_PUBLIC_URL`, which joining nodes call.
+    pub public_url: String,
+}
+
+/// The installer a new machine runs to join.
+const INSTALLER: &str = "https://raw.githubusercontent.com/ishafiul/dart_on_demand/main/install.sh";
+
 #[derive(Clone)]
 pub struct NodeService {
     db: DatabaseConnection,
+    fleet: Arc<Fleet>,
 }
 
 impl NodeService {
     pub fn new(db: DatabaseConnection) -> NodeService {
-        NodeService { db }
+        NodeService { db, fleet: Default::default() }
+    }
+
+    pub fn with_fleet(mut self, fleet: Fleet) -> NodeService {
+        self.fleet = Arc::new(fleet);
+        self
+    }
+
+    fn shared(&self) -> bool {
+        self.fleet.bucket.starts_with("s3://") && self.fleet.s3.is_some()
+    }
+
+    /// Where apps are stored (admins).
+    pub fn storage(&self, me: &AuthUser) -> ApiResult<StorageDto> {
+        me.require_admin()?;
+        Ok(StorageDto {
+            bucket: self.fleet.bucket.clone(),
+            endpoint: self.fleet.s3.as_ref().map(|s| s.endpoint.clone()),
+            shared: self.shared(),
+        })
+    }
+
+    /// What a joining node needs: the shared bucket and its keys. Refused
+    /// while apps are in a folder only this server can read.
+    pub fn config(&self) -> ApiResult<NodeConfig> {
+        match (&self.fleet.s3, self.shared()) {
+            (Some(s3), true) => Ok(NodeConfig {
+                bucket: self.fleet.bucket.clone(),
+                s3_endpoint: s3.endpoint.clone(),
+                s3_region: s3.region.clone(),
+                s3_access_key_id: s3.access_key_id.clone(),
+                s3_secret_access_key: s3.secret_access_key.clone(),
+                apps_url: self.fleet.apps_url.clone(),
+            }),
+            _ => Err(ApiError::Conflict(
+                "this server keeps apps in a folder on its own disk, which other machines can't read: \
+                 move them to an S3 bucket first (sudo dod-server bucket move)"
+                    .into(),
+            )),
+        }
+    }
+
+    /// Pauses or resumes a node (admins). It follows at its next report.
+    pub async fn update(&self, me: &AuthUser, name: &str, req: UpdateNode) -> ApiResult<NodeDto> {
+        me.require_admin()?;
+        let n = repo::by_name(&self.db, name).await?.ok_or_else(|| ApiError::NotFound(format!("no node named {name}")))?;
+        if let Some(paused) = req.paused.filter(|p| *p != n.paused) {
+            repo::set_paused(&self.db, n.id, paused).await?;
+            let action = if paused { "node.pause" } else { "node.resume" };
+            audit::record(&self.db, Event { user_id: Some(me.id()), team_id: None, app: None, action, detail: name.into() }).await?;
+        }
+        let n = repo::by_name(&self.db, name).await?.ok_or_else(|| ApiError::NotFound(format!("no node named {name}")))?;
+        Ok(n.into())
     }
 
     pub async fn authenticate(&self, raw: &str) -> ApiResult<AuthNode> {
@@ -50,7 +123,12 @@ impl NodeService {
         let n = repo::insert(&self.db, name, &new.hash).await?;
         let e = Event { user_id: by.map(AuthUser::id), team_id: None, app: None, action: "node.create", detail: name.into() };
         audit::record(&self.db, e).await?;
-        Ok(CreatedNode { node: n.into(), token: new.raw })
+        let join_command = format!(
+            "curl -fsSL {INSTALLER} | sudo bash -s -- --join {} --token {}",
+            self.fleet.public_url.trim_end_matches('/'),
+            new.raw
+        );
+        Ok(CreatedNode { node: n.into(), token: new.raw, join_command })
     }
 
     pub async fn remove(&self, me: &AuthUser, name: &str) -> ApiResult<()> {

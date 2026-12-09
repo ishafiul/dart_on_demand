@@ -179,6 +179,12 @@ pub(super) async fn enter(node: &Node, app: &Arc<App>, force_check: bool, rl: &m
             let body = "the server is restarting, try again\n".to_string();
             Err((app.name().to_string(), text(StatusCode::SERVICE_UNAVAILABLE, body)))
         }
+        Ensured::Paused => {
+            rl.note = "node paused".into();
+            let mut resp = text(StatusCode::SERVICE_UNAVAILABLE, "this server is paused, try another one\n".to_string());
+            resp.headers_mut().insert(hyper::header::RETRY_AFTER, hyper::header::HeaderValue::from_static("5"));
+            Err((app.name().to_string(), resp))
+        }
         Ensured::Failed(e) => {
             rl.note = "start failed".into();
             let body = format!("app '{}' failed to start: {e}\n", app.name());

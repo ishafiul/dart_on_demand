@@ -7,10 +7,33 @@
  */
 import * as zod from 'zod';
 
+export const nodeDtoLiveOneAppsMin = 0;
+
+export const nodeDtoLiveOneAppsRunningMin = 0;
+
+export const nodeDtoLiveOneCoresMin = 0;
+
+export const nodeDtoLiveOneMemBytesMin = 0;
+
+
 export const NodeDto = zod.object({
   "created_at": zod.iso.datetime({"offset":true}),
-  "last_seen_at": zod.iso.datetime({"offset":true}).nullish().describe('The last time it fetched secrets.'),
-  "name": zod.string()
+  "last_seen_at": zod.iso.datetime({"offset":true}).nullish().describe('The last time it called the deploy service.'),
+  "live": zod.union([zod.object({
+  "apps": zod.int().min(nodeDtoLiveOneAppsMin).describe('Apps it knows of, and how many of them run now.'),
+  "apps_running": zod.int().min(nodeDtoLiveOneAppsRunningMin),
+  "cores": zod.int().min(nodeDtoLiveOneCoresMin),
+  "cpu_percent": zod.number().describe('All its apps together; per core (200 = two cores).'),
+  "dart": zod.string(),
+  "mem_bytes": zod.int().min(nodeDtoLiveOneMemBytesMin),
+  "online": zod.boolean().describe('Reported in the last 15 seconds.'),
+  "paused": zod.boolean().describe('Whether the node itself says it\'s paused (it follows within seconds).'),
+  "reported_at": zod.iso.datetime({"offset":true}),
+  "target": zod.string().describe('`linux-x64`, `macos-arm64`.'),
+  "version": zod.string().describe('Its release, like `v0.4.0`; empty from older nodes.')
+}).describe('What it said in its last report, if it reported since the deploy\nservice started.'),zod.null()]).optional(),
+  "name": zod.string(),
+  "paused": zod.boolean().describe('Paused by an admin: it stops its apps and serves none until resumed.')
 })
 
 export type NodeDto = zod.input<typeof NodeDto>;

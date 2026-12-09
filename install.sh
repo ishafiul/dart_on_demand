@@ -7,7 +7,6 @@
 # With options (after `bash -s --`):
 #
 #   curl -fsSL .../install.sh | sudo bash -s -- \
-#     --admin-email you@example.com \
 #     --public-url https://deploy.example.com \
 #     --apps-url 'https://{app}.example.com'
 #
@@ -19,9 +18,21 @@
 # --from-source builds instead, as before: Rust and Node go into
 # /opt/dod/toolchain, and it takes several minutes and about 4 GB of memory.
 #
+# Starting on an S3-compatible bucket (RustFS, Cloudflare R2, AWS S3), so more
+# machines can join later, instead of a folder on this server:
+#
+#   curl -fsSL .../install.sh | sudo bash -s -- \
+#     --public-url https://deploy.example.com \
+#     --bucket s3://dod-production --s3-endpoint http://10.0.0.5:9000
+#
+# The keys are asked for on the terminal (or DOD_S3_ACCESS_KEY_ID and
+# DOD_S3_SECRET_ACCESS_KEY), so they stay out of your shell history. The
+# bucket is checked (and created if missing) before anything starts.
+#
+# When it's done it prints a link: open it to create your admin account in
+# the browser. Everyone else is invited from the console.
+#
 # Options (or the environment variable in brackets):
-#   --admin-email EMAIL   the first admin, on a first install [DOD_ADMIN_EMAIL]
-#                         (asked for if there's a terminal; else add one later)
 #   --public-url URL      where people reach the console and API [DOD_PUBLIC_URL]
 #                         default: http://<listen address>:8100
 #   --apps-url PATTERN    where apps are reached, with {app} [DOD_APPS_URL]
@@ -31,6 +42,22 @@
 #                         0.0.0.0 serves on every interface, without HTTPS
 #   --public-ip IP        this server's public IPv4 address [DOD_PUBLIC_IP]
 #                         (found on its own; used with --listen 0.0.0.0)
+#
+# Another machine for the same apps (a second node): the console's Fleet page
+# gives the command, with this machine's token:
+#
+#   curl -fsSL .../install.sh | sudo bash -s -- --join https://deploy.example.com --token dodn_...
+#
+# It installs only the node, which gets the shared bucket's settings from the
+# deploy service. The apps must be in an S3 bucket first (dod-server bucket move).
+#   --bucket s3://NAME    keep apps in this S3 bucket, on a first install [DOD_BUCKET]
+#                         (any bucket name; an installed server moves with
+#                         dod-server bucket move instead)
+#   --s3-endpoint URL     the bucket's S3 endpoint [DOD_S3_ENDPOINT]
+#                         RustFS: http://<host>:9000, R2: https://<account>.r2.cloudflarestorage.com
+#   --s3-region REGION    [DOD_S3_REGION], default us-east-1 (R2: auto)
+#   --join URL            join the deploy service at URL as a node [DOD_JOIN]
+#   --token TOKEN         this node's token, from the Fleet page [DOD_NODE_TOKEN]
 #
 # No domain yet? Install with --listen 0.0.0.0 and no URLs: the console is at
 # http://<server ip>:8100 and apps at http://<app>.<server ip>.sslip.io:8080
@@ -57,7 +84,7 @@
 #   /etc/dod/node.env       this node's token for the deploy service
 #   /var/lib/dod            data: accounts, secrets key, bucket, app data
 #   dod-api, dod-node       the systemd services
-#   dod-server              the deploy service's admin commands (user add, ...)
+#   dod-server              the deploy service's server commands (bucket move, node add)
 #   dod                     the CLI
 set -euo pipefail
 
@@ -67,12 +94,18 @@ WANTED="${DOD_VERSION:-latest}"
 FROM_SOURCE="${DOD_FROM_SOURCE:-0}"
 # Where releases are downloaded from (another fork's, or a mirror).
 RELEASES="${DOD_RELEASES:-https://github.com/ishafiul/dart_on_demand/releases}"
-ADMIN_EMAIL="${DOD_ADMIN_EMAIL:-}"
 PUBLIC_URL="${DOD_PUBLIC_URL:-}"
 APPS_URL="${DOD_APPS_URL:-}"
 LISTEN="${DOD_LISTEN:-127.0.0.1}"
 PUBLIC_IP="${DOD_PUBLIC_IP:-}"
 NO_SANDBOX="${DOD_NO_SANDBOX:-0}"
+JOIN="${DOD_JOIN:-}"
+BUCKET="${DOD_BUCKET:-}"
+S3_ENDPOINT_OPT="${DOD_S3_ENDPOINT:-}"
+S3_REGION_OPT="${DOD_S3_REGION:-us-east-1}"
+S3_KEY_ID="${DOD_S3_ACCESS_KEY_ID:-}"
+S3_SECRET="${DOD_S3_SECRET_ACCESS_KEY:-}"
+JOIN_TOKEN="${DOD_NODE_TOKEN:-}"
 SRC_DIR=""
 UNINSTALL=0
 PURGE=0
@@ -94,7 +127,8 @@ die() { printf '\033[31merror:\033[0m %s\n' "$*" >&2; exit 1; }
 
 while [[ $# -gt 0 ]]; do
   case "$1" in
-    --admin-email) ADMIN_EMAIL="${2:?}"; shift 2 ;;
+    # Older instructions: the admin is now made in the browser.
+    --admin-email) shift 2 ;;
     --public-url) PUBLIC_URL="${2:?}"; shift 2 ;;
     --apps-url) APPS_URL="${2:?}"; shift 2 ;;
     --listen) LISTEN="${2:?}"; shift 2 ;;
@@ -105,6 +139,11 @@ while [[ $# -gt 0 ]]; do
     --repo) REPO="${2:?}"; shift 2 ;;
     --src) SRC_DIR="${2:?}"; FROM_SOURCE=1; shift 2 ;;
     --no-sandbox) NO_SANDBOX=1; shift ;;
+    --bucket) BUCKET="${2:?}"; shift 2 ;;
+    --s3-endpoint) S3_ENDPOINT_OPT="${2:?}"; shift 2 ;;
+    --s3-region) S3_REGION_OPT="${2:?}"; shift 2 ;;
+    --join) JOIN="${2:?}"; shift 2 ;;
+    --token) JOIN_TOKEN="${2:?}"; shift 2 ;;
     --uninstall) UNINSTALL=1; shift ;;
     --purge) PURGE=1; shift ;;
     -h|--help)
@@ -128,6 +167,28 @@ esac
 [[ -z "$APPS_URL" || "$APPS_URL" == *"{app}"* ]] || die "--apps-url needs {app} in it, like https://{app}.example.com"
 is_ipv4() { [[ "$1" =~ ^([0-9]{1,3}\.){3}[0-9]{1,3}$ ]]; }
 [[ -z "$PUBLIC_IP" ]] || is_ipv4 "$PUBLIC_IP" || die "--public-ip wants an IPv4 address, like 203.0.113.5"
+if [[ -n "$BUCKET" ]]; then
+  [[ -z "$JOIN" ]] || die "--bucket is for the first server; a machine that joins gets the bucket from it"
+  [[ "$BUCKET" =~ ^s3://[a-z0-9][a-z0-9.-]{1,61}[a-z0-9]$ ]] ||
+    die "--bucket wants s3://<name>: 3-63 lowercase letters, digits, dots and hyphens, like s3://dod-production"
+  [[ -n "$S3_ENDPOINT_OPT" ]] || die "--bucket needs --s3-endpoint, like http://10.0.0.5:9000 (RustFS) or https://<account>.r2.cloudflarestorage.com (R2)"
+  [[ "$S3_ENDPOINT_OPT" == http://* || "$S3_ENDPOINT_OPT" == https://* ]] || die "--s3-endpoint wants a URL, like http://10.0.0.5:9000"
+  # Asked now, before the downloads, and only for a first install.
+  if [[ ! -f "$ETC/dod.env" ]]; then
+    if [[ -z "$S3_KEY_ID" || -z "$S3_SECRET" ]]; then
+      (: </dev/tty) 2>/dev/null || die "no terminal to ask for the bucket's keys: set DOD_S3_ACCESS_KEY_ID and DOD_S3_SECRET_ACCESS_KEY"
+    fi
+    [[ -n "$S3_KEY_ID" ]] || { read -rp "Access key ID for $BUCKET: " S3_KEY_ID </dev/tty; }
+    [[ -n "$S3_SECRET" ]] || { read -rsp "Secret access key for $BUCKET: " S3_SECRET </dev/tty; echo >/dev/tty; }
+    [[ -n "$S3_KEY_ID" && -n "$S3_SECRET" ]] || die "the bucket's access key ID and secret are both needed"
+    [[ "$S3_KEY_ID$S3_SECRET$S3_ENDPOINT_OPT$S3_REGION_OPT" != *"'"* ]] || die "the S3 settings can't contain a single quote"
+  fi
+fi
+if [[ -n "$JOIN" ]]; then
+  [[ "$JOIN" == http://* || "$JOIN" == https://* ]] || die "--join wants the deploy service's address, like https://deploy.example.com"
+  [[ "$JOIN_TOKEN" == dodn_* ]] || die "--join needs --token dodn_...: add the node on the console's Fleet page to get both"
+  JOIN="${JOIN%/}"
+fi
 
 # --- uninstall --------------------------------------------------------------
 
@@ -309,8 +370,6 @@ id "$SERVICE_USER" >/dev/null 2>&1 || useradd --system --home-dir "$DATA" --shel
 install -d -m 750 -o "$SERVICE_USER" -g "$SERVICE_USER" "$DATA" "$DATA/bucket" "$DATA/node" "$DATA/cache" "$DATA/tmp"
 install -d -m 750 -o root -g "$SERVICE_USER" "$ETC"
 
-FIRST_INSTALL=0
-[[ -f "$DATA/api.db" ]] || FIRST_INSTALL=1
 
 # This server's public IPv4 address. On a cloud server the machine's own
 # address is usually a private one (10.x), so ask Cloudflare's trace page
@@ -322,7 +381,66 @@ public_ip() {
   is_ipv4 "$ip" && echo "$ip"
 }
 
-if [[ ! -f "$ETC/dod.env" ]]; then
+# A value for dod.env, quoted for both systemd and bash.
+quoted() { [[ "$1" != *"'"* ]] || die "a setting can't contain a single quote: $1"; printf "'%s'" "$1"; }
+
+if [[ -n "$BUCKET" && -f "$ETC/dod.env" ]]; then
+  current="$(sed -n "s/^RUNTIME_BUCKET=//p" "$ETC/dod.env" | tr -d "'\"" | tail -1)"
+  [[ "$current" == "$BUCKET" ]] ||
+    die "this server is installed already and keeps apps in $current. To move them: sudo dod-server bucket move $BUCKET"
+elif [[ -n "$BUCKET" ]]; then
+  say "Checking $BUCKET at $S3_ENDPOINT_OPT"
+  # Exported in a subshell, so the keys never show in the process list.
+  ( export S3_ENDPOINT="$S3_ENDPOINT_OPT" AWS_REGION="$S3_REGION_OPT" AWS_ACCESS_KEY_ID="$S3_KEY_ID" AWS_SECRET_ACCESS_KEY="$S3_SECRET"
+    cd "$DATA" && runuser -p -u "$SERVICE_USER" -- "$PREFIX/current/bin/api" bucket check "$BUCKET" ) ||
+    die "can't use $BUCKET: check the endpoint and keys (nothing was set up; run this again to retry)"
+fi
+
+if [[ -n "$JOIN" && ! -f "$ETC/dod.env" ]]; then
+  say "Getting the shared bucket's settings from $JOIN"
+  resp="$(curl -sS --max-time 20 -w '\n%{http_code}' -H "authorization: Bearer $JOIN_TOKEN" "$JOIN/v1/node/config")" ||
+    die "can't reach $JOIN"
+  code="${resp##*$'\n'}"
+  body="${resp%$'\n'*}"
+  field() { sed -n "s/.*\"$1\":\"\([^\"]*\)\".*/\1/p" <<<"$body"; }
+  case "$code" in
+    200) ;;
+    401) die "$JOIN doesn't know this token: add the node again on the Fleet page and use the new command" ;;
+    *) die "$JOIN answered $code: $(field error)" ;;
+  esac
+  bucket="$(field bucket)"
+  [[ "$bucket" == s3://* ]] || die "no shared bucket in $JOIN's answer: $body"
+  APPS_URL="${APPS_URL:-$(field apps_url)}"
+  say "Writing $ETC/dod.env"
+  {
+    echo "# Dart on Demand settings for this node, which joined $JOIN."
+    echo "# Edit, then: systemctl restart dod-node"
+    echo
+    echo "# The shared bucket, from the deploy service."
+    echo "RUNTIME_BUCKET=$(quoted "$bucket")"
+    echo "S3_ENDPOINT=$(quoted "$(field s3_endpoint)")"
+    echo "AWS_REGION=$(quoted "$(field s3_region)")"
+    echo "AWS_ACCESS_KEY_ID=$(quoted "$(field s3_access_key_id)")"
+    echo "AWS_SECRET_ACCESS_KEY=$(quoted "$(field s3_secret_access_key)")"
+    echo
+    echo "# The node that runs apps."
+    if [[ "$LISTEN" == 127.0.0.1 ]]; then echo "RUNTIME_PORT=$NODE_PORT"; else echo "RUNTIME_LISTEN=$LISTEN:$NODE_PORT"; fi
+    [[ -n "$APPS_URL" ]] && echo "RUNTIME_PUBLIC_URL=$APPS_URL"
+    echo "RUNTIME_API=$JOIN"
+    echo "RUNTIME_DATA=$DATA/node"
+    echo "RUNTIME_CACHE=$DATA/cache"
+    echo "RUNTIME_AOT_BIN=$PREFIX/current/dart-sdk/bin/dartaotruntime"
+    echo "RUST_HTTP_LIB=$PREFIX/current/lib/librust_http.so"
+    echo "DART_SDK=$PREFIX/current/dart-sdk"
+  } > "$ETC/dod.env"
+  chown root:"$SERVICE_USER" "$ETC/dod.env"
+  chmod 640 "$ETC/dod.env"
+  umask 027
+  echo "RUNTIME_NODE_TOKEN=$JOIN_TOKEN" > "$ETC/node.env"
+  umask 022
+  chown root:"$SERVICE_USER" "$ETC/node.env"
+  chmod 640 "$ETC/node.env"
+elif [[ ! -f "$ETC/dod.env" ]]; then
   host="$LISTEN"
   if [[ "$LISTEN" == 0.0.0.0 ]]; then
     [[ -n "$PUBLIC_IP" ]] || PUBLIC_IP="$(public_ip || true)"
@@ -338,10 +456,18 @@ if [[ ! -f "$ETC/dod.env" ]]; then
     echo "# Edit, then: systemctl restart dod-api dod-node"
     echo "# Every setting is in the README: https://github.com/ishafiul/dart_on_demand"
     echo
-    echo "# Where apps are stored. A directory works for one machine; for more"
-    echo "# nodes use an S3 bucket (s3://name with S3_ENDPOINT, AWS_REGION,"
-    echo "# AWS_ACCESS_KEY_ID and AWS_SECRET_ACCESS_KEY)."
-    echo "RUNTIME_BUCKET=$DATA/bucket"
+    if [[ -n "$BUCKET" ]]; then
+      echo "# Where apps are stored: an S3 bucket every node reaches."
+      echo "RUNTIME_BUCKET=$(quoted "$BUCKET")"
+      echo "S3_ENDPOINT=$(quoted "$S3_ENDPOINT_OPT")"
+      echo "AWS_REGION=$(quoted "$S3_REGION_OPT")"
+      echo "AWS_ACCESS_KEY_ID=$(quoted "$S3_KEY_ID")"
+      echo "AWS_SECRET_ACCESS_KEY=$(quoted "$S3_SECRET")"
+    else
+      echo "# Where apps are stored. A directory works for one machine; for more,"
+      echo "# move them to an S3 bucket: sudo dod-server bucket move s3://<name>"
+      echo "RUNTIME_BUCKET=$DATA/bucket"
+    fi
     echo
     echo "# The deploy service and console."
     echo "API_ADDR=$LISTEN:$API_PORT"
@@ -377,19 +503,78 @@ env_default RUNTIME_PG_LISTEN "127.0.0.1:$PG_PORT" "The node's Postgres pool, fo
 env_default RUNTIME_APPS_FIREWALL /run/dod-node/firewall \
   "Apps start only once the firewall blocks this machine's own services and cloud metadata for them ($FIREWALL)."
 
+# A node that joined another machine's deploy service runs no deploy service.
+NODE_ONLY=0
+grep -q '^API_ADDR=' "$ETC/dod.env" || NODE_ONLY=1
+
 # --- commands ---------------------------------------------------------------
 
+if [[ "$NODE_ONLY" == 0 ]]; then
 cat > /usr/local/bin/dod-server <<EOF
 #!/usr/bin/env bash
-# The deploy service's admin commands, with the installed settings, as the
-# $SERVICE_USER user: dod-server user add you@example.com --admin, dod-server --help.
+# The deploy service's server commands, with the installed settings, as the
+# $SERVICE_USER user:
+#   dod-server bucket move s3://<bucket>   move the apps to an S3 bucket (RustFS, R2, S3)
+#   dod-server node add <name>             a node token (the console's Fleet page does it too)
+#   dod-server --help
 set -euo pipefail
-[[ "\$(id -u)" == 0 ]] || exec sudo "\$0" "\$@"
-set -a; . $ETC/dod.env; set +a
-cd $DATA
-exec runuser -u $SERVICE_USER -- $PREFIX/current/bin/api "\$@"
+ETC=$ETC DATA=$DATA PREFIX=$PREFIX SERVICE_USER=$SERVICE_USER
+EOF
+cat >> /usr/local/bin/dod-server <<'EOF'
+[[ "$(id -u)" == 0 ]] || exec sudo "$0" "$@"
+set -a; . "$ETC/dod.env"; set +a
+cd "$DATA"
+
+# Sets NAME='value' in dod.env, replacing its line.
+set_setting() {
+  local tmp
+  tmp="$(mktemp "$ETC/.dod.env.XXXXXX")"
+  grep -v "^$1=" "$ETC/dod.env" > "$tmp" || true
+  printf "%s='%s'\n" "$1" "$2" >> "$tmp"
+  chown "root:$SERVICE_USER" "$tmp"
+  chmod 640 "$tmp"
+  mv "$tmp" "$ETC/dod.env"
+}
+
+# Asks for a value on the terminal unless the variable is set already.
+ask() { # VAR PROMPT DEFAULT [secret]
+  local v="${!1:-}"
+  if [[ -z "$v" ]]; then
+    if [[ -n "${4:-}" ]]; then read -rsp "$2: " v </dev/tty; echo >/dev/tty
+    else read -rp "$2${3:+ [$3]}: " v </dev/tty; fi
+    v="${v:-$3}"
+  fi
+  [[ -n "$v" ]] || { echo "$2: required" >&2; exit 2; }
+  [[ "$v" != *"'"* ]] || { echo "$2 can't contain a single quote" >&2; exit 2; }
+  printf -v "$1" '%s' "$v"
+  export "${1?}"
+}
+
+if [[ "${1:-}" == bucket && "${2:-}" == move ]]; then
+  to="${3:-}"
+  [[ "$to" == s3://?* ]] || { echo "usage: dod-server bucket move s3://<bucket>  (the S3 settings are asked for, or set TO_S3_ENDPOINT, TO_AWS_REGION, TO_AWS_ACCESS_KEY_ID, TO_AWS_SECRET_ACCESS_KEY)" >&2; exit 2; }
+  ask TO_S3_ENDPOINT "S3 endpoint (RustFS: http://<host>:9000, R2: https://<account>.r2.cloudflarestorage.com)" ""
+  ask TO_AWS_REGION "Region (R2: auto)" "us-east-1"
+  ask TO_AWS_ACCESS_KEY_ID "Access key ID" ""
+  ask TO_AWS_SECRET_ACCESS_KEY "Secret access key" "" secret
+  old="$RUNTIME_BUCKET"
+  echo "Stopping dod-api and dod-node while the apps are copied; they start again after."
+  systemctl stop dod-node dod-api
+  trap 'systemctl start dod-api dod-node' EXIT
+  runuser -p -u "$SERVICE_USER" -- "$PREFIX/current/bin/api" bucket copy "$to"
+  set_setting RUNTIME_BUCKET "$to"
+  set_setting S3_ENDPOINT "$TO_S3_ENDPOINT"
+  set_setting AWS_REGION "$TO_AWS_REGION"
+  set_setting AWS_ACCESS_KEY_ID "$TO_AWS_ACCESS_KEY_ID"
+  set_setting AWS_SECRET_ACCESS_KEY "$TO_AWS_SECRET_ACCESS_KEY"
+  echo "Apps are now in $to (settings: $ETC/dod.env). Other machines can join from the console's Fleet page."
+  echo "The old copy stays in $old: delete it once everything works."
+  exit 0
+fi
+exec runuser -u "$SERVICE_USER" -- "$PREFIX/current/bin/api" "$@"
 EOF
 chmod 755 /usr/local/bin/dod-server
+fi
 ln -sfn "$PREFIX/current/bin/dod" /usr/local/bin/dod
 
 # --- sandbox: apps run under bubblewrap, which needs user namespaces --------
@@ -482,7 +667,7 @@ chmod 755 "$FIREWALL"
 
 # --- this node's token ------------------------------------------------------
 
-if [[ ! -f "$ETC/node.env" ]]; then
+if [[ ! -f "$ETC/node.env" && "$NODE_ONLY" == 0 ]]; then
   say "Registering this machine as a node"
   name="$(hostname -s 2>/dev/null || echo node)"
   out="$(dod-server node add "$name" 2>&1)" || out="$(dod-server node add "$name-$(date +%s)" 2>&1)" || die "couldn't add the node: $out"
@@ -498,6 +683,7 @@ fi
 # --- services ---------------------------------------------------------------
 
 say "Starting the services"
+if [[ "$NODE_ONLY" == 0 ]]; then
 cat > /etc/systemd/system/dod-api.service <<EOF
 [Unit]
 Description=Dart on Demand deploy service (API and console)
@@ -520,6 +706,7 @@ PrivateTmp=yes
 [Install]
 WantedBy=multi-user.target
 EOF
+fi
 
 cat > /etc/systemd/system/dod-node.service <<EOF
 [Unit]
@@ -552,37 +739,39 @@ WantedBy=multi-user.target
 EOF
 
 systemctl daemon-reload
-systemctl enable -q dod-api.service dod-node.service
-systemctl restart dod-api.service
-for _ in $(seq 60); do
-  curl -fsS "http://127.0.0.1:$API_PORT/health" >/dev/null 2>&1 && break
-  sleep 0.5
-done
-curl -fsS "http://127.0.0.1:$API_PORT/health" >/dev/null 2>&1 || die "dod-api didn't start: journalctl -u dod-api -n 50"
+if [[ "$NODE_ONLY" == 0 ]]; then
+  systemctl enable -q dod-api.service dod-node.service
+  systemctl restart dod-api.service
+  for _ in $(seq 60); do
+    curl -fsS "http://127.0.0.1:$API_PORT/health" >/dev/null 2>&1 && break
+    sleep 0.5
+  done
+  curl -fsS "http://127.0.0.1:$API_PORT/health" >/dev/null 2>&1 || die "dod-api didn't start: journalctl -u dod-api -n 50"
+else
+  systemctl enable -q dod-node.service
+fi
 systemctl restart dod-node.service
 sleep 1
 systemctl is-active -q dod-node.service || die "dod-node didn't start: journalctl -u dod-node -n 50"
-
-# --- first admin ------------------------------------------------------------
-
-ADMIN_OUT=""
-if [[ "$FIRST_INSTALL" == 1 ]]; then
-  # Piped from curl, stdin is this script: ask on the terminal, if there is one.
-  if [[ -z "$ADMIN_EMAIL" ]] && (: </dev/tty) 2>/dev/null; then
-    printf 'Email for the first admin account (empty to skip): ' > /dev/tty
-    read -r ADMIN_EMAIL </dev/tty || true
-  fi
-  if [[ -n "$ADMIN_EMAIL" ]]; then
-    say "Adding the first admin, $ADMIN_EMAIL"
-    ADMIN_OUT="$(dod-server user add "$ADMIN_EMAIL" --admin 2>&1)" || { warn "$ADMIN_OUT"; ADMIN_OUT=""; }
-  fi
-fi
 
 # --- done -------------------------------------------------------------------
 
 set -a; . "$ETC/dod.env"; set +a
 apps_at="${RUNTIME_PUBLIC_URL:-}"
 [[ -n "$apps_at" ]] || apps_at="http://{app}.localhost:$NODE_PORT"
+if [[ "$NODE_ONLY" == 1 ]]; then
+  echo
+  say "This machine is a node of $RUNTIME_API (release $(basename "$RELEASE"))"
+  echo "  apps        $apps_at (node on port $NODE_PORT)"
+  echo "  bucket      $RUNTIME_BUCKET"
+  echo "  settings    $ETC/dod.env"
+  echo "  logs        journalctl -u dod-node -f"
+  echo
+  echo "  It shows up on the console's Fleet page within seconds. Send it traffic"
+  echo "  from your load balancer (or DNS) along with the other nodes."
+  [[ "$LISTEN" != 127.0.0.1 ]] || echo "  It listens on 127.0.0.1 only: run the installer with --listen 0.0.0.0, or put a proxy in front."
+  exit 0
+fi
 echo
 say "Dart on Demand is running (release $(basename "$RELEASE"))"
 echo "  console and API  $API_PUBLIC_URL"
@@ -591,14 +780,14 @@ echo "  settings         $ETC/dod.env"
 echo "  data             $DATA (back up secret.key and api.db)"
 echo "  logs             journalctl -u dod-api -u dod-node -f"
 echo
-if [[ -n "$ADMIN_OUT" ]]; then
-  echo "$ADMIN_OUT" | sed 's/^/  /'
-  echo
-elif [[ "$FIRST_INSTALL" == 1 ]]; then
-  echo "  Add the first admin:  sudo dod-server user add you@example.com --admin"
+# The deploy service writes the setup code while it has no accounts.
+if [[ -f "$DATA/setup-code" ]]; then
+  printf '\033[1m  Create your admin account (this link works once):\033[0m\n'
+  echo "    ${API_PUBLIC_URL%/}/welcome?code=$(cat "$DATA/setup-code")"
   echo
 fi
-echo "  More users:   sudo dod-server user add bob@example.com   (or dod user add, as an admin)"
+echo "  Add people:   in the console, under Users"
+echo "  Deploy:       dod login --api ${API_PUBLIC_URL%/}, then dod deploy"
 echo "  Update:       run this installer again"
 if [[ "$apps_at" == *.sslip.io:* ]]; then
   echo

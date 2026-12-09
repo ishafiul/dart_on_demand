@@ -1,6 +1,6 @@
 # Local bucket for deployed apps: RustFS, an S3-compatible object store.
 #
-#   cp .env.example .env        # once; then set your own secret
+#   cp .env.example .env        # once; uncomment the S3 lines and set your own secret
 #   docker compose up -d        # S3 API on 127.0.0.1:9000, console on 127.0.0.1:9001
 #
 # The credentials come from .env, the same ones dod and the runtime use.

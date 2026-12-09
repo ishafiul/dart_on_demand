@@ -90,7 +90,8 @@ impl BlobStore for FsStore {
     }
 
     fn children(&self, prefix: &str) -> Result<Vec<String>, String> {
-        let dir = self.path(prefix.trim_end_matches('/'))?;
+        // "" lists the top of the bucket.
+        let dir = if prefix.is_empty() { self.root.clone() } else { self.path(prefix.trim_end_matches('/'))? };
         let entries = match std::fs::read_dir(&dir) {
             Ok(e) => e,
             Err(e) if e.kind() == std::io::ErrorKind::NotFound => return Ok(Vec::new()),

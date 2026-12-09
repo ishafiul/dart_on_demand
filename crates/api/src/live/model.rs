@@ -33,6 +33,12 @@ pub struct NodeReport {
     /// The node's kv settings; absent from nodes older than kv.
     #[serde(default)]
     pub kv: Option<NodeKv>,
+    /// The node's release (`v0.4.0`); empty from older nodes.
+    #[serde(default)]
+    pub version: String,
+    /// Whether it's paused now.
+    #[serde(default)]
+    pub paused: bool,
 }
 
 /// A node's kv settings.
@@ -106,6 +112,8 @@ pub struct PlatformBuild {
 pub struct ReportAnswer {
     /// Apps whose live logs someone is watching: send their requests.
     pub watch: Vec<String>,
+    /// An admin paused this node: stop every app and serve none.
+    pub paused: bool,
 }
 
 /// An app's requests over a time range, for charts.

@@ -4,20 +4,61 @@ use axum::Json;
 use utoipa_axum::router::OpenApiRouter;
 use utoipa_axum::routes;
 
-use super::model::{CreateNode, CreatedNode, NodeDto};
-use crate::auth::AuthUser;
+use super::model::{CreateNode, CreatedNode, NodeConfig, NodeDto, StorageDto, UpdateNode};
+use crate::auth::{AuthNode, AuthUser};
 use crate::error::{ApiResult, ErrorBody};
 use crate::state::AppState;
 
 pub fn router() -> OpenApiRouter<AppState> {
-    OpenApiRouter::new().routes(routes!(list_nodes, create_node)).routes(routes!(remove_node))
+    OpenApiRouter::new()
+        .routes(routes!(list_nodes, create_node))
+        .routes(routes!(update_node, remove_node))
+        .routes(routes!(storage))
+        .routes(routes!(node_config))
+}
+
+/// Pause a node (it stops its apps and serves none) or resume it (admins
+/// only). The node follows within a few seconds.
+#[utoipa::path(patch, path = "/nodes/{name}", tag = "nodes", security(("token" = [])), params(("name" = String, Path)),
+    request_body = UpdateNode,
+    responses((status = 200, description = "OK", body = NodeDto), (status = 403, description = "Not allowed", body = ErrorBody),
+        (status = 404, description = "Not found", body = ErrorBody)))]
+async fn update_node(
+    me: AuthUser,
+    State(s): State<AppState>,
+    Path(name): Path<String>,
+    Json(req): Json<UpdateNode>,
+) -> ApiResult<Json<NodeDto>> {
+    let mut n = s.nodes.update(&me, &name, req).await?;
+    n.live = s.live.node(&n.name);
+    Ok(Json(n))
+}
+
+/// Where apps are stored (admins only). Never the keys.
+#[utoipa::path(get, path = "/storage", tag = "nodes", security(("token" = [])),
+    responses((status = 200, description = "OK", body = StorageDto), (status = 403, description = "Not allowed", body = ErrorBody)))]
+async fn storage(me: AuthUser, State(s): State<AppState>) -> ApiResult<Json<StorageDto>> {
+    Ok(Json(s.nodes.storage(&me)?))
+}
+
+/// For nodes (node token): the shared bucket and its keys, so a new
+/// machine can join (`install.sh --join`). 409 while apps are in a folder.
+#[utoipa::path(get, path = "/node/config", tag = "nodes", security(("node_token" = [])),
+    responses((status = 200, description = "OK", body = NodeConfig), (status = 401, description = "Not a node token", body = ErrorBody),
+        (status = 409, description = "Apps are in a folder on the server, which other machines can't read", body = ErrorBody)))]
+async fn node_config(_node: AuthNode, State(s): State<AppState>) -> ApiResult<Json<NodeConfig>> {
+    Ok(Json(s.nodes.config()?))
 }
 
 /// Every node (admins only).
 #[utoipa::path(get, path = "/nodes", tag = "nodes", security(("token" = [])),
     responses((status = 200, description = "OK", body = Vec<NodeDto>), (status = 403, description = "Not allowed", body = ErrorBody)))]
 async fn list_nodes(me: AuthUser, State(s): State<AppState>) -> ApiResult<Json<Vec<NodeDto>>> {
-    Ok(Json(s.nodes.list(&me).await?))
+    let mut all = s.nodes.list(&me).await?;
+    for n in &mut all {
+        n.live = s.live.node(&n.name);
+    }
+    Ok(Json(all))
 }
 
 /// Add a node (admins only). The response has its token, for the node's

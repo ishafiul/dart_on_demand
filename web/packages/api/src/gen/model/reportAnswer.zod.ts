@@ -8,6 +8,7 @@
 import * as zod from 'zod';
 
 export const ReportAnswer = zod.object({
+  "paused": zod.boolean().describe('An admin paused this node: stop every app and serve none.'),
   "watch": zod.array(zod.string()).describe('Apps whose live logs someone is watching: send their requests.')
 }).describe('The answer to a node\'s report.')
 

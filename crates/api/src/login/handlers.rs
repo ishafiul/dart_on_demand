@@ -123,9 +123,13 @@ struct Next {
     next: String,
 }
 
-async fn login_page(s: MaybeSession, Query(q): Query<Next>) -> Response {
+async fn login_page(State(st): State<AppState>, s: MaybeSession, Query(q): Query<Next>) -> Response {
     if s.current.is_some() {
         return Redirect::to(safe_next(&q.next)).into_response();
+    }
+    // No accounts yet: the first admin is made on the welcome page.
+    if st.setup.needed().await.unwrap_or(false) {
+        return Redirect::to("/welcome").into_response();
     }
     pages::login(None, "", &q.next)
 }

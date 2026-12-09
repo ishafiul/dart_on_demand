@@ -6,14 +6,19 @@ use axum::Json;
 use utoipa_axum::router::OpenApiRouter;
 use utoipa_axum::routes;
 
-use super::model::{CreateUser, CreatedUser, Invite, InviteRequest, Me, UserDto};
+use super::model::{Account, ChangePassword, CreateUser, CreatedUser, Invite, InviteRequest, Me, UpdateUser};
 use crate::auth::AuthUser;
 use crate::error::{ApiResult, ErrorBody};
 use crate::login::throttle::ClientIp;
 use crate::state::AppState;
 
 pub fn router() -> OpenApiRouter<AppState> {
-    OpenApiRouter::new().routes(routes!(me)).routes(routes!(list_users, create_user)).routes(routes!(invite_user))
+    OpenApiRouter::new()
+        .routes(routes!(me))
+        .routes(routes!(change_password))
+        .routes(routes!(list_users, create_user))
+        .routes(routes!(update_user, delete_user))
+        .routes(routes!(invite_user))
         .routes(routes!(request_invite))
         .route("/invite-requests", options(request_invite_preflight))
 }
@@ -63,11 +68,51 @@ async fn me(me: AuthUser, State(s): State<AppState>) -> ApiResult<Json<Me>> {
     Ok(Json(s.users.me(&me).await?))
 }
 
-/// Every user (admins only).
+/// Change your own password. A wrong current password counts as a failed
+/// sign-in.
+#[utoipa::path(put, path = "/me/password", tag = "users", security(("token" = [])), request_body = ChangePassword,
+    responses((status = 204, description = "Changed"), (status = 400, description = "The current password is wrong, or the new one too weak", body = ErrorBody),
+        (status = 429, description = "Too many failed attempts; see Retry-After", body = ErrorBody)))]
+async fn change_password(
+    me: AuthUser,
+    State(s): State<AppState>,
+    ClientIp(ip): ClientIp,
+    Json(req): Json<ChangePassword>,
+) -> ApiResult<StatusCode> {
+    s.users.change_password(&me, req, ip).await?;
+    Ok(StatusCode::NO_CONTENT)
+}
+
+/// Every user, with their teams (admins only).
 #[utoipa::path(get, path = "/users", tag = "users", security(("token" = [])),
-    responses((status = 200, description = "OK", body = Vec<UserDto>), (status = 403, description = "Not allowed", body = ErrorBody)))]
-async fn list_users(me: AuthUser, State(s): State<AppState>) -> ApiResult<Json<Vec<UserDto>>> {
+    responses((status = 200, description = "OK", body = Vec<Account>), (status = 403, description = "Not allowed", body = ErrorBody)))]
+async fn list_users(me: AuthUser, State(s): State<AppState>) -> ApiResult<Json<Vec<Account>>> {
     Ok(Json(s.users.list(&me).await?))
+}
+
+/// Make someone an admin, or not (admins only). The last admin stays one.
+#[utoipa::path(patch, path = "/users/{email}", tag = "users", security(("token" = [])), params(("email" = String, Path)),
+    request_body = UpdateUser,
+    responses((status = 200, description = "OK", body = Account), (status = 403, description = "Not allowed", body = ErrorBody),
+        (status = 404, description = "Not found", body = ErrorBody), (status = 409, description = "They're the only admin", body = ErrorBody)))]
+async fn update_user(
+    me: AuthUser,
+    State(s): State<AppState>,
+    Path(email): Path<String>,
+    Json(req): Json<UpdateUser>,
+) -> ApiResult<Json<Account>> {
+    Ok(Json(s.users.update(&me, &email, req).await?))
+}
+
+/// Remove an account, its tokens and sessions (admins only). Refused for
+/// yourself, for the only owner of a team others are in, and for the only
+/// member of a team that still has apps.
+#[utoipa::path(delete, path = "/users/{email}", tag = "users", security(("token" = [])), params(("email" = String, Path)),
+    responses((status = 204, description = "Removed"), (status = 403, description = "Not allowed", body = ErrorBody),
+        (status = 404, description = "Not found", body = ErrorBody), (status = 409, description = "Would leave a team without anyone to run it", body = ErrorBody)))]
+async fn delete_user(me: AuthUser, State(s): State<AppState>, Path(email): Path<String>) -> ApiResult<StatusCode> {
+    s.users.delete(&me, &email).await?;
+    Ok(StatusCode::NO_CONTENT)
 }
 
 /// Add a user (admins only). They get a personal team and, when the server

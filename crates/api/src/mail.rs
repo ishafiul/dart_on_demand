@@ -207,9 +207,10 @@ pub fn request_email(to: &str, from: &str, name: Option<&str>, note: Option<&str
         None => from.to_string(),
     };
     let note = note.map(|n| format!("\nTheir note:\n{n}\n")).unwrap_or_default();
+    let add = format!("{public_url}/console/users?invite={}", crate::login::pages::urlencode(from));
     let text = format!(
         "{who} asked for an account on {public_url}.\n{note}\n\
-         To let them in, add them; they get an email with a link to set a password:\n  dod user add {from}\n\n\
+         To let them in, add them in the console; they get an email with a link to set a password:\n{add}\n\n\
          To say no, do nothing.\n"
     );
     Email { to: to.to_string(), subject: format!("Invite request from {from}"), text }
@@ -233,7 +234,7 @@ mod tests {
         assert_eq!(e.subject, "Invite request from bob@example.com");
         assert!(e.text.contains("Bob <bob@example.com>"));
         assert!(e.text.contains("for my side project"));
-        assert!(e.text.contains("dod user add bob@example.com"));
+        assert!(e.text.contains("https://d.example.com/console/users?invite=bob%40example.com"));
     }
 
     #[test]

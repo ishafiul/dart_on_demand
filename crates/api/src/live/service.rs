@@ -43,6 +43,8 @@ pub struct LiveService {
     kv_limit: Arc<Mutex<Option<Option<u64>>>>,
     /// node -> when it last reported, its platform and Dart version.
     platforms: Arc<Mutex<HashMap<String, NodePlatform>>>,
+    /// node -> its last report, for the fleet page.
+    nodes: Arc<Mutex<HashMap<String, crate::nodes::model::NodeLive>>>,
 }
 
 /// When a node last reported, its platform (`linux-x64`) and Dart version.
@@ -68,7 +70,7 @@ impl Drop for Watching {
 
 impl LiveService {
     pub fn new(db: DatabaseConnection, apps: AppService) -> LiveService {
-        LiveService { db, seen: Default::default(), watchers: Default::default(), pruned: Default::default(), apps, kv_limit: Default::default(), platforms: Default::default() }
+        LiveService { db, seen: Default::default(), watchers: Default::default(), pruned: Default::default(), apps, kv_limit: Default::default(), platforms: Default::default(), nodes: Default::default() }
     }
 
     /// Keeps a node's report; answers with the apps whose live logs are
@@ -81,6 +83,20 @@ impl LiveService {
         if !r.target.is_empty() {
             self.platforms.lock().unwrap().insert(node.to_string(), (now, r.target.clone(), r.dart.clone()));
         }
+        let live = crate::nodes::model::NodeLive {
+            reported_at: now,
+            online: true,
+            version: r.version.clone(),
+            target: r.target.clone(),
+            dart: r.dart.clone(),
+            cores: r.cores,
+            apps: r.apps.len() as u32,
+            apps_running: r.apps.iter().filter(|a| a.state != "stopped").count() as u32,
+            cpu_percent: r.apps.iter().filter_map(|a| a.cpu_percent).sum(),
+            mem_bytes: r.apps.iter().filter_map(|a| a.mem_bytes).sum(),
+            paused: r.paused,
+        };
+        self.nodes.lock().unwrap().insert(node.to_string(), live);
         {
             let mut s = self.seen.write().unwrap();
             for a in r.apps {
@@ -107,6 +123,13 @@ impl LiveService {
         self.store_logs(node, r.logs).await?;
         self.prune(now).await?;
         Ok(self.watched())
+    }
+
+    /// A node's last report, if it sent one since this service started.
+    pub fn node(&self, name: &str) -> Option<crate::nodes::model::NodeLive> {
+        let mut n = self.nodes.lock().unwrap().get(name).cloned()?;
+        n.online = Utc::now() - n.reported_at < chrono::Duration::seconds(15);
+        Some(n)
     }
 
     /// The most kv writes this month any node reported for `app` (each

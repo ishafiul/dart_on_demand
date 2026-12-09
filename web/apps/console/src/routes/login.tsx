@@ -1,3 +1,4 @@
+import { useEffect } from "react"
 import { useQueryClient } from "@tanstack/react-query"
 import {
   Link,
@@ -5,6 +6,7 @@ import {
   useRouter,
 } from "@tanstack/react-router"
 import { useSignIn } from "@workspace/api/endpoints/session"
+import { useSetupStatus } from "@workspace/api/endpoints/setup"
 import { ApiError } from "@workspace/api/fetcher"
 import { Alert, AlertDescription } from "@workspace/ui/components/alert"
 import { Button } from "@workspace/ui/components/button"
@@ -30,6 +32,12 @@ function SignIn() {
   const router = useRouter()
   const queryClient = useQueryClient()
   const signIn = useSignIn()
+  // A new server has no accounts: its first admin is made on /welcome.
+  const setup = useSetupStatus({ query: { retry: false } })
+  const needsSetup = setup.data?.needed === true
+  useEffect(() => {
+    if (needsSetup) void router.navigate({ to: "/welcome", search: { code: "" }, replace: true })
+  }, [needsSetup, router])
 
   // Read the fields on submit rather than tracking them as they change:
   // browser and password-manager autofill can fill them without the change

@@ -4,7 +4,7 @@ use sea_orm::{
 };
 
 use super::Role;
-use crate::entity::{member, team, user};
+use crate::entity::{app, asset_bundle, build, lib_bundle, member, team, user};
 
 pub async fn by_name<C: ConnectionTrait>(db: &C, name: &str) -> Result<Option<team::Model>, DbErr> {
     team::Entity::find().filter(team::Column::Name.eq(name)).one(db).await
@@ -96,5 +96,42 @@ pub async fn members<C: ConnectionTrait>(db: &C, team_id: i64) -> Result<Vec<(me
     let mut out: Vec<_> =
         ms.into_iter().filter_map(|m| users.iter().find(|u| u.id == m.user_id).cloned().map(|u| (m, u))).collect();
     out.sort_by(|a, b| Role::parse(&b.0.role).cmp(&Role::parse(&a.0.role)).then(a.1.email.cmp(&b.1.email)));
+    Ok(out)
+}
+
+pub async fn member_count<C: ConnectionTrait>(db: &C, team_id: i64) -> Result<u64, DbErr> {
+    member::Entity::find().filter(member::Column::TeamId.eq(team_id)).count(db).await
+}
+
+/// The names of the apps a team owns.
+pub async fn app_names<C: ConnectionTrait>(db: &C, team_id: i64) -> Result<Vec<String>, DbErr> {
+    let apps = app::Entity::find().filter(app::Column::TeamId.eq(team_id)).order_by_asc(app::Column::Name).all(db).await?;
+    Ok(apps.into_iter().map(|a| a.name).collect())
+}
+
+/// Deletes a team with no members, apps or uploads; keeps it otherwise
+/// (admins can still open it). True if it's gone.
+pub async fn delete_if_unused<C: ConnectionTrait>(db: &C, team_id: i64) -> Result<bool, DbErr> {
+    let used = member_count(db, team_id).await? > 0
+        || app::Entity::find().filter(app::Column::TeamId.eq(team_id)).count(db).await? > 0
+        || build::Entity::find().filter(build::Column::TeamId.eq(team_id)).count(db).await? > 0
+        || asset_bundle::Entity::find().filter(asset_bundle::Column::TeamId.eq(team_id)).count(db).await? > 0
+        || lib_bundle::Entity::find().filter(lib_bundle::Column::TeamId.eq(team_id)).count(db).await? > 0;
+    if used {
+        return Ok(false);
+    }
+    team::Entity::delete_by_id(team_id).exec(db).await?;
+    Ok(true)
+}
+
+/// Every membership with its team's name: (user id, team name).
+pub async fn all_memberships<C: ConnectionTrait>(db: &C) -> Result<Vec<(i64, String)>, DbErr> {
+    let ms = member::Entity::find().all(db).await?;
+    let teams = team::Entity::find().order_by_asc(team::Column::Name).all(db).await?;
+    let mut out: Vec<(i64, String)> = ms
+        .into_iter()
+        .filter_map(|m| teams.iter().find(|t| t.id == m.team_id).map(|t| (m.user_id, t.name.clone())))
+        .collect();
+    out.sort_by(|a, b| a.1.cmp(&b.1));
     Ok(out)
 }

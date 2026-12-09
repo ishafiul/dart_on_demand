@@ -11,7 +11,7 @@ import { useMe } from "@workspace/api/endpoints/users"
 import { ApiError } from "@workspace/api/fetcher"
 import { Button } from "@workspace/ui/components/button"
 import { Skeleton } from "@workspace/ui/components/skeleton"
-import { AppWindow, KeyRound, LogOut } from "lucide-react"
+import { AppWindow, KeyRound, LogOut, Server, UserRound, Users, UsersRound } from "lucide-react"
 
 import { ApiErrorAlert } from "@/components/api-error"
 import { Logo } from "@/components/logo"
@@ -23,8 +23,12 @@ export const Route = createFileRoute("/console")({
 })
 
 const nav = [
-  { to: "/console", label: "Apps", icon: AppWindow, exact: true },
-  { to: "/console/tokens", label: "Tokens", icon: KeyRound, exact: false },
+  { to: "/console", label: "Apps", icon: AppWindow, exact: true, admin: false },
+  { to: "/console/teams", label: "Teams", icon: UsersRound, exact: false, admin: false },
+  { to: "/console/users", label: "Users", icon: Users, exact: false, admin: true },
+  { to: "/console/fleet", label: "Fleet", icon: Server, exact: false, admin: true },
+  { to: "/console/tokens", label: "Tokens", icon: KeyRound, exact: false, admin: false },
+  { to: "/console/account", label: "Account", icon: UserRound, exact: false, admin: false },
 ] as const
 
 function ConsoleLayout() {
@@ -60,6 +64,8 @@ function ConsoleLayout() {
   }
 
   const team = me.data.teams[0]?.name
+  // Users and Fleet are for admins only.
+  const links = nav.filter((n) => !n.admin || me.data.admin)
   return (
     <div className="flex min-h-svh">
       <aside className="sticky top-0 hidden h-svh w-60 shrink-0 flex-col gap-6 border-r p-4 md:flex">
@@ -70,7 +76,7 @@ function ConsoleLayout() {
           </p>
         )}
         <nav className="flex flex-col gap-1">
-          {nav.map((n) => (
+          {links.map((n) => (
             <Button key={n.to} asChild variant="ghost" className="justify-start">
               <Link
                 to={n.to}
@@ -108,7 +114,7 @@ function ConsoleLayout() {
         </main>
       </div>
       <nav className="fixed inset-x-0 bottom-0 flex border-t bg-background md:hidden">
-        {nav.map((n) => (
+        {links.map((n) => (
           <Link
             key={n.to}
             to={n.to}

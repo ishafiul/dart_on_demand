@@ -73,6 +73,7 @@ impl Node {
             pg: Arc::new(crate::pg::Postgres::new(cfg.pg.clone())),
             extra_copies: cfg.extra_copies,
             stopping: Default::default(),
+            paused: Default::default(),
         };
         Ok(Node { apps: Registry::new(catalog), supervisor, cfg })
     }

@@ -10,18 +10,15 @@ Nodes don't change: they keep reading the bucket.
 
 ```sh
 cargo build --release -p api
-./target/release/api user add you@example.com --admin   # on the server: the first admin; prints a link to set a password
-./target/release/api user password you@example.com      # or set it here (typed without echo, or from stdin)
-./target/release/api app adopt you                      # give a team the apps already in the bucket with no owner
 ./target/release/api                                    # serve on API_ADDR (127.0.0.1:8100); docs at /docs
+                                                        # the first time, it prints a link to create the admin
+./target/release/api app adopt you                      # give a team the apps already in the bucket with no owner
 
 dod login --api http://127.0.0.1:8100   # opens the browser: sign in, allow access, done
                                         # (browser on another machine: paste the address it ends on)
 dod whoami                              # you, your teams, and what this token may do
 dod logout                              # revokes this machine's token
-dod user add bob@example.com            # admins: add an account; emails bob a link to set a password (and prints it)
-dod user invite bob@example.com         # a new link (forgotten password, or the first expired), emailed too
-dod team create acme                    # a team; you're its owner
+dod team create acme                    # a team; you're its owner (or in the console, under Teams)
 dod team add acme bob@example.com       # add a member (--owner to let them manage members)
 dod deploy --team acme                  # a new app goes to a team (default: your only team)
 dod history hello                       # who deployed, rolled back or removed it
@@ -29,6 +26,30 @@ dod token create ci --expires 90        # a token for CI: DOD_API=... DOD_TOKEN=
 dod token list / dod token revoke 3
 dod logout
 ```
+
+## The first admin
+
+A new server has no accounts. When the deploy service starts without any, it makes a one-time setup code, saves it in `setup-code` next to its secrets key (`/var/lib/dod/setup-code` on a server from `install.sh`), and prints a link with it:
+
+```
+  No accounts yet. Create the first admin in the browser:
+    https://deploy.example.com/welcome?code=9432ff18...
+```
+
+The installer prints the same link when it's done. Open it, pick your email and password, and you're signed in to the console as the admin. The link works once; the code is deleted when it's used. Anyone who reaches the server before you would need the code too, so they can't take it over. Lost the link? `sudo cat /var/lib/dod/setup-code`, then open `/welcome` and paste it.
+
+## Managing people in the console
+
+Everything about accounts and teams is in the console. There are no CLI commands for it.
+
+- **Users** (admins only): everyone who can sign in, whether they've set a password yet, and their teams.
+  - **Invite someone:** their email, and whether they're an admin. They get an account with a personal team and a link to set their password (emailed when the server sends email, and shown to copy either way). The link works once, for 7 days.
+  - **New invite link / Reset password:** a fresh link, for an expired invite or a forgotten password.
+  - **Make admin / Remove admin:** there's always at least one admin.
+  - **Remove:** signs them out everywhere and revokes their tokens. It's refused for yourself, for the only owner of a team others are in (make someone else an owner first), and for the only member of a team that still has apps. Their personal team goes too when nothing is left in it.
+- **Teams:** your teams and their members. Owners (and admins) add people who have an account, switch them between member and owner, and remove them; anyone can leave. A team always keeps one owner.
+- **Account:** change your password.
+- **Tokens:** tokens for CI and other machines.
 
 ## Signing in
 
@@ -51,7 +72,7 @@ What happens:
 2. **Consent:** a page shows which machine is asking ("dod on bobs-laptop") and what it will be able to do. You click **Allow** or **Deny**.
 3. **The token:** the browser goes back to `dod` on a random port at `127.0.0.1` with a one-time code. `dod` exchanges the code for a token named after the machine, and only gets the permissions you approved.
 
-**Browser on another machine** (`dod login` on a server, the browser on your laptop): after **Allow**, the browser goes to `127.0.0.1` on the laptop, where nothing is listening, so the page doesn't load. Its address still holds the code: copy `http://127.0.0.1:<port>/callback?code=...` from the address bar and paste it into the terminal. `dod` checks it belongs to this login (its `state`) and exchanges the code the same way. On the server itself, `dod-server user add` needs no login at all.
+**Browser on another machine** (`dod login` on a server, the browser on your laptop): after **Allow**, the browser goes to `127.0.0.1` on the laptop, where nothing is listening, so the page doesn't load. Its address still holds the code: copy `http://127.0.0.1:<port>/callback?code=...` from the address bar and paste it into the terminal. `dod` checks it belongs to this login (its `state`) and exchanges the code the same way.
 
 **Tokens made in the console** (`dod login --paste`) can't have the `admin` scope, so they can't add users. Sign in with `dod login` for that.
 
@@ -80,7 +101,7 @@ curl -X POST https://deploy.example.com/v1/users \
 # {"user": {...}, "team": "bob", "setup_url": "https://.../setup?code=...", "token": "dod_..."}
 ```
 
-`setup_url` opens the console's page to set a password (it works once, for 7 days). `POST /v1/users/{email}/invite` makes a new link. `dod user add` does the same from the CLI.
+`setup_url` opens the console's page to set a password (it works once, for 7 days). `POST /v1/users/{email}/invite` makes a new link, `PATCH /v1/users/{email}` with `{"admin": true}` changes whether they're an admin, and `DELETE /v1/users/{email}` removes the account. The console's Users page does all of this.
 
 **The console** (`web/apps/console`) signs in with email and password and shows only your teams' apps: versions and roll back, env & secrets, and tokens. It uses a session cookie (HttpOnly, SameSite=Lax, 12 hours) for the API at the same origin. A request that changes something must also carry the `x-dod-console` header, which another site can't send (the API allows no cross-origin requests). The console is a single-page app that ships with the API: build it (`pnpm build` in `web/apps/console`) and set `API_CONSOLE_DIR` to its `dist/client`. The API then serves it at its own origin: `/v1/*`, `/oauth/*`, `/docs` and `/health` are the API, every other path is the console. Set `API_PUBLIC_URL` to that origin, so invite links open the console's `/setup` page and `dod login` signs in on the console's `/login` page. Without `API_CONSOLE_DIR`, the API serves plain sign-in, invite and consent pages of its own instead. In development, `pnpm dev` in `web/apps/console` serves it on port 3000 and passes `/v1` and `/oauth` to the API (`API_URL`). Its links to the docs go to `VITE_DOCS_URL` (the public site) when set at build time, else to these docs on GitHub.
 
@@ -91,7 +112,7 @@ curl -X POST https://deploy.example.com/v1/users \
 - **A narrower token**, for example for CI: `POST /v1/tokens` with `"scopes": "apps:read apps:deploy"`. A token can never have more scopes than the token that made it.
 
 How it works:
-- **Accounts:** an admin adds each account. It gets a personal team and an invite link (good for 7 days) to set a password. The first admin is added on the server with `api user add`, which also prints a token for a machine without a browser.
+- **Accounts:** an admin adds each account in the console. It gets a personal team and an invite link (good for 7 days) to set a password. The first admin is made in the browser with the setup link (see [The first admin](#the-first-admin)).
 - **Your apps:** lists (`dod apps`, the console) show your teams' apps only, admins included. Admins can still open any app by name.
 - **Tokens:** a token is `dod_` and 48 hex digits. Only its SHA-256 is stored, and the list shows just the first characters. `dod login` saves it in `~/.config/dod/config.toml`, readable only by you.
 - **Who can do what:** teams own apps. Members deploy, roll back and remove. Owners also manage members, and the last owner can't leave. Admins act as owners of every team.
@@ -110,7 +131,7 @@ How it works:
 | `API_ADDR` | `127.0.0.1:8100` | where it listens; put it behind HTTPS (a reverse proxy) before exposing it |
 | `API_PUBLIC_URL` | `http://<API_ADDR>` | the address people use (`https://deploy.example.com`): used in invite links, and makes cookies `Secure` |
 | `DATABASE_URL` | `sqlite://.data/api.db?mode=rwc` | accounts, teams, tokens, audit log |
-| `RUNTIME_BUCKET` and the S3 settings | from `.env` | the bucket the nodes serve |
+| `RUNTIME_BUCKET` and the S3 settings | `.data/bucket` | the bucket the nodes serve: a directory, or `s3://name` with the S3 settings |
 | `API_MAX_BUILD` | `256MB` | largest build upload |
 | `API_TMP` | system temp dir | where uploads are staged |
 | `API_SECRET_KEY` | none | the master key for secrets, 64 hex digits (`openssl rand -hex 32`) |
@@ -128,13 +149,13 @@ How it works:
 
 With `API_SMTP_HOST` set, the deploy service sends three emails:
 
-- **A new account:** `dod user add` (and `dod-server user add` on the server) emails the person the link to set their password. The command still prints the link, and says it was emailed.
-- **A new link:** `dod user invite` emails it too.
-- **Invite requests:** the console's sign-in page links to **Request an invite** (`/request-invite`), where someone without an account leaves their email, name and a note. The admins (`API_NOTIFY_EMAIL`, else every admin account) get an email saying who asked and the `dod user add` command that lets them in. The answer is the same whether or not the address has an account, so the form can't be used to find accounts. Each client address may send 3 requests an hour, and everyone together 30, so it can't flood your inbox. A line break in the name can't add email headers.
+- **A new account:** inviting someone in the console emails them the link to set their password. The console still shows the link, and says it was emailed.
+- **A new link:** a new invite link or password reset is emailed too.
+- **Invite requests:** the console's sign-in page links to **Request an invite** (`/request-invite`), where someone without an account leaves their email, name and a note. The admins (`API_NOTIFY_EMAIL`, else every admin account) get an email saying who asked, with a link that opens the console's invite form for them. The answer is the same whether or not the address has an account, so the form can't be used to find accounts. Each client address may send 3 requests an hour, and everyone together 30, so it can't flood your inbox. A line break in the name can't add email headers.
 
 **From a landing page on another domain:** the public site's **Request an invite** page (`web/apps/site`) has the same form and sends to `VITE_DEPLOY_API_URL` (set at build time). The deploy service only lets pages on `API_SITE_ORIGINS` call it from the browser, and only this endpoint; every other site gets no permission.
 
-A failed send never fails the command: the link is still printed, and the log says why the email didn't go. Without `API_SMTP_HOST`, links are only printed, as before, and the request form answers that the server can't pass on requests.
+A failed send never fails the invite: the link is still shown, and the log says why the email didn't go. Without `API_SMTP_HOST`, links are only shown in the console, and the request form answers that the server can't pass on requests.
 
 With Resend, the SMTP password is an API key, and `API_MAIL_FROM` must be on a domain you verified in Resend:
 
