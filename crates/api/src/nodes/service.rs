@@ -81,6 +81,11 @@ impl NodeService {
     pub async fn update(&self, me: &AuthUser, name: &str, req: UpdateNode) -> ApiResult<NodeDto> {
         me.require_admin()?;
         let n = repo::by_name(&self.db, name).await?.ok_or_else(|| ApiError::NotFound(format!("no node named {name}")))?;
+        if n.main && req.paused == Some(true) {
+            return Err(ApiError::Conflict(format!(
+                "{name} runs on the deploy service's own machine and can't be paused"
+            )));
+        }
         if let Some(paused) = req.paused.filter(|p| *p != n.paused) {
             repo::set_paused(&self.db, n.id, paused).await?;
             let action = if paused { "node.pause" } else { "node.resume" };
@@ -131,8 +136,21 @@ impl NodeService {
         Ok(CreatedNode { node: n.into(), token: new.raw, join_command })
     }
 
+    /// Marks the node with this token as the main one: the node on the deploy
+    /// service's own machine (`api node main`, run by the installer).
+    pub async fn mark_main(&self, raw_token: &str) -> ApiResult<String> {
+        let n = self.authenticate(raw_token).await?.node;
+        repo::set_main(&self.db, n.id).await?;
+        Ok(n.name)
+    }
+
     pub async fn remove(&self, me: &AuthUser, name: &str) -> ApiResult<()> {
         me.require_admin()?;
+        if repo::by_name(&self.db, name).await?.is_some_and(|n| n.main) {
+            return Err(ApiError::Conflict(format!(
+                "{name} runs on the deploy service's own machine and can't be removed"
+            )));
+        }
         if !repo::delete(&self.db, name).await? {
             return Err(ApiError::NotFound(format!("no node named {name}")));
         }

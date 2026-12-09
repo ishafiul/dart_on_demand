@@ -1243,3 +1243,35 @@ async fn admins_pause_and_resume_nodes() {
     assert_eq!(api.get("/v1/node/config", &node).await.0, StatusCode::CONFLICT);
     assert_eq!(api.get("/v1/node/config", &admin).await.0, StatusCode::UNAUTHORIZED);
 }
+
+#[tokio::test]
+async fn the_main_node_is_never_paused_or_removed() {
+    let dir = tempfile::tempdir().unwrap();
+    let store: Arc<dyn BlobStore> = Arc::new(FsStore::open(&dir.path().join("bucket")).unwrap());
+    let bucket = Bucket::new(store);
+    let db = api::db::open("sqlite::memory:").await.unwrap();
+    let master = api::secrets::crypto::MasterKey::from_hex(&"5e".repeat(32)).unwrap();
+    let state = AppState::new(db, bucket.clone(), master, dir.path().to_path_buf(), 1 << 20, "http://deploy.test", None);
+    let admin = state.users.create(None, CreateUser { email: "admin@example.com".into(), admin: true }).await.unwrap().token;
+    let main = state.nodes.create(None, api::nodes::model::CreateNode { name: "home".into() }).await.unwrap();
+    let api = Api { router: api::app::router(state.clone()), bucket, _dir: dir };
+    assert_eq!(api.send(Method::POST, "/v1/nodes", &admin, json!({ "name": "eu-1" })).await.0, StatusCode::CREATED);
+
+    // Paused before it was marked: marking it main resumes it.
+    api.patch("/v1/nodes/home", &admin, json!({ "paused": true })).await;
+    assert_eq!(state.nodes.mark_main(&main.token).await.unwrap(), "home");
+    let (_, nodes) = api.get("/v1/nodes", &admin).await;
+    let home = nodes.as_array().unwrap().iter().find(|n| n["name"] == "home").unwrap().clone();
+    assert_eq!((home["main"].clone(), home["paused"].clone()), (json!(true), json!(false)));
+
+    let (s, v) = api.patch("/v1/nodes/home", &admin, json!({ "paused": true })).await;
+    assert_eq!(s, StatusCode::CONFLICT, "{v}");
+    assert_eq!(api.patch("/v1/nodes/home", &admin, json!({ "paused": false })).await.0, StatusCode::OK, "resuming is harmless");
+    assert_eq!(api.send(Method::DELETE, "/v1/nodes/home", &admin, json!({})).await.0, StatusCode::CONFLICT);
+
+    // Other nodes still can be.
+    assert_eq!(api.patch("/v1/nodes/eu-1", &admin, json!({ "paused": true })).await.0, StatusCode::OK);
+    assert_eq!(api.send(Method::DELETE, "/v1/nodes/eu-1", &admin, json!({})).await.0, StatusCode::NO_CONTENT);
+    // Only a real node token can be marked.
+    assert!(state.nodes.mark_main("dodn_not-a-token").await.is_err());
+}

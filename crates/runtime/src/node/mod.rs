@@ -75,8 +75,28 @@ impl Node {
             stopping: Default::default(),
             paused: Default::default(),
         };
+        // Paused before it stopped: stay paused, so it serves nothing in
+        // the seconds before its first report says so.
+        let paused = paused_file(&cfg.data_dir).exists();
+        if paused {
+            supervisor.paused.store(true, std::sync::atomic::Ordering::SeqCst);
+            log(Event::Info, "-", "paused from the console before it stopped: starting no apps until resumed");
+        }
         Ok(Node { apps: Registry::new(catalog), supervisor, cfg })
     }
+
+    /// Keeps whether the node is paused in RUNTIME_DATA, for its next start.
+    pub fn remember_paused(&self, paused: bool) {
+        let f = paused_file(&self.cfg.data_dir);
+        let r = if paused { std::fs::create_dir_all(&self.cfg.data_dir).and_then(|_| std::fs::write(&f, "paused\n")) } else { std::fs::remove_file(&f).or_else(|e| if e.kind() == std::io::ErrorKind::NotFound { Ok(()) } else { Err(e) }) };
+        if let Err(e) = r {
+            log(Event::Warn, "-", format!("{}: {e}", f.display()));
+        }
+    }
+}
+
+fn paused_file(data_dir: &std::path::Path) -> std::path::PathBuf {
+    data_dir.join("paused")
 }
 
 /// Makes `dir` this user's own folder, readable by no one else. One that

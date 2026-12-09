@@ -32,6 +32,7 @@ export const NodeDto = zod.object({
   "target": zod.string().describe('`linux-x64`, `macos-arm64`.'),
   "version": zod.string().describe('Its release, like `v0.4.0`; empty from older nodes.')
 }).describe('What it said in its last report, if it reported since the deploy\nservice started.'),zod.null()]).optional(),
+  "main": zod.boolean().describe('The node on the deploy service\'s own machine: it can\'t be paused or\nremoved.'),
   "name": zod.string(),
   "paused": zod.boolean().describe('Paused by an admin: it stops its apps and serves none until resumed.')
 })

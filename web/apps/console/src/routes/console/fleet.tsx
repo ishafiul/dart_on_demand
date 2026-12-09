@@ -249,6 +249,11 @@ function NodeRow({ node }: { node: NodeDto }) {
     <TableRow>
       <TableHead scope="row">
         <span className="font-medium">{node.name}</span>
+        {node.main && (
+          <Badge variant="outline" className="ml-2">
+            Main
+          </Badge>
+        )}
         {live && (
           <span className="block text-xs font-normal text-muted-foreground">
             {[
@@ -272,8 +277,17 @@ function NodeRow({ node }: { node: NodeDto }) {
       <TableCell>{live?.online ? megabytes(live.mem_bytes) : "–"}</TableCell>
       <TableCell className="text-right">
         <div className="flex justify-end gap-1">
-          <PauseNode node={node} />
-          <RemoveNode name={node.name} />
+          {node.main ? (
+            // The deploy service's own machine: always serving.
+            <span className="text-xs text-muted-foreground">
+              Runs the console and API
+            </span>
+          ) : (
+            <>
+              <PauseNode node={node} />
+              <RemoveNode name={node.name} />
+            </>
+          )}
         </div>
       </TableCell>
     </TableRow>

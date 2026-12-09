@@ -7,7 +7,7 @@ pub struct Migrator;
 #[async_trait::async_trait]
 impl MigratorTrait for Migrator {
     fn migrations() -> Vec<Box<dyn MigrationTrait>> {
-        vec![Box::new(M0001Accounts), Box::new(M0002Secrets), Box::new(M0003BrowserLogin), Box::new(M0004AppMinutes), Box::new(M0005RequestLogs), Box::new(M0006AppUsage), Box::new(M0007AssetBundles), Box::new(M0008LibBundles), Box::new(M0009NodePause)]
+        vec![Box::new(M0001Accounts), Box::new(M0002Secrets), Box::new(M0003BrowserLogin), Box::new(M0004AppMinutes), Box::new(M0005RequestLogs), Box::new(M0006AppUsage), Box::new(M0007AssetBundles), Box::new(M0008LibBundles), Box::new(M0009NodePause), Box::new(M0010NodeMain)]
     }
 }
 
@@ -469,5 +469,26 @@ impl MigrationTrait for M0009NodePause {
 
     async fn down(&self, m: &SchemaManager) -> Result<(), DbErr> {
         m.alter_table(Table::alter().table("nodes").drop_column("paused").to_owned()).await
+    }
+}
+
+/// The node on the deploy service's own machine, which can't be paused or
+/// removed from the console.
+pub struct M0010NodeMain;
+
+impl MigrationName for M0010NodeMain {
+    fn name(&self) -> &str {
+        "m0010_node_main"
+    }
+}
+
+#[async_trait::async_trait]
+impl MigrationTrait for M0010NodeMain {
+    async fn up(&self, m: &SchemaManager) -> Result<(), DbErr> {
+        m.alter_table(Table::alter().table("nodes").add_column(boolean("main").default(false)).to_owned()).await
+    }
+
+    async fn down(&self, m: &SchemaManager) -> Result<(), DbErr> {
+        m.alter_table(Table::alter().table("nodes").drop_column("main").to_owned()).await
     }
 }

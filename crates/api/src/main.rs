@@ -68,6 +68,9 @@ enum BucketCmd {
 enum NodeCmd {
     /// Add a node, and print the token for its RUNTIME_NODE_TOKEN.
     Add { name: String },
+    /// Mark the node whose token is in RUNTIME_NODE_TOKEN as the main one:
+    /// the node on this machine, which can't be paused or removed.
+    Main,
 }
 
 #[derive(Subcommand)]
@@ -130,6 +133,15 @@ async fn run(cmd: Cmd) -> Result<(), String> {
                 [] => println!("nothing to adopt: every app in the bucket has a team"),
                 a => println!("team {team} now owns {}", a.join(", ")),
             }
+            Ok(())
+        }
+        Cmd::Node { cmd: NodeCmd::Main } => {
+            let token = std::env::var("RUNTIME_NODE_TOKEN")
+                .ok()
+                .filter(|t| !t.is_empty())
+                .ok_or("set RUNTIME_NODE_TOKEN to the node's token (/etc/dod/node.env)")?;
+            let name = state.nodes.mark_main(&token).await.map_err(|e| e.to_string())?;
+            println!("{name} is the main node: it can't be paused or removed");
             Ok(())
         }
         Cmd::Node { cmd: NodeCmd::Add { name } } => {

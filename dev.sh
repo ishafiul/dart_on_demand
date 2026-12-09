@@ -43,6 +43,8 @@ if [[ ! -f .data/node.env ]]; then
   chmod 600 .data/node.env
 fi
 set -a; . .data/node.env; set +a
+# This machine's node is the main one: the console can't pause or remove it.
+./target/release/api node main >/dev/null
 
 pids=()
 cleanup() { kill "${pids[@]}" 2>/dev/null || true; wait 2>/dev/null || true; }
