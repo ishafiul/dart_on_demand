@@ -48,6 +48,9 @@ pub struct Supervisor {
     pub firewall_ready: AtomicBool,
     /// Set by `shutdown`: no app starts again while the node stops.
     pub stopping: AtomicBool,
+    /// Paused by an admin in the console: apps are stopped and none starts
+    /// until resumed.
+    pub paused: AtomicBool,
 }
 
 /// Percent of all cores in use above which no copies are added.
@@ -64,6 +67,8 @@ pub enum Ensured {
     Gone,
     /// The node is shutting down and starts nothing.
     Stopping,
+    /// An admin paused the node; it starts nothing until resumed.
+    Paused,
     Failed(String),
 }
 
@@ -76,9 +81,15 @@ impl Supervisor {
         if self.stopping.load(Ordering::SeqCst) {
             return Ensured::Stopping;
         }
+        if self.paused.load(Ordering::SeqCst) {
+            return Ensured::Paused;
+        }
         let mut guard = app.proc.lock().await;
         if self.stopping.load(Ordering::SeqCst) {
             return Ensured::Stopping;
+        }
+        if self.paused.load(Ordering::SeqCst) {
+            return Ensured::Paused;
         }
         let procs = &mut *guard;
         for k in 0..procs.copies.len() {
@@ -536,6 +547,26 @@ impl Supervisor {
             }
             tokio::time::sleep(Duration::from_millis(1)).await;
         }
+    }
+
+    /// Pauses the node: no app starts, and every running one finishes its
+    /// requests in flight (up to `drain_timeout`) and stops. Its kv and
+    /// durable objects stay where they are.
+    pub async fn pause(&self, registry: &Registry) {
+        self.paused.store(true, Ordering::SeqCst);
+        let stops = registry.all().into_iter().map(|app| async move {
+            let mut g = app.proc.lock().await;
+            if g.any() {
+                self.drain(&app, &g).await;
+                self.stop_all(&app, &mut g, "node paused").await;
+            }
+        });
+        futures_util::future::join_all(stops).await;
+    }
+
+    /// Resumes a paused node: apps start again on their next request.
+    pub fn resume(&self) {
+        self.paused.store(false, Ordering::SeqCst);
     }
 
     /// Stops every process. Each app first finishes the requests it has in

@@ -41,6 +41,10 @@ struct Report {
     /// Requests left out of `logs` (more than the node keeps between reports).
     logs_dropped: u64,
     kv: KvInfo,
+    /// This node's release (`v0.4.0`).
+    version: &'static str,
+    /// Paused by an admin: its apps are stopped.
+    paused: bool,
 }
 
 #[derive(Serialize)]
@@ -55,6 +59,9 @@ struct Answer {
     /// Apps whose live logs someone is watching now.
     #[serde(default)]
     watch: Vec<String>,
+    /// An admin paused this node (in the console).
+    #[serde(default)]
+    paused: bool,
 }
 
 #[derive(Serialize)]
@@ -179,6 +186,8 @@ pub async fn run(node: Arc<Node>, api: String, token: String) {
             logs: Vec::new(),
             logs_dropped: 0,
             kv: KvInfo { write_limit: node.cfg.kv_write_limit },
+            version: store::VERSION,
+            paused: node.supervisor.paused.load(Ordering::SeqCst),
         };
         let mut report = report;
         (report.logs, report.logs_dropped) = history::take();
@@ -197,6 +206,15 @@ pub async fn run(node: Arc<Node>, api: String, token: String) {
         let sent = match sent {
             Ok(answer) => {
                 recent::set_watched(answer.watch);
+                let now = node.supervisor.paused.load(Ordering::SeqCst);
+                if answer.paused && !now {
+                    log(Event::Info, "-", "paused from the console: stopping every app, starting none");
+                    let n = node.clone();
+                    tokio::spawn(async move { n.supervisor.pause(&n.apps).await });
+                } else if !answer.paused && now {
+                    log(Event::Info, "-", "resumed from the console: apps start on their next request");
+                    node.supervisor.resume();
+                }
                 Ok(())
             }
             // The minutes wait for the next report; live logs are just lost.

@@ -48,6 +48,7 @@ async fn deliver(node: &Node, name: &str, req: ObjReq) -> Result<ObjResp, String
             Ensured::Ready { .. } => {}
             Ensured::Gone => return Err(format!("app {name} is gone")),
             Ensured::Stopping => return Err("the node is shutting down".into()),
+            Ensured::Paused => return Err("the node is paused".into()),
             Ensured::Failed(e) => return Err(format!("{name} didn't start: {e}")),
         }
     }
