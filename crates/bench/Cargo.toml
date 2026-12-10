@@ -2,6 +2,7 @@
 name = "bench"
 version = "0.0.1"
 edition = "2021"
+license = "AGPL-3.0-only"
 description = "dod-bench: benchmarks the node with real apps, per framework and per number of apps"
 
 [[bin]]

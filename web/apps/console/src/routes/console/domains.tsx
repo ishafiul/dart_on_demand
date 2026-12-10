@@ -198,7 +198,15 @@ function HttpsBadge({ d }: { d: DomainsDto }) {
     case "waiting":
       return <Badge variant="secondary">Getting certificate…</Badge>
     default:
-      return <Badge variant="secondary">Plain HTTP</Badge>
+      // No domain set here: the address itself says, which is HTTPS when
+      // a proxy or tunnel of your own serves it.
+      return d.public_url.startsWith("https://") ? (
+        <Badge variant="outline">
+          {d.managed ? "HTTPS" : "HTTPS, by your proxy"}
+        </Badge>
+      ) : (
+        <Badge variant="secondary">Plain HTTP</Badge>
+      )
   }
 }
 
