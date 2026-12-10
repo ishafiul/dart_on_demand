@@ -39,6 +39,12 @@ pub struct NodeReport {
     /// Whether it's paused now.
     #[serde(default)]
     pub paused: bool,
+    /// It can update itself (installed with the update unit).
+    #[serde(default)]
+    pub can_update: bool,
+    /// How its last update went, like `failed v0.4.0: ...`.
+    #[serde(default)]
+    pub update_status: Option<String>,
 }
 
 /// A node's kv settings.
@@ -117,6 +123,11 @@ pub struct ReportAnswer {
     /// Where apps are reached now (`https://{app}.example.com`), for their
     /// `APP_URL`: changes when an admin sets the apps' domain.
     pub apps_url: Option<String>,
+    /// Update to this release (an admin started it in the console).
+    pub update_to: Option<String>,
+    /// That request's id: a new one for each start, so a failed update is
+    /// tried again when an admin starts it again.
+    pub update_id: Option<String>,
 }
 
 /// An app's requests over a time range, for charts.

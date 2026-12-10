@@ -46,6 +46,9 @@ pub struct Config {
     pub caddy_local_certs: bool,
     pub caddy_http_port: u16,
     pub caddy_https_port: u16,
+    /// `API_RELEASES_REPO` (`owner/name` on GitHub) whose latest release the
+    /// console offers to update to; None with `API_UPDATE_CHECK=off`.
+    pub releases_repo: Option<String>,
 }
 
 fn var(name: &str) -> Option<String> {
@@ -79,6 +82,10 @@ impl Config {
             caddy_local_certs: var("API_CADDY_LOCAL_CERTS").is_some_and(|v| v == "1" || v == "true"),
             caddy_http_port: port("API_CADDY_HTTP_PORT")?,
             caddy_https_port: port("API_CADDY_HTTPS_PORT")?,
+            releases_repo: match var("API_UPDATE_CHECK").as_deref() {
+                Some("off" | "false" | "0") => None,
+                _ => Some(var("API_RELEASES_REPO").unwrap_or_else(|| "ishafiul/dart_on_demand".into())),
+            },
             site_origins,
             app_url: var("API_APP_URL")
                 .map(|v| store::url::AppUrls::parse(&v).map_err(|e| format!("API_APP_URL={e}")))

@@ -1394,3 +1394,58 @@ async fn domains_are_set_by_admins_through_caddy() {
     assert_eq!(s, StatusCode::NOT_FOUND);
     assert_eq!(api.call(Method::GET, "/.well-known/dod-check/nope", None, Body::empty(), "").await.0, StatusCode::NOT_FOUND);
 }
+
+#[tokio::test]
+async fn every_machine_updates_with_the_main_one_last() {
+    let (_, state) = fresh().await;
+    let state = state.with_updates(api::updates::UpdateConfig { repo: None, current: "v0.3.0".into() });
+    let dir = tempfile::tempdir().unwrap();
+    let api = Api { router: api::app::router(state.clone()), bucket: Bucket::new(Arc::new(FsStore::open(dir.path()).unwrap())), _dir: dir };
+    let admin = state.users.create(None, CreateUser { email: "admin@example.com".into(), admin: true }).await.unwrap().token;
+    let bob = api.user(&admin, "bob@example.com").await;
+    let mut tokens = Vec::new();
+    for name in ["main", "eu-1", "eu-2"] {
+        let (_, n) = api.send(Method::POST, "/v1/nodes", &admin, json!({ "name": name })).await;
+        tokens.push(n["token"].as_str().unwrap().to_string());
+    }
+    state.nodes.mark_main(&tokens[0]).await.unwrap();
+    let report = |version: &str| json!({ "cores": 2, "idle_timeout_secs": 60, "apps": [], "version": version, "can_update": true });
+    let told = |a: &Value| a["update_to"].as_str().map(str::to_string);
+
+    // Nothing newer known: nothing to start.
+    let (s, u) = api.get("/v1/updates", &admin).await;
+    assert_eq!((s, u["current"].as_str(), u["available"].as_bool()), (StatusCode::OK, Some("v0.3.0"), Some(false)));
+    assert_eq!(api.get("/v1/updates", &bob).await.0, StatusCode::FORBIDDEN);
+    state.updates.set_latest("v0.4.0");
+    assert_eq!(api.get("/v1/updates", &admin).await.1["available"], true);
+    assert_eq!(api.send(Method::POST, "/v1/updates", &admin, json!({ "version": "v0.9.0" })).await.0, StatusCode::BAD_REQUEST);
+    assert_eq!(api.send(Method::POST, "/v1/updates", &bob, json!({ "version": "v0.4.0" })).await.0, StatusCode::FORBIDDEN);
+
+    // Before an update starts, nobody is told.
+    for t in &tokens {
+        assert_eq!(told(&api.send(Method::POST, "/v1/node/report", t, report("v0.3.0")).await.1), None);
+    }
+    let (s, u) = api.send(Method::POST, "/v1/updates", &admin, json!({ "version": "v0.4.0" })).await;
+    assert_eq!((s, u["target"].as_str()), (StatusCode::OK, Some("v0.4.0")), "{u}");
+
+    // Joined machines first; the main one waits for them.
+    let (_, a) = api.send(Method::POST, "/v1/node/report", &tokens[1], report("v0.3.0")).await;
+    assert_eq!(told(&a).as_deref(), Some("v0.4.0"));
+    assert!(a["update_id"].as_str().is_some_and(|id| !id.is_empty()));
+    assert_eq!(told(&api.send(Method::POST, "/v1/node/report", &tokens[0], report("v0.3.0")).await.1), None, "eu-1 and eu-2 aren't done");
+    api.send(Method::POST, "/v1/node/report", &tokens[1], report("v0.4.0")).await;
+    assert_eq!(told(&api.send(Method::POST, "/v1/node/report", &tokens[0], report("v0.3.0")).await.1), None, "eu-2 isn't done");
+    let (_, a) = api.send(Method::POST, "/v1/node/report", &tokens[2], report("v0.4.0")).await;
+    assert_eq!(told(&a), None, "never to the release it runs");
+    assert_eq!(told(&api.send(Method::POST, "/v1/node/report", &tokens[0], report("v0.3.0")).await.1).as_deref(), Some("v0.4.0"));
+    assert_eq!(told(&api.send(Method::POST, "/v1/node/report", &tokens[1], report("v0.5.0")).await.1), None, "never older");
+
+    // The machines' versions and update states show on the fleet page.
+    let (_, nodes) = api.get("/v1/nodes", &admin).await;
+    let eu1 = nodes.as_array().unwrap().iter().find(|n| n["name"] == "eu-1").unwrap();
+    assert_eq!((eu1["live"]["version"].as_str(), eu1["live"]["can_update"].as_bool()), (Some("v0.5.0"), Some(true)));
+
+    // Stopped: nobody is told any more.
+    assert_eq!(api.send(Method::DELETE, "/v1/updates", &admin, json!(null)).await.1["target"], Value::Null);
+    assert_eq!(told(&api.send(Method::POST, "/v1/node/report", &tokens[0], report("v0.3.0")).await.1), None);
+}

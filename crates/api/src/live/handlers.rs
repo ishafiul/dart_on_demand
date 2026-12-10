@@ -36,7 +36,14 @@ pub fn router() -> OpenApiRouter<AppState> {
     responses((status = 200, description = "Kept", body = ReportAnswer), (status = 401, description = "Not a node token", body = ErrorBody)))]
 async fn report(node: AuthNode, State(s): State<AppState>, Json(r): Json<NodeReport>) -> ApiResult<Json<ReportAnswer>> {
     let apps_url = s.site.app_url().map(|u| u.pattern());
-    Ok(Json(ReportAnswer { watch: s.live.ingest(&node.node.name, r).await?, paused: node.node.paused, apps_url }))
+    let update = s.updates.instruction(&node.node, &r.version).await?;
+    Ok(Json(ReportAnswer {
+        watch: s.live.ingest(&node.node.name, r).await?,
+        paused: node.node.paused,
+        apps_url,
+        update_id: update.as_ref().map(|(_, id)| id.clone()),
+        update_to: update.map(|(v, _)| v),
+    }))
 }
 
 /// What builds must be made for: the platform (`linux-x64`) and Dart
