@@ -18,6 +18,7 @@
 - [Postgres](postgres.md): the node's connection pool, so waking up doesn't mean reconnecting
 
 **Working on Dart on Demand**
+- [Contributing](../CONTRIBUTING.md): setup, checks before a pull request, style, licensing
 - [Develop locally](development.md): build, run, and how the code is laid out
 - [Performance](performance.md): how requests stay fast, and the numbers
 - [The node's architecture](../crates/runtime/ARCHITECTURE.md)

@@ -156,3 +156,13 @@ Already have a Shelf, Relic, Dart Frog, Dox, dart_orpc or Serverpod app? Usually
 ## Docs
 
 Everything else is in [docs/](docs/README.md): settings, storage, durable objects, accounts, isolation, and how to work on the code.
+
+## Contributing
+
+Bug reports, fixes, docs and examples are welcome: see [Contributing](CONTRIBUTING.md). Report security problems privately, from the repository's **Security** tab.
+
+## License
+
+Dart on Demand is licensed under the [GNU AGPL-3.0](LICENSE): use it freely, including commercially, but if you run a modified version for others, including as a hosted service, you must publish your changes under the same license.
+
+The SDK packages your apps use ([`sdk`](sdk/LICENSE) and [`dod_platform`](dod_platform/LICENSE)) and the [examples](examples/LICENSE) are MIT, so your own apps can use any license.
