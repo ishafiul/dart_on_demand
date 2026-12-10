@@ -2,6 +2,7 @@
 name = "platform"
 version = "0.0.1"
 edition = "2021"
+license = "AGPL-3.0-only"
 description = "What apps reach on their platform socket: key-value stores and durable objects (with alarms and WebSockets), owned by one node at a time and kept in the bucket."
 
 [dependencies]

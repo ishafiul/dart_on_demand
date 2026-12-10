@@ -2,6 +2,7 @@
 name = "nodelog"
 version = "0.0.1"
 edition = "2021"
+license = "AGPL-3.0-only"
 description = "The node's console log lines and number formatting."
 
 [dependencies]

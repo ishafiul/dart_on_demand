@@ -2,6 +2,7 @@
 name = "api"
 version = "0.0.1"
 edition = "2021"
+license = "AGPL-3.0-only"
 description = "The deploy service: accounts, tokens and deploys for dod"
 
 [lib]
