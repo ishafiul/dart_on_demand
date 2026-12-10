@@ -24,6 +24,9 @@ pub struct Node {
     pub cfg: Config,
     pub apps: Registry,
     pub supervisor: Supervisor,
+    /// Where apps are reached, for their `APP_URL`; the deploy service
+    /// changes it when an admin sets the apps' domain.
+    pub app_urls: Arc<std::sync::RwLock<store::url::AppUrls>>,
 }
 
 impl Node {
@@ -56,7 +59,16 @@ impl Node {
             }
             None => Arc::new(DirCatalog { dir: cfg.apps_dir.clone(), defaults: cfg.default_limits.clone() }),
         };
-        let launcher: Box<dyn Launcher> = Box::new(DartAot::new(&cfg)?);
+        let aot = DartAot::new(&cfg)?;
+        let app_urls = aot.public_url.clone();
+        // Said by the deploy service before this node stopped.
+        if let Some(u) = std::fs::read_to_string(apps_url_file(&cfg.data_dir))
+            .ok()
+            .and_then(|t| store::url::AppUrls::parse(t.trim()).ok())
+        {
+            *app_urls.write().unwrap() = u;
+        }
+        let launcher: Box<dyn Launcher> = Box::new(aot);
         let supervisor = Supervisor {
             launcher,
             catalog: catalog.clone(),
@@ -83,7 +95,7 @@ impl Node {
             supervisor.paused.store(true, std::sync::atomic::Ordering::SeqCst);
             log(Event::Info, "-", "paused from the console before it stopped: starting no apps until resumed");
         }
-        Ok(Node { apps: Registry::new(catalog), supervisor, cfg })
+        Ok(Node { apps: Registry::new(catalog), supervisor, cfg, app_urls })
     }
 
     /// Keeps whether the node is paused in RUNTIME_DATA, for its next start.
@@ -91,6 +103,27 @@ impl Node {
         let f = paused_file(&self.cfg.data_dir);
         let r = if paused { std::fs::create_dir_all(&self.cfg.data_dir).and_then(|_| std::fs::write(&f, "paused\n")) } else { std::fs::remove_file(&f).or_else(|e| if e.kind() == std::io::ErrorKind::NotFound { Ok(()) } else { Err(e) }) };
         if let Err(e) = r {
+            log(Event::Warn, "-", format!("{}: {e}", f.display()));
+        }
+    }
+}
+
+fn apps_url_file(data_dir: &std::path::Path) -> std::path::PathBuf {
+    data_dir.join("apps-url")
+}
+
+impl Node {
+    /// The deploy service says where apps are reached now: apps started from
+    /// now on get it as `APP_URL`, and so does this node after a restart.
+    pub fn set_apps_url(&self, pattern: &str) {
+        let Ok(u) = store::url::AppUrls::parse(pattern) else { return };
+        if *self.app_urls.read().unwrap() == u {
+            return;
+        }
+        log(Event::Info, "-", format!("apps are reached at {} now (set in the console); running apps get it at their next start", u.pattern()));
+        *self.app_urls.write().unwrap() = u;
+        let f = apps_url_file(&self.cfg.data_dir);
+        if let Err(e) = std::fs::create_dir_all(&self.cfg.data_dir).and_then(|_| std::fs::write(&f, format!("{pattern}\n"))) {
             log(Event::Warn, "-", format!("{}: {e}", f.display()));
         }
     }

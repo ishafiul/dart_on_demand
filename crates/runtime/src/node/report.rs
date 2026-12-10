@@ -62,6 +62,9 @@ struct Answer {
     /// An admin paused this node (in the console).
     #[serde(default)]
     paused: bool,
+    /// Where apps are reached now, with `{app}`.
+    #[serde(default)]
+    apps_url: Option<String>,
 }
 
 #[derive(Serialize)]
@@ -206,6 +209,9 @@ pub async fn run(node: Arc<Node>, api: String, token: String) {
         let sent = match sent {
             Ok(answer) => {
                 recent::set_watched(answer.watch);
+                if let Some(u) = &answer.apps_url {
+                    node.set_apps_url(u);
+                }
                 let now = node.supervisor.paused.load(Ordering::SeqCst);
                 if answer.paused && !now {
                     log(Event::Info, "-", "paused from the console: stopping every app, starting none");
