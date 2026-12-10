@@ -45,6 +45,10 @@ struct Report {
     version: &'static str,
     /// Paused by an admin: its apps are stopped.
     paused: bool,
+    /// It updates itself when told (RUNTIME_UPDATE_FILE).
+    can_update: bool,
+    /// How its last update went, from the update unit.
+    update_status: Option<String>,
 }
 
 #[derive(Serialize)]
@@ -65,6 +69,11 @@ struct Answer {
     /// Where apps are reached now, with `{app}`.
     #[serde(default)]
     apps_url: Option<String>,
+    /// Update to this release, and that request's id.
+    #[serde(default)]
+    update_to: Option<String>,
+    #[serde(default)]
+    update_id: Option<String>,
 }
 
 #[derive(Serialize)]
@@ -191,6 +200,8 @@ pub async fn run(node: Arc<Node>, api: String, token: String) {
             kv: KvInfo { write_limit: node.cfg.kv_write_limit },
             version: store::VERSION,
             paused: node.supervisor.paused.load(Ordering::SeqCst),
+            can_update: node.cfg.update_file.is_some(),
+            update_status: node.cfg.update_file.as_deref().and_then(update_status),
         };
         let mut report = report;
         (report.logs, report.logs_dropped) = history::take();
@@ -211,6 +222,9 @@ pub async fn run(node: Arc<Node>, api: String, token: String) {
                 recent::set_watched(answer.watch);
                 if let Some(u) = &answer.apps_url {
                     node.set_apps_url(u);
+                }
+                if let (Some(v), Some(id), Some(file)) = (&answer.update_to, &answer.update_id, &node.cfg.update_file) {
+                    request_update(file, v, id);
                 }
                 let now = node.supervisor.paused.load(Ordering::SeqCst);
                 if answer.paused && !now {
@@ -249,5 +263,52 @@ pub async fn run(node: Arc<Node>, api: String, token: String) {
             }
             Err(_) => {}
         }
+    }
+}
+
+/// The update unit's word on the last update, kept next to the request
+/// file (`update-status`): `updating v0.4.0`, `updated v0.4.0` or
+/// `failed v0.4.0: <why>`.
+fn update_status(request: &std::path::Path) -> Option<String> {
+    let text = std::fs::read_to_string(request.with_file_name("update-status")).ok()?;
+    let line = text.lines().next()?.trim();
+    (!line.is_empty()).then(|| line.chars().take(300).collect())
+}
+
+/// Asks the update unit to install `version`, once per request: written
+/// only when it's a new one, since writing it is what starts the unit.
+fn request_update(file: &std::path::Path, version: &str, id: &str) {
+    let want = format!("{version} {id}\n");
+    if std::fs::read_to_string(file).is_ok_and(|have| have == want) {
+        return;
+    }
+    match std::fs::write(file, &want) {
+        Ok(()) => log(Event::Info, "-", format!("updating to {version}, as asked in the console: the installer runs now, then this node restarts")),
+        Err(e) => log(Event::Warn, "-", format!("can't ask for the update to {version}: {}: {e}", file.display())),
+    }
+}
+
+#[cfg(test)]
+mod update_tests {
+    use super::*;
+
+    #[test]
+    fn asks_once_per_request_and_reads_the_status() {
+        let dir = std::env::temp_dir().join(format!("dod-update-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let file = dir.join("update-request");
+        request_update(&file, "v0.4.0", "t1");
+        assert_eq!(std::fs::read_to_string(&file).unwrap(), "v0.4.0 t1\n");
+        let written = std::fs::metadata(&file).unwrap().modified().unwrap();
+        std::thread::sleep(std::time::Duration::from_millis(20));
+        request_update(&file, "v0.4.0", "t1");
+        assert_eq!(std::fs::metadata(&file).unwrap().modified().unwrap(), written, "the same request isn't written again");
+        request_update(&file, "v0.4.0", "t2");
+        assert_eq!(std::fs::read_to_string(&file).unwrap(), "v0.4.0 t2\n", "started again: asked again");
+
+        assert_eq!(update_status(&file), None);
+        std::fs::write(dir.join("update-status"), "failed v0.4.0: no network\nmore\n").unwrap();
+        assert_eq!(update_status(&file).as_deref(), Some("failed v0.4.0: no network"));
+        let _ = std::fs::remove_dir_all(&dir);
     }
 }

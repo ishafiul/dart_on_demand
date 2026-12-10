@@ -40,6 +40,10 @@ pub struct Config {
     pub api: Option<String>,
     /// RUNTIME_NODE_TOKEN: this node's token there (`api node add`).
     pub node_token: Option<String>,
+    /// RUNTIME_UPDATE_FILE: where this node writes the release the console
+    /// asks it to update to; a root-owned systemd unit from the installer
+    /// watches it and runs the installer. None: it can't update itself.
+    pub update_file: Option<PathBuf>,
     /// Where app processes put their Unix sockets: a private folder (0700).
     /// Under systemd, inside its RuntimeDirectory (`/run/dod-node`).
     pub socket_dir: PathBuf,
@@ -257,6 +261,7 @@ impl Config {
             deploy_poll: env_secs("RUNTIME_DEPLOY_POLL", 1.0),
             api: std::env::var("RUNTIME_API").ok().filter(|v| !v.is_empty()),
             node_token: std::env::var("RUNTIME_NODE_TOKEN").ok().filter(|v| !v.is_empty()),
+            update_file: std::env::var("RUNTIME_UPDATE_FILE").ok().filter(|v| !v.is_empty()).map(PathBuf::from),
             // Short path: Unix socket paths are limited to ~104 bytes on macOS.
             socket_dir: match std::env::var("RUNTIME_DIRECTORY").ok().and_then(|d| d.split(':').next().map(str::to_string)) {
                 Some(d) if !d.is_empty() => PathBuf::from(d).join("apps"),
