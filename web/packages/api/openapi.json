@@ -1410,6 +1410,42 @@
         ]
       }
     },
+    "/v1/node/env-key": {
+      "get": {
+        "tags": [
+          "nodes"
+        ],
+        "summary": "For nodes (node token): the key that opens app secrets sealed in the\nbucket. A node fetches it once and keeps it, so it starts apps with\nsecrets while this service is down.",
+        "operationId": "node_env_key",
+        "responses": {
+          "200": {
+            "description": "OK",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/EnvKey"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Not signed in, or the token is invalid",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "node_token": []
+          }
+        ]
+      }
+    },
     "/v1/node/report": {
       "post": {
         "tags": [
@@ -3770,6 +3806,19 @@
             "items": {
               "$ref": "#/components/schemas/EnvVar"
             }
+          }
+        }
+      },
+      "EnvKey": {
+        "type": "object",
+        "description": "`GET /v1/node/env-key`.",
+        "required": [
+          "key"
+        ],
+        "properties": {
+          "key": {
+            "type": "string",
+            "description": "64 hex digits."
           }
         }
       },

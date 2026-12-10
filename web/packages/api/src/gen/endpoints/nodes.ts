@@ -31,6 +31,7 @@ import type {
 import {
   Changes,
   CreatedNode,
+  EnvKey,
   NodeConfig,
   NodeDto,
   NodeEnv,
@@ -624,6 +625,196 @@ export function useNodeConfigSuspense<TData = Awaited<ReturnType<typeof nodeConf
  ):  UseSuspenseQueryResult<TData, TError> & { queryKey: DataTag<QueryKey, TData, TError> } {
 
   const queryOptions = getNodeConfigSuspenseQueryOptions(options)
+
+  const query = useSuspenseQuery(queryOptions, queryClient) as  UseSuspenseQueryResult<TData, TError> & { queryKey: DataTag<QueryKey, TData, TError> };
+
+  return withQueryKey(query, queryOptions.queryKey);
+}
+
+
+
+
+
+
+export const getNodeEnvKeyUrl = () => {
+
+
+
+
+  return `/v1/node/env-key`
+}
+
+/**
+ * @summary For nodes (node token): the key that opens app secrets sealed in the
+bucket. A node fetches it once and keeps it, so it starts apps with
+secrets while this service is down.
+ */
+export const nodeEnvKey = async ( options?: Parameters<typeof apiFetch>[1]): Promise<EnvKey> => {
+
+  return apiFetch<EnvKey>(getNodeEnvKeyUrl(),
+  {
+    ...options,
+    method: 'GET'
+
+    ,
+    schema: EnvKey
+  }
+);}
+
+
+
+
+
+export const getNodeEnvKeyQueryKey = () => {
+    return [
+    `/v1/node/env-key`
+    ] as const;
+    }
+
+
+export const getNodeEnvKeyQueryOptions = <TData = Awaited<ReturnType<typeof nodeEnvKey>>, TError = ErrorType<ErrorBody>>( options?: { query?:Partial<UseQueryOptions<Awaited<ReturnType<typeof nodeEnvKey>>, TError, TData>>, request?: SecondParameter<typeof apiFetch>}
+) => {
+
+const {query: queryOptions, request: requestOptions} = options ?? {};
+
+  const queryKey =  queryOptions?.queryKey ?? getNodeEnvKeyQueryKey();
+
+
+
+    const queryFn: QueryFunction<Awaited<ReturnType<typeof nodeEnvKey>>> = ({ signal }) => nodeEnvKey({ signal, ...requestOptions });
+
+
+
+
+
+   return  { queryKey, queryFn, ...queryOptions} as UseQueryOptions<Awaited<ReturnType<typeof nodeEnvKey>>, TError, TData> & { queryKey: DataTag<QueryKey, TData, TError> }
+}
+
+export type NodeEnvKeyQueryResult = NonNullable<Awaited<ReturnType<typeof nodeEnvKey>>>
+export type NodeEnvKeyQueryError = ErrorType<ErrorBody>
+
+
+/**
+ * @summary For nodes (node token): the key that opens app secrets sealed in the
+bucket. A node fetches it once and keeps it, so it starts apps with
+secrets while this service is down.
+ */
+export function useNodeEnvKey<TData = Awaited<ReturnType<typeof nodeEnvKey>>, TError = ErrorType<ErrorBody>>(
+  options: { query:Partial<UseQueryOptions<Awaited<ReturnType<typeof nodeEnvKey>>, TError, TData>> & Pick<
+        DefinedInitialDataOptions<
+          Awaited<ReturnType<typeof nodeEnvKey>>,
+          TError,
+          Awaited<ReturnType<typeof nodeEnvKey>>
+        > , 'initialData'
+      >, request?: SecondParameter<typeof apiFetch>}
+ , queryClient?: QueryClient
+  ):  DefinedUseQueryResult<TData, TError> & { queryKey: DataTag<QueryKey, TData, TError> }
+/**
+ * @summary For nodes (node token): the key that opens app secrets sealed in the
+bucket. A node fetches it once and keeps it, so it starts apps with
+secrets while this service is down.
+ */
+export function useNodeEnvKey<TData = Awaited<ReturnType<typeof nodeEnvKey>>, TError = ErrorType<ErrorBody>>(
+  options?: { query?:Partial<UseQueryOptions<Awaited<ReturnType<typeof nodeEnvKey>>, TError, TData>> & Pick<
+        UndefinedInitialDataOptions<
+          Awaited<ReturnType<typeof nodeEnvKey>>,
+          TError,
+          Awaited<ReturnType<typeof nodeEnvKey>>
+        > , 'initialData'
+      >, request?: SecondParameter<typeof apiFetch>}
+ , queryClient?: QueryClient
+  ):  UseQueryResult<TData, TError> & { queryKey: DataTag<QueryKey, TData, TError> }
+/**
+ * @summary For nodes (node token): the key that opens app secrets sealed in the
+bucket. A node fetches it once and keeps it, so it starts apps with
+secrets while this service is down.
+ */
+export function useNodeEnvKey<TData = Awaited<ReturnType<typeof nodeEnvKey>>, TError = ErrorType<ErrorBody>>(
+  options?: { query?:Partial<UseQueryOptions<Awaited<ReturnType<typeof nodeEnvKey>>, TError, TData>>, request?: SecondParameter<typeof apiFetch>}
+ , queryClient?: QueryClient
+  ):  UseQueryResult<TData, TError> & { queryKey: DataTag<QueryKey, TData, TError> }
+/**
+ * @summary For nodes (node token): the key that opens app secrets sealed in the
+bucket. A node fetches it once and keeps it, so it starts apps with
+secrets while this service is down.
+ */
+export function useNodeEnvKey<TData = Awaited<ReturnType<typeof nodeEnvKey>>, TError = ErrorType<ErrorBody>>(
+  options?: { query?:Partial<UseQueryOptions<Awaited<ReturnType<typeof nodeEnvKey>>, TError, TData>>, request?: SecondParameter<typeof apiFetch>}
+ , queryClient?: QueryClient
+ ):  UseQueryResult<TData, TError> & { queryKey: DataTag<QueryKey, TData, TError> } {
+
+  const queryOptions = getNodeEnvKeyQueryOptions(options)
+
+  const query = useQuery(queryOptions, queryClient) as  UseQueryResult<TData, TError> & { queryKey: DataTag<QueryKey, TData, TError> };
+
+  return withQueryKey(query, queryOptions.queryKey);
+}
+
+
+
+
+
+
+export const getNodeEnvKeySuspenseQueryOptions = <TData = Awaited<ReturnType<typeof nodeEnvKey>>, TError = ErrorType<ErrorBody>>( options?: { query?:Partial<UseSuspenseQueryOptions<Awaited<ReturnType<typeof nodeEnvKey>>, TError, TData>>, request?: SecondParameter<typeof apiFetch>}
+) => {
+
+const {query: queryOptions, request: requestOptions} = options ?? {};
+
+  const queryKey =  queryOptions?.queryKey ?? getNodeEnvKeyQueryKey();
+
+
+
+    const queryFn: QueryFunction<Awaited<ReturnType<typeof nodeEnvKey>>> = ({ signal }) => nodeEnvKey({ signal, ...requestOptions });
+
+
+
+
+
+   return  queryOptionsBuilder({ queryKey, ...queryOptions, queryFn: queryOptions?.queryFn ?? queryFn}) as UseSuspenseQueryOptions<Awaited<ReturnType<typeof nodeEnvKey>>, TError, TData> & { queryKey: DataTag<QueryKey, TData, TError> } & { throwOnError?: ((this: never, error: TError) => boolean) & { readonly __inferenceOnly: never } }
+}
+
+export type NodeEnvKeySuspenseQueryResult = NonNullable<Awaited<ReturnType<typeof nodeEnvKey>>>
+export type NodeEnvKeySuspenseQueryError = ErrorType<ErrorBody>
+
+
+/**
+ * @summary For nodes (node token): the key that opens app secrets sealed in the
+bucket. A node fetches it once and keeps it, so it starts apps with
+secrets while this service is down.
+ */
+export function useNodeEnvKeySuspense<TData = Awaited<ReturnType<typeof nodeEnvKey>>, TError = ErrorType<ErrorBody>>(
+  options: { query:Partial<UseSuspenseQueryOptions<Awaited<ReturnType<typeof nodeEnvKey>>, TError, TData>>, request?: SecondParameter<typeof apiFetch>}
+ , queryClient?: QueryClient
+  ):  UseSuspenseQueryResult<TData, TError> & { queryKey: DataTag<QueryKey, TData, TError> }
+/**
+ * @summary For nodes (node token): the key that opens app secrets sealed in the
+bucket. A node fetches it once and keeps it, so it starts apps with
+secrets while this service is down.
+ */
+export function useNodeEnvKeySuspense<TData = Awaited<ReturnType<typeof nodeEnvKey>>, TError = ErrorType<ErrorBody>>(
+  options?: { query?:Partial<UseSuspenseQueryOptions<Awaited<ReturnType<typeof nodeEnvKey>>, TError, TData>>, request?: SecondParameter<typeof apiFetch>}
+ , queryClient?: QueryClient
+  ):  UseSuspenseQueryResult<TData, TError> & { queryKey: DataTag<QueryKey, TData, TError> }
+/**
+ * @summary For nodes (node token): the key that opens app secrets sealed in the
+bucket. A node fetches it once and keeps it, so it starts apps with
+secrets while this service is down.
+ */
+export function useNodeEnvKeySuspense<TData = Awaited<ReturnType<typeof nodeEnvKey>>, TError = ErrorType<ErrorBody>>(
+  options?: { query?:Partial<UseSuspenseQueryOptions<Awaited<ReturnType<typeof nodeEnvKey>>, TError, TData>>, request?: SecondParameter<typeof apiFetch>}
+ , queryClient?: QueryClient
+  ):  UseSuspenseQueryResult<TData, TError> & { queryKey: DataTag<QueryKey, TData, TError> }
+/**
+ * @summary For nodes (node token): the key that opens app secrets sealed in the
+bucket. A node fetches it once and keeps it, so it starts apps with
+secrets while this service is down.
+ */
+export function useNodeEnvKeySuspense<TData = Awaited<ReturnType<typeof nodeEnvKey>>, TError = ErrorType<ErrorBody>>(
+  options?: { query?:Partial<UseSuspenseQueryOptions<Awaited<ReturnType<typeof nodeEnvKey>>, TError, TData>>, request?: SecondParameter<typeof apiFetch>}
+ , queryClient?: QueryClient
+ ):  UseSuspenseQueryResult<TData, TError> & { queryKey: DataTag<QueryKey, TData, TError> } {
+
+  const queryOptions = getNodeEnvKeySuspenseQueryOptions(options)
 
   const query = useSuspenseQuery(queryOptions, queryClient) as  UseSuspenseQueryResult<TData, TError> & { queryKey: DataTag<QueryKey, TData, TError> };
 

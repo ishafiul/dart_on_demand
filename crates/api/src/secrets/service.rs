@@ -136,10 +136,19 @@ impl SecretService {
         audit::record(&tx, e).await?;
         tx.commit().await?;
 
-        // Committed: now tell the nodes. If the bucket is down, the values
-        // are saved and the next deploy or env change carries the revision.
+        // Committed: now the bucket, sealed values first, then the revision
+        // that makes nodes restart the app. If the bucket is down, the
+        // values are saved here: the next start of the service seals them
+        // ([`SecretService::seal_missing`]), and the next deploy or env
+        // change carries the revision.
+        let env = self.values(&a).await?;
+        let sealed = self.master.env_key().seal(name, revision as u64, &env);
         let (b, n) = (self.apps.bucket(), name.to_string());
-        let restarting = blocking(move || b.set_secrets(&n, revision as u64)).await?;
+        let restarting = blocking(move || {
+            b.put_env(&n, revision as u64, &sealed)?;
+            b.set_secrets(&n, revision as u64)
+        })
+        .await?;
         if restarting {
             self.apps.changes().changed(name);
         }
@@ -147,19 +156,53 @@ impl SecretService {
         Ok(EnvChanged { app: name.into(), revision, not_set, restarting, vars: self.vars(&a).await? })
     }
 
+    /// The app's env values, decrypted.
+    async fn values(&self, a: &app::Model) -> ApiResult<BTreeMap<String, String>> {
+        let mut env = BTreeMap::new();
+        if let Some(key) = self.key(a).await? {
+            for r in repo::for_app(&self.db, a.id).await? {
+                let v = key.open(&r.name, &r.sealed).map_err(|e| ApiError::Internal(format!("{} {}: {e}", a.name, r.name)))?;
+                env.insert(r.name, v);
+            }
+        }
+        Ok(env)
+    }
+
     /// The app's env values, for a node starting it.
     pub async fn for_node(&self, _node: &AuthNode, name: &str) -> ApiResult<NodeEnv> {
         let a = apps::repo::by_name(&self.db, name)
             .await?
             .ok_or_else(|| ApiError::NotFound(format!("no app named {name} in the deploy service")))?;
-        let mut env = BTreeMap::new();
-        if let Some(key) = self.key(&a).await? {
-            for r in repo::for_app(&self.db, a.id).await? {
-                let v = key.open(&r.name, &r.sealed).map_err(|e| ApiError::Internal(format!("{name} {}: {e}", r.name)))?;
-                env.insert(r.name, v);
-            }
-        }
+        let env = self.values(&a).await?;
         Ok(NodeEnv { app: a.name, revision: a.secrets_rev, env })
+    }
+
+    /// The key nodes open sealed secrets in the bucket with.
+    pub fn env_key(&self, _node: &AuthNode) -> String {
+        self.master.env_key().to_hex()
+    }
+
+    /// Seals into the bucket the secrets of every app that has some and
+    /// whose current revision isn't there yet: secrets set before nodes
+    /// read them from the bucket, or while the bucket was down. Returns how
+    /// many apps it sealed.
+    pub async fn seal_missing(&self) -> ApiResult<usize> {
+        let mut n = 0;
+        for a in repo::with_secrets(&self.db).await? {
+            if a.secrets_rev <= 0 {
+                continue;
+            }
+            let rev = a.secrets_rev as u64;
+            let (b, name) = (self.apps.bucket(), a.name.clone());
+            if blocking(move || b.get_env(&name, rev)).await?.is_some() {
+                continue;
+            }
+            let sealed = self.master.env_key().seal(&a.name, rev, &self.values(&a).await?);
+            let (b, name) = (self.apps.bucket(), a.name.clone());
+            blocking(move || b.put_env(&name, rev, &sealed)).await?;
+            n += 1;
+        }
+        Ok(n)
     }
 }
 
