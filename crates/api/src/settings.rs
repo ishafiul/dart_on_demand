@@ -1,3 +1,6 @@
+//! Server settings changed in the console (domains, the fleet's update
+//! target), kept in the database: one value per key.
+
 use chrono::Utc;
 use sea_orm::sea_query::OnConflict;
 use sea_orm::{ConnectionTrait, DbErr, EntityTrait, Set};

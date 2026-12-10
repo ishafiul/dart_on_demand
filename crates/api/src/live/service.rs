@@ -95,6 +95,8 @@ impl LiveService {
             cpu_percent: r.apps.iter().filter_map(|a| a.cpu_percent).sum(),
             mem_bytes: r.apps.iter().filter_map(|a| a.mem_bytes).sum(),
             paused: r.paused,
+            can_update: r.can_update,
+            update_status: r.update_status.clone(),
         };
         self.nodes.lock().unwrap().insert(node.to_string(), live);
         {

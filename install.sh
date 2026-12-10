@@ -90,6 +90,7 @@
 #   /etc/dod/node.env       this node's token for the deploy service
 #   /var/lib/dod            data: accounts, secrets key, bucket, app data
 #   dod-api, dod-node       the systemd services (and dod-caddy, ports 80 and 443)
+#   dod-update.path         updates this machine when the console's Fleet page asks
 #   dod-server              the deploy service's server commands (bucket move, node add)
 #   dod                     the CLI
 set -euo pipefail
@@ -130,6 +131,8 @@ NODE_PORT=8080
 # the apps firewall lets apps reach this port.
 PG_PORT=8090
 FIREWALL=/usr/local/lib/dod/apps-firewall
+# Run by dod-update.service when the console asks this machine to update.
+UPDATER=/usr/local/lib/dod/update
 # Caddy, from its GitHub releases, checked against its published SHA-512s.
 CADDY_VERSION=2.11.9
 CADDY_SOCKET=/run/dod-caddy/admin.sock
@@ -234,8 +237,9 @@ fi
 
 if [[ "$UNINSTALL" == 1 ]]; then
   say "Removing Dart on Demand"
-  systemctl disable --now dod-node.service dod-api.service dod-caddy.service 2>/dev/null || true
-  rm -f /etc/systemd/system/dod-api.service /etc/systemd/system/dod-node.service /etc/systemd/system/dod-caddy.service
+  systemctl disable --now dod-update.path dod-node.service dod-api.service dod-caddy.service 2>/dev/null || true
+  rm -f /etc/systemd/system/dod-api.service /etc/systemd/system/dod-node.service /etc/systemd/system/dod-caddy.service \
+    /etc/systemd/system/dod-update.path /etc/systemd/system/dod-update.service "$UPDATER"
   systemctl daemon-reload
   rm -f /usr/local/bin/dod /usr/local/bin/dod-server /etc/apparmor.d/dod-bwrap "$FIREWALL"
   nft delete table inet dod_apps 2>/dev/null || true
@@ -578,6 +582,9 @@ env_default RUNTIME_PG_LISTEN "127.0.0.1:$PG_PORT" "The node's Postgres pool, fo
 env_default RUNTIME_APPS_FIREWALL /run/dod-node/firewall \
   "Apps start only once the firewall blocks this machine's own services and cloud metadata for them ($FIREWALL)."
 
+env_default RUNTIME_UPDATE_FILE "$DATA/node/update-request" \
+  "The console's Fleet page updates this machine: the node writes the release here, and dod-update.path installs it."
+
 # Caddy added to a server installed without it (--caddy).
 if [[ "$CADDY" == 1 ]]; then
   [[ -n "$PUBLIC_IP" ]] || PUBLIC_IP="$(public_ip || true)"
@@ -748,6 +755,92 @@ echo "$pid" > "$dir/.firewall.tmp" && mv "$dir/.firewall.tmp" "${RUNTIME_APPS_FI
 SCRIPT
 chmod 755 "$FIREWALL"
 
+# --- updates from the console -----------------------------------------------
+
+# Where this script and its releases come from, baked into the updater.
+repo_slug="${REPO#https://github.com/}"
+repo_slug="${repo_slug%.git}"
+[[ "$REPO" == https://github.com/* ]] || repo_slug=""
+mkdir -p "$(dirname "$UPDATER")"
+updater_tmp="$(mktemp "$(dirname "$UPDATER")/.update.XXXXXX")"
+cat > "$updater_tmp" <<EOF
+#!/usr/bin/env bash
+# Updates Dart on Demand to the release asked for on the console's Fleet
+# page. Run as root by dod-update.service when the node writes the request
+# file. It installs only an official release newer than this machine's,
+# with that release's own installer, so the request (which the dod user
+# writes) can't make it run anything else.
+set -uo pipefail
+REQUEST=$DATA/node/update-request
+STATUS_DIR=$DATA/node
+REPO_SLUG=$repo_slug
+RELEASES=$RELEASES
+PREFIX=$PREFIX
+EOF
+cat >> "$updater_tmp" <<'EOF'
+# What the node reports to the console. Written through a new file: the
+# folder belongs to the dod user, who could leave a link at a fixed name.
+status() {
+  local t
+  t="$(mktemp "$STATUS_DIR/.update-status.XXXXXX")" || return
+  printf '%s
+' "$1" > "$t" && chmod 644 "$t" && mv -f "$t" "$STATUS_DIR/update-status"
+}
+[[ -f "$REQUEST" && ! -L "$REQUEST" ]] || exit 0
+read -r tag _ < "$REQUEST" || exit 0
+[[ "$tag" =~ ^v([0-9]+)\.([0-9]+)\.([0-9]+)$ ]] || { status "failed: $tag isn't a release"; exit 1; }
+want=("${BASH_REMATCH[1]}" "${BASH_REMATCH[2]}" "${BASH_REMATCH[3]}")
+have="$("$PREFIX/current/bin/runtime" --version 2>/dev/null | grep -oE 'v[0-9]+\.[0-9]+\.[0-9]+' | head -1)"
+if [[ "$have" =~ ^v([0-9]+)\.([0-9]+)\.([0-9]+)$ ]]; then
+  newer=0
+  for i in 0 1 2; do
+    a="${want[$i]}"; b="${BASH_REMATCH[$((i + 1))]}"
+    if (( a > b )); then newer=1; break; elif (( a < b )); then break; fi
+  done
+  [[ "$newer" == 1 ]] || { status "updated $have"; exit 0; }
+fi
+[[ -n "$REPO_SLUG" ]] || { status "failed $tag: installed from a repository that isn't on GitHub; update with the installer"; exit 1; }
+status "updating $tag"
+tmp="$(mktemp -d)"
+trap 'rm -rf "$tmp"' EXIT
+if ! curl -fsSL --retry 3 -o "$tmp/install.sh" "https://raw.githubusercontent.com/$REPO_SLUG/$tag/install.sh"; then
+  status "failed $tag: can't download its installer"
+  exit 1
+fi
+if DOD_RELEASES="$RELEASES" bash "$tmp/install.sh" --version "$tag" > "$tmp/log" 2>&1; then
+  cat "$tmp/log"
+  status "updated $tag"
+else
+  cat "$tmp/log"
+  why="$(sed 's/\x1b\[[0-9;]*m//g' "$tmp/log" | grep -m1 '^error:' || tail -n 1 "$tmp/log")"
+  status "failed $tag: ${why#error: }"
+  exit 1
+fi
+EOF
+chmod 755 "$updater_tmp"
+# A new file, not a rewrite: this may run inside the updater it replaces.
+mv -f "$updater_tmp" "$UPDATER"
+cat > /etc/systemd/system/dod-update.service <<EOF
+[Unit]
+Description=Updates Dart on Demand to the release asked for in the console
+
+[Service]
+Type=oneshot
+ExecStart=$UPDATER
+TimeoutStartSec=30min
+EOF
+cat > /etc/systemd/system/dod-update.path <<EOF
+[Unit]
+Description=Watches for updates asked for on the Dart on Demand console's Fleet page
+
+[Path]
+PathChanged=$DATA/node/update-request
+Unit=dod-update.service
+
+[Install]
+WantedBy=multi-user.target
+EOF
+
 # --- this node's token ------------------------------------------------------
 
 if [[ ! -f "$ETC/node.env" && "$NODE_ONLY" == 0 ]]; then
@@ -897,6 +990,7 @@ else
   systemctl enable -q dod-node.service
 fi
 systemctl restart dod-node.service
+systemctl enable -q --now dod-update.path
 sleep 1
 systemctl is-active -q dod-node.service || die "dod-node didn't start: journalctl -u dod-node -n 50"
 

@@ -2845,6 +2845,140 @@
         ]
       }
     },
+    "/v1/updates": {
+      "get": {
+        "tags": [
+          "updates"
+        ],
+        "summary": "This server's release, the latest one, and the update in progress (admins).",
+        "operationId": "get_updates",
+        "responses": {
+          "200": {
+            "description": "OK",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/UpdatesDto"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Not an admin",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "token": []
+          }
+        ]
+      },
+      "post": {
+        "tags": [
+          "updates"
+        ],
+        "summary": "Update every machine to the latest release (admins): machines that joined\nfirst, then this server's. Each restarts its apps once.",
+        "operationId": "start_update",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/StartUpdate"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "description": "Started",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/UpdatesDto"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "Not the latest release",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Not an admin",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "Nothing newer",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "token": []
+          }
+        ]
+      },
+      "delete": {
+        "tags": [
+          "updates"
+        ],
+        "summary": "Stop telling machines to update (admins). One already updating finishes.",
+        "operationId": "stop_update",
+        "responses": {
+          "200": {
+            "description": "Stopped",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/UpdatesDto"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Not an admin",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "token": []
+          }
+        ]
+      }
+    },
     "/v1/users": {
       "get": {
         "tags": [
@@ -4821,7 +4955,8 @@
           "apps_running",
           "cpu_percent",
           "mem_bytes",
-          "paused"
+          "paused",
+          "can_update"
         ],
         "properties": {
           "apps": {
@@ -4834,6 +4969,10 @@
             "type": "integer",
             "format": "int32",
             "minimum": 0
+          },
+          "can_update": {
+            "type": "boolean",
+            "description": "It updates itself when told (installed with the update unit)."
           },
           "cores": {
             "type": "integer",
@@ -4869,6 +5008,13 @@
             "type": "string",
             "description": "`linux-x64`, `macos-arm64`."
           },
+          "update_status": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "How its last update went: `updating v0.4.0`, `updated v0.4.0`, or\n`failed v0.4.0: <why>`."
+          },
           "version": {
             "type": "string",
             "description": "Its release, like `v0.4.0`; empty from older nodes."
@@ -4889,6 +5035,10 @@
             "items": {
               "$ref": "#/components/schemas/AppReport"
             }
+          },
+          "can_update": {
+            "type": "boolean",
+            "description": "It can update itself (installed with the update unit)."
           },
           "cores": {
             "type": "integer",
@@ -4956,6 +5106,13 @@
           "target": {
             "type": "string",
             "description": "The platform builds must be made for, like `linux-x64`; empty from\nnodes older than this field."
+          },
+          "update_status": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "How its last update went, like `failed v0.4.0: ...`."
           },
           "version": {
             "type": "string",
@@ -5038,6 +5195,20 @@
           "paused": {
             "type": "boolean",
             "description": "An admin paused this node: stop every app and serve none."
+          },
+          "update_id": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "That request's id: a new one for each start, so a failed update is\ntried again when an admin starts it again."
+          },
+          "update_to": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "Update to this release (an admin started it in the console)."
           },
           "watch": {
             "type": "array",
@@ -5281,6 +5452,19 @@
           },
           "password": {
             "type": "string"
+          }
+        }
+      },
+      "StartUpdate": {
+        "type": "object",
+        "description": "`POST /v1/updates`.",
+        "required": [
+          "version"
+        ],
+        "properties": {
+          "version": {
+            "type": "string",
+            "description": "The release to update to: the latest one."
           }
         }
       },
@@ -5658,6 +5842,59 @@
               "null"
             ],
             "description": "Make them an admin, or not. The last admin stays one."
+          }
+        }
+      },
+      "UpdatesDto": {
+        "type": "object",
+        "description": "`GET /v1/updates`: this server's release, the latest one, and the\nupdate in progress.",
+        "required": [
+          "current",
+          "available"
+        ],
+        "properties": {
+          "available": {
+            "type": "boolean",
+            "description": "`latest` is newer than `current`."
+          },
+          "check_error": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "Why the last check failed."
+          },
+          "checked_at": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "format": "date-time"
+          },
+          "current": {
+            "type": "string",
+            "description": "The release this deploy service runs, like `v0.3.0` (`0.0.1-dev` for\na development build)."
+          },
+          "latest": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "The latest release, once checked; none while checks are off."
+          },
+          "target": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "The release every machine is being updated to."
+          },
+          "target_set_at": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "format": "date-time"
           }
         }
       },

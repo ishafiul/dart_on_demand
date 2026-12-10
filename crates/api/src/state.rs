@@ -32,6 +32,8 @@ pub struct AppState {
     pub site: crate::site::Site,
     /// The domains and HTTPS, through Caddy.
     pub domains: crate::domains::DomainService,
+    /// Updating every machine to the latest release.
+    pub updates: crate::updates::UpdateService,
 }
 
 impl AppState {
@@ -54,7 +56,10 @@ impl AppState {
         let kv = crate::kv::KvService::new(bucket.clone());
         let apps = AppService::new(db.clone(), bucket, teams.clone(), tmp_dir, max_build, site.clone());
         let users = UserService::new(db.clone(), login.clone());
+        let live = crate::live::LiveService::new(db.clone(), apps.clone());
+        let updates = crate::updates::UpdateService::new(db.clone(), live.clone(), Default::default());
         AppState {
+            updates,
             setup: crate::setup::SetupService::new(users.clone()),
             users,
             login,
@@ -70,7 +75,7 @@ impl AppState {
                 },
             ),
             secrets: SecretService::new(db.clone(), master, apps.clone()),
-            live: crate::live::LiveService::new(db, apps.clone()),
+            live,
             apps,
             teams,
             kv,
@@ -89,6 +94,12 @@ impl AppState {
     /// Where apps are stored, for the console and nodes that join.
     pub fn with_fleet(mut self, fleet: crate::nodes::Fleet) -> AppState {
         self.nodes = self.nodes.with_fleet(fleet);
+        self
+    }
+
+    /// Where the latest release is checked, and this service's own.
+    pub fn with_updates(mut self, cfg: crate::updates::UpdateConfig) -> AppState {
+        self.updates = self.updates.with_config(cfg);
         self
     }
 

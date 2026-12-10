@@ -22,6 +22,7 @@ export const CreatedNode = zod.object({
   "live": zod.union([zod.object({
   "apps": zod.int().min(createdNodeOneLiveOneAppsMin).describe('Apps it knows of, and how many of them run now.'),
   "apps_running": zod.int().min(createdNodeOneLiveOneAppsRunningMin),
+  "can_update": zod.boolean().describe('It updates itself when told (installed with the update unit).'),
   "cores": zod.int().min(createdNodeOneLiveOneCoresMin),
   "cpu_percent": zod.number().describe('All its apps together; per core (200 = two cores).'),
   "dart": zod.string(),
@@ -30,6 +31,7 @@ export const CreatedNode = zod.object({
   "paused": zod.boolean().describe('Whether the node itself says it\'s paused (it follows within seconds).'),
   "reported_at": zod.iso.datetime({"offset":true}),
   "target": zod.string().describe('`linux-x64`, `macos-arm64`.'),
+  "update_status": zod.string().nullish().describe('How its last update went: `updating v0.4.0`, `updated v0.4.0`, or\n`failed v0.4.0: <why>`.'),
   "version": zod.string().describe('Its release, like `v0.4.0`; empty from older nodes.')
 }).describe('What it said in its last report, if it reported since the deploy\nservice started.'),zod.null()]).optional(),
   "main": zod.boolean().describe('The node on the deploy service\'s own machine: it can\'t be paused or\nremoved.'),

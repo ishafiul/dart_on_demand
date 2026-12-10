@@ -46,6 +46,11 @@ pub struct NodeLive {
     pub mem_bytes: u64,
     /// Whether the node itself says it's paused (it follows within seconds).
     pub paused: bool,
+    /// It updates itself when told (installed with the update unit).
+    pub can_update: bool,
+    /// How its last update went: `updating v0.4.0`, `updated v0.4.0`, or
+    /// `failed v0.4.0: <why>`.
+    pub update_status: Option<String>,
 }
 
 /// `PATCH /v1/nodes/{name}`.

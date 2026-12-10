@@ -133,6 +133,8 @@ How it works:
 | `API_APP_URL` | none | where apps are reached, with `{app}` (`https://{app}.example.com`), so a deploy prints the app's address |
 | `API_CADDY_ADMIN` | none | Caddy's admin socket (the installer sets `/run/dod-caddy/admin.sock`). Set, Caddy serves ports 80 and 443, and admins set the domains in the console (**Domains**): those then replace `API_PUBLIC_URL` and `API_APP_URL`, which stay the addresses without a domain (see [Domains and HTTPS](install.md#domains-and-https)) |
 | `API_PUBLIC_IP` | none | the server's public IP, shown on the Domains page for DNS records |
+| `API_UPDATE_CHECK` | on | `off` stops checking GitHub for the latest release, which the Fleet page offers to update every machine to |
+| `API_RELEASES_REPO` | `ishafiul/dart_on_demand` | the GitHub repository (`owner/name`) whose latest release is checked |
 | `API_NODE_ADDR` | `127.0.0.1:8080` | this machine's node, where Caddy sends apps' requests |
 | `API_CADDY_LOCAL_CERTS`, `API_CADDY_HTTP_PORT`, `API_CADDY_HTTPS_PORT` | off, 80, 443 | for trying Caddy on a machine the internet can't reach: certificates from Caddy's own authority, and other ports |
 | `DATABASE_URL` | `sqlite://.data/api.db?mode=rwc` | accounts, teams, tokens, audit log |

@@ -19,7 +19,6 @@
 pub mod caddy;
 mod handlers;
 pub mod model;
-mod repo;
 mod service;
 
 pub use handlers::{router, web_router};

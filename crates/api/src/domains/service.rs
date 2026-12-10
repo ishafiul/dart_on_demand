@@ -8,7 +8,7 @@ use store::url::AppUrls;
 
 use super::caddy::{caddyfile, Caddy, Plan};
 use super::model::{DomainsDto, HttpsStatus, UpdateDomains};
-use super::repo;
+use crate::settings as repo;
 use crate::audit::{self, Event};
 use crate::auth::AuthUser;
 use crate::error::{blocking, ApiError, ApiResult};
