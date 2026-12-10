@@ -69,7 +69,7 @@ Measured on an M4 Mac and in a Linux test server. Details in [Performance](docs/
 - ✅ First run in the browser: the installer prints a link to create your admin, no terminal commands
 - ✅ A web console: your apps, versions, logs, charts, secrets, storage and tokens
 - ✅ People and teams in the console: invite people, make admins, add team members and owners, reset passwords
-- ✅ A fleet in two commands: install the first server on a bucket, then each new machine joins with one command from the Fleet page, which shows every machine's status, apps, CPU and memory, and pauses or resumes them
+- ✅ A fleet in two commands: install the first server on a bucket, then each new machine joins with one command from the Fleet page, which shows every machine's status, apps, CPU and memory, pauses or resumes them, and updates every machine to the latest release with one button (the main server last)
 - ✅ Apps in a folder on one server, or in any S3-compatible bucket (RustFS, Cloudflare R2, AWS S3) shared by several: install on it from the start, or move there with one command
 - ✅ Browser sign-in for the CLI (like `gh` or `wrangler`)
 - ✅ Tokens for CI, with only the permissions you give them

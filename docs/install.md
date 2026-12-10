@@ -156,6 +156,22 @@ Deploys, rollbacks and pausing wait for it.
 
 `dod node list`, `dod node pause <name>` and `dod node resume <name>` do the same from the CLI.
 
+## Updates
+
+The **Fleet** page shows the release this server runs and, when there's a newer one, **Update every machine to v…**. The deploy service checks GitHub for the latest release every 6 hours.
+
+When you start an update:
+
+1. Each machine that joined hears about it within seconds, in the answer to its regular report. Its node writes the release into `/var/lib/dod/node/update-request`.
+2. A root-owned systemd unit watching that file (`dod-update.path`, from the installer) runs that release's own installer with `--version`. That's the same as running it by hand, with the same checks against the release's checksums. The machine restarts its node, so its apps restart once.
+3. Once every other online machine runs the new release, this server's machine goes last. That restarts the deploy service and the console, which reconnects by itself.
+
+Each machine shows its state on the page: *Update queued*, *Updating…*, or the reason it failed (for example, it couldn't download the release). Machines that are offline update when they're back. **Stop updating** stops telling machines to start; one already updating finishes. To retry failed machines, start the update again.
+
+The unit only installs an official release (`vX.Y.Z`) newer than the one installed, from this project's GitHub repository. So the request file, which the `dod` user writes, can't make it install anything else or go back to an older release. To roll back, use the installer with `--version` by hand. Logs: `journalctl -u dod-update`.
+
+Machines installed before this feature have no update unit, and show *Update by hand*: run the installer on them once, and from then on they update from the console. `API_UPDATE_CHECK=off` turns the check off, and `API_RELEASES_REPO=owner/name` checks a fork's releases instead.
+
 ## Your first deploy
 
 On your own computer, get `dod` from the latest release (`macos-arm64`, `macos-x64`, `linux-x64` or `linux-arm64`):
@@ -180,7 +196,7 @@ cd my_server && dod deploy                     # prints the app's address when i
 - **Add people:** in the console, under **Users** (admins). Teams are under **Teams**. See [Accounts, teams and the console](accounts.md).
 - **Logs:** `journalctl -u dod-api -u dod-node -u dod-caddy -f`.
 - **Change settings:** edit `/etc/dod/dod.env`, then `sudo systemctl restart dod-api dod-node`. Every setting is in [Settings](settings.md).
-- **Update:** run the installer again: it installs the latest release. Settings and data stay. `--version v0.4.0` installs a given one, older ones included.
+- **Update:** from the console's **Fleet** page, or run the installer again on each machine (see [Updates](#updates)). Settings and data stay. `--version v0.4.0` installs a given release, older ones included.
 - **Which version:** `dod-server --version`, or `readlink /opt/dod/current`.
 - **Roll back the install:** the last three releases are in `/opt/dod/releases`. Point `/opt/dod/current` at an older one and restart the services, or run the installer with `--version`.
 - **Moving from a source install:** run the installer without `--from-source`. `/opt/dod/toolchain` and `/opt/dod/src` aren't used after that; remove them to free a few GB.
@@ -199,6 +215,7 @@ cd my_server && dod deploy                     # prints the app's address when i
 | `/opt/dod/src` | the source, with `--from-source` |
 | `/usr/local/bin/dod-server` | the deploy service's server commands: `bucket move`, `node add`, `app adopt` (`dod-server --help`) |
 | `/usr/local/bin/dod` | the CLI |
+| `/usr/local/lib/dod/update` | run by `dod-update.service` when the console asks this machine to update |
 
 ## Sandbox
 
