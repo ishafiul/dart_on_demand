@@ -117,11 +117,20 @@ async fn run(cmd: Cmd) -> Result<(), String> {
             true => Some(store::blob::S3Config::from_env_prefixed("")?),
             false => None,
         },
-        apps_url: cfg.app_url.as_ref().map(|u| u.pattern().to_string()),
-        public_url: cfg.public_url.clone(),
     };
     let state = AppState::new(db, bucket, master, cfg.tmp_dir.clone(), cfg.max_build, &cfg.public_url, cfg.app_url.clone())
         .with_fleet(fleet)
+        .with_domains(api::domains::DomainConfig {
+            caddy_admin: cfg.caddy_admin.clone(),
+            public_ip: cfg.public_ip.clone(),
+            api_addr: cfg.addr.to_string(),
+            node_addr: cfg.node_addr.clone(),
+            public_url: cfg.public_url.clone(),
+            app_url: cfg.app_url.clone(),
+            local_certs: cfg.caddy_local_certs,
+            http_port: cfg.caddy_http_port,
+            https_port: cfg.caddy_https_port,
+        })
         .with_mailer(api::mail::Mailer::new(&mail)?)
         .with_site_origins(cfg.site_origins.clone());
 
@@ -154,10 +163,20 @@ async fn run(cmd: Cmd) -> Result<(), String> {
         Cmd::Serve => {
             let code_file = cfg.secret_key_file.parent().map(|d| d.join(api::setup::CODE_FILE));
             let setup_code = state.setup.prepare(code_file.as_deref()).await.map_err(|e| e.to_string())?;
+            state.domains.load().await.map_err(|e| e.to_string())?;
             let listener = tokio::net::TcpListener::bind(cfg.addr).await.map_err(|e| format!("{}: {e}", cfg.addr))?;
+            // The saved domains: the addresses everyone uses now, and Caddy's
+            // configuration once this service answers its questions.
+            let domains = state.domains.clone();
+            tokio::spawn(async move {
+                tokio::time::sleep(std::time::Duration::from_millis(500)).await;
+                if let Err(e) = domains.start().await {
+                    eprintln!("  domains: {e}");
+                }
+            });
             println!("api on http://{} (docs: /docs)", cfg.addr);
-            println!("  public   {}", cfg.public_url);
-            if let Some(u) = &cfg.app_url {
+            println!("  public   {}", state.site.public_url());
+            if let Some(u) = &state.site.app_url() {
                 println!("  apps at  {}", u.pattern());
             }
             println!("  bucket   {describe}");
@@ -168,13 +187,13 @@ async fn run(cmd: Cmd) -> Result<(), String> {
                 println!("  sites    {} may send invite requests (API_SITE_ORIGINS)", cfg.site_origins.join(", "));
             }
             match &cfg.console_dir {
-                Some(d) => println!("  console  {} (at {})", d.display(), cfg.public_url),
+                Some(d) => println!("  console  {} (at {})", d.display(), state.site.public_url()),
                 None => println!("  console  not served (API_CONSOLE_DIR is unset): plain sign-in pages"),
             }
             if let Some(code) = &setup_code {
                 println!();
                 println!("  No accounts yet. Create the first admin in the browser:");
-                println!("    {}/welcome?code={code}", cfg.public_url.trim_end_matches('/'));
+                println!("    {}/welcome?code={code}", state.site.public_url());
                 println!();
             }
             // Secrets set before nodes read them from the bucket, or while

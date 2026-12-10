@@ -33,6 +33,7 @@ mod macos;
 pub mod seccomp;
 
 use std::collections::BTreeMap;
+use std::sync::{Arc, RwLock};
 use std::path::{Path, PathBuf};
 use std::process::Stdio;
 
@@ -131,8 +132,9 @@ pub struct DartAot {
     pub cgroups: Option<cgroup::Cgroups>,
     /// Warnings found while choosing the sandbox, shown in the banner.
     pub notes: Vec<String>,
-    /// Each app's public address, for `APP_URL`.
-    pub public_url: AppUrls,
+    /// Each app's public address, for `APP_URL`: RUNTIME_PUBLIC_URL, or
+    /// what the deploy service says now (an apps domain set in the console).
+    pub public_url: Arc<RwLock<AppUrls>>,
 }
 
 impl DartAot {
@@ -152,13 +154,13 @@ impl DartAot {
                 found
             }
         };
-        Ok(DartAot { aot_runtime, rust_http_lib, sandbox, cgroups, notes, public_url: cfg.public_url.clone() })
+        Ok(DartAot { aot_runtime, rust_http_lib, sandbox, cgroups, notes, public_url: Arc::new(RwLock::new(cfg.public_url.clone())) })
     }
 
     /// The environment an app gets: nothing inherited.
     fn env(&self, ctx: &LaunchCtx) -> BTreeMap<String, String> {
         let mut env = ctx.spec.env.clone();
-        let addr = self.public_url.for_app(&ctx.spec.name);
+        let addr = self.public_url.read().unwrap().for_app(&ctx.spec.name);
         let mut runtime: BTreeMap<String, String> = BTreeMap::from([
             ("APP_NAME".into(), ctx.spec.name.clone()),
             ("APP_URL".into(), addr.url),
@@ -309,7 +311,7 @@ impl Launcher for DartAot {
 
     fn describe(&self) -> Vec<String> {
         let mut v = vec![format!("runtime  {}", self.aot_runtime.display())];
-        v.push(format!("app urls {} (RUNTIME_PUBLIC_URL)", self.public_url.pattern()));
+        v.push(format!("app urls {} (RUNTIME_PUBLIC_URL)", self.public_url.read().unwrap().pattern()));
         if let Some(lib) = &self.rust_http_lib {
             v.push(format!("rust_http {}", lib.display()));
         }

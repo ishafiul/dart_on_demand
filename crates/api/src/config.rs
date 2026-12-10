@@ -34,6 +34,18 @@ pub struct Config {
     /// `API_SITE_ORIGINS`: other sites (a landing page) whose pages may
     /// send invite requests from the browser.
     pub site_origins: Vec<String>,
+    /// `API_CADDY_ADMIN`: Caddy's admin socket, when Caddy serves ports 80
+    /// and 443 for this server (domains and HTTPS from the console).
+    pub caddy_admin: Option<PathBuf>,
+    /// `API_PUBLIC_IP`: this server's public IP, shown for DNS records.
+    pub public_ip: Option<String>,
+    /// `API_NODE_ADDR`: this machine's node, where Caddy sends apps' requests.
+    pub node_addr: String,
+    /// `API_CADDY_LOCAL_CERTS`, `API_CADDY_HTTP_PORT`, `API_CADDY_HTTPS_PORT`:
+    /// for trying Caddy out on a machine the internet can't reach.
+    pub caddy_local_certs: bool,
+    pub caddy_http_port: u16,
+    pub caddy_https_port: u16,
 }
 
 fn var(name: &str) -> Option<String> {
@@ -57,7 +69,16 @@ impl Config {
             }
             site_origins.push(o.to_string());
         }
+        let port = |name: &str| -> Result<u16, String> {
+            var(name).map(|v| v.parse().map_err(|_| format!("{name}={v:?}: want a port number"))).transpose().map(|p| p.unwrap_or(0))
+        };
         Ok(Config {
+            caddy_admin: var("API_CADDY_ADMIN").map(PathBuf::from),
+            public_ip: var("API_PUBLIC_IP"),
+            node_addr: var("API_NODE_ADDR").unwrap_or_else(|| "127.0.0.1:8080".into()),
+            caddy_local_certs: var("API_CADDY_LOCAL_CERTS").is_some_and(|v| v == "1" || v == "true"),
+            caddy_http_port: port("API_CADDY_HTTP_PORT")?,
+            caddy_https_port: port("API_CADDY_HTTPS_PORT")?,
             site_origins,
             app_url: var("API_APP_URL")
                 .map(|v| store::url::AppUrls::parse(&v).map_err(|e| format!("API_APP_URL={e}")))

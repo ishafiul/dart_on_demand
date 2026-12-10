@@ -18,10 +18,6 @@ pub struct Fleet {
     pub bucket: String,
     /// Its S3 settings, for an `s3://` bucket.
     pub s3: Option<S3Config>,
-    /// `API_APP_URL`, with `{app}`.
-    pub apps_url: Option<String>,
-    /// `API_PUBLIC_URL`, which joining nodes call.
-    pub public_url: String,
 }
 
 /// The installer a new machine runs to join.
@@ -31,11 +27,13 @@ const INSTALLER: &str = "https://raw.githubusercontent.com/ishafiul/dart_on_dema
 pub struct NodeService {
     db: DatabaseConnection,
     fleet: Arc<Fleet>,
+    /// Where joining nodes call, and where apps are reached.
+    site: crate::site::Site,
 }
 
 impl NodeService {
-    pub fn new(db: DatabaseConnection) -> NodeService {
-        NodeService { db, fleet: Default::default() }
+    pub fn new(db: DatabaseConnection, site: crate::site::Site) -> NodeService {
+        NodeService { db, fleet: Default::default(), site }
     }
 
     pub fn with_fleet(mut self, fleet: Fleet) -> NodeService {
@@ -67,7 +65,7 @@ impl NodeService {
                 s3_region: s3.region.clone(),
                 s3_access_key_id: s3.access_key_id.clone(),
                 s3_secret_access_key: s3.secret_access_key.clone(),
-                apps_url: self.fleet.apps_url.clone(),
+                apps_url: self.site.app_url().map(|u| u.pattern()),
             }),
             _ => Err(ApiError::Conflict(
                 "this server keeps apps in a folder on its own disk, which other machines can't read: \
@@ -130,7 +128,7 @@ impl NodeService {
         audit::record(&self.db, e).await?;
         let join_command = format!(
             "curl -fsSL {INSTALLER} | sudo bash -s -- --join {} --token {}",
-            self.fleet.public_url.trim_end_matches('/'),
+            self.site.public_url(),
             new.raw
         );
         Ok(CreatedNode { node: n.into(), token: new.raw, join_command })
