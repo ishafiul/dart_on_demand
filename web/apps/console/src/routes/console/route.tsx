@@ -11,7 +11,7 @@ import { useMe } from "@workspace/api/endpoints/users"
 import { ApiError } from "@workspace/api/fetcher"
 import { Button } from "@workspace/ui/components/button"
 import { Skeleton } from "@workspace/ui/components/skeleton"
-import { AppWindow, KeyRound, LogOut, Server, UserRound, Users, UsersRound } from "lucide-react"
+import { AppWindow, Globe, KeyRound, LogOut, Server, UserRound, Users, UsersRound } from "lucide-react"
 
 import { ApiErrorAlert } from "@/components/api-error"
 import { Logo } from "@/components/logo"
@@ -27,6 +27,7 @@ const nav = [
   { to: "/console/teams", label: "Teams", icon: UsersRound, exact: false, admin: false },
   { to: "/console/users", label: "Users", icon: Users, exact: false, admin: true },
   { to: "/console/fleet", label: "Fleet", icon: Server, exact: false, admin: true },
+  { to: "/console/domains", label: "Domains", icon: Globe, exact: false, admin: true },
   { to: "/console/tokens", label: "Tokens", icon: KeyRound, exact: false, admin: false },
   { to: "/console/account", label: "Account", icon: UserRound, exact: false, admin: false },
 ] as const
@@ -64,7 +65,7 @@ function ConsoleLayout() {
   }
 
   const team = me.data.teams[0]?.name
-  // Users and Fleet are for admins only.
+  // Users, Fleet and Domains are for admins only.
   const links = nav.filter((n) => !n.admin || me.data.admin)
   return (
     <div className="flex min-h-svh">

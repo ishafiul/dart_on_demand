@@ -17,6 +17,7 @@ import { Route as SetupRouteImport } from './routes/setup'
 import { Route as WelcomeRouteImport } from './routes/welcome'
 import { Route as ConsoleIndexRouteImport } from './routes/console/index'
 import { Route as ConsoleAccountRouteImport } from './routes/console/account'
+import { Route as ConsoleDomainsRouteImport } from './routes/console/domains'
 import { Route as ConsoleFleetRouteImport } from './routes/console/fleet'
 import { Route as ConsoleTeamsRouteImport } from './routes/console/teams'
 import { Route as ConsoleTokensRouteImport } from './routes/console/tokens'
@@ -66,6 +67,11 @@ const ConsoleIndexRoute = ConsoleIndexRouteImport.update({
 const ConsoleAccountRoute = ConsoleAccountRouteImport.update({
   id: '/account',
   path: '/account',
+  getParentRoute: () => ConsoleRouteRoute,
+} as any)
+const ConsoleDomainsRoute = ConsoleDomainsRouteImport.update({
+  id: '/domains',
+  path: '/domains',
   getParentRoute: () => ConsoleRouteRoute,
 } as any)
 const ConsoleFleetRoute = ConsoleFleetRouteImport.update({
@@ -128,6 +134,7 @@ export interface FileRoutesByFullPath {
   '/setup': typeof SetupRoute
   '/welcome': typeof WelcomeRoute
   '/console/account': typeof ConsoleAccountRoute
+  '/console/domains': typeof ConsoleDomainsRoute
   '/console/fleet': typeof ConsoleFleetRoute
   '/console/teams': typeof ConsoleTeamsRoute
   '/console/tokens': typeof ConsoleTokensRoute
@@ -147,6 +154,7 @@ export interface FileRoutesByTo {
   '/setup': typeof SetupRoute
   '/welcome': typeof WelcomeRoute
   '/console/account': typeof ConsoleAccountRoute
+  '/console/domains': typeof ConsoleDomainsRoute
   '/console/fleet': typeof ConsoleFleetRoute
   '/console/teams': typeof ConsoleTeamsRoute
   '/console/tokens': typeof ConsoleTokensRoute
@@ -167,6 +175,7 @@ export interface FileRoutesById {
   '/setup': typeof SetupRoute
   '/welcome': typeof WelcomeRoute
   '/console/account': typeof ConsoleAccountRoute
+  '/console/domains': typeof ConsoleDomainsRoute
   '/console/fleet': typeof ConsoleFleetRoute
   '/console/teams': typeof ConsoleTeamsRoute
   '/console/tokens': typeof ConsoleTokensRoute
@@ -189,6 +198,7 @@ export interface FileRouteTypes {
     | '/setup'
     | '/welcome'
     | '/console/account'
+    | '/console/domains'
     | '/console/fleet'
     | '/console/teams'
     | '/console/tokens'
@@ -208,6 +218,7 @@ export interface FileRouteTypes {
     | '/setup'
     | '/welcome'
     | '/console/account'
+    | '/console/domains'
     | '/console/fleet'
     | '/console/teams'
     | '/console/tokens'
@@ -227,6 +238,7 @@ export interface FileRouteTypes {
     | '/setup'
     | '/welcome'
     | '/console/account'
+    | '/console/domains'
     | '/console/fleet'
     | '/console/teams'
     | '/console/tokens'
@@ -305,6 +317,13 @@ declare module '@tanstack/react-router' {
       path: '/account'
       fullPath: '/console/account'
       preLoaderRoute: typeof ConsoleAccountRouteImport
+      parentRoute: typeof ConsoleRouteRoute
+    }
+    '/console/domains': {
+      id: '/console/domains'
+      path: '/domains'
+      fullPath: '/console/domains'
+      preLoaderRoute: typeof ConsoleDomainsRouteImport
       parentRoute: typeof ConsoleRouteRoute
     }
     '/console/fleet': {
@@ -401,6 +420,7 @@ const ConsoleAppsNameRouteRouteWithChildren =
 
 interface ConsoleRouteRouteChildren {
   ConsoleAccountRoute: typeof ConsoleAccountRoute
+  ConsoleDomainsRoute: typeof ConsoleDomainsRoute
   ConsoleFleetRoute: typeof ConsoleFleetRoute
   ConsoleTeamsRoute: typeof ConsoleTeamsRoute
   ConsoleTokensRoute: typeof ConsoleTokensRoute
@@ -411,6 +431,7 @@ interface ConsoleRouteRouteChildren {
 
 const ConsoleRouteRouteChildren: ConsoleRouteRouteChildren = {
   ConsoleAccountRoute: ConsoleAccountRoute,
+  ConsoleDomainsRoute: ConsoleDomainsRoute,
   ConsoleFleetRoute: ConsoleFleetRoute,
   ConsoleTeamsRoute: ConsoleTeamsRoute,
   ConsoleTokensRoute: ConsoleTokensRoute,

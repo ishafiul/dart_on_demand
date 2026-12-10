@@ -998,6 +998,116 @@
         ]
       }
     },
+    "/v1/domains": {
+      "get": {
+        "tags": [
+          "domains"
+        ],
+        "summary": "Where the console and apps are reached, and whether HTTPS works (admins).",
+        "operationId": "get_domains",
+        "responses": {
+          "200": {
+            "description": "OK",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/DomainsDto"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Not an admin",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "token": []
+          }
+        ]
+      },
+      "put": {
+        "tags": [
+          "domains"
+        ],
+        "summary": "Set the console's and the apps' domains (admins). New names must point at\nthis server already; the console's certificate follows within a minute\nor two, and then the console moves to `https://<its domain>`.",
+        "operationId": "update_domains",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/UpdateDomains"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "description": "Saved",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/DomainsDto"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "Not a domain, or it doesn't point here yet",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Not an admin",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "Installed without Caddy",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
+          "503": {
+            "description": "Caddy didn't take the configuration",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "token": []
+          }
+        ]
+      }
+    },
     "/v1/invite-requests": {
       "post": {
         "tags": [
@@ -3742,6 +3852,63 @@
           }
         }
       },
+      "DomainsDto": {
+        "type": "object",
+        "description": "`GET /v1/domains`: where the console and apps are reached, and HTTPS.",
+        "required": [
+          "managed",
+          "public_url",
+          "https"
+        ],
+        "properties": {
+          "apps_domain": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "`example.com`: apps are `<app>.example.com`."
+          },
+          "apps_url": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "Where apps are reached now, with `{app}`."
+          },
+          "console_domain": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "`deploy.example.com`."
+          },
+          "email": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "Where Let's Encrypt sends notices about certificates."
+          },
+          "https": {
+            "$ref": "#/components/schemas/HttpsStatus"
+          },
+          "managed": {
+            "type": "boolean",
+            "description": "Caddy serves ports 80 and 443 for this server, so domains and HTTPS\ncan be set here. False on a server installed without it."
+          },
+          "public_ip": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "The server's public IP, for DNS records, if the installer found it."
+          },
+          "public_url": {
+            "type": "string",
+            "description": "Where the console is reached now."
+          }
+        }
+      },
       "EnvChange": {
         "type": "object",
         "description": "One change to an app's env: one restart, however many variables.",
@@ -3911,6 +4078,26 @@
           "password": {
             "type": "string",
             "description": "At least 10 characters."
+          }
+        }
+      },
+      "HttpsStatus": {
+        "type": "object",
+        "description": "The console's certificate.",
+        "required": [
+          "state"
+        ],
+        "properties": {
+          "error": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "Why it isn't ready yet, from the last try."
+          },
+          "state": {
+            "type": "string",
+            "description": "`off` (no console domain), `waiting` (getting the certificate) or\n`ready` (the console is served over HTTPS at its domain)."
           }
         }
       },
@@ -4841,6 +5028,13 @@
           "paused"
         ],
         "properties": {
+          "apps_url": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "Where apps are reached now (`https://{app}.example.com`), for their\n`APP_URL`: changes when an admin sets the apps' domain."
+          },
           "paused": {
             "type": "boolean",
             "description": "An admin paused this node: stop every app and serve none."
@@ -5412,6 +5606,32 @@
           "token_type": {
             "type": "string",
             "description": "`bearer`."
+          }
+        }
+      },
+      "UpdateDomains": {
+        "type": "object",
+        "description": "`PUT /v1/domains`. A name that's new must already point at this server.",
+        "properties": {
+          "apps_domain": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "None or empty: no apps domain."
+          },
+          "console_domain": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "None or empty: the console only at the server's IP."
+          },
+          "email": {
+            "type": [
+              "string",
+              "null"
+            ]
           }
         }
       },
