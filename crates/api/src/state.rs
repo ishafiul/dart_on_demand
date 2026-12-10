@@ -28,6 +28,10 @@ pub struct AppState {
     pub setup: crate::setup::SetupService,
     pub live: crate::live::LiveService,
     pub kv: crate::kv::KvService,
+    /// Where the service and apps are reached; changed from the console.
+    pub site: crate::site::Site,
+    /// The domains and HTTPS, through Caddy.
+    pub domains: crate::domains::DomainService,
 }
 
 impl AppState {
@@ -44,23 +48,33 @@ impl AppState {
         app_url: Option<store::url::AppUrls>,
     ) -> AppState {
         let teams = TeamService::new(db.clone());
-        let login = LoginService::new(db.clone(), public_url.to_string());
+        let site = crate::site::Site::new(public_url, app_url);
+        let login = LoginService::new(db.clone(), site.clone());
         let bucket = Arc::new(bucket);
         let kv = crate::kv::KvService::new(bucket.clone());
-        let apps = AppService::new(db.clone(), bucket, teams.clone(), tmp_dir, max_build, app_url);
-        let users = UserService::new(db.clone(), login.clone(), public_url);
+        let apps = AppService::new(db.clone(), bucket, teams.clone(), tmp_dir, max_build, site.clone());
+        let users = UserService::new(db.clone(), login.clone());
         AppState {
             setup: crate::setup::SetupService::new(users.clone()),
             users,
             login,
             tokens: TokenService::new(db.clone()),
-            nodes: NodeService::new(db.clone())
-                .with_fleet(crate::nodes::Fleet { public_url: public_url.to_string(), ..Default::default() }),
+            nodes: NodeService::new(db.clone(), site.clone()),
+            domains: crate::domains::DomainService::new(
+                db.clone(),
+                site.clone(),
+                crate::domains::DomainConfig {
+                    public_url: public_url.to_string(),
+                    app_url: site.app_url(),
+                    ..Default::default()
+                },
+            ),
             secrets: SecretService::new(db.clone(), master, apps.clone()),
             live: crate::live::LiveService::new(db, apps.clone()),
             apps,
             teams,
             kv,
+            site,
         }
     }
 
@@ -75,6 +89,12 @@ impl AppState {
     /// Where apps are stored, for the console and nodes that join.
     pub fn with_fleet(mut self, fleet: crate::nodes::Fleet) -> AppState {
         self.nodes = self.nodes.with_fleet(fleet);
+        self
+    }
+
+    /// How ports 80 and 443 are served: Caddy, for domains and HTTPS.
+    pub fn with_domains(mut self, cfg: crate::domains::DomainConfig) -> AppState {
+        self.domains = self.domains.with_config(cfg);
         self
     }
 

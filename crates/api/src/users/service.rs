@@ -31,7 +31,6 @@ pub struct UserService {
     db: DatabaseConnection,
     login: LoginService,
     mailer: Mailer,
-    public_url: String,
     /// Invite requests lately: per client address (None: all of them),
     /// with when the count started.
     requests: Arc<Mutex<RequestCounts>>,
@@ -55,12 +54,11 @@ fn normalize_email(email: &str) -> Result<String, ApiError> {
 }
 
 impl UserService {
-    pub fn new(db: DatabaseConnection, login: LoginService, public_url: &str) -> UserService {
+    pub fn new(db: DatabaseConnection, login: LoginService) -> UserService {
         UserService {
             db,
             login,
             mailer: Mailer::off(),
-            public_url: public_url.trim_end_matches('/').to_string(),
             requests: Default::default(),
             site_origins: Default::default(),
         }
@@ -92,7 +90,7 @@ impl UserService {
         let setup_url = self.login.invite(u.id).await?;
         let e = Event { user_id: Some(me.id()), team_id: None, app: None, action: "user.invite", detail: email.clone() };
         audit::record(&self.db, e).await?;
-        let emailed = self.mailer.try_send(mail::invite_email(&email, &setup_url, &self.public_url, false)).await;
+        let emailed = self.mailer.try_send(mail::invite_email(&email, &setup_url, &self.login.site.public_url(), false)).await;
         Ok(super::model::Invite { setup_url, emailed })
     }
 
@@ -131,7 +129,7 @@ impl UserService {
         }
         let mut sent = false;
         for admin in &to {
-            sent |= self.mailer.try_send(mail::request_email(admin, &email, name.as_deref(), note.as_deref(), &self.public_url)).await;
+            sent |= self.mailer.try_send(mail::request_email(admin, &email, name.as_deref(), note.as_deref(), &self.login.site.public_url())).await;
         }
         if !sent {
             return Err(ApiError::Unavailable("the request couldn't be sent right now: try again later".into()));
@@ -296,7 +294,7 @@ impl UserService {
         audit::record(&tx, event).await?;
         tx.commit().await?;
         let setup_url = self.login.invite(user.id).await?;
-        let emailed = self.mailer.try_send(mail::invite_email(&email, &setup_url, &self.public_url, true)).await;
+        let emailed = self.mailer.try_send(mail::invite_email(&email, &setup_url, &self.login.site.public_url(), true)).await;
         Ok(CreatedUser { user: user.into(), team: team.name, setup_url, token: new.raw, emailed })
     }
 }

@@ -62,6 +62,7 @@ fn routes() -> OpenApiRouter<AppState> {
         .merge(apps::router())
         .merge(secrets::router())
         .merge(nodes::router())
+        .merge(crate::domains::router())
         .merge(login::console_router())
         .merge(setup::router())
         .merge(live::router())
@@ -85,7 +86,8 @@ pub fn with_console(state: AppState, console: Option<&Path>) -> Router {
     let router = router
         .route("/health", get(|| async { "ok" }))
         .route("/openapi.json", get(move || async move { Json(spec) }))
-        .merge(Scalar::with_url("/docs", api));
+        .merge(Scalar::with_url("/docs", api))
+        .merge(crate::domains::web_router());
     let router = match console {
         None => router.merge(login::web_router()).merge(setup::web_router()),
         Some(dir) => {

@@ -114,6 +114,9 @@ pub struct ReportAnswer {
     pub watch: Vec<String>,
     /// An admin paused this node: stop every app and serve none.
     pub paused: bool,
+    /// Where apps are reached now (`https://{app}.example.com`), for their
+    /// `APP_URL`: changes when an admin sets the apps' domain.
+    pub apps_url: Option<String>,
 }
 
 /// An app's requests over a time range, for charts.

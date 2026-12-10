@@ -25,8 +25,8 @@ pub const CLIENT_ID: &str = "dod";
 pub struct LoginService {
     db: DatabaseConnection,
     throttle: std::sync::Arc<super::throttle::Throttle>,
-    /// `https://deploy.example.com`, for links in invites.
-    pub public_url: String,
+    /// Where the service is reached, for links in invites.
+    pub site: crate::site::Site,
 }
 
 fn random_hex(n: usize) -> String {
@@ -56,13 +56,13 @@ fn device_name(d: &str) -> String {
 }
 
 impl LoginService {
-    pub fn new(db: DatabaseConnection, public_url: String) -> LoginService {
-        LoginService { db, throttle: Default::default(), public_url: public_url.trim_end_matches('/').to_string() }
+    pub fn new(db: DatabaseConnection, site: crate::site::Site) -> LoginService {
+        LoginService { db, throttle: Default::default(), site }
     }
 
     /// Cookies get `Secure` when the service is reached over HTTPS.
     pub fn secure_cookies(&self) -> bool {
-        self.public_url.starts_with("https://")
+        self.site.secure()
     }
 
     /// The user, if the email and password match. One message for every
@@ -123,7 +123,7 @@ impl LoginService {
     pub async fn invite(&self, user_id: i64) -> ApiResult<String> {
         let raw = random_hex(24);
         repo::insert_invite(&self.db, user_id, &token::hash(&raw), Utc::now() + INVITE_FOR).await?;
-        Ok(format!("{}/setup?code={raw}", self.public_url))
+        Ok(format!("{}/setup?code={raw}", self.site.public_url()))
     }
 
     /// The account an unused, unexpired invite is for.

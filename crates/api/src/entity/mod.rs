@@ -15,6 +15,7 @@ pub mod oauth_code;
 pub mod request_log;
 pub mod secret;
 pub mod session;
+pub mod setting;
 pub mod team;
 pub mod token;
 pub mod user;

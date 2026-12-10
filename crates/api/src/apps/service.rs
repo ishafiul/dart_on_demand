@@ -9,7 +9,6 @@ use sha2::{Digest, Sha256};
 use store::bucket::{is_sha256, Assets, Bucket, Built, Manifest};
 use store::valid_name;
 use store::settings::{parse_settings, Limits};
-use store::url::AppUrls;
 
 use crate::changes::ChangeFeed;
 use tokio::io::AsyncWriteExt;
@@ -33,8 +32,8 @@ pub struct AppService {
     teams: TeamService,
     tmp_dir: PathBuf,
     max_build: u64,
-    /// Where apps are reached, if known (`API_APP_URL`).
-    app_url: Option<AppUrls>,
+    /// Where apps are reached, if known.
+    site: crate::site::Site,
     /// One deploy, rollback or remove at a time per app.
     locks: Arc<Mutex<HashMap<String, Arc<tokio::sync::Mutex<()>>>>>,
     /// Tells nodes about every change to what's live.
@@ -64,9 +63,9 @@ impl AppService {
         teams: TeamService,
         tmp_dir: PathBuf,
         max_build: u64,
-        app_url: Option<AppUrls>,
+        site: crate::site::Site,
     ) -> AppService {
-        AppService { db, bucket, teams, tmp_dir, max_build, app_url, locks: Default::default(), changes: Default::default() }
+        AppService { db, bucket, teams, tmp_dir, max_build, site, locks: Default::default(), changes: Default::default() }
     }
 
     /// What nodes wait on (`GET /v1/node/changes`).
@@ -101,7 +100,7 @@ impl AppService {
 
     /// Where `name` is reached, if the service knows its address pattern.
     fn url_of(&self, name: &str) -> Option<String> {
-        self.app_url.as_ref().map(|u| u.for_app(name).url)
+        self.site.app_url().map(|u| u.for_app(name).url)
     }
 
     /// Gives `team` the apps in the bucket that no team owns yet (deployed

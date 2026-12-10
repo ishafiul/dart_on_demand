@@ -1306,3 +1306,91 @@ async fn secrets_are_sealed_into_the_bucket() {
     assert_eq!(key.open("shop", 2, &api.bucket.get_env("shop", 2).unwrap().unwrap()).unwrap()["DB_PASSWORD"], "new");
     assert_eq!(state.secrets.seal_missing().await.unwrap(), 0);
 }
+
+/// A Caddy admin socket that keeps every configuration it's given.
+fn fake_caddy(dir: &std::path::Path) -> (std::path::PathBuf, Arc<std::sync::Mutex<Vec<String>>>) {
+    let sock = dir.join("caddy.sock");
+    let loaded: Arc<std::sync::Mutex<Vec<String>>> = Default::default();
+    let l = std::os::unix::net::UnixListener::bind(&sock).unwrap();
+    let keep = loaded.clone();
+    std::thread::spawn(move || {
+        use std::io::{Read, Write};
+        for s in l.incoming() {
+            let mut s = s.unwrap();
+            let mut buf = Vec::new();
+            let mut chunk = [0u8; 65536];
+            // Headers, then Content-Length bytes.
+            loop {
+                let n = s.read(&mut chunk).unwrap();
+                buf.extend_from_slice(&chunk[..n]);
+                let text = String::from_utf8_lossy(&buf).to_string();
+                if let Some((head, body)) = text.split_once("\r\n\r\n") {
+                    let len: usize = head
+                        .lines()
+                        .find_map(|l| l.to_lowercase().strip_prefix("content-length: ").map(|v| v.trim().parse().unwrap()))
+                        .unwrap_or(0);
+                    if body.len() >= len {
+                        keep.lock().unwrap().push(body.to_string());
+                        break;
+                    }
+                }
+                if n == 0 {
+                    break;
+                }
+            }
+            s.write_all(b"HTTP/1.1 200 OK\r\nContent-Length: 0\r\nConnection: close\r\n\r\n").unwrap();
+        }
+    });
+    (sock, loaded)
+}
+
+#[tokio::test]
+async fn domains_are_set_by_admins_through_caddy() {
+    let (api, state) = fresh().await;
+    let admin = state.users.create(None, CreateUser { email: "admin@example.com".into(), admin: true }).await.unwrap().token;
+    let bob = api.user(&admin, "bob@example.com").await;
+
+    // Without Caddy: shown, not changed.
+    let (s, d) = api.get("/v1/domains", &admin).await;
+    assert_eq!(s, StatusCode::OK, "{d}");
+    assert_eq!((d["managed"].as_bool(), d["https"]["state"].as_str()), (Some(false), Some("off")));
+    assert_eq!(api.get("/v1/domains", &bob).await.0, StatusCode::FORBIDDEN);
+    let (s, _) = api.send(Method::PUT, "/v1/domains", &admin, json!({ "console_domain": "deploy.example.com" })).await;
+    assert_eq!(s, StatusCode::CONFLICT);
+
+    // With Caddy: it gets the whole configuration at start.
+    let dir = tempfile::tempdir().unwrap();
+    let (sock, loaded) = fake_caddy(dir.path());
+    let domains = state.domains.clone().with_config(api::domains::DomainConfig {
+        caddy_admin: Some(sock),
+        public_ip: Some("203.0.113.7".into()),
+        api_addr: "127.0.0.1:8100".into(),
+        node_addr: "127.0.0.1:8080".into(),
+        public_url: "http://203.0.113.7".into(),
+        app_url: store::url::AppUrls::parse("http://{app}.203.0.113.7.sslip.io").ok(),
+        ..Default::default()
+    });
+    domains.start().await.unwrap();
+    let c = loaded.lock().unwrap().last().cloned().unwrap();
+    assert!(c.contains("http://*.203.0.113.7.sslip.io {"), "{c}");
+    assert!(c.contains("ask http://127.0.0.1:8100/caddy/ask"));
+    assert_eq!(state.site.public_url(), "http://203.0.113.7");
+
+    // Bad names are refused before anything is checked.
+    for bad in ["https://deploy.example.com", "203.0.113.7", "localhost"] {
+        let (s, _) = api.send(Method::PUT, "/v1/domains", &admin, json!({ "console_domain": bad })).await;
+        assert_eq!(s, StatusCode::CONFLICT, "the router's state has no Caddy: {bad}");
+    }
+    let me = state.tokens.authenticate(&admin).await.unwrap();
+    for bad in ["https://deploy.example.com", "203.0.113.7", "localhost"] {
+        let r = domains.update(&me, api::domains::model::UpdateDomains { console_domain: Some(bad.into()), apps_domain: None, email: None }).await;
+        assert!(matches!(r, Err(api::error::ApiError::BadRequest(_))), "{bad}");
+    }
+    let same = api::domains::model::UpdateDomains { console_domain: Some("example.com".into()), apps_domain: Some("*.example.com".into()), email: None };
+    assert!(domains.update(&me, same).await.unwrap_err().to_string().contains("can't be both"));
+
+    // Caddy's question: no certificates for names that aren't ours.
+    let (s, _) = api.call(Method::GET, "/caddy/ask?domain=shop.example.com", None, Body::empty(), "").await;
+    assert_eq!(s, StatusCode::NOT_FOUND);
+    assert_eq!(api.call(Method::GET, "/.well-known/dod-check/nope", None, Body::empty(), "").await.0, StatusCode::NOT_FOUND);
+}
