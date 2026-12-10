@@ -130,6 +130,11 @@ How it works:
 |---|---|---|
 | `API_ADDR` | `127.0.0.1:8100` | where it listens; put it behind HTTPS (a reverse proxy) before exposing it |
 | `API_PUBLIC_URL` | `http://<API_ADDR>` | the address people use (`https://deploy.example.com`): used in invite links, and makes cookies `Secure` |
+| `API_APP_URL` | none | where apps are reached, with `{app}` (`https://{app}.example.com`), so a deploy prints the app's address |
+| `API_CADDY_ADMIN` | none | Caddy's admin socket (the installer sets `/run/dod-caddy/admin.sock`). Set, Caddy serves ports 80 and 443, and admins set the domains in the console (**Domains**): those then replace `API_PUBLIC_URL` and `API_APP_URL`, which stay the addresses without a domain (see [Domains and HTTPS](install.md#domains-and-https)) |
+| `API_PUBLIC_IP` | none | the server's public IP, shown on the Domains page for DNS records |
+| `API_NODE_ADDR` | `127.0.0.1:8080` | this machine's node, where Caddy sends apps' requests |
+| `API_CADDY_LOCAL_CERTS`, `API_CADDY_HTTP_PORT`, `API_CADDY_HTTPS_PORT` | off, 80, 443 | for trying Caddy on a machine the internet can't reach: certificates from Caddy's own authority, and other ports |
 | `DATABASE_URL` | `sqlite://.data/api.db?mode=rwc` | accounts, teams, tokens, audit log |
 | `RUNTIME_BUCKET` and the S3 settings | `.data/bucket` | the bucket the nodes serve: a directory, or `s3://name` with the S3 settings |
 | `API_MAX_BUILD` | `256MB` | largest build upload |

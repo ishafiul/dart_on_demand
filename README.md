@@ -73,6 +73,7 @@ Measured on an M4 Mac and in a Linux test server. Details in [Performance](docs/
 - ✅ Apps in a folder on one server, or in any S3-compatible bucket (RustFS, Cloudflare R2, AWS S3) shared by several: install on it from the start, or move there with one command
 - ✅ Browser sign-in for the CLI (like `gh` or `wrangler`)
 - ✅ Tokens for CI, with only the permissions you give them
+- ✅ HTTPS from the console: add your domains under Domains, and certificates come and renew on their own (Caddy and Let's Encrypt), one per app on its first visit
 - ✅ `./dev.sh`: the whole thing on your own machine with one command
 
 **Runs on:** Linux servers (x86_64 and arm64). macOS works for development.
@@ -81,7 +82,6 @@ Measured on an M4 Mac and in a Linux test server. Details in [Performance](docs/
 
 - 🎯 The SDK packages on pub.dev
 - 👥 Optional open sign-up
-- 🔐 HTTPS set up by the installer
 - 📈 Moving apps between machines without a pause
 - 🛡️ A stronger sandbox: a separate user per app, and disk and bandwidth limits
 
@@ -90,14 +90,12 @@ Measured on an M4 Mac and in a Linux test server. Details in [Performance](docs/
 On a Linux server (Debian, Ubuntu or Fedora) with systemd:
 
 ```sh
-curl -fsSL https://raw.githubusercontent.com/ishafiul/dart_on_demand/main/install.sh | sudo bash -s -- \
-  --public-url https://deploy.example.com \
-  --apps-url 'https://{app}.example.com'
+curl -fsSL https://raw.githubusercontent.com/ishafiul/dart_on_demand/main/install.sh | sudo bash
 ```
 
-It downloads the latest release (checked against its checksums), starts the services and prints a link: open it to create your admin account in the browser. You invite everyone else from the console. It takes seconds, and the same command updates it later; `--version v0.4.0` installs a given release.
+It downloads the latest release (checked against its checksums), starts the services and prints a link to `http://<server ip>/welcome?...`: open it to create your admin account in the browser. It takes seconds, and the same command updates it later; `--version v0.4.0` installs a given release.
 
-**No domain yet?** Run it with just `--listen 0.0.0.0`. The console is then at `http://<server ip>:8100` and apps at `http://<app>.<server ip>.sslip.io:8080`, with no DNS setup. See [No domain yet](docs/install.md#no-domain-yet).
+**Domains and HTTPS:** in the console, under **Domains**. Type your console's domain (`deploy.example.com`) and your apps' domain (`example.com`), add the two DNS records it shows, and save: the certificates come from Let's Encrypt and renew on their own. Until then, the console is at `http://<server ip>` and apps at `http://<app>.<server ip>.sslip.io`, with no DNS setup. See [Domains and HTTPS](docs/install.md#domains-and-https).
 
 Then, on your computer:
 
@@ -106,7 +104,7 @@ dod login --api https://deploy.example.com
 cd my_server && dod deploy
 ```
 
-The full guide, with HTTPS, updates and adding people, is in [Install on a server](docs/install.md).
+The full guide, with your own proxy instead of Caddy, updates and adding people, is in [Install on a server](docs/install.md).
 
 ### Storage and more machines
 
@@ -116,7 +114,6 @@ A server keeps apps in a folder on its disk unless told otherwise, which is all 
 
 ```sh
 curl -fsSL https://raw.githubusercontent.com/ishafiul/dart_on_demand/main/install.sh | sudo bash -s -- \
-  --public-url https://deploy.example.com \
   --bucket s3://dod-production --s3-endpoint http://10.0.0.5:9000
 ```
 
