@@ -3,14 +3,14 @@ use axum::Json;
 use utoipa_axum::router::OpenApiRouter;
 use utoipa_axum::routes;
 
-use super::model::{EnvChange, EnvChanged, EnvVar, NodeEnv};
+use super::model::{EnvChange, EnvChanged, EnvKey, EnvVar, NodeEnv};
 use crate::auth::scope::Scope;
 use crate::auth::{AuthNode, AuthUser};
 use crate::error::{ApiResult, ErrorBody};
 use crate::state::AppState;
 
 pub fn router() -> OpenApiRouter<AppState> {
-    OpenApiRouter::new().routes(routes!(list_env, change_env)).routes(routes!(node_env))
+    OpenApiRouter::new().routes(routes!(list_env, change_env)).routes(routes!(node_env)).routes(routes!(node_env_key))
 }
 
 /// An app's env variables: names, never values.
@@ -43,4 +43,13 @@ async fn change_env(
     responses((status = 200, description = "OK", body = NodeEnv), (status = 401, description = "Not signed in, or the token is invalid", body = ErrorBody), (status = 404, description = "Not found", body = ErrorBody)))]
 async fn node_env(node: AuthNode, State(s): State<AppState>, Path(name): Path<String>) -> ApiResult<Json<NodeEnv>> {
     Ok(Json(s.secrets.for_node(&node, &name).await?))
+}
+
+/// For nodes (node token): the key that opens app secrets sealed in the
+/// bucket. A node fetches it once and keeps it, so it starts apps with
+/// secrets while this service is down.
+#[utoipa::path(get, path = "/node/env-key", tag = "nodes", security(("node_token" = [])),
+    responses((status = 200, description = "OK", body = EnvKey), (status = 401, description = "Not signed in, or the token is invalid", body = ErrorBody)))]
+async fn node_env_key(node: AuthNode, State(s): State<AppState>) -> Json<EnvKey> {
+    Json(EnvKey { key: s.secrets.env_key(&node) })
 }

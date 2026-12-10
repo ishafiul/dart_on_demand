@@ -46,3 +46,10 @@ pub struct NodeEnv {
     pub revision: i64,
     pub env: BTreeMap<String, String>,
 }
+
+/// `GET /v1/node/env-key`.
+#[derive(Serialize, ToSchema)]
+pub struct EnvKey {
+    /// 64 hex digits.
+    pub key: String,
+}

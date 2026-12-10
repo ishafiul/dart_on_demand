@@ -145,6 +145,12 @@ fn assets_key(sha: &str) -> String {
 fn libs_key(sha: &str) -> String {
     format!("libs/{sha}.tar")
 }
+fn env_prefix(app: &str) -> String {
+    format!("apps/{app}/env/")
+}
+fn env_key(app: &str, revision: u64) -> String {
+    format!("{}{revision}.sealed", env_prefix(app))
+}
 
 fn check_app(app: &str) -> Result<(), String> {
     if valid_name(app) {
@@ -470,6 +476,32 @@ impl Bucket {
         Ok(true)
     }
 
+    /// Writes the app's secrets at `revision`, sealed with the fleet's env
+    /// key ([`crate::envseal`]), and deletes older revisions' files. Write it
+    /// before [`Bucket::set_secrets`] names the revision.
+    pub fn put_env(&self, app: &str, revision: u64, sealed: &[u8]) -> Result<(), String> {
+        check_app(app)?;
+        self.store.put(&env_key(app, revision), sealed)?;
+        let prefix = env_prefix(app);
+        let old: Vec<String> = self
+            .store
+            .children(&prefix)?
+            .into_iter()
+            .filter(|f| f.strip_suffix(".sealed").and_then(|r| r.parse::<u64>().ok()).is_some_and(|r| r < revision))
+            .map(|f| format!("{prefix}{f}"))
+            .collect();
+        if !old.is_empty() {
+            self.store.delete_many(&old)?;
+        }
+        Ok(())
+    }
+
+    /// The app's sealed secrets at `revision`, if the bucket has them.
+    pub fn get_env(&self, app: &str, revision: u64) -> Result<Option<Vec<u8>>, String> {
+        check_app(app)?;
+        self.store.get(&env_key(app, revision))
+    }
+
     /// Takes the app offline; its versions and builds stay. Ok(false) if it
     /// wasn't live.
     pub fn remove(&self, app: &str) -> Result<bool, String> {
@@ -545,6 +577,13 @@ mod tests {
         let (_, to) = b.rollback("hello", Some(&d2.manifest.version), Some(4)).unwrap();
         assert_eq!(to.secrets, 4);
         assert!(!b.set_secrets("nope", 1).unwrap());
+
+        // Sealed env files: the newest stays, older ones go.
+        b.put_env("hello", 1, b"one").unwrap();
+        b.put_env("hello", 2, b"two").unwrap();
+        assert_eq!(b.get_env("hello", 2).unwrap().as_deref(), Some(b"two".as_slice()));
+        assert_eq!(b.get_env("hello", 1).unwrap(), None);
+        assert_eq!(b.apps().unwrap(), vec!["hello", "other"], "env files aren't apps");
 
         assert!(b.remove("hello").unwrap());
         assert!(!b.remove("hello").unwrap());

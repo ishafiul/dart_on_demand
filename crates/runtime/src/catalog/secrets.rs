@@ -1,5 +1,7 @@
 //! App secrets from the deploy service (`crates/api`), for apps whose
-//! manifest says they have some (`secrets > 0`).
+//! manifest says they have some (`secrets > 0`), when the bucket can't give
+//! them: the node has no env key yet, or the bucket has no sealed copy of
+//! that revision (see `BucketCatalog::secrets_of`).
 //!
 //! The node asks with its node token (`RUNTIME_NODE_TOKEN`, from `api node
 //! add`) when it starts such an app, and keeps the values only in memory:
@@ -98,6 +100,31 @@ impl SecretsClient {
             200 => resp.body_mut().read_json().map_err(|e| format!("unexpected answer from {}: {e}", self.api)),
             401 => Err(format!("{} refused this node's token (RUNTIME_NODE_TOKEN)", self.api)),
             s => Err(format!("{} answered {s} for changes", self.api)),
+        }
+    }
+
+    /// The key that opens secrets sealed in the bucket.
+    pub fn env_key(&self) -> Result<store::envseal::EnvKey, String> {
+        #[derive(Deserialize)]
+        struct Key {
+            key: String,
+        }
+        let url = format!("{}/v1/node/env-key", self.api);
+        let mut resp = self
+            .agent
+            .get(&url)
+            .header("authorization", &self.auth)
+            .call()
+            .map_err(|e| format!("cannot reach the deploy service at {}: {e}", self.api))?;
+        match resp.status().as_u16() {
+            200 => {
+                let k: Key = resp.body_mut().read_json().map_err(|e| format!("unexpected answer from {}: {e}", self.api))?;
+                store::envseal::EnvKey::from_hex(&k.key)
+            }
+            401 => Err(format!("{} refused this node's token (RUNTIME_NODE_TOKEN)", self.api)),
+            // An older deploy service, without sealed secrets.
+            404 => Err(format!("{} doesn't give env keys: update it", self.api)),
+            s => Err(format!("{} answered {s} for the env key", self.api)),
         }
     }
 

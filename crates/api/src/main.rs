@@ -177,6 +177,16 @@ async fn run(cmd: Cmd) -> Result<(), String> {
                 println!("    {}/welcome?code={code}", cfg.public_url.trim_end_matches('/'));
                 println!();
             }
+            // Secrets set before nodes read them from the bucket, or while
+            // the bucket was down: sealed into it now.
+            let secrets = state.secrets.clone();
+            tokio::spawn(async move {
+                match secrets.seal_missing().await {
+                    Ok(0) => {}
+                    Ok(n) => println!("  sealed the secrets of {n} app(s) into the bucket"),
+                    Err(e) => eprintln!("  couldn't seal secrets into the bucket ({e}); retried at the next start"),
+                }
+            });
             let app = api::app::with_console(state, cfg.console_dir.as_deref());
             // Connect info: the client's address, for throttling sign-ins.
             axum::serve(listener, app.into_make_service_with_connect_info::<std::net::SocketAddr>())

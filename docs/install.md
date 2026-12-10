@@ -128,7 +128,7 @@ The **main** node, the one on the machine with the deploy service and console, c
 **When the main server is down,** joined machines keep serving:
 
 - apps without secrets, as usual; they re-read the bucket every few seconds instead of hearing about changes;
-- apps with secrets (`dod env`), with the values they last fetched, kept in memory only (never on disk), as long as the secrets haven't changed since. A machine that restarted during the outage has nothing remembered, so those apps start once the main server is back.
+- apps with secrets (`dod env`) too: their values are in the bucket, sealed, and each machine keeps the key that opens them (see [secrets](secrets.md)). That holds for a machine that restarts during the outage.
 
 Deploys, rollbacks and pausing wait for it.
 

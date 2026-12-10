@@ -1275,3 +1275,34 @@ async fn the_main_node_is_never_paused_or_removed() {
     // Only a real node token can be marked.
     assert!(state.nodes.mark_main("dodn_not-a-token").await.is_err());
 }
+
+#[tokio::test]
+async fn secrets_are_sealed_into_the_bucket() {
+    let (api, state) = fresh().await;
+    let admin = state.users.create(None, CreateUser { email: "admin@example.com".into(), admin: true }).await.unwrap().token;
+    let (_, n) = api.send(Method::POST, "/v1/nodes", &admin, json!({ "name": "eu-1" })).await;
+    let node = n["token"].as_str().unwrap().to_string();
+
+    // Only nodes get the env key.
+    assert_eq!(api.get("/v1/node/env-key", &admin).await.0, StatusCode::UNAUTHORIZED);
+    let (s, k) = api.get("/v1/node/env-key", &node).await;
+    assert_eq!(s, StatusCode::OK);
+    let key = store::envseal::EnvKey::from_hex(k["key"].as_str().unwrap()).unwrap();
+    assert_ne!(k["key"], "5e".repeat(32), "not the master key");
+
+    // Each change seals the values into the bucket, at its revision.
+    api.patch("/v1/apps/shop/env", &admin, json!({ "set": { "DB_PASSWORD": "hunter2" } })).await;
+    let sealed = api.bucket.get_env("shop", 1).unwrap().expect("sealed at revision 1");
+    assert!(!sealed.windows(7).any(|w| w == b"hunter2"));
+    assert_eq!(key.open("shop", 1, &sealed).unwrap()["DB_PASSWORD"], "hunter2");
+    api.patch("/v1/apps/shop/env", &admin, json!({ "set": { "DB_PASSWORD": "new" } })).await;
+    assert_eq!(key.open("shop", 2, &api.bucket.get_env("shop", 2).unwrap().unwrap()).unwrap()["DB_PASSWORD"], "new");
+    assert_eq!(api.bucket.get_env("shop", 1).unwrap(), None, "older revisions go");
+
+    // Missing from the bucket (set before an update, or while it was down):
+    // sealed when the service starts.
+    api.bucket.store.delete("apps/shop/env/2.sealed").unwrap();
+    assert_eq!(state.secrets.seal_missing().await.unwrap(), 1);
+    assert_eq!(key.open("shop", 2, &api.bucket.get_env("shop", 2).unwrap().unwrap()).unwrap()["DB_PASSWORD"], "new");
+    assert_eq!(state.secrets.seal_missing().await.unwrap(), 0);
+}

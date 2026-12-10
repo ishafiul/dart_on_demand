@@ -67,3 +67,8 @@ pub async fn bump<C: ConnectionTrait>(db: &C, a: app::Model) -> Result<i64, DbEr
     m.update(db).await?;
     Ok(next)
 }
+
+/// Apps that have had secrets.
+pub async fn with_secrets<C: ConnectionTrait>(db: &C) -> Result<Vec<app::Model>, DbErr> {
+    app::Entity::find().filter(app::Column::SecretsRev.gt(0)).order_by_asc(app::Column::Name).all(db).await
+}

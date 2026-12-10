@@ -22,6 +22,7 @@ use std::time::Duration;
 
 use store::blob::BlobStore;
 use store::bucket::{sha256_file, Bucket, Built, Manifest};
+use store::envseal::EnvKey;
 use store::settings::parse_settings;
 
 use super::secrets::SecretsClient;
@@ -38,8 +39,12 @@ pub struct BucketCatalog {
     node: Built,
     /// Every app's live manifest, refreshed by [`BucketCatalog::watch`].
     index: RwLock<HashMap<String, Manifest>>,
-    /// Where apps with secrets get them; None if this node has no access.
+    /// The deploy service, for apps with secrets when the bucket can't
+    /// give them; None if this node has no access.
     secrets: Option<SecretsClient>,
+    /// Opens the secrets sealed in the bucket ([`store::envseal`]): kept in
+    /// RUNTIME_DATA, from the deploy service. None until it's known.
+    env_key: RwLock<Option<EnvKey>>,
     /// Told when apps are removed.
     removals: std::sync::OnceLock<Arc<dyn Removals>>,
     /// The whole bucket was read at least once.
@@ -89,6 +94,7 @@ impl BucketCatalog {
                 node,
                 index: RwLock::default(),
                 secrets,
+                env_key: Default::default(),
                 removals: Default::default(),
                 loaded: Default::default(),
                 assets_ready: Default::default(),
@@ -100,6 +106,36 @@ impl BucketCatalog {
             log(Event::Warn, "-", format!("{e}; retrying every poll"));
         }
         Ok(c)
+    }
+
+    /// Opens sealed secrets in the bucket with this key from now on.
+    pub fn set_env_key(&self, key: EnvKey) {
+        *self.env_key.write().unwrap() = Some(key);
+    }
+
+    /// The app's secrets at `revision`: from the bucket, sealed, when this
+    /// node has the env key and the bucket has them; else from the deploy
+    /// service.
+    fn secrets_of(&self, app: &str, revision: u64) -> Result<std::collections::BTreeMap<String, String>, String> {
+        let key = self.env_key.read().unwrap().clone();
+        let bucket_err = match &key {
+            Some(key) => match self.bucket.get_env(app, revision) {
+                Ok(Some(sealed)) => match key.open(app, revision, &sealed) {
+                    Ok(env) => return Ok(env),
+                    Err(e) => format!("secrets in the bucket: {e}"),
+                },
+                // Sealed by the deploy service when it next starts.
+                Ok(None) => format!("the bucket has no sealed secrets at revision {revision}"),
+                Err(e) => format!("secrets in the bucket: {e}"),
+            },
+            None => "this node has no env key yet (it gets it from the deploy service)".to_string(),
+        };
+        match &self.secrets {
+            Some(client) => client.fetch(app, revision).map_err(|e| format!("{bucket_err}; {e}")),
+            None => Err(format!(
+                "it has secrets, and {bucket_err}: set RUNTIME_API and RUNTIME_NODE_TOKEN so the node can get them"
+            )),
+        }
     }
 
     /// Who to tell when apps are removed. Once the bucket was read, it hears
@@ -599,10 +635,7 @@ impl Catalog for BucketCatalog {
         let s = parse_settings(&m.settings, &self.defaults).map_err(|e| format!("version {}: {e}", m.version))?;
         let mut env = s.env;
         if m.secrets > 0 {
-            let client = self.secrets.as_ref().ok_or(
-                "it has secrets in the deploy service, and this node can't fetch them: set RUNTIME_API and RUNTIME_NODE_TOKEN",
-            )?;
-            env.extend(client.fetch(name, m.secrets)?); // over the settings file's [env]
+            env.extend(self.secrets_of(name, m.secrets)?); // over the settings file's [env]
         }
         let (artifact, root) = self.local_run(&m)?;
         let version = Some(m.revision());
@@ -703,6 +736,34 @@ mod tests {
         assert!(!cached(&d1.manifest).exists(), "old and not live: removed");
         assert!(cached(&d2.manifest).exists(), "live: kept however old");
         assert!(!root.join("cache/.tmp-1-1").exists(), "a partial download: removed");
+        let _ = std::fs::remove_dir_all(&root);
+    }
+
+    #[test]
+    fn starts_apps_with_secrets_from_the_bucket_alone() {
+        let (b, root) = setup("sealed");
+        let v1 = snapshot(&root, "v1.aot", b"one");
+        b.deploy("shop", &v1, "[env]\nMODE = \"plain\"\nKEY = \"from settings\"\n").unwrap();
+        let key = EnvKey::from_hex(&"ab".repeat(32)).unwrap();
+        let env = std::collections::BTreeMap::from([("KEY".to_string(), "sealed".to_string())]);
+        b.put_env("shop", 2, &key.seal("shop", 2, &env)).unwrap();
+        b.set_secrets("shop", 2).unwrap();
+        // No deploy service at all.
+        let c = BucketCatalog::open(b.store.clone(), root.join("cache"), Limits::default(), Built::default(), None).unwrap();
+
+        // No key yet: can't start, and says why.
+        let err = c.load("shop").unwrap_err();
+        assert!(err.contains("no env key"), "{err}");
+
+        c.set_env_key(key.clone());
+        let spec = c.load("shop").unwrap().unwrap();
+        assert_eq!(spec.env["KEY"], "sealed", "secrets win over the settings file");
+        assert_eq!(spec.env["MODE"], "plain");
+
+        // A revision the bucket has no sealed copy of: not started with older values.
+        b.set_secrets("shop", 3).unwrap();
+        c.refresh_apps(&["shop".to_string()]).unwrap();
+        assert!(c.load("shop").unwrap_err().contains("revision 3"));
         let _ = std::fs::remove_dir_all(&root);
     }
 

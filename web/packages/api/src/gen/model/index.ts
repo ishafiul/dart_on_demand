@@ -41,6 +41,7 @@ export * from './deployRequest.zod';
 export * from './deployResult.zod';
 export * from './envChange.zod';
 export * from './envChanged.zod';
+export * from './envKey.zod';
 export * from './envVar.zod';
 export * from './errorBody.zod';
 export * from './eventDto.zod';
