@@ -9,8 +9,14 @@ import {
   useStorage,
   useUpdateNode,
 } from "@workspace/api/endpoints/nodes"
+import {
+  getGetUpdatesQueryKey,
+  useGetUpdates,
+  useStartUpdate,
+  useStopUpdate,
+} from "@workspace/api/endpoints/updates"
 import { useMe } from "@workspace/api/endpoints/users"
-import type { NodeDto } from "@workspace/api/model"
+import type { NodeDto, UpdatesDto } from "@workspace/api/model"
 import {
   Alert,
   AlertDescription,
@@ -61,7 +67,7 @@ import {
   TableHeader,
   TableRow,
 } from "@workspace/ui/components/table"
-import { CircleAlert, HardDrive, Plus } from "lucide-react"
+import { CircleAlert, CircleArrowUp, HardDrive, Plus } from "lucide-react"
 
 import { ApiErrorAlert } from "@/components/api-error"
 import { CopyField } from "@/components/copy-field"
@@ -81,6 +87,14 @@ function Fleet() {
     query: { enabled: admin, refetchInterval: 3000 },
   })
   const storage = useStorage({ query: { enabled: admin } })
+  // Checked by the server every few hours; often while an update runs.
+  const updates = useGetUpdates({
+    query: {
+      enabled: admin,
+      refetchInterval: (q) => (q.state.data?.target ? 5000 : 60_000),
+    },
+  })
+  const target = updates.data?.target ?? undefined
 
   if (me.data && !admin) {
     return (
@@ -100,6 +114,9 @@ function Fleet() {
         description="The machines that run your apps, and where the apps are stored."
         action={<AddNode shared={storage.data?.shared === true} />}
       />
+      {updates.data && nodes.data && (
+        <VersionCard updates={updates.data} nodes={nodes.data} />
+      )}
       <StorageCard />
       {nodes.isPending ? (
         <Skeleton className="h-32 w-full" />
@@ -135,7 +152,9 @@ function Fleet() {
                     </TableCell>
                   </TableRow>
                 ) : (
-                  nodes.data.map((n) => <NodeRow key={n.name} node={n} />)
+                  nodes.data.map((n) => (
+                    <NodeRow key={n.name} node={n} target={target} />
+                  ))
                 )}
               </TableBody>
             </Table>
@@ -143,6 +162,196 @@ function Fleet() {
         </Card>
       )}
     </div>
+  )
+}
+
+/** Online machines that run `version`. */
+function runs(nodes: NodeDto[], version: string) {
+  return nodes.filter((n) => n.live?.online && n.live.version === version)
+}
+
+/** This server's release, a newer one, and updating every machine to it. */
+function VersionCard({
+  updates,
+  nodes,
+}: {
+  updates: UpdatesDto
+  nodes: NodeDto[]
+}) {
+  const online = nodes.filter((n) => n.live?.online)
+  const versions = new Set(online.map((n) => n.live?.version))
+  const target = updates.target
+  const done = target ? runs(nodes, target).length : 0
+  const byHand = nodes.filter(
+    (n) =>
+      n.live?.online &&
+      !n.live.can_update &&
+      n.live.version !== (target ?? updates.latest)
+  )
+  return (
+    <Card>
+      <CardHeader>
+        <CardTitle>
+          <CircleArrowUp aria-hidden className="mr-2 inline size-4" />
+          Version
+        </CardTitle>
+        <CardDescription>
+          This server runs <code className="font-mono">{updates.current}</code>.{" "}
+          {updates.latest
+            ? `The latest release is ${updates.latest}.`
+            : updates.check_error
+              ? "Couldn't check for a newer release lately."
+              : "Checks for newer releases are off (API_UPDATE_CHECK)."}
+        </CardDescription>
+      </CardHeader>
+      <CardContent>
+        {/* Announced as machines finish. */}
+        <div role="status" className="flex flex-col gap-4">
+          {target ? (
+            <Alert>
+              <CircleArrowUp />
+              <AlertTitle>
+                Updating every machine to {target}: {done} of {online.length}{" "}
+                done
+              </AlertTitle>
+              <AlertDescription>
+                <p>
+                  Machines that joined go first, then this server, which
+                  restarts the console: it comes back by itself within a minute.
+                  Each machine restarts its apps once. Offline machines update
+                  when they're back.
+                </p>
+              </AlertDescription>
+            </Alert>
+          ) : updates.available && updates.latest ? (
+            <Alert>
+              <CircleArrowUp />
+              <AlertTitle>{updates.latest} is available</AlertTitle>
+              <AlertDescription>
+                <p>
+                  Update every machine from here: each runs the installer for{" "}
+                  {updates.latest} by itself, checked like a manual install.
+                </p>
+              </AlertDescription>
+            </Alert>
+          ) : versions.size > 1 ? (
+            <Alert>
+              <CircleAlert />
+              <AlertTitle>Machines run different versions</AlertTitle>
+              <AlertDescription>
+                <p>
+                  {[...versions].filter(Boolean).join(", ")}. Run the installer
+                  again on the older ones, so all of them build and run apps the
+                  same way.
+                </p>
+              </AlertDescription>
+            </Alert>
+          ) : null}
+          {byHand.length > 0 && (
+            <p className="text-sm text-muted-foreground">
+              {byHand.map((n) => n.name).join(", ")}{" "}
+              {byHand.length === 1 ? "was" : "were"} installed before updates
+              from the console: run the installer there once, and from then on
+              {byHand.length === 1 ? " it updates" : " they update"} from here.
+            </p>
+          )}
+          {target ? (
+            <StopUpdate />
+          ) : (
+            updates.available &&
+            updates.latest && <StartUpdate version={updates.latest} />
+          )}
+        </div>
+      </CardContent>
+    </Card>
+  )
+}
+
+function StartUpdate({ version }: { version: string }) {
+  const start = useStartUpdate()
+  const queryClient = useQueryClient()
+  return (
+    <AlertDialog onOpenChange={(o) => o && start.reset()}>
+      <AlertDialogTrigger asChild>
+        <Button className="w-fit">Update every machine to {version}</Button>
+      </AlertDialogTrigger>
+      <AlertDialogContent>
+        <AlertDialogHeader>
+          <AlertDialogTitle>
+            Update every machine to {version}?
+          </AlertDialogTitle>
+          <AlertDialogDescription>
+            Each machine downloads {version}, checks it against the release's
+            checksums, installs it and restarts, which restarts its apps: a few
+            seconds without them on that machine. Machines that joined go first.
+            This server goes last, and the console reconnects by itself.
+          </AlertDialogDescription>
+        </AlertDialogHeader>
+        {start.isError && <ApiErrorAlert error={start.error} />}
+        <AlertDialogFooter>
+          <AlertDialogCancel>Cancel</AlertDialogCancel>
+          <AlertDialogAction
+            disabled={start.isPending}
+            onClick={(e) => {
+              e.preventDefault()
+              start.mutate(
+                { data: { version } },
+                {
+                  onSuccess: (data) =>
+                    queryClient.setQueryData(getGetUpdatesQueryKey(), data),
+                }
+              )
+            }}
+          >
+            {start.isSuccess ? "Started" : "Update"}
+          </AlertDialogAction>
+        </AlertDialogFooter>
+      </AlertDialogContent>
+    </AlertDialog>
+  )
+}
+
+function StopUpdate() {
+  const stop = useStopUpdate()
+  const queryClient = useQueryClient()
+  return (
+    <div className="flex flex-col gap-2">
+      {stop.isError && <ApiErrorAlert error={stop.error} />}
+      <Button
+        variant="outline"
+        className="w-fit"
+        disabled={stop.isPending}
+        onClick={() =>
+          stop.mutate(undefined, {
+            onSuccess: (data) =>
+              queryClient.setQueryData(getGetUpdatesQueryKey(), data),
+          })
+        }
+      >
+        Stop updating
+      </Button>
+    </div>
+  )
+}
+
+/** Where a machine is with the update in progress, if any. */
+function UpdateState({ node, target }: { node: NodeDto; target?: string }) {
+  const live = node.live
+  const failed = live?.update_status?.startsWith("failed")
+  if (live?.online && failed && live.version !== target)
+    return (
+      <span className="block text-xs font-normal text-destructive">
+        Update {live.update_status}
+      </span>
+    )
+  if (!target || !live?.online || live.version === target) return null
+  if (!live.can_update) return <Badge variant="secondary">Update by hand</Badge>
+  if (live.update_status === `updating ${target}`)
+    return <Badge variant="secondary">Updating…</Badge>
+  return (
+    <Badge variant="secondary">
+      {node.main ? "Updates last" : "Update queued"}
+    </Badge>
   )
 }
 
@@ -243,7 +452,7 @@ function NodeStatus({ node }: { node: NodeDto }) {
   )
 }
 
-function NodeRow({ node }: { node: NodeDto }) {
+function NodeRow({ node, target }: { node: NodeDto; target?: string }) {
   const live = node.live
   return (
     <TableRow>
@@ -268,7 +477,10 @@ function NodeRow({ node }: { node: NodeDto }) {
         )}
       </TableHead>
       <TableCell>
-        <NodeStatus node={node} />
+        <span className="flex flex-col items-start gap-1">
+          <NodeStatus node={node} />
+          <UpdateState node={node} target={target} />
+        </span>
       </TableCell>
       <TableCell>
         {live ? `${live.apps_running} of ${live.apps}` : "–"}

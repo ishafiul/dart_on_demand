@@ -10,6 +10,8 @@ import * as zod from 'zod';
 export const ReportAnswer = zod.object({
   "apps_url": zod.string().nullish().describe('Where apps are reached now (`https://{app}.example.com`), for their\n`APP_URL`: changes when an admin sets the apps\' domain.'),
   "paused": zod.boolean().describe('An admin paused this node: stop every app and serve none.'),
+  "update_id": zod.string().nullish().describe('That request\'s id: a new one for each start, so a failed update is\ntried again when an admin starts it again.'),
+  "update_to": zod.string().nullish().describe('Update to this release (an admin started it in the console).'),
   "watch": zod.array(zod.string()).describe('Apps whose live logs someone is watching: send their requests.')
 }).describe('The answer to a node\'s report.')
 

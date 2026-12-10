@@ -99,6 +99,7 @@ export const ReportBody = zod.object({
   "version": zod.string().nullish(),
   "ws_open": zod.int().min(reportBodyAppsItemWsOpenMin).optional().describe('WebSockets the app serves itself, open now on the node.')
 }).describe('One app on one node.')),
+  "can_update": zod.boolean().optional().describe('It can update itself (installed with the update unit).'),
   "cores": zod.int().min(reportBodyCoresMin).describe('Cores on the node (CPU % is per core: 200% = two cores).'),
   "dart": zod.string().optional().describe('The Dart version the node runs apps with; builds must use it.'),
   "idle_timeout_secs": zod.int().min(reportBodyIdleTimeoutSecsMin),
@@ -174,6 +175,7 @@ export const ReportBody = zod.object({
   "user_agent": zod.string().nullish()
 }).describe('One finished request: Cloudflare-style request fields. Headers come only\nin live logs, and are never stored.'))).optional().describe('Live-log requests of the apps someone watches, oldest first.'),
   "target": zod.string().optional().describe('The platform builds must be made for, like `linux-x64`; empty from\nnodes older than this field.'),
+  "update_status": zod.string().nullish().describe('How its last update went, like `failed v0.4.0: ...`.'),
   "version": zod.string().optional().describe('The node\'s release (`v0.4.0`); empty from older nodes.')
 }).describe('`POST /v1/node/report`: what a node sees now.')
 
