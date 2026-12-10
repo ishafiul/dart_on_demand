@@ -50,6 +50,7 @@ impl Node {
                     secrets,
                 )?;
                 c.set_removals(platform.clone());
+                env_key(&c, &cfg);
                 c.watch(cfg.deploy_poll);
                 c
             }
@@ -93,6 +94,61 @@ impl Node {
             log(Event::Warn, "-", format!("{}: {e}", f.display()));
         }
     }
+}
+
+fn env_key_file(data_dir: &std::path::Path) -> std::path::PathBuf {
+    data_dir.join("env-key")
+}
+
+/// The key that opens app secrets sealed in the bucket: the one kept in
+/// RUNTIME_DATA at once, so apps with secrets start while the deploy service
+/// is down, and then the deploy service's, kept for the next start. Asked
+/// until it answers.
+fn env_key(c: &Arc<BucketCatalog>, cfg: &Config) {
+    let file = env_key_file(&cfg.data_dir);
+    let kept = std::fs::read_to_string(&file).ok().and_then(|t| store::envseal::EnvKey::from_hex(&t).ok());
+    if let Some(k) = &kept {
+        c.set_env_key(k.clone());
+    }
+    let (Some(api), Some(token)) = (&cfg.api, &cfg.node_token) else { return };
+    let client = SecretsClient::new(api, token);
+    let c = c.clone();
+    let dir = cfg.data_dir.clone();
+    std::thread::spawn(move || {
+        let mut wait = std::time::Duration::from_secs(2);
+        loop {
+            match client.env_key() {
+                Ok(k) => {
+                    if kept.as_ref().map(|o| o.to_hex()) != Some(k.to_hex()) {
+                        if let Err(e) = write_private(&dir, &file, &format!("{}\n", k.to_hex())) {
+                            log(Event::Warn, "-", format!("{}: {e}; the env key is kept in memory only", file.display()));
+                        }
+                    }
+                    c.set_env_key(k);
+                    return;
+                }
+                Err(e) => {
+                    if kept.is_none() {
+                        log(Event::Warn, "-", format!("env key: {e}; apps with secrets get them from the deploy service until it answers"));
+                    }
+                    std::thread::sleep(wait);
+                    wait = (wait * 2).min(std::time::Duration::from_secs(60));
+                }
+            }
+        }
+    });
+}
+
+/// Writes `text` into `file` (in `dir`), readable by this user only.
+fn write_private(dir: &std::path::Path, file: &std::path::Path, text: &str) -> std::io::Result<()> {
+    use std::io::Write;
+    use std::os::unix::fs::OpenOptionsExt;
+    std::fs::create_dir_all(dir)?;
+    let tmp = file.with_extension("tmp");
+    let mut f = std::fs::OpenOptions::new().write(true).create(true).truncate(true).mode(0o600).open(&tmp)?;
+    f.write_all(text.as_bytes())?;
+    f.sync_all()?;
+    std::fs::rename(&tmp, file)
 }
 
 fn paused_file(data_dir: &std::path::Path) -> std::path::PathBuf {
@@ -233,9 +289,11 @@ fn banner(node: &Node) {
         None => log(Event::Info, "-", format!("apps in {}: {shown}", node.apps.catalog.describe())),
     }
     if cfg.bucket.is_some() {
-        let secrets = match &cfg.api {
-            Some(api) => format!("secrets from {api} (with this node's token)"),
-            None => "no RUNTIME_API: apps with secrets (dod env) won't start here".into(),
+        let kept = env_key_file(&cfg.data_dir).exists();
+        let secrets = match (&cfg.api, kept) {
+            (_, true) => "secrets sealed in the bucket, opened with the env key in RUNTIME_DATA".to_string(),
+            (Some(api), false) => format!("secrets from {api} until it gives this node the env key for the bucket's"),
+            (None, false) => "no RUNTIME_API and no env key: apps with secrets (dod env) won't start here".into(),
         };
         log(Event::Info, "-", secrets);
     }
