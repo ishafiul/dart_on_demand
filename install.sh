@@ -32,16 +32,26 @@
 # When it's done it prints a link: open it to create your admin account in
 # the browser. Everyone else is invited from the console.
 #
+# Caddy serves ports 80 and 443 in front of both services. Until you add a
+# domain, the console is at http://<server ip> and apps at
+# http://<app>.<server ip>.sslip.io (no DNS setup). Add your domains in the
+# console, under Domains: certificates come from Let's Encrypt on their own.
+#
 # Options (or the environment variable in brackets):
+#   --no-caddy            no Caddy: you put your own proxy or tunnel in front
+#                         [DOD_NO_CADDY=1], and set these:
 #   --public-url URL      where people reach the console and API [DOD_PUBLIC_URL]
 #                         default: http://<listen address>:8100
 #   --apps-url PATTERN    where apps are reached, with {app} [DOD_APPS_URL]
 #                         e.g. https://{app}.example.com
 #   --listen ADDR         the address both services listen on [DOD_LISTEN]
-#                         default 127.0.0.1 (put a proxy or tunnel in front);
-#                         0.0.0.0 serves on every interface, without HTTPS
+#                         default 127.0.0.1; 0.0.0.0 serves on every
+#                         interface, without HTTPS (implies --no-caddy)
+#   --caddy               add Caddy to a server installed without it, so its
+#                         domains and HTTPS are set in the console; ports 80
+#                         and 443 must be free (stop your own proxy first)
 #   --public-ip IP        this server's public IPv4 address [DOD_PUBLIC_IP]
-#                         (found on its own; used with --listen 0.0.0.0)
+#                         (found on its own)
 #
 # Another machine for the same apps (a second node): the console's Fleet page
 # gives the command, with this machine's token:
@@ -59,10 +69,6 @@
 #   --join URL            join the deploy service at URL as a node [DOD_JOIN]
 #   --token TOKEN         this node's token, from the Fleet page [DOD_NODE_TOKEN]
 #
-# No domain yet? Install with --listen 0.0.0.0 and no URLs: the console is at
-# http://<server ip>:8100 and apps at http://<app>.<server ip>.sslip.io:8080
-# (sslip.io turns those names into your IP, no DNS setup). Plain HTTP, for
-# trying it out; add a domain later in /etc/dod/dod.env.
 #   --version TAG         install this release, like v0.4.0 [DOD_VERSION],
 #                         default: the latest one
 #   --from-source         build from source instead of downloading a release
@@ -83,7 +89,7 @@
 #   /etc/dod/dod.env        settings for both services (edit, then restart)
 #   /etc/dod/node.env       this node's token for the deploy service
 #   /var/lib/dod            data: accounts, secrets key, bucket, app data
-#   dod-api, dod-node       the systemd services
+#   dod-api, dod-node       the systemd services (and dod-caddy, ports 80 and 443)
 #   dod-server              the deploy service's server commands (bucket move, node add)
 #   dod                     the CLI
 set -euo pipefail
@@ -99,6 +105,10 @@ APPS_URL="${DOD_APPS_URL:-}"
 LISTEN="${DOD_LISTEN:-127.0.0.1}"
 PUBLIC_IP="${DOD_PUBLIC_IP:-}"
 NO_SANDBOX="${DOD_NO_SANDBOX:-0}"
+# auto: on a first install unless --no-caddy, --listen 0.0.0.0 or your own
+# URLs; on an update, as installed. 1: --caddy, 0: --no-caddy.
+CADDY="${DOD_CADDY:-auto}"
+[[ "${DOD_NO_CADDY:-0}" == 1 ]] && CADDY=0
 JOIN="${DOD_JOIN:-}"
 BUCKET="${DOD_BUCKET:-}"
 S3_ENDPOINT_OPT="${DOD_S3_ENDPOINT:-}"
@@ -120,6 +130,9 @@ NODE_PORT=8080
 # the apps firewall lets apps reach this port.
 PG_PORT=8090
 FIREWALL=/usr/local/lib/dod/apps-firewall
+# Caddy, from its GitHub releases, checked against its published SHA-512s.
+CADDY_VERSION=2.11.9
+CADDY_SOCKET=/run/dod-caddy/admin.sock
 
 say() { printf '\033[1m==> %s\033[0m\n' "$*"; }
 warn() { printf '\033[33mwarning:\033[0m %s\n' "$*" >&2; }
@@ -139,6 +152,8 @@ while [[ $# -gt 0 ]]; do
     --repo) REPO="${2:?}"; shift 2 ;;
     --src) SRC_DIR="${2:?}"; FROM_SOURCE=1; shift 2 ;;
     --no-sandbox) NO_SANDBOX=1; shift ;;
+    --caddy) CADDY=1; shift ;;
+    --no-caddy) CADDY=0; shift ;;
     --bucket) BUCKET="${2:?}"; shift 2 ;;
     --s3-endpoint) S3_ENDPOINT_OPT="${2:?}"; shift 2 ;;
     --s3-region) S3_REGION_OPT="${2:?}"; shift 2 ;;
@@ -190,12 +205,37 @@ if [[ -n "$JOIN" ]]; then
   JOIN="${JOIN%/}"
 fi
 
+# Caddy in front (ports 80 and 443, certificates), or a proxy of your own.
+if [[ -n "$JOIN" ]] || { [[ -f "$ETC/dod.env" ]] && ! grep -q '^API_ADDR=' "$ETC/dod.env"; }; then
+  [[ "$CADDY" != 1 || "$UNINSTALL" == 1 ]] || die "--caddy is for the server with the console; a machine that joined runs apps only"
+  CADDY=0
+elif [[ "$CADDY" == auto ]]; then
+  if [[ -f "$ETC/dod.env" ]]; then
+    if grep -q '^API_CADDY_ADMIN=' "$ETC/dod.env"; then CADDY=1; else CADDY=0; fi
+  elif [[ "$LISTEN" != 127.0.0.1 || -n "$PUBLIC_URL$APPS_URL" ]]; then
+    CADDY=0
+  else
+    CADDY=1
+  fi
+fi
+if [[ "$CADDY" == 1 && "$UNINSTALL" == 0 ]]; then
+  [[ "$LISTEN" == 127.0.0.1 ]] || die "--listen is for serving without Caddy: with Caddy, it serves ports 80 and 443 and both services stay on 127.0.0.1"
+  if [[ ! -f "$ETC/dod.env" && -n "$PUBLIC_URL$APPS_URL" ]]; then
+    die "with Caddy, set your domains in the console after installing (under Domains); or install with --no-caddy and your own proxy"
+  fi
+  if ! systemctl is-active -q dod-caddy.service 2>/dev/null; then
+    busy="$(ss -Hltn '( sport = :80 or sport = :443 )' 2>/dev/null | awk '{ print $4 }' | tr '\n' ' ')"
+    [[ -z "$busy" ]] ||
+      die "Caddy needs ports 80 and 443, and something listens there already ($busy). Stop it (nginx, apache?), or install with --no-caddy and keep your own proxy"
+  fi
+fi
+
 # --- uninstall --------------------------------------------------------------
 
 if [[ "$UNINSTALL" == 1 ]]; then
   say "Removing Dart on Demand"
-  systemctl disable --now dod-node.service dod-api.service 2>/dev/null || true
-  rm -f /etc/systemd/system/dod-api.service /etc/systemd/system/dod-node.service
+  systemctl disable --now dod-node.service dod-api.service dod-caddy.service 2>/dev/null || true
+  rm -f /etc/systemd/system/dod-api.service /etc/systemd/system/dod-node.service /etc/systemd/system/dod-caddy.service
   systemctl daemon-reload
   rm -f /usr/local/bin/dod /usr/local/bin/dod-server /etc/apparmor.d/dod-bwrap "$FIREWALL"
   nft delete table inet dod_apps 2>/dev/null || true
@@ -364,6 +404,26 @@ mv -T "$PREFIX/current.new" "$PREFIX/current"
 # Keep the last three releases, to roll back by pointing current at one.
 ls -1dt "$PREFIX"/releases/*/ | tail -n +4 | xargs -r rm -rf
 
+# --- Caddy -------------------------------------------------------------------
+
+if [[ "$CADDY" == 1 ]]; then
+  CADDY_BIN="$PREFIX/caddy/$CADDY_VERSION/caddy"
+  if [[ ! -x "$CADDY_BIN" ]]; then
+    say "Downloading Caddy $CADDY_VERSION"
+    if [[ "$NODE_ARCH" == arm64 ]]; then caddy_arch=arm64; else caddy_arch=amd64; fi
+    tgz="caddy_${CADDY_VERSION}_linux_$caddy_arch.tar.gz"
+    base="https://github.com/caddyserver/caddy/releases/download/v$CADDY_VERSION"
+    fetch "$base/$tgz" "$TMP/$tgz"
+    fetch "$base/caddy_${CADDY_VERSION}_checksums.txt" "$TMP/caddy-sums.txt"
+    want="$(awk -v f="$tgz" '$2 == f { print $1 }' "$TMP/caddy-sums.txt")"
+    [[ -n "$want" && "$want" == "$(sha512sum "$TMP/$tgz" | cut -d' ' -f1)" ]] ||
+      die "$tgz doesn't match Caddy's published SHA-512: not installing it"
+    mkdir -p "$TMP/caddy" "$(dirname "$CADDY_BIN")"
+    tar -xzf "$TMP/$tgz" -C "$TMP/caddy" caddy
+    install -m 755 "$TMP/caddy/caddy" "$CADDY_BIN"
+  fi
+fi
+
 # --- user, directories, settings --------------------------------------------
 
 id "$SERVICE_USER" >/dev/null 2>&1 || useradd --system --home-dir "$DATA" --shell /usr/sbin/nologin "$SERVICE_USER"
@@ -449,6 +509,14 @@ elif [[ ! -f "$ETC/dod.env" ]]; then
     # takes the app's name from the first part of the address.
     if [[ -z "$APPS_URL" && -n "$PUBLIC_IP" ]]; then APPS_URL="http://{app}.$PUBLIC_IP.sslip.io:$NODE_PORT"; fi
   fi
+  if [[ "$CADDY" == 1 ]]; then
+    # Until a domain is set in the console: the console at the IP, and apps
+    # at <app>.<ip>.sslip.io (which resolves to <ip>), all through Caddy.
+    [[ -n "$PUBLIC_IP" ]] || PUBLIC_IP="$(public_ip || true)"
+    [[ -n "$PUBLIC_IP" ]] || die "couldn't find this server's public IP: pass --public-ip"
+    PUBLIC_URL="http://$PUBLIC_IP"
+    APPS_URL="http://{app}.$PUBLIC_IP.sslip.io"
+  fi
   PUBLIC_URL="${PUBLIC_URL:-http://$host:$API_PORT}"
   say "Writing $ETC/dod.env"
   {
@@ -477,6 +545,13 @@ elif [[ ! -f "$ETC/dod.env" ]]; then
     echo "API_SECRET_KEY_FILE=$DATA/secret.key"
     echo "API_TMP=$DATA/tmp"
     echo "DATABASE_URL=sqlite://$DATA/api.db?mode=rwc"
+    if [[ "$CADDY" == 1 ]]; then
+      echo
+      echo "# Caddy serves ports 80 and 443. Domains and HTTPS: in the console, under Domains."
+      echo "API_CADDY_ADMIN=$CADDY_SOCKET"
+      echo "API_PUBLIC_IP=$PUBLIC_IP"
+      echo "API_NODE_ADDR=127.0.0.1:$NODE_PORT"
+    fi
     echo
     echo "# The node that runs apps."
     if [[ "$LISTEN" == 127.0.0.1 ]]; then echo "RUNTIME_PORT=$NODE_PORT"; else echo "RUNTIME_LISTEN=$LISTEN:$NODE_PORT"; fi
@@ -502,6 +577,14 @@ env_default() { # NAME VALUE COMMENT
 env_default RUNTIME_PG_LISTEN "127.0.0.1:$PG_PORT" "The node's Postgres pool, for clients that can't use its Unix socket."
 env_default RUNTIME_APPS_FIREWALL /run/dod-node/firewall \
   "Apps start only once the firewall blocks this machine's own services and cloud metadata for them ($FIREWALL)."
+
+# Caddy added to a server installed without it (--caddy).
+if [[ "$CADDY" == 1 ]]; then
+  [[ -n "$PUBLIC_IP" ]] || PUBLIC_IP="$(public_ip || true)"
+  env_default API_CADDY_ADMIN "$CADDY_SOCKET" "Caddy serves ports 80 and 443. Domains and HTTPS: in the console, under Domains."
+  [[ -z "$PUBLIC_IP" ]] || env_default API_PUBLIC_IP "$PUBLIC_IP" "This server's public IP, shown for DNS records."
+  env_default API_NODE_ADDR "127.0.0.1:$NODE_PORT" "This machine's node, where Caddy sends apps' requests."
+fi
 
 # A node that joined another machine's deploy service runs no deploy service.
 NODE_ONLY=0
@@ -683,6 +766,69 @@ fi
 # --- services ---------------------------------------------------------------
 
 say "Starting the services"
+if [[ "$CADDY" == 1 ]]; then
+install -d -m 750 -o "$SERVICE_USER" -g "$SERVICE_USER" "$DATA/caddy"
+# Its first configuration; the deploy service gives it the real one (and the
+# domains set in the console) when it starts, and Caddy keeps that one.
+if [[ ! -f "$ETC/Caddyfile" ]]; then
+cat > "$ETC/Caddyfile" <<EOF
+# Caddy's first configuration: the console at this server's IP. The deploy
+# service replaces it when it starts; set domains in the console instead.
+{
+	admin unix/$CADDY_SOCKET
+}
+:80 {
+	reverse_proxy 127.0.0.1:$API_PORT
+}
+EOF
+chmod 644 "$ETC/Caddyfile"
+fi
+cat > "$TMP/dod-caddy.service" <<EOF
+[Unit]
+Description=Caddy for Dart on Demand (ports 80 and 443, certificates)
+After=network-online.target
+Wants=network-online.target
+
+[Service]
+User=$SERVICE_USER
+Group=$SERVICE_USER
+# Certificates, and the configuration the deploy service gave it last.
+Environment=XDG_DATA_HOME=$DATA/caddy XDG_CONFIG_HOME=$DATA/caddy
+ExecStart=$CADDY_BIN run --resume --config $ETC/Caddyfile --adapter caddyfile
+Restart=on-failure
+RestartSec=2
+# Its admin socket, for the deploy service (same user) only.
+RuntimeDirectory=dod-caddy
+RuntimeDirectoryMode=0700
+AmbientCapabilities=CAP_NET_BIND_SERVICE
+CapabilityBoundingSet=CAP_NET_BIND_SERVICE
+NoNewPrivileges=yes
+ProtectSystem=full
+ProtectHome=yes
+PrivateTmp=yes
+LimitNOFILE=1048576
+TimeoutStopSec=10
+
+[Install]
+WantedBy=multi-user.target
+EOF
+# Restarted only when it changed: a restart drops open connections.
+caddy_changed=0
+cmp -s "$TMP/dod-caddy.service" /etc/systemd/system/dod-caddy.service || caddy_changed=1
+install -m 644 "$TMP/dod-caddy.service" /etc/systemd/system/dod-caddy.service
+systemctl daemon-reload
+systemctl enable -q dod-caddy.service
+if [[ "$caddy_changed" == 1 ]] || ! systemctl is-active -q dod-caddy.service; then systemctl restart dod-caddy.service; fi
+sleep 1
+systemctl is-active -q dod-caddy.service || die "dod-caddy didn't start: journalctl -u dod-caddy -n 50"
+# A firewall on this machine: let the web in.
+if command -v ufw >/dev/null && ufw status 2>/dev/null | grep -q '^Status: active'; then
+  ufw allow 80/tcp >/dev/null && ufw allow 443/tcp >/dev/null && echo "  opened ports 80 and 443 in ufw"
+fi
+if command -v firewall-cmd >/dev/null && firewall-cmd --state >/dev/null 2>&1; then
+  firewall-cmd -q --permanent --add-service=http --add-service=https && firewall-cmd -q --reload && echo "  opened ports 80 and 443 in firewalld"
+fi
+fi
 if [[ "$NODE_ONLY" == 0 ]]; then
 cat > /etc/systemd/system/dod-api.service <<EOF
 [Unit]
@@ -794,6 +940,9 @@ if [[ -f "$DATA/setup-code" ]]; then
   echo
 fi
 echo "  Add people:   in the console, under Users"
+if [[ "$CADDY" == 1 ]]; then
+  echo "  Domains:      in the console, under Domains: HTTPS with certificates that renew on their own"
+fi
 echo "  Deploy:       dod login --api ${API_PUBLIC_URL%/}, then dod deploy"
 echo "  Update:       run this installer again"
 if [[ "$apps_at" == *.sslip.io:* ]]; then
@@ -803,7 +952,11 @@ if [[ "$apps_at" == *.sslip.io:* ]]; then
   echo "  open ports $API_PORT and $NODE_PORT in your firewall, and add a domain and HTTPS"
   echo "  before real use (docs/install.md)."
 fi
-if [[ "$LISTEN" == 127.0.0.1 ]]; then
+if [[ "$CADDY" == 1 ]]; then
+  echo
+  echo "  Caddy serves ports 80 and 443. If your cloud provider has a firewall (a"
+  echo "  security group), allow both there. Until you add a domain, it's plain HTTP."
+elif [[ "$LISTEN" == 127.0.0.1 ]]; then
   echo
   echo "  Both services listen on 127.0.0.1 only. Put HTTPS in front (Caddy, nginx or"
   echo "  a Cloudflare Tunnel): your console address to 127.0.0.1:$API_PORT, and the"
