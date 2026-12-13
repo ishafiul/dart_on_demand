@@ -116,7 +116,7 @@ How it works:
 - **Your apps:** lists (`dod apps`, the console) show your teams' apps only, admins included. Admins can still open any app by name.
 - **Tokens:** a token is `dod_` and 48 hex digits. Only its SHA-256 is stored, and the list shows just the first characters. `dod login` saves it in `~/.config/dod/config.toml`, readable only by you.
 - **Who can do what:** teams own apps. Members deploy, roll back and remove. Owners also manage members, and the last owner can't leave. Admins act as owners of every team.
-- **Claiming a name:** the first deploy of a name gives it to that team. A name already in the bucket with no owner can only be claimed by an admin, or given to a team with `api app adopt`.
+- **Names and addresses:** an app's name (`shop`, from `pubspec.yaml` or `--name`) is unique in its team, so two teams can each have a `shop`. The first deploy of a name makes the app and gives it an id: the name and a random suffix, `shop-k3f9x2`. The id is unique on the server and is the app's address (`https://shop-k3f9x2.example.com`), and its name in the bucket, on nodes and in logs. `dod` and the API take either: the name, for your teams' apps, or the id (an exact id wins). When two of your teams have a `shop`, use its id, or `dod deploy --team`. Apps made before ids keep their name as their id, so their addresses don't change. Apps in the bucket with no owner are given to a team with `api app adopt`.
 - **What gets refused:**
   - a wrong hash or size
   - a file that isn't an AOT snapshot
