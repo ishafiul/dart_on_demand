@@ -48,6 +48,35 @@ fn check_name(name: &str) -> ApiResult<()> {
     }
 }
 
+/// How long a new app's random suffix is: 36^6, about 2 billion.
+const SUFFIX_LEN: usize = 6;
+
+/// The first part of a new app's id: its label in lower case, with `-` for
+/// anything but letters and digits, short enough for one DNS label (63)
+/// with the suffix.
+fn id_base(label: &str) -> String {
+    let mut base = String::new();
+    for c in label.chars() {
+        if c.is_ascii_alphanumeric() {
+            base.push(c.to_ascii_lowercase());
+        } else if !base.ends_with('-') {
+            base.push('-');
+        }
+    }
+    let base: String = base.trim_matches('-').chars().take(63 - SUFFIX_LEN - 1).collect();
+    let base = base.trim_end_matches('-');
+    if base.is_empty() { "app".into() } else { base.to_string() }
+}
+
+/// Random lower-case letters and digits.
+fn random_suffix() -> String {
+    const ALPHABET: &[u8] = b"abcdefghijklmnopqrstuvwxyz0123456789";
+    let mut b = [0u8; SUFFIX_LEN];
+    getrandom::fill(&mut b).expect("the OS random number generator failed");
+    // 256 % 36 skews a few letters slightly, which doesn't matter here.
+    b.iter().map(|x| ALPHABET[*x as usize % ALPHABET.len()] as char).collect()
+}
+
 fn check_platform(field: &str, v: &str) -> ApiResult<()> {
     if v.len() <= 32 && v.chars().all(|c| c.is_ascii_alphanumeric() || ".-_+".contains(c)) {
         Ok(())
@@ -84,13 +113,45 @@ impl AppService {
         m.lock_owned().await
     }
 
-    /// The app and its team, if `me` may see it.
+    /// The app and its team, if `me` may see it. `name` is the app's id
+    /// (`shop-k3f9x2`), or its label (`shop`) in one of `me`'s teams; use
+    /// the returned app's `name` from then on.
     pub(crate) async fn access(&self, me: &AuthUser, name: &str) -> ApiResult<(app::Model, team::Model)> {
         check_name(name)?;
         let not_found = || ApiError::NotFound(format!("you have no app named {name}"));
-        let a = repo::by_name(&self.db, name).await?.ok_or_else(not_found)?;
-        let t = self.teams.access_id(me, a.team_id, Role::Member).await.map_err(|_| not_found())?;
-        Ok((a, t))
+        if let Some(a) = repo::by_name(&self.db, name).await? {
+            if let Ok(t) = self.teams.access_id(me, a.team_id, Role::Member).await {
+                return Ok((a, t));
+            }
+        }
+        let mine = teams::repo::for_user(&self.db, me.id()).await?;
+        let mut found = repo::by_label(&self.db, mine.iter().map(|(t, _)| t.id).collect(), name).await?;
+        match found.len() {
+            0 => Err(not_found()),
+            1 => {
+                let a = found.remove(0);
+                let t = self.teams.access_id(me, a.team_id, Role::Member).await.map_err(|_| not_found())?;
+                Ok((a, t))
+            }
+            _ => Err(ApiError::Conflict(format!(
+                "several of your teams have an app named {name}: use its id ({}), or deploy with --team",
+                found.iter().map(|a| a.name.as_str()).collect::<Vec<_>>().join(", ")
+            ))),
+        }
+    }
+
+    /// A new app's id: its label made fit for an address (lower case, `-`
+    /// for `_`) and a random suffix, `shop-k3f9x2`, that no app has.
+    async fn new_id(&self, label: &str) -> ApiResult<String> {
+        let base = id_base(label);
+        loop {
+            let id = format!("{base}-{}", random_suffix());
+            let (b, n) = (self.bucket.clone(), id.clone());
+            let in_bucket = blocking(move || Ok(b.current(&n)?.is_some() || !b.versions(&n)?.is_empty())).await?;
+            if !in_bucket && repo::by_name(&self.db, &id).await?.is_none() {
+                return Ok(id);
+            }
+        }
     }
 
     async fn current(&self, name: &str) -> ApiResult<Option<Manifest>> {
@@ -122,7 +183,7 @@ impl AppService {
                 }
                 continue;
             }
-            repo::insert(&self.db, &name, t.id).await?;
+            repo::insert(&self.db, &name, &name, t.id).await?;
             let e = Event { user_id: None, team_id: Some(t.id), app: Some(&name), action: "app.adopt", detail: team.to_string() };
             audit::record(&self.db, e).await?;
             adopted.push(name);
@@ -140,7 +201,7 @@ impl AppService {
             let team = teams::repo::by_id(&self.db, a.team_id).await?.map(|t| t.name).unwrap_or_default();
             let live = self.current(&a.name).await?.map(|m| VersionDto::of(&m, true));
             let url = self.url_of(&a.name);
-            out.push(AppDto { name: a.name, team, live, url, runtime: None });
+            out.push(AppDto { name: a.name, label: a.label, team, live, url, runtime: None });
         }
         Ok(out)
     }
@@ -149,12 +210,12 @@ impl AppService {
         let (a, t) = self.access(me, name).await?;
         let live = self.current(&a.name).await?.map(|m| VersionDto::of(&m, true));
         let url = self.url_of(&a.name);
-        Ok(AppDto { name: a.name, team: t.name, live, url, runtime: None })
+        Ok(AppDto { name: a.name, label: a.label, team: t.name, live, url, runtime: None })
     }
 
     pub async fn versions(&self, me: &AuthUser, name: &str) -> ApiResult<Vec<VersionDto>> {
-        self.access(me, name).await?;
-        let (b, n) = (self.bucket.clone(), name.to_string());
+        let (a, _) = self.access(me, name).await?;
+        let (b, n) = (self.bucket.clone(), a.name);
         let (all, live) = blocking(move || Ok((b.versions(&n)?, b.current(&n)?))).await?;
         let live = live.map(|m| m.version);
         Ok(all.iter().map(|m| VersionDto::of(m, live.as_deref() == Some(m.version.as_str()))).collect())
@@ -300,40 +361,38 @@ impl AppService {
         Ok((tmp, files))
     }
 
-    /// The app `name` if it exists (and `me` is in its team), else the team
-    /// that would get it: `team`, or `me`'s only team. A name that's in the
-    /// bucket but not here (deployed directly by an operator) is taken,
-    /// except for admins.
+    /// The app `name` if `me` has it, else the team that would get a new app
+    /// called that, and the app's id (a new, unused one for a new app).
+    /// With `team`, `name` is what that team calls the app: a team can
+    /// always have its own app by any name. Without, it's an app's id or
+    /// what one of `me`'s teams calls it, and a new app goes to `me`'s only
+    /// team.
     pub(crate) async fn resolve(
         &self,
         me: &AuthUser,
         name: &str,
         team: Option<&str>,
-    ) -> ApiResult<(Option<app::Model>, team::Model)> {
+    ) -> ApiResult<(Option<app::Model>, team::Model, String)> {
         check_name(name)?;
-        let existing = repo::by_name(&self.db, name).await?;
-        let t = match (&existing, team) {
-            (Some(a), wanted) => {
-                let t = self
-                    .teams
-                    .access_id(me, a.team_id, Role::Member)
-                    .await
-                    .map_err(|_| ApiError::Conflict(format!("the app name {name} is taken")))?;
-                if let Some(w) = wanted.filter(|w| *w != t.name) {
-                    return Err(ApiError::Conflict(format!("{name} belongs to team {}, not {w}", t.name)));
+        let t = match team {
+            Some(w) => self.teams.access(me, w, Role::Member).await?,
+            None => match self.access(me, name).await {
+                Ok((a, t)) => {
+                    let id = a.name.clone();
+                    return Ok((Some(a), t, id));
                 }
-                t
-            }
-            (None, Some(w)) => self.teams.access(me, w, Role::Member).await?,
-            (None, None) => self.teams.default_for(me).await?,
+                Err(ApiError::NotFound(_)) => self.teams.default_for(me).await?,
+                Err(e) => return Err(e),
+            },
         };
-        if existing.is_none() && !me.user.admin {
-            let (b, n) = (self.bucket.clone(), name.to_string());
-            if blocking(move || Ok(b.current(&n)?.is_some() || !b.versions(&n)?.is_empty())).await? {
-                return Err(ApiError::Conflict(format!("the app name {name} is taken")));
-            }
+        // What the team calls it, or the id of one of its apps.
+        let by_id = repo::by_name(&self.db, name).await?.filter(|a| a.team_id == t.id);
+        if let Some(a) = repo::by_label(&self.db, vec![t.id], name).await?.pop().or(by_id) {
+            let id = a.name.clone();
+            return Ok((Some(a), t, id));
         }
-        Ok((existing, t))
+        let id = self.new_id(name).await?;
+        Ok((None, t, id))
     }
 
     /// Makes an uploaded build live as `name`. The first deploy of a name
@@ -341,8 +400,13 @@ impl AppService {
     pub async fn deploy(&self, me: &AuthUser, name: &str, req: DeployRequest) -> ApiResult<DeployResult> {
         check_name(name)?;
         parse_settings(&req.settings, &Limits::default()).map_err(|e| ApiError::BadRequest(format!("settings: {e}")))?;
+        // Two first deploys of one label wait for each other, as do any two
+        // changes to one app.
+        let _label = self.lock(&format!("label:{name}")).await;
+        let (existing, team, id) = self.resolve(me, name, req.team.as_deref()).await?;
+        let label = existing.as_ref().map_or(name, |a| a.label.as_str()).to_string();
+        let name = id.as_str();
         let _guard = self.lock(name).await;
-        let (existing, team) = self.resolve(me, name, req.team.as_deref()).await?;
         // No build: a static site, only its files.
         let build = match req.build.as_str() {
             "" if req.assets.is_none() => {
@@ -381,7 +445,7 @@ impl AppService {
         let d = blocking(move || b.publish(&n, &sha, size, &settings, &built, Some(secrets), assets.as_ref(), libs.as_ref())).await?;
         self.changes.changed(name);
         if existing.is_none() {
-            repo::insert(&self.db, name, team.id).await?;
+            repo::insert(&self.db, name, &label, team.id).await?;
         }
         let previous = d.previous.map(|p| p.version);
         let detail = match &previous {
@@ -391,11 +455,12 @@ impl AppService {
         audit::record(&self.db, Event { user_id: Some(me.id()), team_id: Some(team.id), app: Some(name), action: "deploy", detail })
             .await?;
         let url = self.url_of(name);
-        Ok(DeployResult { app: name.into(), team: team.name, version: d.manifest.version, previous, created: existing.is_none(), url })
+        Ok(DeployResult { app: name.into(), label, team: team.name, version: d.manifest.version, previous, created: existing.is_none(), url })
     }
 
     pub async fn rollback(&self, me: &AuthUser, name: &str, to: Option<String>) -> ApiResult<RollbackResult> {
         let (app, team) = self.access(me, name).await?;
+        let name = app.name.as_str();
         let _guard = self.lock(name).await;
         let (b, n) = (self.bucket.clone(), name.to_string());
         let (versions, current) = blocking(move || Ok((b.versions(&n)?, b.current(&n)?))).await?;
@@ -427,7 +492,8 @@ impl AppService {
 
     /// Takes the app offline; it keeps its name and versions.
     pub async fn remove(&self, me: &AuthUser, name: &str) -> ApiResult<()> {
-        let (_, team) = self.access(me, name).await?;
+        let (app, team) = self.access(me, name).await?;
+        let name = app.name.as_str();
         let _guard = self.lock(name).await;
         let (b, n) = (self.bucket.clone(), name.to_string());
         if !blocking(move || b.remove(&n)).await? {
@@ -440,8 +506,8 @@ impl AppService {
     }
 
     pub async fn events(&self, me: &AuthUser, name: &str) -> ApiResult<Vec<EventDto>> {
-        self.access(me, name).await?;
-        let events = audit::for_app(&self.db, name, 100).await?;
+        let (app, _) = self.access(me, name).await?;
+        let events = audit::for_app(&self.db, &app.name, 100).await?;
         let mut emails: HashMap<i64, String> = HashMap::new();
         let mut out = Vec::with_capacity(events.len());
         for e in events {
@@ -461,5 +527,23 @@ impl AppService {
             out.push(EventDto { at: e.at, action: e.action, detail: e.detail, by });
         }
         Ok(out)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::{id_base, random_suffix, SUFFIX_LEN};
+
+    #[test]
+    fn ids_fit_in_an_address() {
+        assert_eq!(id_base("shop"), "shop");
+        assert_eq!(id_base("Dart_Frog__Hello"), "dart-frog-hello");
+        assert_eq!(id_base("_x_"), "x");
+        assert_eq!(id_base("___"), "app");
+        let long = id_base(&"a".repeat(64));
+        assert_eq!(long.len() + 1 + SUFFIX_LEN, 63, "one DNS label");
+        let s = random_suffix();
+        assert!(s.len() == SUFFIX_LEN && s.chars().all(|c| c.is_ascii_lowercase() || c.is_ascii_digit()), "{s}");
+        assert_ne!(random_suffix(), s);
     }
 }

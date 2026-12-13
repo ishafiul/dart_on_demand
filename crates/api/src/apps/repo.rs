@@ -7,9 +7,16 @@ pub async fn by_name<C: ConnectionTrait>(db: &C, name: &str) -> Result<Option<ap
     app::Entity::find().filter(app::Column::Name.eq(name)).one(db).await
 }
 
-pub async fn insert<C: ConnectionTrait>(db: &C, name: &str, team_id: i64) -> Result<app::Model, DbErr> {
+/// The app these teams call `label`, if one of them has one.
+pub async fn by_label<C: ConnectionTrait>(db: &C, teams: Vec<i64>, label: &str) -> Result<Vec<app::Model>, DbErr> {
+    app::Entity::find().filter(app::Column::TeamId.is_in(teams)).filter(app::Column::Label.eq(label)).all(db).await
+}
+
+/// A new app: its id `name`, and what the team calls it.
+pub async fn insert<C: ConnectionTrait>(db: &C, name: &str, label: &str, team_id: i64) -> Result<app::Model, DbErr> {
     app::ActiveModel {
         name: Set(name.to_string()),
+        label: Set(label.to_string()),
         team_id: Set(team_id),
         created_at: Set(Utc::now()),
         secrets_rev: Set(0),

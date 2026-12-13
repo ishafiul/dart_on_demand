@@ -14,7 +14,7 @@ cargo install --path crates/cli       # puts dod on PATH (with asdf, then: asdf 
 dod login                             # opens the browser to sign in
 
 cd examples/shelf_hello && dod deploy # build this Dart project, upload it, make it live
-dod deploy examples/hello --name greet
+dod deploy examples/hello --name greet # the first deploy prints its address: greet-k3f9x2.your-domain
 dod deploy --settings prod.toml       # limits/env; default: app.toml in the project
                                       # assets = "public" in it ships static files (static-files.md)
 dod deploy apps/hello.aot             # an already built snapshot (name: hello); ../lib/ next to its bin/ goes too

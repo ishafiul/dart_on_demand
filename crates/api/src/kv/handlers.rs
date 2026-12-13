@@ -19,7 +19,7 @@ pub fn router() -> OpenApiRouter<AppState> {
     responses((status = 200, description = "OK", body = KvOverview), (status = 404, description = "Not found", body = ErrorBody)))]
 async fn kv_overview(me: AuthUser, State(s): State<AppState>, Path(name): Path<String>) -> ApiResult<Json<KvOverview>> {
     me.require(Scope::AppsRead)?;
-    s.apps.access(&me, &name).await?;
+    let name = s.apps.access(&me, &name).await?.0.name;
     Ok(Json(s.kv.overview(&name, s.live.kv_write_limit(), s.live.kv_writes(&name), s.live.sockets(&name)).await?))
 }
 
@@ -34,7 +34,7 @@ async fn kv_keys(
     Query(q): Query<KeysQuery>,
 ) -> ApiResult<Json<KvKeyPage>> {
     me.require(Scope::AppsRead)?;
-    s.apps.access(&me, &name).await?;
+    let name = s.apps.access(&me, &name).await?.0.name;
     Ok(Json(s.kv.keys(&name, &binding, q).await?))
 }
 
@@ -49,6 +49,6 @@ async fn kv_value(
     Query(q): Query<ValueQuery>,
 ) -> ApiResult<Json<KvValue>> {
     me.require(Scope::AppsRead)?;
-    s.apps.access(&me, &name).await?;
+    let name = s.apps.access(&me, &name).await?.0.name;
     Ok(Json(s.kv.value(&name, &binding, &q.key).await?))
 }

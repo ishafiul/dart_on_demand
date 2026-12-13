@@ -8,8 +8,9 @@
 import * as zod from 'zod';
 
 export const DeployResult = zod.object({
-  "app": zod.string(),
+  "app": zod.string().describe('The app\'s id: `shop-k3f9x2`.'),
   "created": zod.boolean().describe('True on the app\'s first deploy.'),
+  "label": zod.string().describe('What the team calls it: `shop`.'),
   "previous": zod.string().nullish().describe('The version that was live before.'),
   "team": zod.string(),
   "url": zod.string().nullish().describe('Where the app is reached, when the service knows (`API_APP_URL`).'),

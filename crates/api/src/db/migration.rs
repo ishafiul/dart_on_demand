@@ -7,7 +7,7 @@ pub struct Migrator;
 #[async_trait::async_trait]
 impl MigratorTrait for Migrator {
     fn migrations() -> Vec<Box<dyn MigrationTrait>> {
-        vec![Box::new(M0001Accounts), Box::new(M0002Secrets), Box::new(M0003BrowserLogin), Box::new(M0004AppMinutes), Box::new(M0005RequestLogs), Box::new(M0006AppUsage), Box::new(M0007AssetBundles), Box::new(M0008LibBundles), Box::new(M0009NodePause), Box::new(M0010NodeMain), Box::new(M0011Settings)]
+        vec![Box::new(M0001Accounts), Box::new(M0002Secrets), Box::new(M0003BrowserLogin), Box::new(M0004AppMinutes), Box::new(M0005RequestLogs), Box::new(M0006AppUsage), Box::new(M0007AssetBundles), Box::new(M0008LibBundles), Box::new(M0009NodePause), Box::new(M0010NodeMain), Box::new(M0011Settings), Box::new(M0012AppLabels)]
     }
 }
 
@@ -518,5 +518,33 @@ impl MigrationTrait for M0011Settings {
 
     async fn down(&self, m: &SchemaManager) -> Result<(), DbErr> {
         m.drop_table(Table::drop().table("settings").to_owned()).await
+    }
+}
+
+/// Each app's name in its team (`label`), apart from its id (`name`): the
+/// id is its address and is unique on the server, the label only in its
+/// team. Apps from before keep their name as both.
+pub struct M0012AppLabels;
+
+impl MigrationName for M0012AppLabels {
+    fn name(&self) -> &str {
+        "m0012_app_labels"
+    }
+}
+
+#[async_trait::async_trait]
+impl MigrationTrait for M0012AppLabels {
+    async fn up(&self, m: &SchemaManager) -> Result<(), DbErr> {
+        m.alter_table(Table::alter().table("apps").add_column(string("label").default("")).to_owned()).await?;
+        m.get_connection().execute_unprepared("UPDATE apps SET label = name").await?;
+        m.create_index(
+            Index::create().name("apps_team_label").table("apps").col("team_id").col("label").unique().to_owned(),
+        )
+        .await
+    }
+
+    async fn down(&self, m: &SchemaManager) -> Result<(), DbErr> {
+        m.drop_index(Index::drop().name("apps_team_label").table("apps").to_owned()).await?;
+        m.alter_table(Table::alter().table("apps").drop_column("label").to_owned()).await
     }
 }

@@ -56,7 +56,8 @@ enum Cmd {
         /// A Dart or Flutter project folder (default: this one), a folder of
         /// files, or an already built .aot file.
         path: Option<PathBuf>,
-        /// App name, which becomes <name>.your-domain. Default: `name` in
+        /// App name in its team. A new app's address is the name and a
+        /// random suffix: <name>-k3f9x2.your-domain. Default: `name` in
         /// pubspec.yaml, the folder's name, or the .aot file's name.
         #[arg(long, short)]
         name: Option<String>,
@@ -435,21 +436,26 @@ fn deploy_api(
         .map_err(|e| format!("assets: {e}"))?,
     };
     let libs = libs_dir.map(|dir| Bundle::pack(dir, &store::assets::LIBS, &[])).transpose().map_err(|e| format!("native libraries: {e}"))?;
-    let team = match (c.app(app)?, team) {
-        (Some(a), Some(t)) if a.team != t => return Err(format!("{app} belongs to team {}, not {t}", a.team)),
-        (Some(a), _) => a.team,
-        (None, Some(t)) => t,
-        (None, None) => {
-            let me = c.me()?;
-            match me.teams.as_slice() {
-                [only] => only.name.clone(),
-                [] => return Err("you're not in any team".into()),
-                many => {
-                    let names: Vec<_> = many.iter().map(|t| t.name.as_str()).collect();
-                    return Err(format!("{app} is new and you're in several teams ({}): pick one with --team", names.join(", ")));
+    // With --team, the service finds the app in that team or makes it there.
+    let team = match team {
+        Some(t) => t,
+        None => match c.app(app)? {
+            Some(a) => a.team,
+            None => {
+                let me = c.me()?;
+                match me.teams.as_slice() {
+                    [only] => only.name.clone(),
+                    [] => return Err("you're not in any team".into()),
+                    many => {
+                        let names: Vec<_> = many.iter().map(|t| t.name.as_str()).collect();
+                        return Err(format!(
+                            "{app} is new and you're in several teams ({}): pick one with --team",
+                            names.join(", ")
+                        ));
+                    }
                 }
             }
-        }
+        },
     };
     match &build {
         Some((aot, built, sha, size)) => {
@@ -489,7 +495,7 @@ fn deploy_api(
     match &d.previous {
         Some(p) if *p == d.version => println!("{app}: version {} was already live", d.version),
         Some(p) => println!("{app}: version {} is live (was {p})", d.version),
-        None if d.created => println!("{app}: version {} is live (first deploy, team {})", d.version, d.team),
+        None if d.created => println!("{app}: version {} is live (first deploy, team {}, id {})", d.version, d.team, d.app),
         None => println!("{app}: version {} is live", d.version),
     }
     if let Some(url) = &d.url {
@@ -537,11 +543,12 @@ fn apps_api(c: &Client) -> Result<(), String> {
         println!("no apps yet. Deploy one: run `dod deploy` in a Dart project folder");
         return Ok(());
     }
-    println!("{:<20} {:<16} {:<13} {:>8}  DEPLOYED", "APP", "TEAM", "VERSION", "SIZE");
+    println!("{:<20} {:<27} {:<16} {:<13} {:>8}  DEPLOYED", "APP", "ID", "TEAM", "VERSION", "SIZE");
     for a in all {
+        let label = if a.label.is_empty() { &a.name } else { &a.label };
         match &a.live {
-            Some(v) => println!("{:<20} {:<16} {:<13} {:>8}  {}", a.name, a.team, v.version, mb(v.size), since(v.deployed_at)),
-            None => println!("{:<20} {:<16} {:<13} {:>8}  -", a.name, a.team, "(removed)", "-"),
+            Some(v) => println!("{label:<20} {:<27} {:<16} {:<13} {:>8}  {}", a.name, a.team, v.version, mb(v.size), since(v.deployed_at)),
+            None => println!("{label:<20} {:<27} {:<16} {:<13} {:>8}  -", a.name, a.team, "(removed)", "-"),
         }
     }
     Ok(())

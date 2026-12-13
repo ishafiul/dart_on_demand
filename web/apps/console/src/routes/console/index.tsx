@@ -98,7 +98,7 @@ function Apps() {
                           params={{ name: a.name }}
                           className="font-medium"
                         >
-                          {a.name}
+                          {a.label || a.name}
                         </Link>
                         {a.url && (
                           <p className="text-xs text-muted-foreground">{a.url}</p>

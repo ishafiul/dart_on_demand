@@ -96,12 +96,15 @@ impl SecretService {
             return Err(ApiError::BadRequest(format!("{k} is both set and unset")));
         }
 
+        let _label = self.apps.lock(&format!("label:{name}")).await;
+        let (existing, team, id) = self.apps.resolve(me, name, req.team.as_deref()).await?;
+        let label = name;
+        let name = id.as_str();
         let _guard = self.apps.lock(name).await;
-        let (existing, team) = self.apps.resolve(me, name, req.team.as_deref()).await?;
         let tx = self.db.begin().await?;
         let a = match existing {
             Some(a) => a,
-            None => apps::repo::insert(&tx, name, team.id).await?, // env before the first deploy
+            None => apps::repo::insert(&tx, name, label, team.id).await?, // env before the first deploy
         };
         let key = match repo::key(&tx, a.id).await? {
             Some(k) => self.master.unwrap_data_key(a.id, &k.wrapped).map_err(ApiError::Internal)?,
