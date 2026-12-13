@@ -61,6 +61,10 @@ pub async fn handle(node: &Arc<Node>, ctx: &ConnCtx, mut req: Request<Incoming>,
     let Some(app) = ctx.app(&node.apps, &name) else { return Err((name.clone(), not_found(node, &name))) };
     rl.known = true;
     rl.note = "websocket".into();
+    if node.apps.catalog.site(&name).is_some_and(|s| s.only) {
+        rl.note = "websocket to a static site".into();
+        return Err((name, text(StatusCode::NOT_FOUND, "a static site has no WebSockets\n")));
+    }
     let Some(key) = req.headers().get("sec-websocket-key").map(|k| k.as_bytes().to_vec()) else {
         return Err((name, text(StatusCode::BAD_REQUEST, "a WebSocket handshake needs Sec-WebSocket-Key\n")));
     };

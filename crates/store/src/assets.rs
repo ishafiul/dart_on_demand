@@ -105,10 +105,17 @@ pub fn pack(dir: &Path, out: &Path) -> Result<Packed, String> {
 
 /// Packs the files under `dir` into the bundle `out`, within `caps`.
 pub fn pack_with(dir: &Path, out: &Path, caps: &Caps) -> Result<Packed, String> {
+    pack_except(dir, out, caps, &[])
+}
+
+/// [`pack_with`], leaving out the files at the paths in `except` (a static
+/// site's own `app.toml`, when the site is its whole folder).
+pub fn pack_except(dir: &Path, out: &Path, caps: &Caps, except: &[&str]) -> Result<Packed, String> {
     if !dir.is_dir() {
         return Err(format!("{}: no such folder", dir.display()));
     }
-    let files = list(dir)?;
+    let mut files = list(dir)?;
+    files.retain(|(path, _)| !except.contains(&path.as_str()));
     if files.len() > caps.files {
         return Err(format!("{}: {} files, at most {} {} can go in one bundle", dir.display(), files.len(), caps.files, caps.what));
     }

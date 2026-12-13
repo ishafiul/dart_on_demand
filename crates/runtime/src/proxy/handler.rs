@@ -113,8 +113,13 @@ async fn route(node: &Node, ctx: &ConnCtx, req: Request<Incoming>, rl: &mut ReqL
     };
     app.counters.requests.fetch_add(1, Ordering::Relaxed);
     rl.known = true;
-    if let Some(resp) = super::assets::serve(node, name, &req, rl).await {
-        return Err((name.to_string(), resp));
+    if let Some(site) = node.apps.catalog.site(name) {
+        if let Some(resp) = super::assets::serve(node, name, &site, &req, rl).await {
+            return Err((name.to_string(), resp));
+        }
+        if site.only {
+            return Err((name.to_string(), super::assets::missing(node, name, &site, &req, rl).await));
+        }
     }
 
     let deadline = tokio::time::Instant::now() + node.cfg.request_timeout;

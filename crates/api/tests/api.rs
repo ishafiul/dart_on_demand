@@ -154,6 +154,17 @@ async fn deploy_with_static_files() {
     assert_eq!(live.assets, site_sha);
     let (_, versions) = api.get("/v1/apps/site/versions", &bob).await;
     assert_eq!(versions[0]["assets"].as_str(), Some(site_sha.as_str()));
+
+    // A static site: files and no build. Without files there's nothing to serve.
+    let (s, e) = api.send(Method::POST, "/v1/apps/blog/deploys", &bob, json!({})).await;
+    assert_eq!(s, StatusCode::BAD_REQUEST, "{e}");
+    let body = json!({ "assets": site_sha, "settings": "spa = true\n" });
+    let (s, d) = api.send(Method::POST, "/v1/apps/blog/deploys", &bob, body).await;
+    assert_eq!(s, StatusCode::CREATED, "{d}");
+    let live = api.bucket.current("blog").unwrap().unwrap();
+    assert!(live.is_static() && live.spa, "{live:?}");
+    let (_, versions) = api.get("/v1/apps/blog/versions", &bob).await;
+    assert_eq!((versions[0]["build"].as_str(), versions[0]["spa"].as_bool()), (Some(""), Some(true)));
 }
 
 /// A bundle of native libraries, packed as `dod deploy` packs `lib/`.

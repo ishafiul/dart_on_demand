@@ -56,6 +56,19 @@ pub struct AppSpec {
     pub postgres: Vec<limits::PostgresBinding>,
 }
 
+/// An app's static files, as the node serves them.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Site {
+    /// The id (sha256) of their bundle.
+    pub assets: String,
+    /// A single-page app: a page the browser asks for that no file has gets
+    /// `index.html`.
+    pub spa: bool,
+    /// A static site: no build, so nothing to start. A request no file
+    /// answers gets 404 (`404.html` when there is one).
+    pub only: bool,
+}
+
 /// What the catalog currently says about an app, without loading it.
 #[derive(Debug, PartialEq, Eq)]
 pub enum Revision {
@@ -101,9 +114,8 @@ pub trait Catalog: Send + Sync {
     fn revision(&self, _name: &str) -> Revision {
         Revision::Unversioned
     }
-    /// The id (sha256) of the app's static files, from memory; None if it
-    /// has none.
-    fn assets(&self, _name: &str) -> Option<String> {
+    /// The app's static files, from memory; None if it has none.
+    fn site(&self, _name: &str) -> Option<Site> {
         None
     }
     /// Where static files `id` are on local disk, if they're there already
