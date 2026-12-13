@@ -254,7 +254,8 @@ impl LiveService {
 
     /// `name`'s request log, newest first, if you may see the app.
     pub async fn logs(&self, me: &AuthUser, name: &str, q: LogQuery) -> ApiResult<LogPage> {
-        self.apps.access(me, name).await?;
+        let app = self.apps.access(me, name).await?.0;
+        let name = app.name.as_str();
         let limit = q.limit.clamp(1, 200);
         let mut find = request_log::Entity::find().filter(request_log::Column::App.eq(name));
         if let Some(before) = q.before {
@@ -307,7 +308,8 @@ impl LiveService {
     /// Starts watching `name`'s live logs, if you may see the app. Nodes
     /// start sending its requests with their next report.
     pub async fn watch(&self, me: &AuthUser, name: &str) -> ApiResult<Watching> {
-        self.apps.access(me, name).await?;
+        let app = self.apps.access(me, name).await?.0;
+        let name = app.name.as_str();
         let rx = self
             .watchers
             .lock()
@@ -320,14 +322,16 @@ impl LiveService {
 
     /// `name`'s state, if you may see the app.
     pub async fn app(&self, me: &AuthUser, name: &str) -> ApiResult<AppLive> {
-        self.apps.access(me, name).await?;
+        let app = self.apps.access(me, name).await?.0;
+        let name = app.name.as_str();
         Ok(self.summary(name))
     }
 
     /// `name`'s requests over `range` (`1h`, `24h` or `7d`), if you may see
     /// the app.
     pub async fn stats(&self, me: &AuthUser, name: &str, range: &str) -> ApiResult<AppStats> {
-        self.apps.access(me, name).await?;
+        let app = self.apps.access(me, name).await?.0;
+        let name = app.name.as_str();
         let (span, step) = match range {
             "1h" => (3600, 60),
             "24h" => (86_400, 900),

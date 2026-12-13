@@ -3324,9 +3324,14 @@
         "type": "object",
         "required": [
           "name",
+          "label",
           "team"
         ],
         "properties": {
+          "label": {
+            "type": "string",
+            "description": "What its team calls it: `shop`. Unique in the team."
+          },
           "live": {
             "oneOf": [
               {
@@ -3339,7 +3344,8 @@
             ]
           },
           "name": {
-            "type": "string"
+            "type": "string",
+            "description": "Its id, unique on the server and part of its address: `shop-k3f9x2`\n(apps from before ids have their name)."
           },
           "runtime": {
             "oneOf": [
@@ -3950,17 +3956,23 @@
         "type": "object",
         "required": [
           "app",
+          "label",
           "team",
           "version",
           "created"
         ],
         "properties": {
           "app": {
-            "type": "string"
+            "type": "string",
+            "description": "The app's id: `shop-k3f9x2`."
           },
           "created": {
             "type": "boolean",
             "description": "True on the app's first deploy."
+          },
+          "label": {
+            "type": "string",
+            "description": "What the team calls it: `shop`."
           },
           "previous": {
             "type": [

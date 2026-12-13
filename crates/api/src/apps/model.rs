@@ -11,7 +11,11 @@ fn at(secs: u64) -> DateTime<Utc> {
 
 #[derive(Serialize, ToSchema)]
 pub struct AppDto {
+    /// Its id, unique on the server and part of its address: `shop-k3f9x2`
+    /// (apps from before ids have their name).
     pub name: String,
+    /// What its team calls it: `shop`. Unique in the team.
+    pub label: String,
     pub team: String,
     /// What's serving now; none if the app was removed.
     pub live: Option<VersionDto>,
@@ -159,7 +163,10 @@ pub struct DeployRequest {
 
 #[derive(Serialize, ToSchema)]
 pub struct DeployResult {
+    /// The app's id: `shop-k3f9x2`.
     pub app: String,
+    /// What the team calls it: `shop`.
+    pub label: String,
     pub team: String,
     pub version: String,
     /// The version that was live before.

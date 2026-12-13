@@ -150,7 +150,7 @@ async fn deploy_with_static_files() {
 
     let (s, d) = api.send(Method::POST, "/v1/apps/site/deploys", &bob, json!({ "build": sha1, "assets": site_sha })).await;
     assert_eq!(s, StatusCode::CREATED, "{d}");
-    let live = api.bucket.current("site").unwrap().unwrap();
+    let live = api.bucket.current(&app_id(&d)).unwrap().unwrap();
     assert_eq!(live.assets, site_sha);
     let (_, versions) = api.get("/v1/apps/site/versions", &bob).await;
     assert_eq!(versions[0]["assets"].as_str(), Some(site_sha.as_str()));
@@ -161,10 +161,21 @@ async fn deploy_with_static_files() {
     let body = json!({ "assets": site_sha, "settings": "spa = true\n" });
     let (s, d) = api.send(Method::POST, "/v1/apps/blog/deploys", &bob, body).await;
     assert_eq!(s, StatusCode::CREATED, "{d}");
-    let live = api.bucket.current("blog").unwrap().unwrap();
+    let live = api.bucket.current(&app_id(&d)).unwrap().unwrap();
     assert!(live.is_static() && live.spa, "{live:?}");
     let (_, versions) = api.get("/v1/apps/blog/versions", &bob).await;
     assert_eq!((versions[0]["build"].as_str(), versions[0]["spa"].as_bool()), (Some(""), Some(true)));
+}
+
+/// `v` with the string `from` (an app's label in a node's report) as `to`
+/// (its id), everywhere: values and keys.
+fn rename(v: Value, from: &str, to: &str) -> Value {
+    serde_json::from_str(&v.to_string().replace(&format!("\"{from}\""), &format!("\"{to}\""))).unwrap()
+}
+
+/// The id of the app a deploy made or changed: `site-k3f9x2`.
+fn app_id(deployed: &Value) -> String {
+    deployed["app"].as_str().expect("a deploy result").to_string()
 }
 
 /// A bundle of native libraries, packed as `dod deploy` packs `lib/`.
@@ -222,7 +233,7 @@ async fn deploy_with_native_libraries() {
 
     let (s, d) = api.send(Method::POST, "/v1/apps/ffi/deploys", &bob, json!({ "build": sha1, "libs": libs_sha })).await;
     assert_eq!(s, StatusCode::CREATED, "{d}");
-    let live = api.bucket.current("ffi").unwrap().unwrap();
+    let live = api.bucket.current(&app_id(&d)).unwrap().unwrap();
     assert_eq!((live.libs.as_str(), live.libs_size), (libs_sha.as_str(), libs.len() as u64));
     let (_, versions) = api.get("/v1/apps/ffi/versions", &bob).await;
     assert_eq!(versions[0]["libs"].as_str(), Some(libs_sha.as_str()));
@@ -290,15 +301,23 @@ async fn deploy_through_the_api() {
     let (s, d1) = api.send(Method::POST, "/v1/apps/hello/deploys", &bob, json!({ "build": sha1, "settings": settings })).await;
     assert_eq!(s, StatusCode::CREATED, "{d1}");
     assert_eq!((d1["team"].as_str(), d1["created"].as_bool()), (Some("bob"), Some(true)));
-    assert_eq!(d1["url"].as_str(), Some("https://hello.apps.test"));
-    assert_eq!(api.bucket.current("hello").unwrap().unwrap().target, "linux-x64");
+    // A new app's id is its label and a random suffix: its address.
+    let hello = d1["app"].as_str().unwrap().to_string();
+    assert!(hello.starts_with("hello-") && hello.len() == "hello-".len() + 6, "{hello}");
+    assert_eq!(d1["label"].as_str(), Some("hello"));
+    assert_eq!(d1["url"].as_str(), Some(format!("https://{hello}.apps.test").as_str()));
+    assert_eq!(api.bucket.current(&hello).unwrap().unwrap().target, "linux-x64");
 
-    // The name is bob's now.
+    // Carol's team can have a hello too, at another address; bob's stays his.
     api.upload("carol", &carol, &sha2, &v2).await;
-    let (s, _) = api.send(Method::POST, "/v1/apps/hello/deploys", &carol, json!({ "build": sha2 })).await;
-    assert_eq!(s, StatusCode::CONFLICT);
-    assert_eq!(api.get("/v1/apps/hello", &carol).await.0, StatusCode::NOT_FOUND);
-    assert_eq!(api.get("/v1/apps", &carol).await.1, json!([]));
+    let (s, c) = api.send(Method::POST, "/v1/apps/hello/deploys", &carol, json!({ "build": sha2 })).await;
+    assert_eq!(s, StatusCode::CREATED, "{c}");
+    assert_ne!(c["app"].as_str(), Some(hello.as_str()));
+    assert_eq!(api.get(&format!("/v1/apps/{hello}"), &carol).await.0, StatusCode::NOT_FOUND);
+    let (s, _) = api.send(Method::POST, &format!("/v1/apps/{hello}/deploys"), &carol, json!({ "build": sha2 })).await;
+    assert_eq!(s, StatusCode::CREATED, "an id that isn't hers is a label to her: a new app");
+    assert_eq!(api.get("/v1/apps/hello", &carol).await.1["name"], c["app"]);
+    assert_eq!(api.get("/v1/apps/hello", &bob).await.1["name"].as_str(), Some(hello.as_str()));
 
     std::thread::sleep(std::time::Duration::from_millis(1100)); // versions sort by second
     api.upload("bob", &bob, &sha2, &v2).await;
@@ -317,7 +336,7 @@ async fn deploy_through_the_api() {
     assert_eq!((s, &r["version"]), (StatusCode::OK, &d1["version"]));
     let (s, _) = api.call(Method::DELETE, "/v1/apps/hello/live", Some(&bob), Body::empty(), "").await;
     assert_eq!(s, StatusCode::NO_CONTENT);
-    assert!(api.bucket.current("hello").unwrap().is_none());
+    assert!(api.bucket.current(&hello).unwrap().is_none());
     assert_eq!(api.get("/v1/apps/hello", &bob).await.1["live"], Value::Null);
 
     let (_, events) = api.get("/v1/apps/hello/events", &bob).await;
@@ -357,10 +376,26 @@ async fn teams_and_limits() {
     let (s, e) = api.send(Method::POST, "/v1/apps/web/deploys", &bob, json!({ "build": sha })).await;
     assert_eq!(s, StatusCode::BAD_REQUEST);
     assert!(e["error"].as_str().unwrap().contains("--team"));
-    let (s, _) = api.send(Method::POST, "/v1/apps/web/deploys", &bob, json!({ "build": sha, "team": "acme" })).await;
+    let (s, acme_web) = api.send(Method::POST, "/v1/apps/web/deploys", &bob, json!({ "build": sha, "team": "acme" })).await;
     assert_eq!(s, StatusCode::CREATED);
     // Carol is in acme too, so she sees it.
-    assert_eq!(api.get("/v1/apps", &carol).await.1[0]["name"], "web");
+    assert_eq!(api.get("/v1/apps", &carol).await.1[0]["label"], "web");
+
+    // Bob's own team can have a web too. Then "web" alone is ambiguous to
+    // him, but not with the team, or by id.
+    api.upload("bob", &bob, &sha, &small).await;
+    let (s, bob_web) = api.send(Method::POST, "/v1/apps/web/deploys", &bob, json!({ "build": sha, "team": "bob" })).await;
+    assert_eq!((s, bob_web["created"].as_bool()), (StatusCode::CREATED, Some(true)), "{bob_web}");
+    assert_ne!(app_id(&bob_web), app_id(&acme_web));
+    let (s, e) = api.get("/v1/apps/web", &bob).await;
+    assert_eq!(s, StatusCode::CONFLICT);
+    assert!(e["error"].as_str().unwrap().contains(&app_id(&acme_web)), "{e}");
+    let (s, again) = api.send(Method::POST, "/v1/apps/web/deploys", &bob, json!({ "build": sha, "team": "acme" })).await;
+    assert_eq!((s, again["app"].clone()), (StatusCode::CREATED, acme_web["app"].clone()));
+    let path = format!("/v1/apps/{}/deploys", app_id(&acme_web));
+    let (s, again) = api.send(Method::POST, &path, &bob, json!({ "build": sha, "team": "acme" })).await;
+    assert_eq!((s, again["app"].clone()), (StatusCode::CREATED, acme_web["app"].clone()), "an id in that team");
+    assert_eq!(api.get(&format!("/v1/apps/{}", app_id(&bob_web)), &carol).await.0, StatusCode::NOT_FOUND);
 
     let (big, sha) = snapshot("this one is over sixteen bytes");
     assert_eq!(api.upload("acme", &bob, &sha, &big).await.0, StatusCode::PAYLOAD_TOO_LARGE);
@@ -382,6 +417,8 @@ async fn env_is_write_only() {
     assert_eq!(s, StatusCode::OK, "{e}");
     assert_eq!((e["revision"].as_i64(), e["restarting"].as_bool()), (Some(1), Some(false)));
     assert!(!e.to_string().contains("hunter2"));
+    let hello = e["app"].as_str().unwrap().to_string();
+    assert!(hello.starts_with("hello-"), "{hello}");
     let (s, list) = api.get("/v1/apps/hello/env", &bob).await;
     assert_eq!(s, StatusCode::OK);
     assert_eq!(list[0]["name"], "DB_PASSWORD");
@@ -390,30 +427,33 @@ async fn env_is_write_only() {
 
     // Not readable by other teams, by user tokens on the node route, or by
     // node tokens on user routes.
-    assert_eq!(api.get("/v1/apps/hello/env", &carol).await.0, StatusCode::NOT_FOUND);
-    assert_eq!(api.patch("/v1/apps/hello/env", &carol, json!({ "set": { "X": "y" } })).await.0, StatusCode::CONFLICT);
-    assert_eq!(api.get("/v1/node/apps/hello/env", &bob).await.0, StatusCode::UNAUTHORIZED);
-    assert_eq!(api.get("/v1/node/apps/hello/env", &admin).await.0, StatusCode::UNAUTHORIZED);
+    assert_eq!(api.get(&format!("/v1/apps/{hello}/env"), &carol).await.0, StatusCode::NOT_FOUND);
+    // Her own hello is another app.
+    let (s, c) = api.patch("/v1/apps/hello/env", &carol, json!({ "set": { "X": "y" } })).await;
+    assert_eq!(s, StatusCode::OK);
+    assert_ne!(c["app"].as_str(), Some(hello.as_str()));
+    assert_eq!(api.get(&format!("/v1/node/apps/{hello}/env"), &bob).await.0, StatusCode::UNAUTHORIZED);
+    assert_eq!(api.get(&format!("/v1/node/apps/{hello}/env"), &admin).await.0, StatusCode::UNAUTHORIZED);
     assert_eq!(api.get("/v1/apps/hello/env", &node).await.0, StatusCode::UNAUTHORIZED);
 
-    // The node gets the values.
-    let (s, v) = api.get("/v1/node/apps/hello/env", &node).await;
+    // The node gets the values, by the app's id.
+    let (s, v) = api.get(&format!("/v1/node/apps/{hello}/env"), &node).await;
     assert_eq!(s, StatusCode::OK);
-    assert_eq!(v, json!({ "app": "hello", "revision": 1, "env": { "DB_PASSWORD": "hunter2", "LOG": "debug" } }));
+    assert_eq!(v, json!({ "app": hello, "revision": 1, "env": { "DB_PASSWORD": "hunter2", "LOG": "debug" } }));
 
     // Deploying writes the revision to the bucket; a change bumps it there.
     let (data, sha) = snapshot("one");
     api.upload("bob", &bob, &sha, &data).await;
     let (s, _) = api.send(Method::POST, "/v1/apps/hello/deploys", &bob, json!({ "build": sha })).await;
     assert_eq!(s, StatusCode::CREATED);
-    assert_eq!(api.bucket.current("hello").unwrap().unwrap().secrets, 1);
+    assert_eq!(api.bucket.current(&hello).unwrap().unwrap().secrets, 1);
     let (_, e) = api.patch("/v1/apps/hello/env", &bob, json!({ "set": { "DB_PASSWORD": "new" }, "unset": ["LOG", "NOPE"] })).await;
     assert_eq!((e["revision"].as_i64(), e["restarting"].as_bool()), (Some(2), Some(true)));
     assert_eq!(e["not_set"], json!(["NOPE"]));
-    let live = api.bucket.current("hello").unwrap().unwrap();
+    let live = api.bucket.current(&hello).unwrap().unwrap();
     assert_eq!(live.secrets, 2);
     assert!(!serde_json::to_string(&live).unwrap().contains("new"), "values never reach the bucket");
-    assert_eq!(api.get("/v1/node/apps/hello/env", &node).await.1["env"], json!({ "DB_PASSWORD": "new" }));
+    assert_eq!(api.get(&format!("/v1/node/apps/{hello}/env"), &node).await.1["env"], json!({ "DB_PASSWORD": "new" }));
 
     // Unsetting only names that aren't set changes nothing: no restart.
     let (_, e) = api.patch("/v1/apps/hello/env", &bob, json!({ "unset": ["NOPE"] })).await;
@@ -423,12 +463,12 @@ async fn env_is_write_only() {
     for bad in [json!({ "set": { "PATH": "/x" } }), json!({ "set": { "1X": "y" } }), json!({}), json!({ "set": { "A": "1" }, "unset": ["A"] })] {
         assert_eq!(api.patch("/v1/apps/hello/env", &bob, bad).await.0, StatusCode::BAD_REQUEST);
     }
-    assert_eq!(api.bucket.current("hello").unwrap().unwrap().secrets, 2);
+    assert_eq!(api.bucket.current(&hello).unwrap().unwrap().secrets, 2);
 
     // A removed node can't fetch anymore.
     let (s, _) = api.call(Method::DELETE, "/v1/nodes/eu-1", Some(&admin), Body::empty(), "").await;
     assert_eq!(s, StatusCode::NO_CONTENT);
-    assert_eq!(api.get("/v1/node/apps/hello/env", &node).await.0, StatusCode::UNAUTHORIZED);
+    assert_eq!(api.get(&format!("/v1/node/apps/{hello}/env"), &node).await.0, StatusCode::UNAUTHORIZED);
 
     let (_, events) = api.get("/v1/apps/hello/events", &bob).await;
     assert_eq!(events[0]["detail"], "set DB_PASSWORD, unset LOG");
@@ -658,11 +698,14 @@ async fn app_list_shows_only_your_teams() {
     api.upload("admin", &admin, &sha1, &v1).await;
     api.upload("bob", &bob, &sha2, &v2).await;
     assert_eq!(api.send(Method::POST, "/v1/apps/mine/deploys", &admin, json!({ "build": sha1 })).await.0, StatusCode::CREATED);
-    assert_eq!(api.send(Method::POST, "/v1/apps/bobs/deploys", &bob, json!({ "build": sha2 })).await.0, StatusCode::CREATED);
-    let names = |v: Value| v.as_array().unwrap().iter().map(|a| a["name"].as_str().unwrap().to_string()).collect::<Vec<_>>();
-    assert_eq!(names(api.get("/v1/apps", &admin).await.1), ["mine"], "an admin's list is their own too");
-    assert_eq!(names(api.get("/v1/apps", &bob).await.1), ["bobs"]);
-    assert_eq!(api.get("/v1/apps/bobs", &admin).await.0, StatusCode::OK, "an admin can still open it by name");
+    let (s, bobs) = api.send(Method::POST, "/v1/apps/bobs/deploys", &bob, json!({ "build": sha2 })).await;
+    assert_eq!(s, StatusCode::CREATED);
+    let labels = |v: Value| v.as_array().unwrap().iter().map(|a| a["label"].as_str().unwrap().to_string()).collect::<Vec<_>>();
+    assert_eq!(labels(api.get("/v1/apps", &admin).await.1), ["mine"], "an admin's list is their own too");
+    assert_eq!(labels(api.get("/v1/apps", &bob).await.1), ["bobs"]);
+    let path = format!("/v1/apps/{}", app_id(&bobs));
+    assert_eq!(api.get(&path, &admin).await.0, StatusCode::OK, "an admin can still open it by its id");
+    assert_eq!(api.get("/v1/apps/bobs", &admin).await.0, StatusCode::NOT_FOUND, "labels are per team");
 }
 
 #[tokio::test]
@@ -702,7 +745,10 @@ async fn nodes_report_what_runs_and_teams_see_it() {
     let bob = api.user(&admin, "bob@example.com").await;
     let (v1, sha1) = snapshot("live");
     api.upload("bob", &bob, &sha1, &v1).await;
-    assert_eq!(api.send(Method::POST, "/v1/apps/shop/deploys", &bob, json!({ "build": sha1 })).await.0, StatusCode::CREATED);
+    let (s, d) = api.send(Method::POST, "/v1/apps/shop/deploys", &bob, json!({ "build": sha1 })).await;
+    assert_eq!(s, StatusCode::CREATED);
+    // Nodes know apps by their ids.
+    let shop = app_id(&d);
     let (s, n) = api.send(Method::POST, "/v1/nodes", &admin, json!({ "name": "node-1" })).await;
     assert_eq!(s, StatusCode::CREATED, "{n}");
     let node = n["token"].as_str().unwrap().to_string();
@@ -712,7 +758,7 @@ async fn nodes_report_what_runs_and_teams_see_it() {
     let minute = now / 60 * 60 - 60;
     let mut latency = vec![0; 14];
     (latency[0], latency[5]) = (95, 5);
-    let report = json!({
+    let report = rename(json!({
         "cores": 8, "idle_timeout_secs": 60,
         "apps": [{ "name": "shop", "state": "idle", "version": "abc", "pid": 42, "uptime_secs": 9,
                    "cpu_percent": 1.5, "mem_bytes": 30_000_000, "mem_limit_bytes": 512_000_000,
@@ -723,7 +769,7 @@ async fn nodes_report_what_runs_and_teams_see_it() {
                       "paths": { "/orders": 70, "/health": 30 }, "other_paths": 0,
                       "samples": 30, "cpu_centi_sum": 30 * 1250, "cpu_centi_max": 5000,
                       "mem_sum": 30 * 40_000_000i64, "mem_max": 60_000_000 }]
-    });
+    }), "shop", &shop);
     assert_eq!(api.send(Method::POST, "/v1/node/report", &bob, report.clone()).await.0, StatusCode::UNAUTHORIZED);
     let (s, answer) = api.send(Method::POST, "/v1/node/report", &node, report).await;
     assert_eq!((s, answer["watch"].clone()), (StatusCode::OK, json!([])), "nobody watches live logs yet");
@@ -755,13 +801,13 @@ async fn nodes_report_what_runs_and_teams_see_it() {
     let resp = api.router.clone().oneshot(req).await.unwrap();
     assert_eq!(resp.headers()["content-type"], "text/event-stream");
     let mut body = resp.into_body();
-    let line = json!({ "cores": 8, "idle_timeout_secs": 60, "apps": [],
+    let line = rename(json!({ "cores": 8, "idle_timeout_secs": 60, "apps": [],
         "requests": { "shop": [{ "at": 2, "method": "POST", "path": "/orders", "status": 201, "micros": 900, "note": "cold start",
             "client_ip": "203.0.113.9", "http_version": "HTTP/1.1",
             "request_headers": [["user-agent", "curl/8"], ["authorization", "[hidden, 14 characters]"]],
-            "response_headers": [["content-type", "application/json"]] }] } });
+            "response_headers": [["content-type", "application/json"]] }] } }), "shop", &shop);
     let (_, answer) = api.send(Method::POST, "/v1/node/report", &node, line).await;
-    assert_eq!(answer["watch"], json!(["shop"]));
+    assert_eq!(answer["watch"], json!([shop]));
     let frame = tokio::time::timeout(std::time::Duration::from_secs(2), body.frame()).await.unwrap().unwrap().unwrap();
     let text = String::from_utf8(frame.into_data().unwrap().to_vec()).unwrap();
     assert!(text.starts_with("event: request") && text.contains("\"path\":\"/orders\""), "{text}");
@@ -794,9 +840,10 @@ async fn nodes_hear_about_deploys_rollbacks_and_removals() {
     let (v2, sha2) = snapshot("feed2");
     api.upload("admin", &admin, &sha1, &v1).await;
     api.upload("admin", &admin, &sha2, &v2).await;
-    api.send(Method::POST, "/v1/apps/shop/deploys", &admin, json!({ "build": sha1 })).await;
+    let (_, d) = api.send(Method::POST, "/v1/apps/shop/deploys", &admin, json!({ "build": sha1 })).await;
+    let shop = app_id(&d);
     let (_, c) = api.get(&next(0), &node).await;
-    assert_eq!((c["apps"].clone(), c["full"].as_bool()), (json!(["shop"]), Some(false)));
+    assert_eq!((c["apps"].clone(), c["full"].as_bool()), (json!([shop]), Some(false)));
     let seq = c["seq"].as_u64().unwrap();
 
     std::thread::sleep(std::time::Duration::from_millis(1100)); // versions sort by second
@@ -804,7 +851,7 @@ async fn nodes_hear_about_deploys_rollbacks_and_removals() {
     api.send(Method::POST, "/v1/apps/shop/rollback", &admin, json!({})).await;
     assert_eq!(api.send(Method::DELETE, "/v1/apps/shop/live", &admin, json!({})).await.0, StatusCode::NO_CONTENT);
     let (_, c) = api.get(&next(seq), &node).await;
-    assert_eq!((c["apps"].clone(), c["seq"].as_u64()), (json!(["shop"]), Some(seq + 3)), "three changes, one app");
+    assert_eq!((c["apps"].clone(), c["seq"].as_u64()), (json!([shop]), Some(seq + 3)), "three changes, one app");
 
     // People can't read the feed.
     assert_eq!(api.get("/v1/node/changes?wait=0", &admin).await.0, StatusCode::UNAUTHORIZED);
@@ -816,13 +863,14 @@ async fn every_request_is_logged_and_searchable() {
     let bob = api.user(&admin, "bob@example.com").await;
     let (v1, sha1) = snapshot("logs");
     api.upload("bob", &bob, &sha1, &v1).await;
-    api.send(Method::POST, "/v1/apps/shop/deploys", &bob, json!({ "build": sha1 })).await;
+    let (_, d) = api.send(Method::POST, "/v1/apps/shop/deploys", &bob, json!({ "build": sha1 })).await;
+    let shop = app_id(&d);
     let (_, n) = api.send(Method::POST, "/v1/nodes", &admin, json!({ "name": "node-1" })).await;
     let node = n["token"].as_str().unwrap().to_string();
 
     let now = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).unwrap().as_millis() as u64;
     let req = |id: &str, method: &str, path: &str, status: u16| json!({
-        "id": id, "app": "shop", "at": now, "method": method, "path": path, "status": status,
+        "id": id, "app": shop, "at": now, "method": method, "path": path, "status": status,
         "micros": 1200, "note": "", "client_ip": "203.0.113.9", "http_version": "HTTP/1.1", "host": "shop.dod.run",
         "user_agent": "curl/8", "referer": null, "country": "BD", "request_bytes": null, "response_bytes": 512,
         "content_type": "application/json"
@@ -865,11 +913,13 @@ async fn kv_stores_usage_and_keys() {
     let (v1, sha1) = snapshot("kv");
     api.upload("bob", &bob, &sha1, &v1).await;
     let settings = "[[kv]]\nbinding = \"CACHE\"\n\n[[kv]]\nbinding = \"NOTES\"\n\n[[durable_objects]]\nbinding = \"COUNTERS\"\n";
-    assert_eq!(api.send(Method::POST, "/v1/apps/shop/deploys", &bob, json!({ "build": sha1, "settings": settings })).await.0, StatusCode::CREATED);
+    let (s, d) = api.send(Method::POST, "/v1/apps/shop/deploys", &bob, json!({ "build": sha1, "settings": settings })).await;
+    assert_eq!(s, StatusCode::CREATED);
+    let shop = app_id(&d);
 
     // CACHE written the way a node writes it; NOTES never written.
     let st = api.bucket.store.clone();
-    let prefix = cell_prefix("shop", "CACHE");
+    let prefix = cell_prefix(&shop, "CACHE");
     let owner = Owner { node: "node-1".into(), epoch: 1, history: vec![Epoch { epoch: 1, from: 1 }] };
     st.put(&format!("{prefix}owner.json"), &serde_json::to_vec(&owner).unwrap()).unwrap();
     let (_, o) = api.get("/v1/apps/shop/kv", &bob).await;
@@ -886,10 +936,10 @@ async fn kv_stores_usage_and_keys() {
     st.put(&LogName { first: 1, last: 1, epoch: 1 }.key(&prefix), &Segment::encode(false, 1, 1, 1, &ops)).unwrap();
 
     // A durable object's cell: counted as an object, not listed as a store.
-    let obj = cell_prefix("shop", &format!("COUNTERS.{}", "ab".repeat(32)));
+    let obj = cell_prefix(&shop, &format!("COUNTERS.{}", "ab".repeat(32)));
     st.put(&format!("{obj}owner.json"), &serde_json::to_vec(&owner).unwrap()).unwrap();
     // Its alarm, waiting (and another app's, not counted).
-    st.put(&store::kv::wake_key("shop", "COUNTERS", &"ab".repeat(32), 1_900_000_000_000), b"").unwrap();
+    st.put(&store::kv::wake_key(&shop, "COUNTERS", &"ab".repeat(32), 1_900_000_000_000), b"").unwrap();
     st.put(&store::kv::wake_key("blog", "COUNTERS", &"cd".repeat(32), 1_800_000_000_000), b"").unwrap();
 
     let (s, o) = api.get("/v1/apps/shop/kv", &bob).await;
@@ -922,7 +972,7 @@ async fn kv_stores_usage_and_keys() {
     assert_eq!(api.get("/v1/apps/shop/kv", &bob).await.1["write_limit"], 100);
 
     // Writes nodes counted (objects included) win over the stores' own.
-    let app = json!({ "name": "shop", "state": "idle", "in_flight": 0, "idle_secs": 1, "requests": 1, "starts": 1, "crashes": 0, "kv_writes": 12,
+    let app = json!({ "name": shop, "state": "idle", "in_flight": 0, "idle_secs": 1, "requests": 1, "starts": 1, "crashes": 0, "kv_writes": 12,
                       "ws_open": 2, "object_sockets": { "COUNTERS": 40 } });
     let r = json!({ "cores": 1, "idle_timeout_secs": 20, "apps": [app], "kv": { "write_limit": 100 } });
     api.send(Method::POST, "/v1/node/report", &node, r).await;
@@ -1302,19 +1352,20 @@ async fn secrets_are_sealed_into_the_bucket() {
     assert_ne!(k["key"], "5e".repeat(32), "not the master key");
 
     // Each change seals the values into the bucket, at its revision.
-    api.patch("/v1/apps/shop/env", &admin, json!({ "set": { "DB_PASSWORD": "hunter2" } })).await;
-    let sealed = api.bucket.get_env("shop", 1).unwrap().expect("sealed at revision 1");
+    let (_, e) = api.patch("/v1/apps/shop/env", &admin, json!({ "set": { "DB_PASSWORD": "hunter2" } })).await;
+    let shop = app_id(&e);
+    let sealed = api.bucket.get_env(&shop, 1).unwrap().expect("sealed at revision 1");
     assert!(!sealed.windows(7).any(|w| w == b"hunter2"));
-    assert_eq!(key.open("shop", 1, &sealed).unwrap()["DB_PASSWORD"], "hunter2");
+    assert_eq!(key.open(&shop, 1, &sealed).unwrap()["DB_PASSWORD"], "hunter2");
     api.patch("/v1/apps/shop/env", &admin, json!({ "set": { "DB_PASSWORD": "new" } })).await;
-    assert_eq!(key.open("shop", 2, &api.bucket.get_env("shop", 2).unwrap().unwrap()).unwrap()["DB_PASSWORD"], "new");
-    assert_eq!(api.bucket.get_env("shop", 1).unwrap(), None, "older revisions go");
+    assert_eq!(key.open(&shop, 2, &api.bucket.get_env(&shop, 2).unwrap().unwrap()).unwrap()["DB_PASSWORD"], "new");
+    assert_eq!(api.bucket.get_env(&shop, 1).unwrap(), None, "older revisions go");
 
     // Missing from the bucket (set before an update, or while it was down):
     // sealed when the service starts.
-    api.bucket.store.delete("apps/shop/env/2.sealed").unwrap();
+    api.bucket.store.delete(&format!("apps/{shop}/env/2.sealed")).unwrap();
     assert_eq!(state.secrets.seal_missing().await.unwrap(), 1);
-    assert_eq!(key.open("shop", 2, &api.bucket.get_env("shop", 2).unwrap().unwrap()).unwrap()["DB_PASSWORD"], "new");
+    assert_eq!(key.open(&shop, 2, &api.bucket.get_env(&shop, 2).unwrap().unwrap()).unwrap()["DB_PASSWORD"], "new");
     assert_eq!(state.secrets.seal_missing().await.unwrap(), 0);
 }
 

@@ -65,6 +65,7 @@ export const appDtoRuntimeOneUptimeSecsMin = 0;
 
 
 export const AppDto = zod.object({
+  "label": zod.string().describe('What its team calls it: `shop`. Unique in the team.'),
   "live": zod.union([zod.object({
   "assets": zod.string().nullish().describe('sha256 of its static files\' bundle, if it has one.'),
   "build": zod.string().describe('sha256 of the build; empty for a static site.'),
@@ -81,7 +82,7 @@ export const AppDto = zod.object({
   "target": zod.string(),
   "version": zod.string()
 }).describe('What\'s serving now; none if the app was removed.'),zod.null()]).optional(),
-  "name": zod.string(),
+  "name": zod.string().describe('Its id, unique on the server and part of its address: `shop-k3f9x2`\n(apps from before ids have their name).'),
   "runtime": zod.union([zod.object({
   "copies": zod.int().min(appDtoRuntimeOneCopiesMin).describe('Processes running it over all nodes: more than one per node while one\nisn\'t enough.'),
   "cpu_percent": zod.number().nullish().describe('CPU over all its processes; per core (100 = one core).'),
