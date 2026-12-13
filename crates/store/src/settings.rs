@@ -122,6 +122,8 @@ pub enum Listen {
 /// assets = "public"    # a folder of static files, next to this file: the
 ///                      # node serves them for GET and HEAD without waking
 ///                      # the app; other requests go to the app
+/// spa = true           # a single-page app: a page the browser asks for that
+///                      # no file has gets index.html (default false)
 ///
 /// [[kv]]              # a key-value store the app reaches by this name
 /// binding = "CACHE"
@@ -155,6 +157,7 @@ pub struct AppFile {
     pub max_copies: Option<usize>,
     pub max_in_flight: Option<usize>,
     pub assets: Option<String>,
+    pub spa: Option<bool>,
     #[serde(default)]
     pub args: Vec<String>,
     #[serde(default)]
@@ -226,6 +229,9 @@ pub struct Settings {
     /// Its static files' folder, relative to the settings file. `dod deploy`
     /// packs it; nodes only see the bundle.
     pub assets: Option<String>,
+    /// A single-page app: a page the browser asks for that no file has gets
+    /// the root `index.html`, so the app's own router shows it.
+    pub spa: bool,
 }
 
 /// Settings text (empty for none) over `defaults`.
@@ -316,7 +322,7 @@ pub fn parse_settings(text: &str, defaults: &Limits) -> Result<Settings, String>
         }
         objects.push(o.binding);
     }
-    Ok(Settings { limits, env: file.env, listen, args: file.args, idle_timeout, max_copies: file.max_copies, max_in_flight: file.max_in_flight, kv, objects, postgres, assets: file.assets })
+    Ok(Settings { limits, env: file.env, listen, args: file.args, idle_timeout, max_copies: file.max_copies, max_in_flight: file.max_in_flight, kv, objects, postgres, assets: file.assets, spa: file.spa.unwrap_or(false) })
 }
 
 /// A size in a settings file: `"256MB"`, `"1.5GB"`, `"none"`, or bytes.

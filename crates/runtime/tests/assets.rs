@@ -75,7 +75,12 @@ fn agent() -> ureq::Agent {
 
 /// (status, content-type, body) of a request to app `site`.
 fn call(req: ureq::RequestBuilder<ureq::typestate::WithoutBody>) -> (u16, String, String) {
-    let mut r = req.header("x-app", "site").call().unwrap();
+    call_app("site", req)
+}
+
+/// (status, content-type, body) of a request to `app`.
+fn call_app(app: &str, req: ureq::RequestBuilder<ureq::typestate::WithoutBody>) -> (u16, String, String) {
+    let mut r = req.header("x-app", app).call().unwrap();
     let ct = r.headers().get("content-type").and_then(|v| v.to_str().ok()).unwrap_or_default().to_string();
     (r.status().as_u16(), ct, r.body_mut().read_to_string().unwrap_or_default())
 }
@@ -118,5 +123,63 @@ fn serves_static_files_without_starting_the_app() {
         };
         assert_eq!(r.status().as_u16(), 502, "{method} {path}");
     }
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
+/// Deploys static files from `files` as `app`: a static site (no build)
+/// with `settings`, or with `build`, an app that can't start.
+fn deploy_site(root: &Path, app: &str, files: &[(&str, &str)], settings: &str, build: bool) {
+    let bucket = Bucket::new(Arc::new(FsStore::open(&root.join("bucket")).unwrap()) as Arc<dyn BlobStore>);
+    let site = root.join(format!("{app}-files"));
+    for (path, body) in files {
+        write(&site, path, body);
+    }
+    let tar = root.join(format!("{app}.tar"));
+    store::assets::pack(&site, &tar).unwrap();
+    let (sha, size, _) = bucket.upload_assets(&tar).unwrap();
+    let assets = Assets { sha, size };
+    let (build, size) = if build {
+        let aot = root.join(format!("{app}.aot"));
+        std::fs::write(&aot, b"\x7fELF not really a snapshot").unwrap();
+        let d = bucket.deploy(app, &aot, "").unwrap().manifest;
+        (d.build, d.size)
+    } else {
+        (String::new(), 0)
+    };
+    bucket.publish(app, &build, size, settings, &Built::default(), None, Some(&assets), None).unwrap();
+}
+
+#[test]
+fn serves_static_sites_and_single_page_apps() {
+    // Given a static site, a static single-page app, and an app with a
+    // single-page front end, none of which can start a process
+    let dir = std::env::temp_dir().join(format!("runtime-sites-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&dir);
+    std::fs::create_dir_all(&dir).unwrap();
+    deploy_site(&dir, "blog", &[("index.html", "<h1>blog</h1>"), ("404.html", "<h1>lost</h1>")], "", false);
+    deploy_site(&dir, "plain", &[("index.html", "<h1>plain</h1>")], "", false);
+    deploy_site(&dir, "web", &[("index.html", "<h1>web</h1>"), ("main.dart.js", "main()")], "spa = true\n", false);
+    deploy_site(&dir, "full", &[("index.html", "<h1>full</h1>")], "spa = true\n", true);
+    let (_node, base) = start(&dir);
+    let a = agent();
+    let page = |app: &str, path: &str| call_app(app, a.get(format!("{base}{path}")).header("accept", "text/html,*/*"));
+
+    // A static site serves its files, and its 404.html for the rest
+    assert_eq!(page("blog", "/").2, "<h1>blog</h1>");
+    let (s, ct, body) = page("blog", "/nope");
+    assert_eq!((s, ct.as_str(), body.as_str()), (404, "text/html; charset=utf-8", "<h1>lost</h1>"));
+    assert_eq!(call_app("plain", a.get(format!("{base}/nope"))).0, 404, "no 404.html: plain 404");
+    let r = a.post(format!("{base}/")).header("x-app", "blog").send("x").unwrap();
+    assert_eq!(r.status().as_u16(), 405, "nothing to post to");
+
+    // A single-page app answers pages with index.html, not missing files
+    assert_eq!(page("web", "/users/42").2, "<h1>web</h1>");
+    assert_eq!(call_app("web", a.get(format!("{base}/main.dart.js"))).2, "main()");
+    assert_eq!(call_app("web", a.get(format!("{base}/missing.js"))).0, 404, "a script isn't a page");
+
+    // With an app behind it, pages get index.html and API calls the app
+    assert_eq!(page("full", "/settings").2, "<h1>full</h1>");
+    let api = a.get(format!("{base}/api/todos")).header("x-app", "full").header("accept", "application/json").call().unwrap();
+    assert_eq!(api.status().as_u16(), 502, "the app is asked (and can't start)");
     let _ = std::fs::remove_dir_all(&dir);
 }

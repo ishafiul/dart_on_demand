@@ -26,7 +26,7 @@ use store::envseal::EnvKey;
 use store::settings::parse_settings;
 
 use super::secrets::SecretsClient;
-use super::{AppSpec, Catalog, Limits, Removals, Revision};
+use super::{AppSpec, Catalog, Limits, Removals, Revision, Site};
 use crate::telemetry::log::{log, Event};
 
 /// The node's view of a bucket.
@@ -352,7 +352,7 @@ impl BucketCatalog {
             .read()
             .unwrap()
             .iter()
-            .filter(|(_, m)| self.check_compatible(m).is_ok() && (!self.has_build(m) || !self.has_run_dir(m)))
+            .filter(|(_, m)| !m.is_static() && self.check_compatible(m).is_ok() && (!self.has_build(m) || !self.has_run_dir(m)))
             .map(|(a, m)| (a.clone(), m.clone()))
             .collect();
         let assets: Vec<(String, Manifest)> = self
@@ -573,8 +573,10 @@ impl BucketCatalog {
 }
 
 impl Catalog for BucketCatalog {
-    fn assets(&self, name: &str) -> Option<String> {
-        self.index.read().unwrap().get(name).map(|m| m.assets.clone()).filter(|a| !a.is_empty())
+    fn site(&self, name: &str) -> Option<Site> {
+        let index = self.index.read().unwrap();
+        let m = index.get(name).filter(|m| !m.assets.is_empty())?;
+        Some(Site { assets: m.assets.clone(), spa: m.spa, only: m.is_static() })
     }
 
     fn assets_ready(&self, id: &str) -> Option<PathBuf> {
@@ -631,6 +633,9 @@ impl Catalog for BucketCatalog {
                 None => return Ok(None),
             },
         };
+        if m.is_static() {
+            return Err(format!("version {} is a static site: it has no server to start", m.version));
+        }
         self.check_compatible(&m)?;
         let s = parse_settings(&m.settings, &self.defaults).map_err(|e| format!("version {}: {e}", m.version))?;
         let mut env = s.env;
@@ -783,8 +788,8 @@ mod tests {
         let node = Built { dart: String::new(), target: String::new() };
         let c = BucketCatalog::open(b.store.clone(), root.join("cache"), Limits::default(), node, None).unwrap();
 
-        assert_eq!(c.assets("shop"), Some(sha.clone()));
-        assert_eq!(c.assets("nope"), None);
+        assert_eq!(c.site("shop").map(|s| s.assets), Some(sha.clone()));
+        assert_eq!(c.site("nope"), None);
         assert_eq!(c.assets_ready(&sha), None, "not downloaded yet");
         c.prefetch();
         let dir = c.assets_ready(&sha).expect("ready after prefetch");
@@ -795,13 +800,34 @@ mod tests {
         std::thread::sleep(std::time::Duration::from_millis(1100));
         b.deploy("shop", &v1, "memory = \"64MB\"\n").unwrap();
         c.refresh(false).unwrap();
-        assert_eq!(c.assets("shop"), None);
+        assert_eq!(c.site("shop"), None);
         c.prune();
         assert!(dir.is_dir(), "recent: kept");
         let week_ago = std::time::SystemTime::now() - KEEP_UNUSED - Duration::from_secs(60);
         std::fs::File::open(&dir).unwrap().set_modified(week_ago).unwrap();
         c.prune();
         assert!(!dir.exists() && c.assets_ready(&sha).is_none());
+        let _ = std::fs::remove_dir_all(&root);
+    }
+
+    #[test]
+    fn serves_static_sites_without_a_build() {
+        let (b, root) = setup("static");
+        let site = root.join("site");
+        std::fs::create_dir_all(&site).unwrap();
+        std::fs::write(site.join("index.html"), "<h1>hi</h1>").unwrap();
+        store::assets::pack(&site, &root.join("site.tar")).unwrap();
+        let (sha, size, _) = b.upload_assets(&root.join("site.tar")).unwrap();
+        let a = store::bucket::Assets { sha: sha.clone(), size };
+        assert!(b.publish("blog", "", 0, "", &Built::default(), None, None, None).unwrap_err().contains("static files"));
+        b.publish("blog", "", 0, "spa = true\n", &Built::default(), None, Some(&a), None).unwrap();
+        let node = Built { dart: "3.14.1".into(), target: "linux-x64".into() };
+        let c = BucketCatalog::open(b.store.clone(), root.join("cache"), Limits::default(), node, None).unwrap();
+
+        assert_eq!(c.site("blog"), Some(Site { assets: sha.clone(), spa: true, only: true }));
+        c.prefetch();
+        assert!(c.assets_ready(&sha).is_some(), "its files are fetched");
+        assert!(c.load("blog").unwrap_err().contains("static site"), "nothing to start");
         let _ = std::fs::remove_dir_all(&root);
     }
 

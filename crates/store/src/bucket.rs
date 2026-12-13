@@ -37,7 +37,8 @@ pub struct Manifest {
     /// Short id of build + settings: the same build with other settings is
     /// another version.
     pub version: String,
-    /// sha256 of the `.aot`, hex.
+    /// sha256 of the `.aot`, hex; empty for a static site, which has only
+    /// its static files and never runs a process.
     pub build: String,
     pub size: u64,
     /// Unix seconds.
@@ -74,6 +75,11 @@ pub struct Manifest {
     /// That bundle's size.
     #[serde(default, skip_serializing_if = "is_zero")]
     pub libs_size: u64,
+    /// A single-page app (`spa = true` in its settings): a page the browser
+    /// asks for that no file has gets `index.html`. Kept here so nodes don't
+    /// read the settings on every request.
+    #[serde(default, skip_serializing_if = "is_false")]
+    pub spa: bool,
 }
 
 /// A bundle of files (static files or native libraries) to deploy with a
@@ -88,7 +94,16 @@ fn is_zero(n: &u64) -> bool {
     *n == 0
 }
 
+fn is_false(b: &bool) -> bool {
+    !*b
+}
+
 impl Manifest {
+    /// A static site: static files and no build, so no process to run.
+    pub fn is_static(&self) -> bool {
+        self.build.is_empty()
+    }
+
     /// What a node runs: the version, and the secrets revision if any
     /// (`3368bf4e09af` or `3368bf4e09af+env2`). When it changes, the app is
     /// restarted.
@@ -360,7 +375,8 @@ impl Bucket {
     }
 
     /// Makes a stored build live with `settings`: writes the version, then
-    /// switches `current.json` to it. `uploaded` in the result is false.
+    /// switches `current.json` to it. `uploaded` in the result is false. An
+    /// empty `build` makes a static site, which needs `assets`.
     /// `secrets` is the app's secrets revision; None keeps the live one's.
     /// `assets` are its static files and `libs` its native libraries, both
     /// already in the bucket.
@@ -377,9 +393,16 @@ impl Bucket {
         libs: Option<&Assets>,
     ) -> Result<Deployed, String> {
         check_app(app)?;
-        parse_settings(settings, &Limits::default()).map_err(|e| format!("settings: {e}"))?;
-        if !self.has_build(build)? {
-            return Err(format!("build {} is not in the bucket", &build[..12]));
+        let parsed = parse_settings(settings, &Limits::default()).map_err(|e| format!("settings: {e}"))?;
+        if build.is_empty() {
+            if assets.is_none() {
+                return Err("a static site needs its static files".into());
+            }
+            if libs.is_some() {
+                return Err("a static site has no build to load native libraries".into());
+            }
+        } else if !self.has_build(build)? {
+            return Err(format!("build {} is not in the bucket", build.get(..12).unwrap_or(build)));
         }
         if let Some(a) = assets {
             if !self.has_assets(&a.sha)? {
@@ -421,6 +444,7 @@ impl Bucket {
             assets_size: assets.map_or(0, |a| a.size),
             libs: libs.map(|l| l.sha.clone()).unwrap_or_default(),
             libs_size: libs.map_or(0, |l| l.size),
+            spa: parsed.spa,
         };
         let body = serde_json::to_vec_pretty(&manifest).map_err(|e| e.to_string())?;
         self.store.put(&version_key(app, &manifest.version), &body)?;
@@ -447,7 +471,7 @@ impl Bucket {
                     .ok_or_else(|| format!("{app} has no earlier version to roll back to"))?
             }
         };
-        if !self.store.exists(&build_key(&target.build))? {
+        if !target.is_static() && !self.store.exists(&build_key(&target.build))? {
             return Err(format!("build {} of version {} is missing from the bucket", &target.build[..12], target.version));
         }
         if !target.assets.is_empty() && !self.has_assets(&target.assets)? {
