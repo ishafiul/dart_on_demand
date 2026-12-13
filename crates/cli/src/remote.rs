@@ -78,13 +78,19 @@ pub struct Version {
 
 #[derive(Deserialize)]
 pub struct App {
+    /// Its id, unique on the server: `shop-k3f9x2`, its address.
     pub name: String,
+    /// What its team calls it: `shop`. Empty from an older service.
+    #[serde(default)]
+    pub label: String,
     pub team: String,
     pub live: Option<Version>,
 }
 
 #[derive(Deserialize)]
 pub struct Deployed {
+    /// The app's id: `shop-k3f9x2`.
+    pub app: String,
     pub team: String,
     pub version: String,
     pub previous: Option<String>,
