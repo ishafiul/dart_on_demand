@@ -1,6 +1,6 @@
 # Examples
 
-Each folder is a Dart server that runs on Dart on Demand. Deploy one with `dod deploy examples/<name>`, or run them all locally with `./build.sh && ./run.sh` (see [Develop locally](../docs/development.md)).
+Each folder is a Dart server that runs on Dart on Demand, or a site it serves without one (`flutter_web`). Deploy one with `dod deploy examples/<name>`, or run them all locally with `./build.sh && ./run.sh` (see [Develop locally](../docs/development.md)).
 
 Most of them are live on a demo server, deployed with `dod deploy`. The first request to an app that's asleep starts it (about 30 ms), and it stops again after 20 quiet seconds.
 
@@ -19,6 +19,7 @@ Most of them are live on a demo server, deployed with `dod deploy`. The first re
 | [shelf_do](shelf_do) | Durable objects: exact counters, a guestbook, alarms, chat rooms over WebSockets | [shelf_do.craftiq.studio](https://shelf_do.craftiq.studio) |
 | [port_server](port_server) | A plain `dart:io` server on its own TCP port (`listen = "port"`) | [port_server.craftiq.studio](https://port_server.craftiq.studio) |
 | [shelf_postgres](shelf_postgres) | Postgres (Neon) through the node's connection pool | [shelf_postgres.craftiq.studio](https://shelf_postgres.craftiq.studio) |
+| [flutter_web](flutter_web) | A Flutter web app as a static site: no server process, deep links through the single-page fallback | [flutter-web-uk3u3t.craftiq.studio](https://flutter-web-uk3u3t.craftiq.studio) |
 | [busy](busy) | Burns CPU and holds memory on request, to watch limits and copies | — |
 | [probe](probe) | Tries what the sandbox should block (files, env, network, programs) | — |
 
