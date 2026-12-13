@@ -5,12 +5,14 @@
 //! `dod login`: it holds the bucket's keys, checks who may do what, and keeps
 //! each app in its owner's team ([`remote`]). It doesn't talk to a node, so
 //! deploys work the same with one node or many, and while nodes are down. `dod deploy` in a Dart project folder builds it
-//! ([`build`]) first.
+//! ([`build`]) first; a folder of files or a Flutter app deploys as a static
+//! site ([`site`]).
 
 mod browser;
 mod build;
 mod login;
 mod remote;
+mod site;
 
 use std::path::{Path, PathBuf};
 use std::time::Duration;
@@ -48,11 +50,14 @@ enum Cmd {
     /// Who you are signed in as, and your teams.
     Whoami,
     /// Build a Dart project, upload it and make it the app's live version.
+    /// A Flutter app or a folder of files (no pubspec.yaml) deploys as a
+    /// static site.
     Deploy {
-        /// A Dart project folder (default: this one), or an already built .aot file.
+        /// A Dart or Flutter project folder (default: this one), a folder of
+        /// files, or an already built .aot file.
         path: Option<PathBuf>,
         /// App name, which becomes <name>.your-domain. Default: `name` in
-        /// pubspec.yaml, or the .aot file's name.
+        /// pubspec.yaml, the folder's name, or the .aot file's name.
         #[arg(long, short)]
         name: Option<String>,
         /// The file with main(). Default: bin/server.dart, bin/main.dart or bin/<name>.dart.
@@ -72,6 +77,11 @@ enum Cmd {
         /// what the deploy service's nodes run, so a Mac can deploy to Linux.
         #[arg(long, value_name = "PLATFORM")]
         target: Option<String>,
+        /// A single-page app: pages no file has get index.html, for its
+        /// own router (`spa = true` in the settings; Flutter apps get it
+        /// unless their settings say `spa = false`).
+        #[arg(long)]
+        spa: bool,
     },
     /// Build a Dart project into .dart_tool/dod/<name>/ (bin/<name>.aot, and lib/ with its native libraries) without uploading it.
     Build {
@@ -229,33 +239,48 @@ fn run(cmd: Cmd, env_dir: Option<&Path>) -> Result<(), String> {
             }
             Ok(())
         }
-        Cmd::Deploy { path, name, entry, settings, no_settings, team, target } => {
+        Cmd::Deploy { path, name, entry, settings, no_settings, team, target, spa } => {
             let c = client()?; // before building: without an account there's nothing to deploy to
             let path = path.unwrap_or_else(|| ".".into());
             let is_aot = path.extension().is_some_and(|e| e == "aot");
-            let (app, aot, built, libs, default_settings) = if is_aot {
-                if entry.is_some() {
-                    return Err("--entry is for building a project, not for an .aot file".into());
+            let kind = if is_aot { site::Kind::Dart } else { site::Kind::of(&path) };
+            if kind != site::Kind::Dart && (entry.is_some() || target.is_some()) {
+                return Err("--entry and --target are for building a Dart project, not a static site".into());
+            }
+            let (app, build, libs, default_settings, site) = match kind {
+                _ if is_aot => {
+                    if entry.is_some() {
+                        return Err("--entry is for building a project, not for an .aot file".into());
+                    }
+                    let stem = path.file_stem().and_then(|s| s.to_str()).unwrap_or_default().to_string();
+                    let app = name.unwrap_or(stem);
+                    // `dod build`'s layout: <dir>/bin/<name>.aot and <dir>/lib/.
+                    let libs = path.parent().and_then(Path::parent).map(|d| d.join("lib")).filter(|l| l.is_dir());
+                    (app, Some((path.clone(), Built::default())), libs, path.with_extension("toml"), None)
                 }
-                let stem = path.file_stem().and_then(|s| s.to_str()).unwrap_or_default().to_string();
-                let app = name.unwrap_or(stem);
-                // `dod build`'s layout: <dir>/bin/<name>.aot and <dir>/lib/.
-                let libs = path.parent().and_then(Path::parent).map(|d| d.join("lib")).filter(|l| l.is_dir());
-                (app, path.clone(), Built::default(), libs, path.with_extension("toml"))
-            } else {
-                let project = build::Project::open(&path, entry.as_deref())?;
-                let sdk = build::Sdk::find(env_dir)?;
-                let target = build_target(&c, &sdk, target)?;
-                let out = project.build(&sdk, &target)?;
-                let app = name.unwrap_or_else(|| project.name.clone());
-                (app, out.aot, out.built, out.libs, project.dir.join("app.toml"))
+                site::Kind::Dart => {
+                    let project = build::Project::open(&path, entry.as_deref())?;
+                    let sdk = build::Sdk::find(env_dir)?;
+                    let target = build_target(&c, &sdk, target)?;
+                    let out = project.build(&sdk, &target)?;
+                    let app = name.unwrap_or_else(|| project.name.clone());
+                    (app, Some((out.aot, out.built)), out.libs, project.dir.join("app.toml"), None)
+                }
+                site::Kind::Flutter | site::Kind::Folder => {
+                    let s = if kind == site::Kind::Flutter { site::Site::flutter(&path)? } else { site::Site::folder(&path)? };
+                    let folder = s.project.file_name().and_then(|n| n.to_str()).map(str::to_string);
+                    let app = name.or(s.name.clone()).or(folder).ok_or("pass the app's name: --name <name>")?;
+                    let settings = s.project.join("app.toml");
+                    (app, None, None, settings, Some(s))
+                }
             };
             let settings = match (settings, no_settings) {
                 (_, true) => None,
                 (Some(p), _) => Some(p),
                 (None, _) => Some(default_settings).filter(|p| p.is_file()),
             };
-            deploy_api(&c, &app, &aot, libs.as_deref(), settings, &built, team)
+            let build = build.as_ref().map(|(aot, built)| (aot.as_path(), built));
+            deploy_api(&c, &app, build, libs.as_deref(), settings, team, site.as_ref(), spa)
         }
         Cmd::Apps => apps_api(&client()?),
         Cmd::Versions { app } => versions_api(&client()?, &app),
@@ -351,32 +376,65 @@ fn build_target(c: &Client, sdk: &build::Sdk, given: Option<String>) -> Result<S
     }
 }
 
+/// Deploys `build` (a snapshot and what it was built with), or with None,
+/// the static site `site`.
+#[allow(clippy::too_many_arguments)]
 fn deploy_api(
     c: &Client,
     app: &str,
-    aot: &Path,
+    build: Option<(&Path, &Built)>,
     libs_dir: Option<&Path>,
     settings_file: Option<PathBuf>,
-    built: &Built,
     team: Option<String>,
+    site: Option<&site::Site>,
+    spa: bool,
 ) -> Result<(), String> {
-    let text = match &settings_file {
+    if !store::valid_name(app) {
+        return Err(format!("{app:?} can't be an app name: use letters, digits, - and _ (pass --name <name>)"));
+    }
+    let in_settings = |e: String| match &settings_file {
+        Some(p) => format!("{}: {e}", p.display()),
+        None => e,
+    };
+    let mut text = match &settings_file {
         Some(p) => std::fs::read_to_string(p).map_err(|e| format!("{}: {e}", p.display()))?,
         None => String::new(),
     };
-    store::bucket::check_snapshot(aot)?;
-    let (sha, size) = store::bucket::sha256_file(aot)?;
-    // Its static files: `assets` in the settings, a folder next to them.
-    let assets_dir = match &settings_file {
-        Some(p) => {
-            let s = store::settings::parse_settings(&text, &store::settings::Limits::default())
-                .map_err(|e| format!("{}: {e}", p.display()))?;
-            s.assets.map(|a| p.parent().unwrap_or(Path::new(".")).join(a))
+    if spa || site.is_some_and(|s| s.spa) {
+        text = site::with_spa(&text).map_err(in_settings)?;
+    }
+    let parsed = store::settings::parse_settings(&text, &store::settings::Limits::default()).map_err(in_settings)?;
+    if spa && !parsed.spa {
+        return Err(in_settings("it says spa = false, and --spa says true".into()));
+    }
+    let build = match build {
+        Some((aot, built)) => {
+            store::bucket::check_snapshot(aot)?;
+            let (sha, size) = store::bucket::sha256_file(aot)?;
+            Some((aot, built, sha, size))
         }
         None => None,
     };
-    let bundle = assets_dir.map(|dir| Bundle::pack(&dir, &store::assets::ASSETS)).transpose().map_err(|e| format!("assets: {e}"))?;
-    let libs = libs_dir.map(|dir| Bundle::pack(dir, &store::assets::LIBS)).transpose().map_err(|e| format!("native libraries: {e}"))?;
+    // Its static files: the site's, or `assets` in the settings, a folder next to them.
+    let bundle = match site {
+        Some(s) => {
+            let (dir, except) = s.files(settings_file.as_deref(), parsed.assets.as_deref())?;
+            let except: Vec<&str> = except.iter().map(String::as_str).collect();
+            let b = Bundle::pack(&dir, &store::assets::ASSETS, &except).map_err(|e| format!("static files: {e}"))?;
+            if b.packed.files == 0 {
+                return Err(format!("{}: no files to serve", dir.display()));
+            }
+            Some(b)
+        }
+        None => match (&settings_file, &parsed.assets) {
+            (Some(p), Some(a)) => Some(p.parent().unwrap_or(Path::new(".")).join(a)),
+            _ => None,
+        }
+        .map(|dir| Bundle::pack(&dir, &store::assets::ASSETS, &[]))
+        .transpose()
+        .map_err(|e| format!("assets: {e}"))?,
+    };
+    let libs = libs_dir.map(|dir| Bundle::pack(dir, &store::assets::LIBS, &[])).transpose().map_err(|e| format!("native libraries: {e}"))?;
     let team = match (c.app(app)?, team) {
         (Some(a), Some(t)) if a.team != t => return Err(format!("{app} belongs to team {}, not {t}", a.team)),
         (Some(a), _) => a.team,
@@ -393,10 +451,15 @@ fn deploy_api(
             }
         }
     };
-    if c.upload(&team, aot, &sha, &built.dart, &built.target)? {
-        println!("uploaded build {} ({})", &sha[..12], mb(size));
-    } else {
-        println!("build {} is already uploaded", &sha[..12]);
+    match &build {
+        Some((aot, built, sha, size)) => {
+            if c.upload(&team, aot, sha, &built.dart, &built.target)? {
+                println!("uploaded build {} ({})", &sha[..12], mb(*size));
+            } else {
+                println!("build {} is already uploaded", &sha[..12]);
+            }
+        }
+        None => println!("static site: no build, nodes serve its files"),
     }
     if let Some(b) = &bundle {
         let what = b.describe();
@@ -418,7 +481,8 @@ fn deploy_api(
         Some(p) => println!("settings from {}", p.display()),
         None => println!("default settings"),
     }
-    let d = c.deploy(app, &team, &sha, &text, bundle.as_ref().map(|b| b.sha.as_str()), libs.as_ref().map(|b| b.sha.as_str())).map_err(|e| match &settings_file {
+    let sha = build.as_ref().map_or("", |b| b.2.as_str());
+    let d = c.deploy(app, &team, sha, &text, bundle.as_ref().map(|b| b.sha.as_str()), libs.as_ref().map(|b| b.sha.as_str())).map_err(|e| match &settings_file {
         Some(p) if e.starts_with("settings:") => format!("{}: {}", p.display(), &e["settings: ".len()..]),
         _ => e,
     })?;
@@ -443,10 +507,10 @@ struct Bundle {
 }
 
 impl Bundle {
-    fn pack(dir: &Path, caps: &store::assets::Caps) -> Result<Bundle, String> {
+    fn pack(dir: &Path, caps: &store::assets::Caps, except: &[&str]) -> Result<Bundle, String> {
         let kind = if caps.what == store::assets::LIBS.what { "libs" } else { "assets" };
         let path = std::env::temp_dir().join(format!("dod-{kind}-{}.tar", std::process::id()));
-        let packed = store::assets::pack_with(dir, &path, caps);
+        let packed = store::assets::pack_except(dir, &path, caps, except);
         // From here on Drop removes the file, also when packing failed.
         let mut b = Bundle { path, sha: String::new(), packed: store::assets::Packed { files: 0, bytes: 0 } };
         b.packed = packed?;
@@ -496,7 +560,7 @@ fn versions_api(c: &Client, app: &str) -> Result<(), String> {
         }
         let settings = if parts.is_empty() { "defaults".into() } else { parts.join(", ") };
         let mark = if v.live { "*" } else { " " };
-        println!("{mark} {:<13} {:>8}  {:<14} {:<13} {settings}", v.version, mb(v.size), since(v.deployed_at), &v.build[..12]);
+        println!("{mark} {:<13} {:>8}  {:<14} {:<13} {settings}", v.version, mb(v.size), since(v.deployed_at), v.build.get(..12).unwrap_or("static site"));
     }
     if !all.iter().any(|v| v.live) {
         println!("(removed: no version is live; `dod rollback {app}` makes the newest one live)");

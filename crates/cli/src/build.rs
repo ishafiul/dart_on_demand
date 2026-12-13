@@ -245,7 +245,7 @@ fn snapshot_in(b: &[u8]) -> Option<&[u8]> {
 }
 
 /// Runs one build step quietly; on failure, shows its output.
-fn step(label: &str, cmd: &mut Command) -> Result<(), String> {
+pub(crate) fn step(label: &str, cmd: &mut Command) -> Result<(), String> {
     let t0 = Instant::now();
     let out = cmd.output().map_err(|e| format!("{label}: cannot run {:?}: {e}", cmd.get_program()))?;
     if !out.status.success() {
