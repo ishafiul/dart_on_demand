@@ -76,7 +76,11 @@ function Overview() {
                           {v.live && <Badge variant="secondary">Live</Badge>}
                         </div>
                         <p className="text-xs text-muted-foreground">
-                          Dart {v.dart} · {v.target}
+                          {v.build
+                            ? `Dart ${v.dart} · ${v.target}`
+                            : v.spa
+                              ? "Static site · single-page app"
+                              : "Static site"}
                           {v.settings.env.length > 0 &&
                             ` · env: ${v.settings.env.join(", ")}`}
                         </p>

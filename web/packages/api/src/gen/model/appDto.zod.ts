@@ -67,7 +67,7 @@ export const appDtoRuntimeOneUptimeSecsMin = 0;
 export const AppDto = zod.object({
   "live": zod.union([zod.object({
   "assets": zod.string().nullish().describe('sha256 of its static files\' bundle, if it has one.'),
-  "build": zod.string().describe('sha256 of the build.'),
+  "build": zod.string().describe('sha256 of the build; empty for a static site.'),
   "dart": zod.string(),
   "deployed_at": zod.iso.datetime({"offset":true}),
   "libs": zod.string().nullish().describe('sha256 of its native libraries\' bundle, if it has one.'),
@@ -77,6 +77,7 @@ export const AppDto = zod.object({
   "limits": zod.array(zod.string()).describe('Limits that were set (`memory`, `cpu`, ...).')
 }),
   "size": zod.int().min(appDtoLiveOneSizeMin),
+  "spa": zod.boolean().describe('A single-page app: pages no file has get `index.html`.'),
   "target": zod.string(),
   "version": zod.string()
 }).describe('What\'s serving now; none if the app was removed.'),zod.null()]).optional(),

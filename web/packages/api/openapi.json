@@ -4,7 +4,8 @@
     "title": "Deploy API",
     "description": "Accounts, teams, tokens and deploys. `dod` is its client.",
     "license": {
-      "name": ""
+      "name": "AGPL-3.0-only",
+      "identifier": "AGPL-3.0-only"
     },
     "version": "0.0.1"
   },
@@ -3913,9 +3914,6 @@
       },
       "DeployRequest": {
         "type": "object",
-        "required": [
-          "build"
-        ],
         "properties": {
           "assets": {
             "type": [
@@ -3926,7 +3924,7 @@
           },
           "build": {
             "type": "string",
-            "description": "sha256 of a build this team uploaded."
+            "description": "sha256 of a build this team uploaded. Empty for a static site, which\nis only its static files (`assets`) and never runs a process."
           },
           "libs": {
             "type": [
@@ -5934,7 +5932,8 @@
           "dart",
           "target",
           "live",
-          "settings"
+          "settings",
+          "spa"
         ],
         "properties": {
           "assets": {
@@ -5946,7 +5945,7 @@
           },
           "build": {
             "type": "string",
-            "description": "sha256 of the build."
+            "description": "sha256 of the build; empty for a static site."
           },
           "dart": {
             "type": "string"
@@ -5972,6 +5971,10 @@
             "type": "integer",
             "format": "int64",
             "minimum": 0
+          },
+          "spa": {
+            "type": "boolean",
+            "description": "A single-page app: pages no file has get `index.html`."
           },
           "target": {
             "type": "string"

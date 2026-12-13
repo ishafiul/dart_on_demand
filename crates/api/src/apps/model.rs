@@ -25,7 +25,7 @@ pub struct AppDto {
 #[derive(Serialize, ToSchema)]
 pub struct VersionDto {
     pub version: String,
-    /// sha256 of the build.
+    /// sha256 of the build; empty for a static site.
     pub build: String,
     pub size: u64,
     pub deployed_at: DateTime<Utc>,
@@ -37,6 +37,8 @@ pub struct VersionDto {
     pub assets: Option<String>,
     /// sha256 of its native libraries' bundle, if it has one.
     pub libs: Option<String>,
+    /// A single-page app: pages no file has get `index.html`.
+    pub spa: bool,
 }
 
 #[derive(Serialize, ToSchema)]
@@ -72,6 +74,7 @@ impl VersionDto {
             settings: SettingsSummary::of(&m.settings),
             assets: Some(m.assets.clone()).filter(|a| !a.is_empty()),
             libs: Some(m.libs.clone()).filter(|l| !l.is_empty()),
+            spa: m.spa,
         }
     }
 }
@@ -135,7 +138,9 @@ pub struct BuildQuery {
 
 #[derive(Deserialize, ToSchema)]
 pub struct DeployRequest {
-    /// sha256 of a build this team uploaded.
+    /// sha256 of a build this team uploaded. Empty for a static site, which
+    /// is only its static files (`assets`) and never runs a process.
+    #[serde(default)]
     pub build: String,
     /// The app's settings file (TOML: limits and `[env]`); empty for defaults.
     #[serde(default)]

@@ -343,9 +343,18 @@ impl AppService {
         parse_settings(&req.settings, &Limits::default()).map_err(|e| ApiError::BadRequest(format!("settings: {e}")))?;
         let _guard = self.lock(name).await;
         let (existing, team) = self.resolve(me, name, req.team.as_deref()).await?;
-        let build = repo::build(&self.db, team.id, &req.build)
-            .await?
-            .ok_or_else(|| ApiError::NotFound(format!("{} has no build {}: upload it first", team.name, req.build)))?;
+        // No build: a static site, only its files.
+        let build = match req.build.as_str() {
+            "" if req.assets.is_none() => {
+                return Err(ApiError::BadRequest("give a build, or static files for a static site".into()))
+            }
+            "" => None,
+            sha => Some(
+                repo::build(&self.db, team.id, sha)
+                    .await?
+                    .ok_or_else(|| ApiError::NotFound(format!("{} has no build {sha}: upload it first", team.name)))?,
+            ),
+        };
 
         let assets = match &req.assets {
             Some(sha) => {
@@ -366,8 +375,8 @@ impl AppService {
             None => None,
         };
         let (b, n, settings) = (self.bucket.clone(), name.to_string(), req.settings.clone());
-        let built = Built { dart: build.dart.clone(), target: build.target.clone() };
-        let (sha, size) = (build.sha256.clone(), build.size as u64);
+        let built = build.as_ref().map(|b| Built { dart: b.dart.clone(), target: b.target.clone() }).unwrap_or_default();
+        let (sha, size) = build.map(|b| (b.sha256, b.size as u64)).unwrap_or_default();
         let secrets = existing.as_ref().map_or(0, |a| a.secrets_rev as u64);
         let d = blocking(move || b.publish(&n, &sha, size, &settings, &built, Some(secrets), assets.as_ref(), libs.as_ref())).await?;
         self.changes.changed(name);
