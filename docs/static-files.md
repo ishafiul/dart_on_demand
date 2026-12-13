@@ -1,6 +1,6 @@
 # Static files
 
-An app can ship a folder of static files with each version: HTML pages, a favicon, images, CSS, a Swagger or Scalar page. The node serves them itself, **without waking the app**: a page view or a favicon doesn't cost a cold start, and the files don't count against the app's memory.
+An app can ship a folder of static files with each version: HTML pages, a favicon, images, CSS, a Swagger or Scalar page. The node serves them itself, **without waking the app**: a page view or a favicon doesn't cost a cold start, and the files don't count against the app's memory. An app can also be only files, with no server: see [Static sites](#static-sites).
 
 Name the folder in `app.toml`, next to `pubspec.yaml`:
 
@@ -39,6 +39,34 @@ Each response has a `Content-Type` from the file's extension and an `ETag`, so a
 - `assets` must be a folder inside the project. `"."` isn't allowed: it would publish the source.
 
 The same folder always packs to the same bundle, so deploying again without changing a file uploads nothing.
+
+## Static sites
+
+An app can be only files, with no Dart server: a plain HTML site, the output of a front-end build, or a Flutter web app. The node serves it and never starts a process, so it costs no memory at all.
+
+```sh
+dod deploy ./site                 # a folder of files (no pubspec.yaml): the folder is the site
+dod deploy ./dist --name shop     # the app name defaults to the folder's name
+dod deploy ./dist --spa           # a single-page app (see below)
+dod deploy ./my_flutter_app       # a Flutter app: runs flutter build web, deploys build/web
+```
+
+- **A folder** is the site as it is, all but its own `app.toml`. To serve a folder inside it instead, set `assets = "dist"` in that `app.toml`.
+- **A Flutter app** (its pubspec has `sdk: flutter`) is built with `flutter build web --release`, and `build/web` is deployed as a single-page app. It needs the web platform: `flutter create --platforms web .` adds it. Flutter comes from `$FLUTTER_ROOT`, else `PATH`.
+- A request no file answers gets `404 Not Found`, with the site's own `404.html` when it has one. Methods other than `GET` and `HEAD` get `405`.
+- The limits above apply (100 MB in all), and so does everything else on this page: ETags, rollbacks, the cache.
+
+## Single-page apps
+
+A single-page app has one `index.html` and its own router in the browser, so `/users/42` has no file of its own. With `spa = true` in `app.toml` (or `dod deploy --spa`), a page the browser asks for that no file has gets `index.html`, and the app's router shows it.
+
+```toml
+spa = true
+```
+
+Only pages: the request's `Accept` header has `text/html`, which browsers send when they load a page. A script, an image or an API call to a path with no file still gets 404 on a static site, or goes to the app when there is one. So a Dart server can ship its own single-page front end: files and pages from `public/`, and `fetch('/api/...')` to the app.
+
+Flutter apps get `spa = true` unless their `app.toml` says `spa = false`.
 
 ## Swagger and Scalar
 

@@ -11,7 +11,7 @@
 - [Your app: frameworks and settings](apps.md): Shelf, Relic, Dart Frog, Dox, dart_orpc, Serverpod, plain `dart:io`, and native libraries
 - [Examples](../examples/README.md): a working app for each, most of them live
 - [Deploying with dod](deploying.md): deploy, versions, rollback
-- [Static files](static-files.md): HTML, favicons, images, served without waking the app
+- [Static files](static-files.md): HTML, favicons, images, served without waking the app; static sites, single-page apps and Flutter web
 - [Env and secrets](secrets.md): `dod env`, encrypted and write-only
 - [Storing data (KV)](kv.md): key-value stores for your app
 - [Durable objects and WebSockets](durable-objects.md): exact state, alarms, sleeping sockets
