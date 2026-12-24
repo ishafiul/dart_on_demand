@@ -1,4 +1,4 @@
-//! Delivers durable-object requests and `[[cron]]` runs to apps on this node: starts the app if
+//! Delivers durable-object requests, `[[cron]]` runs and `[[queue]]` batches to apps on this node: starts the app if
 //! it is asleep, counts the request as the app's (so the app doesn't stop
 //! under it), and sends it on the app's object socket, or for a cron job with a
 //! `path`, to its web server.
@@ -17,6 +17,7 @@ use crate::apps::supervisor::Ensured;
 use crate::apps::{App, Instance};
 use crate::launcher::OBJECT_SOCKET;
 use crate::platform::cron::NO_RETRY;
+use crate::platform::queue::NOT_TAKEN;
 use crate::platform::objects::{Deliver, Delivered, ObjReq, ObjResp, MAX_BODY};
 use crate::upstream::Target;
 
@@ -63,8 +64,8 @@ impl Deliver for Delivery {
     }
 }
 
-/// Enters the app's copy 0, starting it if it sleeps. `cron`: for a cron run,
-/// which may outlast a deploy.
+/// Enters the app's copy 0, starting it if it sleeps. `cron`: for a cron run
+/// or a queue's batch, which may outlast a deploy.
 async fn enter(node: &Node, name: &str, cron: bool) -> Result<Entered, String> {
     let app = node.apps.get(name).ok_or_else(|| format!("no app {name} on this node"))?;
     // Objects run in copy 0 only, so each lives in one process.
@@ -86,11 +87,17 @@ async fn enter(node: &Node, name: &str, cron: bool) -> Result<Entered, String> {
 
 async fn deliver(node: &Node, name: &str, req: ObjReq) -> Result<ObjResp, String> {
     let cron = req.headers.iter().any(|(k, _)| k == "x-dod-cron");
-    let entered = enter(node, name, cron).await?;
+    let queue = req.headers.iter().any(|(k, _)| k == "x-dod-queue");
+    // Not taken: no attempt at the messages.
+    let not_taken = |why: String| ObjResp { status: 503, headers: vec![(NOT_TAKEN.into(), "1".into())], body: why.into() };
+    let entered = match enter(node, name, cron || queue).await {
+        Err(e) if queue => return Ok(not_taken(e)),
+        e => e?,
+    };
     let path = entered.instance.dir.join(OBJECT_SOCKET);
 
     // A cold app opens its object socket when it registers its classes, or
-    // its cron handlers.
+    // its cron or queue handlers.
     let started = Instant::now();
     let stream = loop {
         match UnixStream::connect(&path).await {
@@ -103,6 +110,7 @@ async fn deliver(node: &Node, name: &str, req: ObjReq) -> Result<ObjResp, String
                     body: "the app has no handler: call CronJobs.on(...) from dod_platform when it starts, or give the job a path".into(),
                 });
             }
+            Err(_) if queue => return Ok(not_taken("the app has no handler: call Queues.on(...) from dod_platform when it starts".into())),
             Err(e) => {
                 return Err(format!(
                     "{name} doesn't serve durable objects ({e}): call DurableObjects.register(...) from dod_platform when it starts"

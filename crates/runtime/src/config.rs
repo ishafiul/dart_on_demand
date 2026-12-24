@@ -34,6 +34,8 @@ pub struct Config {
     pub kv_release: Duration,
     /// Most kv writes per app per calendar month; None: no limit.
     pub kv_write_limit: Option<u64>,
+    /// Most queue messages an app may send per calendar month; None: no limit.
+    pub queue_limit: Option<u64>,
     /// How often the bucket is checked for deploys.
     pub deploy_poll: Duration,
     /// RUNTIME_API: the deploy service, for apps with secrets.
@@ -102,6 +104,7 @@ impl Config {
             kv_durability: self.kv_durability,
             kv_release: self.kv_release,
             kv_write_limit: self.kv_write_limit,
+            queue_limit: self.queue_limit,
         }
     }
 }
@@ -257,6 +260,14 @@ impl Config {
                 None => Some(30_000),
                 Some("none") => None,
                 Some(v) => Some(v.parse().map_err(|_| format!("RUNTIME_KV_WRITE_LIMIT={v:?} is not a number or none"))?),
+            },
+            queue_limit: match nonempty("RUNTIME_QUEUE_LIMIT").as_deref() {
+                None => Some(30_000),
+                Some("none") => None,
+                Some(v) => match v.parse() {
+                    Ok(n) if n > 0 => Some(n),
+                    _ => return Err(format!("RUNTIME_QUEUE_LIMIT={v:?} is not a number over 0, or none")),
+                },
             },
             deploy_poll: env_secs("RUNTIME_DEPLOY_POLL", 1.0),
             api: std::env::var("RUNTIME_API").ok().filter(|v| !v.is_empty()),

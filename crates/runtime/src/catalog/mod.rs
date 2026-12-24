@@ -52,6 +52,8 @@ pub struct AppSpec {
     pub kv: Vec<String>,
     /// Its `[[durable_objects]]` bindings.
     pub objects: Vec<String>,
+    /// Its `[[queue]]` names.
+    pub queues: Vec<String>,
     /// Its `[[postgres]]` databases, reached through the node's pool.
     pub postgres: Vec<limits::PostgresBinding>,
 }

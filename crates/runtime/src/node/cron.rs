@@ -1,5 +1,6 @@
-//! Keeps the platform told of every app's `[[cron]]` jobs, as its live
-//! version's settings have them. When they run is `platform::cron`'s work.
+//! Keeps the platform told of every app's `[[cron]]` jobs and `[[queue]]`s,
+//! as its live version's settings have them. When they run is the work of
+//! `platform::cron` and `platform::queue`.
 
 use std::collections::HashMap;
 use std::sync::Arc;
@@ -30,6 +31,7 @@ pub async fn follow(node: Arc<Node>) {
                 let live = now.contains_key(app);
                 if !live {
                     objects.forget_crons(app);
+                    objects.forget_queues(app);
                 }
                 live
             });
@@ -39,9 +41,9 @@ pub async fn follow(node: Arc<Node>) {
                     continue;
                 }
                 let set = match store::settings::parse_settings(&text, &defaults) {
-                    Ok(s) => objects.set_crons(&app, s.cron).await,
+                    Ok(s) => objects.set_crons(&app, s.cron).await.and(objects.set_queues(&app, s.queue).await),
                     // Said when the app starts, too; until then its jobs stay.
-                    Err(e) => Err(format!("cron: its settings can't be read: {e}")),
+                    Err(e) => Err(format!("cron and queues: its settings can't be read: {e}")),
                 };
                 match set {
                     Ok(()) => {

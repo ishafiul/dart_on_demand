@@ -234,7 +234,7 @@ pub struct Kv {
 /// A cell the node keeps for itself (a `[[cron]]` job's), whose writes aren't
 /// the app's.
 fn node_own(cell: &str) -> bool {
-    cell.split_once('.').is_some_and(|(binding, _)| binding == log::CRON)
+    cell.split_once('.').is_some_and(|(binding, _)| log::reserved(binding))
 }
 
 fn cell_prefix(app: &str, binding: &str) -> String {

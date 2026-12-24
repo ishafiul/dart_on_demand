@@ -20,6 +20,7 @@ pub mod kv;
 pub mod alarms;
 pub mod cron;
 pub mod objects;
+pub mod queue;
 pub mod sockets;
 
 use std::path::Path;
@@ -71,6 +72,8 @@ pub struct PlatformConfig {
     pub kv_durability: kv::Durability,
     pub kv_release: Duration,
     pub kv_write_limit: Option<u64>,
+    /// `RUNTIME_QUEUE_LIMIT`: messages an app may send in a month.
+    pub queue_limit: Option<u64>,
 }
 
 impl Platform {
@@ -98,6 +101,7 @@ impl Platform {
             store.clone(),
         )?;
         let objects = Arc::new(objects::Objects::new(kv.clone(), cfg.peer_token.clone()));
+        objects.set_queue_limit(cfg.queue_limit);
         objects.start();
         if let Some(listen) = &cfg.peer_listen {
             let token = cfg.peer_token.clone().ok_or("RUNTIME_PEER_LISTEN needs RUNTIME_PEER_TOKEN")?;
@@ -126,25 +130,26 @@ impl Platform {
     }
 
     /// Serves `app`'s socket at `path` until the returned guard drops: its
-    /// `kv` bindings and its durable `objects` bindings.
-    pub fn serve(self: &Arc<Self>, app: &str, kv: &[String], objects: &[String], path: &Path) -> Result<Serving, String> {
+    /// `kv` bindings, its durable `objects` bindings and its `queues`.
+    pub fn serve(self: &Arc<Self>, app: &str, kv: &[String], objects: &[String], queues: &[String], path: &Path) -> Result<Serving, String> {
         let _ = std::fs::remove_file(path);
         let listener = UnixListener::bind(path).map_err(|e| format!("platform socket {}: {e}", path.display()))?;
         self.kv.declare(app, kv);
         let app: Arc<str> = app.into();
         let allowed: Arc<[String]> = kv.into();
         let declared: Arc<[String]> = objects.into();
+        let queues: Arc<[String]> = queues.into();
         let store = self.kv.clone();
         let objs = self.objects.clone();
         Ok(Serving(tokio::spawn(async move {
             loop {
                 let Ok((stream, _)) = listener.accept().await else { continue };
-                let (store, objs, app, allowed, declared) =
-                    (store.clone(), objs.clone(), app.clone(), allowed.clone(), declared.clone());
+                let (store, objs, app, allowed, declared, queues) =
+                    (store.clone(), objs.clone(), app.clone(), allowed.clone(), declared.clone(), queues.clone());
                 tokio::spawn(async move {
                     let svc = service_fn(move |req: Request<Incoming>| {
-                        let (store, objs, app, allowed, declared) =
-                            (store.clone(), objs.clone(), app.clone(), allowed.clone(), declared.clone());
+                        let (store, objs, app, allowed, declared, queues) =
+                            (store.clone(), objs.clone(), app.clone(), allowed.clone(), declared.clone(), queues.clone());
                         async move {
                             let path = req.uri().path().to_string();
                             let r = if let Some(rest) = path.strip_prefix("/kv/") {
@@ -153,6 +158,8 @@ impl Platform {
                                 objects::app_http(&objs, &app, &declared, &path, req).await
                             } else if let Some(name) = path.strip_prefix("/cron/") {
                                 cron_http(&objs, &app, name, &req).await
+                            } else if let Some(name) = path.strip_prefix("/queue/") {
+                                queue_http(&objs, &app, &queues, name, req).await
                             } else {
                                 error(StatusCode::NOT_FOUND, &format!("no such endpoint: {path}"))
                             };
@@ -178,6 +185,21 @@ async fn cron_http(objs: &Arc<objects::Objects>, app: &str, name: &str, req: &Re
     match (decode(name), at) {
         (Ok(name), Ok(at)) => objects::respond(objs.ask_cron(app, &name, at).await),
         (Err(e), _) | (_, Err(e)) => error(StatusCode::BAD_REQUEST, &e.msg),
+    }
+}
+
+/// `POST /queue/<name>`: the app sends messages (see `queue::Objects::send_queue`).
+async fn queue_http(objs: &Arc<objects::Objects>, app: &str, declared: &[String], name: &str, req: Request<Incoming>) -> Response<Full<Bytes>> {
+    if req.method() != Method::POST {
+        return error(StatusCode::METHOD_NOT_ALLOWED, "POST");
+    }
+    if !declared.iter().any(|q| q == name) {
+        return error(StatusCode::FORBIDDEN, &format!("no queue {name:?} for {app}: declare it in the app's settings as [[queue]] name = \"{name}\""));
+    }
+    // JSON in JSON: quotes in a message take more room on the way.
+    match Limited::new(req.into_body(), 4 * queue::MAX_BYTES).collect().await {
+        Ok(b) => objects::respond(objs.send_queue(app, name, &b.to_bytes()).await),
+        Err(_) => error(StatusCode::PAYLOAD_TOO_LARGE, &format!("these messages are over {} bytes together: send fewer at a time", queue::MAX_BYTES)),
     }
 }
 

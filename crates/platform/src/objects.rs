@@ -140,6 +140,7 @@ pub struct Objects {
     pub sockets: super::sockets::Registry,
     pub(crate) alarms: super::alarms::Schedule,
     pub(crate) crons: super::cron::Jobs,
+    pub(crate) queues: super::queue::Queues,
 }
 
 pub(crate) fn node_error(status: u16, msg: impl Into<String>) -> ObjResp {
@@ -171,7 +172,7 @@ impl Objects {
             .timeout_global(Some(Duration::from_secs(60)))
             .build()
             .into();
-        Objects { kv, deliver: OnceLock::new(), agent, token, sockets: Default::default(), alarms: Default::default(), crons: Default::default() }
+        Objects { kv, deliver: OnceLock::new(), agent, token, sockets: Default::default(), alarms: Default::default(), crons: Default::default(), queues: Default::default() }
     }
 
     /// Starts the background work: firing alarms, and closing sockets that
@@ -217,6 +218,9 @@ impl Objects {
                     let event = r.trusted.iter().find(|(k, _)| k == "x-dod-event").map(|(_, v)| v.as_str());
                     if t.binding == store::kv::CRON {
                         return self.cron_here(app, t, event.unwrap_or_default(), &r.body).await;
+                    }
+                    if t.binding == store::kv::QUEUE {
+                        return self.queue_here(app, t, event.unwrap_or_default(), &r.body).await;
                     }
                     if event == Some("alarm") {
                         return self.fire_here(app, t, c.epoch(), r).await;
@@ -575,7 +579,7 @@ pub(crate) async fn peer_http(objects: &Arc<Objects>, path: &str, req: Request<I
         _ => return respond(node_error(404, "no such endpoint")),
     };
     let header = |n: &str| req.headers().get(n).and_then(|v| v.to_str().ok()).map(str::to_string);
-    let known = binding == store::kv::CRON || store::settings::valid_binding(binding);
+    let known = store::kv::reserved(binding) || store::settings::valid_binding(binding);
     if !store::valid_name(app) || !known || !valid_id(id) {
         return respond(node_error(400, "bad app, binding or id"));
     }

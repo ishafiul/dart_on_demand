@@ -28,7 +28,7 @@ pub struct Instance {
     pub copy: usize,
     /// Its private directory: its sockets, home and tmp.
     pub dir: PathBuf,
-    /// `[[cron]]` runs it works on. Counted here and not at the gate, so a
+    /// `[[cron]]` runs and `[[queue]]` batches it works on. Counted here and not at the gate, so a
     /// deploy doesn't wait for a long one: see `Supervisor::finishing`.
     crons: AtomicUsize,
 }
@@ -400,6 +400,7 @@ mod tests {
             max_in_flight: None,
             kv: vec![],
             objects: vec![],
+            queues: vec![],
             postgres: vec![],
         };
         let pool = Arc::new(Pool::new(Target::Unix("s".into()), 1));
