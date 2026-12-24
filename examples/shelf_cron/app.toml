@@ -1,0 +1,17 @@
+# A plain shelf server on PORT: no runtime SDK.
+listen = "port"
+
+[[kv]]
+binding = "RUNS"
+
+# Runs the handler registered with CronJobs.on('heartbeat', ...).
+[[cron]]
+name = "heartbeat"
+schedule = "*/5 * * * *" # every 5 minutes
+
+# Sends POST /jobs/daily to the app instead: no handler, no package needed.
+[[cron]]
+name = "daily"
+schedule = "0 3 * * 1-5" # 03:00 UTC, Monday to Friday
+path = "/jobs/daily"
+timeout = 120

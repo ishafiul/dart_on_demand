@@ -1,0 +1,10 @@
+name: shelf_cron
+description: A shelf server with cron jobs, one run by a handler and one by a path.
+publish_to: none
+environment:
+  sdk: ^3.6.0
+dependencies:
+  dod_platform:
+    path: ../../dod_platform
+  shelf: ^1.4.2
+  shelf_router: ^1.1.4
