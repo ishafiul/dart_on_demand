@@ -17,18 +17,23 @@ import { Route as SetupRouteImport } from './routes/setup'
 import { Route as WelcomeRouteImport } from './routes/welcome'
 import { Route as ConsoleIndexRouteImport } from './routes/console/index'
 import { Route as ConsoleAccountRouteImport } from './routes/console/account'
+import { Route as ConsoleCronRouteImport } from './routes/console/cron'
 import { Route as ConsoleDomainsRouteImport } from './routes/console/domains'
 import { Route as ConsoleFleetRouteImport } from './routes/console/fleet'
+import { Route as ConsoleObjectsRouteImport } from './routes/console/objects'
 import { Route as ConsoleTeamsRouteImport } from './routes/console/teams'
 import { Route as ConsoleTokensRouteImport } from './routes/console/tokens'
 import { Route as ConsoleUsersRouteImport } from './routes/console/users'
 import { Route as ConsoleAppsNameRouteRouteImport } from './routes/console/apps/$name/route'
+import { Route as ConsoleKvIndexRouteImport } from './routes/console/kv/index'
+import { Route as ConsoleQueuesIndexRouteImport } from './routes/console/queues/index'
 import { Route as ConsoleAppsNameIndexRouteImport } from './routes/console/apps/$name/index'
 import { Route as ConsoleAppsNameAnalyticsRouteImport } from './routes/console/apps/$name/analytics'
-import { Route as ConsoleAppsNameEnvRouteImport } from './routes/console/apps/$name/env'
 import { Route as ConsoleAppsNameLogsRouteImport } from './routes/console/apps/$name/logs'
-import { Route as ConsoleAppsNameQueuesRouteImport } from './routes/console/apps/$name/queues'
-import { Route as ConsoleAppsNameStorageRouteImport } from './routes/console/apps/$name/storage'
+import { Route as ConsoleAppsNameResourcesRouteImport } from './routes/console/apps/$name/resources'
+import { Route as ConsoleAppsNameSettingsRouteImport } from './routes/console/apps/$name/settings'
+import { Route as ConsoleKvAppStoreRouteImport } from './routes/console/kv/$app.$store'
+import { Route as ConsoleQueuesAppQueueRouteImport } from './routes/console/queues/$app.$queue'
 
 const IndexRoute = IndexRouteImport.update({
   id: '/',
@@ -70,6 +75,11 @@ const ConsoleAccountRoute = ConsoleAccountRouteImport.update({
   path: '/account',
   getParentRoute: () => ConsoleRouteRoute,
 } as any)
+const ConsoleCronRoute = ConsoleCronRouteImport.update({
+  id: '/cron',
+  path: '/cron',
+  getParentRoute: () => ConsoleRouteRoute,
+} as any)
 const ConsoleDomainsRoute = ConsoleDomainsRouteImport.update({
   id: '/domains',
   path: '/domains',
@@ -78,6 +88,11 @@ const ConsoleDomainsRoute = ConsoleDomainsRouteImport.update({
 const ConsoleFleetRoute = ConsoleFleetRouteImport.update({
   id: '/fleet',
   path: '/fleet',
+  getParentRoute: () => ConsoleRouteRoute,
+} as any)
+const ConsoleObjectsRoute = ConsoleObjectsRouteImport.update({
+  id: '/objects',
+  path: '/objects',
   getParentRoute: () => ConsoleRouteRoute,
 } as any)
 const ConsoleTeamsRoute = ConsoleTeamsRouteImport.update({
@@ -100,6 +115,16 @@ const ConsoleAppsNameRouteRoute = ConsoleAppsNameRouteRouteImport.update({
   path: '/apps/$name',
   getParentRoute: () => ConsoleRouteRoute,
 } as any)
+const ConsoleKvIndexRoute = ConsoleKvIndexRouteImport.update({
+  id: '/kv/',
+  path: '/kv/',
+  getParentRoute: () => ConsoleRouteRoute,
+} as any)
+const ConsoleQueuesIndexRoute = ConsoleQueuesIndexRouteImport.update({
+  id: '/queues/',
+  path: '/queues/',
+  getParentRoute: () => ConsoleRouteRoute,
+} as any)
 const ConsoleAppsNameIndexRoute = ConsoleAppsNameIndexRouteImport.update({
   id: '/',
   path: '/',
@@ -111,25 +136,31 @@ const ConsoleAppsNameAnalyticsRoute =
     path: '/analytics',
     getParentRoute: () => ConsoleAppsNameRouteRoute,
   } as any)
-const ConsoleAppsNameEnvRoute = ConsoleAppsNameEnvRouteImport.update({
-  id: '/env',
-  path: '/env',
-  getParentRoute: () => ConsoleAppsNameRouteRoute,
-} as any)
 const ConsoleAppsNameLogsRoute = ConsoleAppsNameLogsRouteImport.update({
   id: '/logs',
   path: '/logs',
   getParentRoute: () => ConsoleAppsNameRouteRoute,
 } as any)
-const ConsoleAppsNameQueuesRoute = ConsoleAppsNameQueuesRouteImport.update({
-  id: '/queues',
-  path: '/queues',
+const ConsoleAppsNameResourcesRoute =
+  ConsoleAppsNameResourcesRouteImport.update({
+    id: '/resources',
+    path: '/resources',
+    getParentRoute: () => ConsoleAppsNameRouteRoute,
+  } as any)
+const ConsoleAppsNameSettingsRoute = ConsoleAppsNameSettingsRouteImport.update({
+  id: '/settings',
+  path: '/settings',
   getParentRoute: () => ConsoleAppsNameRouteRoute,
 } as any)
-const ConsoleAppsNameStorageRoute = ConsoleAppsNameStorageRouteImport.update({
-  id: '/storage',
-  path: '/storage',
-  getParentRoute: () => ConsoleAppsNameRouteRoute,
+const ConsoleKvAppStoreRoute = ConsoleKvAppStoreRouteImport.update({
+  id: '/kv/$app/$store',
+  path: '/kv/$app/$store',
+  getParentRoute: () => ConsoleRouteRoute,
+} as any)
+const ConsoleQueuesAppQueueRoute = ConsoleQueuesAppQueueRouteImport.update({
+  id: '/queues/$app/$queue',
+  path: '/queues/$app/$queue',
+  getParentRoute: () => ConsoleRouteRoute,
 } as any)
 
 export interface FileRoutesByFullPath {
@@ -140,18 +171,23 @@ export interface FileRoutesByFullPath {
   '/setup': typeof SetupRoute
   '/welcome': typeof WelcomeRoute
   '/console/account': typeof ConsoleAccountRoute
+  '/console/cron': typeof ConsoleCronRoute
   '/console/domains': typeof ConsoleDomainsRoute
   '/console/fleet': typeof ConsoleFleetRoute
+  '/console/objects': typeof ConsoleObjectsRoute
   '/console/teams': typeof ConsoleTeamsRoute
   '/console/tokens': typeof ConsoleTokensRoute
   '/console/users': typeof ConsoleUsersRoute
   '/console/': typeof ConsoleIndexRoute
   '/console/apps/$name': typeof ConsoleAppsNameRouteRouteWithChildren
+  '/console/kv/': typeof ConsoleKvIndexRoute
+  '/console/queues/': typeof ConsoleQueuesIndexRoute
   '/console/apps/$name/analytics': typeof ConsoleAppsNameAnalyticsRoute
-  '/console/apps/$name/env': typeof ConsoleAppsNameEnvRoute
   '/console/apps/$name/logs': typeof ConsoleAppsNameLogsRoute
-  '/console/apps/$name/queues': typeof ConsoleAppsNameQueuesRoute
-  '/console/apps/$name/storage': typeof ConsoleAppsNameStorageRoute
+  '/console/apps/$name/resources': typeof ConsoleAppsNameResourcesRoute
+  '/console/apps/$name/settings': typeof ConsoleAppsNameSettingsRoute
+  '/console/kv/$app/$store': typeof ConsoleKvAppStoreRoute
+  '/console/queues/$app/$queue': typeof ConsoleQueuesAppQueueRoute
   '/console/apps/$name/': typeof ConsoleAppsNameIndexRoute
 }
 export interface FileRoutesByTo {
@@ -161,17 +197,22 @@ export interface FileRoutesByTo {
   '/setup': typeof SetupRoute
   '/welcome': typeof WelcomeRoute
   '/console/account': typeof ConsoleAccountRoute
+  '/console/cron': typeof ConsoleCronRoute
   '/console/domains': typeof ConsoleDomainsRoute
   '/console/fleet': typeof ConsoleFleetRoute
+  '/console/objects': typeof ConsoleObjectsRoute
   '/console/teams': typeof ConsoleTeamsRoute
   '/console/tokens': typeof ConsoleTokensRoute
   '/console/users': typeof ConsoleUsersRoute
   '/console': typeof ConsoleIndexRoute
+  '/console/kv': typeof ConsoleKvIndexRoute
+  '/console/queues': typeof ConsoleQueuesIndexRoute
   '/console/apps/$name/analytics': typeof ConsoleAppsNameAnalyticsRoute
-  '/console/apps/$name/env': typeof ConsoleAppsNameEnvRoute
   '/console/apps/$name/logs': typeof ConsoleAppsNameLogsRoute
-  '/console/apps/$name/queues': typeof ConsoleAppsNameQueuesRoute
-  '/console/apps/$name/storage': typeof ConsoleAppsNameStorageRoute
+  '/console/apps/$name/resources': typeof ConsoleAppsNameResourcesRoute
+  '/console/apps/$name/settings': typeof ConsoleAppsNameSettingsRoute
+  '/console/kv/$app/$store': typeof ConsoleKvAppStoreRoute
+  '/console/queues/$app/$queue': typeof ConsoleQueuesAppQueueRoute
   '/console/apps/$name': typeof ConsoleAppsNameIndexRoute
 }
 export interface FileRoutesById {
@@ -183,18 +224,23 @@ export interface FileRoutesById {
   '/setup': typeof SetupRoute
   '/welcome': typeof WelcomeRoute
   '/console/account': typeof ConsoleAccountRoute
+  '/console/cron': typeof ConsoleCronRoute
   '/console/domains': typeof ConsoleDomainsRoute
   '/console/fleet': typeof ConsoleFleetRoute
+  '/console/objects': typeof ConsoleObjectsRoute
   '/console/teams': typeof ConsoleTeamsRoute
   '/console/tokens': typeof ConsoleTokensRoute
   '/console/users': typeof ConsoleUsersRoute
   '/console/': typeof ConsoleIndexRoute
   '/console/apps/$name': typeof ConsoleAppsNameRouteRouteWithChildren
+  '/console/kv/': typeof ConsoleKvIndexRoute
+  '/console/queues/': typeof ConsoleQueuesIndexRoute
   '/console/apps/$name/analytics': typeof ConsoleAppsNameAnalyticsRoute
-  '/console/apps/$name/env': typeof ConsoleAppsNameEnvRoute
   '/console/apps/$name/logs': typeof ConsoleAppsNameLogsRoute
-  '/console/apps/$name/queues': typeof ConsoleAppsNameQueuesRoute
-  '/console/apps/$name/storage': typeof ConsoleAppsNameStorageRoute
+  '/console/apps/$name/resources': typeof ConsoleAppsNameResourcesRoute
+  '/console/apps/$name/settings': typeof ConsoleAppsNameSettingsRoute
+  '/console/kv/$app/$store': typeof ConsoleKvAppStoreRoute
+  '/console/queues/$app/$queue': typeof ConsoleQueuesAppQueueRoute
   '/console/apps/$name/': typeof ConsoleAppsNameIndexRoute
 }
 export interface FileRouteTypes {
@@ -207,18 +253,23 @@ export interface FileRouteTypes {
     | '/setup'
     | '/welcome'
     | '/console/account'
+    | '/console/cron'
     | '/console/domains'
     | '/console/fleet'
+    | '/console/objects'
     | '/console/teams'
     | '/console/tokens'
     | '/console/users'
     | '/console/'
     | '/console/apps/$name'
+    | '/console/kv/'
+    | '/console/queues/'
     | '/console/apps/$name/analytics'
-    | '/console/apps/$name/env'
     | '/console/apps/$name/logs'
-    | '/console/apps/$name/queues'
-    | '/console/apps/$name/storage'
+    | '/console/apps/$name/resources'
+    | '/console/apps/$name/settings'
+    | '/console/kv/$app/$store'
+    | '/console/queues/$app/$queue'
     | '/console/apps/$name/'
   fileRoutesByTo: FileRoutesByTo
   to:
@@ -228,17 +279,22 @@ export interface FileRouteTypes {
     | '/setup'
     | '/welcome'
     | '/console/account'
+    | '/console/cron'
     | '/console/domains'
     | '/console/fleet'
+    | '/console/objects'
     | '/console/teams'
     | '/console/tokens'
     | '/console/users'
     | '/console'
+    | '/console/kv'
+    | '/console/queues'
     | '/console/apps/$name/analytics'
-    | '/console/apps/$name/env'
     | '/console/apps/$name/logs'
-    | '/console/apps/$name/queues'
-    | '/console/apps/$name/storage'
+    | '/console/apps/$name/resources'
+    | '/console/apps/$name/settings'
+    | '/console/kv/$app/$store'
+    | '/console/queues/$app/$queue'
     | '/console/apps/$name'
   id:
     | '__root__'
@@ -249,18 +305,23 @@ export interface FileRouteTypes {
     | '/setup'
     | '/welcome'
     | '/console/account'
+    | '/console/cron'
     | '/console/domains'
     | '/console/fleet'
+    | '/console/objects'
     | '/console/teams'
     | '/console/tokens'
     | '/console/users'
     | '/console/'
     | '/console/apps/$name'
+    | '/console/kv/'
+    | '/console/queues/'
     | '/console/apps/$name/analytics'
-    | '/console/apps/$name/env'
     | '/console/apps/$name/logs'
-    | '/console/apps/$name/queues'
-    | '/console/apps/$name/storage'
+    | '/console/apps/$name/resources'
+    | '/console/apps/$name/settings'
+    | '/console/kv/$app/$store'
+    | '/console/queues/$app/$queue'
     | '/console/apps/$name/'
   fileRoutesById: FileRoutesById
 }
@@ -331,6 +392,13 @@ declare module '@tanstack/react-router' {
       preLoaderRoute: typeof ConsoleAccountRouteImport
       parentRoute: typeof ConsoleRouteRoute
     }
+    '/console/cron': {
+      id: '/console/cron'
+      path: '/cron'
+      fullPath: '/console/cron'
+      preLoaderRoute: typeof ConsoleCronRouteImport
+      parentRoute: typeof ConsoleRouteRoute
+    }
     '/console/domains': {
       id: '/console/domains'
       path: '/domains'
@@ -343,6 +411,13 @@ declare module '@tanstack/react-router' {
       path: '/fleet'
       fullPath: '/console/fleet'
       preLoaderRoute: typeof ConsoleFleetRouteImport
+      parentRoute: typeof ConsoleRouteRoute
+    }
+    '/console/objects': {
+      id: '/console/objects'
+      path: '/objects'
+      fullPath: '/console/objects'
+      preLoaderRoute: typeof ConsoleObjectsRouteImport
       parentRoute: typeof ConsoleRouteRoute
     }
     '/console/teams': {
@@ -373,6 +448,20 @@ declare module '@tanstack/react-router' {
       preLoaderRoute: typeof ConsoleAppsNameRouteRouteImport
       parentRoute: typeof ConsoleRouteRoute
     }
+    '/console/kv/': {
+      id: '/console/kv/'
+      path: '/kv'
+      fullPath: '/console/kv/'
+      preLoaderRoute: typeof ConsoleKvIndexRouteImport
+      parentRoute: typeof ConsoleRouteRoute
+    }
+    '/console/queues/': {
+      id: '/console/queues/'
+      path: '/queues'
+      fullPath: '/console/queues/'
+      preLoaderRoute: typeof ConsoleQueuesIndexRouteImport
+      parentRoute: typeof ConsoleRouteRoute
+    }
     '/console/apps/$name/': {
       id: '/console/apps/$name/'
       path: '/'
@@ -387,13 +476,6 @@ declare module '@tanstack/react-router' {
       preLoaderRoute: typeof ConsoleAppsNameAnalyticsRouteImport
       parentRoute: typeof ConsoleAppsNameRouteRoute
     }
-    '/console/apps/$name/env': {
-      id: '/console/apps/$name/env'
-      path: '/env'
-      fullPath: '/console/apps/$name/env'
-      preLoaderRoute: typeof ConsoleAppsNameEnvRouteImport
-      parentRoute: typeof ConsoleAppsNameRouteRoute
-    }
     '/console/apps/$name/logs': {
       id: '/console/apps/$name/logs'
       path: '/logs'
@@ -401,38 +483,50 @@ declare module '@tanstack/react-router' {
       preLoaderRoute: typeof ConsoleAppsNameLogsRouteImport
       parentRoute: typeof ConsoleAppsNameRouteRoute
     }
-    '/console/apps/$name/queues': {
-      id: '/console/apps/$name/queues'
-      path: '/queues'
-      fullPath: '/console/apps/$name/queues'
-      preLoaderRoute: typeof ConsoleAppsNameQueuesRouteImport
+    '/console/apps/$name/resources': {
+      id: '/console/apps/$name/resources'
+      path: '/resources'
+      fullPath: '/console/apps/$name/resources'
+      preLoaderRoute: typeof ConsoleAppsNameResourcesRouteImport
       parentRoute: typeof ConsoleAppsNameRouteRoute
     }
-    '/console/apps/$name/storage': {
-      id: '/console/apps/$name/storage'
-      path: '/storage'
-      fullPath: '/console/apps/$name/storage'
-      preLoaderRoute: typeof ConsoleAppsNameStorageRouteImport
+    '/console/apps/$name/settings': {
+      id: '/console/apps/$name/settings'
+      path: '/settings'
+      fullPath: '/console/apps/$name/settings'
+      preLoaderRoute: typeof ConsoleAppsNameSettingsRouteImport
       parentRoute: typeof ConsoleAppsNameRouteRoute
+    }
+    '/console/kv/$app/$store': {
+      id: '/console/kv/$app/$store'
+      path: '/kv/$app/$store'
+      fullPath: '/console/kv/$app/$store'
+      preLoaderRoute: typeof ConsoleKvAppStoreRouteImport
+      parentRoute: typeof ConsoleRouteRoute
+    }
+    '/console/queues/$app/$queue': {
+      id: '/console/queues/$app/$queue'
+      path: '/queues/$app/$queue'
+      fullPath: '/console/queues/$app/$queue'
+      preLoaderRoute: typeof ConsoleQueuesAppQueueRouteImport
+      parentRoute: typeof ConsoleRouteRoute
     }
   }
 }
 
 interface ConsoleAppsNameRouteRouteChildren {
   ConsoleAppsNameAnalyticsRoute: typeof ConsoleAppsNameAnalyticsRoute
-  ConsoleAppsNameEnvRoute: typeof ConsoleAppsNameEnvRoute
   ConsoleAppsNameLogsRoute: typeof ConsoleAppsNameLogsRoute
-  ConsoleAppsNameQueuesRoute: typeof ConsoleAppsNameQueuesRoute
-  ConsoleAppsNameStorageRoute: typeof ConsoleAppsNameStorageRoute
+  ConsoleAppsNameResourcesRoute: typeof ConsoleAppsNameResourcesRoute
+  ConsoleAppsNameSettingsRoute: typeof ConsoleAppsNameSettingsRoute
   ConsoleAppsNameIndexRoute: typeof ConsoleAppsNameIndexRoute
 }
 
 const ConsoleAppsNameRouteRouteChildren: ConsoleAppsNameRouteRouteChildren = {
   ConsoleAppsNameAnalyticsRoute: ConsoleAppsNameAnalyticsRoute,
-  ConsoleAppsNameEnvRoute: ConsoleAppsNameEnvRoute,
   ConsoleAppsNameLogsRoute: ConsoleAppsNameLogsRoute,
-  ConsoleAppsNameQueuesRoute: ConsoleAppsNameQueuesRoute,
-  ConsoleAppsNameStorageRoute: ConsoleAppsNameStorageRoute,
+  ConsoleAppsNameResourcesRoute: ConsoleAppsNameResourcesRoute,
+  ConsoleAppsNameSettingsRoute: ConsoleAppsNameSettingsRoute,
   ConsoleAppsNameIndexRoute: ConsoleAppsNameIndexRoute,
 }
 
@@ -441,24 +535,36 @@ const ConsoleAppsNameRouteRouteWithChildren =
 
 interface ConsoleRouteRouteChildren {
   ConsoleAccountRoute: typeof ConsoleAccountRoute
+  ConsoleCronRoute: typeof ConsoleCronRoute
   ConsoleDomainsRoute: typeof ConsoleDomainsRoute
   ConsoleFleetRoute: typeof ConsoleFleetRoute
+  ConsoleObjectsRoute: typeof ConsoleObjectsRoute
   ConsoleTeamsRoute: typeof ConsoleTeamsRoute
   ConsoleTokensRoute: typeof ConsoleTokensRoute
   ConsoleUsersRoute: typeof ConsoleUsersRoute
   ConsoleIndexRoute: typeof ConsoleIndexRoute
   ConsoleAppsNameRouteRoute: typeof ConsoleAppsNameRouteRouteWithChildren
+  ConsoleKvIndexRoute: typeof ConsoleKvIndexRoute
+  ConsoleQueuesIndexRoute: typeof ConsoleQueuesIndexRoute
+  ConsoleKvAppStoreRoute: typeof ConsoleKvAppStoreRoute
+  ConsoleQueuesAppQueueRoute: typeof ConsoleQueuesAppQueueRoute
 }
 
 const ConsoleRouteRouteChildren: ConsoleRouteRouteChildren = {
   ConsoleAccountRoute: ConsoleAccountRoute,
+  ConsoleCronRoute: ConsoleCronRoute,
   ConsoleDomainsRoute: ConsoleDomainsRoute,
   ConsoleFleetRoute: ConsoleFleetRoute,
+  ConsoleObjectsRoute: ConsoleObjectsRoute,
   ConsoleTeamsRoute: ConsoleTeamsRoute,
   ConsoleTokensRoute: ConsoleTokensRoute,
   ConsoleUsersRoute: ConsoleUsersRoute,
   ConsoleIndexRoute: ConsoleIndexRoute,
   ConsoleAppsNameRouteRoute: ConsoleAppsNameRouteRouteWithChildren,
+  ConsoleKvIndexRoute: ConsoleKvIndexRoute,
+  ConsoleQueuesIndexRoute: ConsoleQueuesIndexRoute,
+  ConsoleKvAppStoreRoute: ConsoleKvAppStoreRoute,
+  ConsoleQueuesAppQueueRoute: ConsoleQueuesAppQueueRoute,
 }
 
 const ConsoleRouteRouteWithChildren = ConsoleRouteRoute._addFileChildren(

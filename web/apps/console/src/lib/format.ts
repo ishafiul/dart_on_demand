@@ -15,6 +15,11 @@ export function count(n: number) {
   return n.toLocaleString("en-US")
 }
 
+/** `1 key`, `30 keys` */
+export function counted(n: number, one: string) {
+  return `${count(n)} ${one}${n === 1 ? "" : "s"}`
+}
+
 /** `45s`, `3m 07s`, `2h 05m` */
 export function seconds(s: number) {
   if (s < 60) return `${Math.round(s)}s`

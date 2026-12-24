@@ -1,4 +1,4 @@
-import { useEffect, useRef } from "react"
+import { useEffect, useRef, useState } from "react"
 import { useQueryClient } from "@tanstack/react-query"
 import {
   Link,
@@ -10,8 +10,30 @@ import { useSignOut } from "@workspace/api/endpoints/session"
 import { useMe } from "@workspace/api/endpoints/users"
 import { ApiError } from "@workspace/api/fetcher"
 import { Button } from "@workspace/ui/components/button"
+import {
+  Sheet,
+  SheetContent,
+  SheetDescription,
+  SheetHeader,
+  SheetTitle,
+  SheetTrigger,
+} from "@workspace/ui/components/sheet"
 import { Skeleton } from "@workspace/ui/components/skeleton"
-import { AppWindow, Globe, KeyRound, LogOut, Server, UserRound, Users, UsersRound } from "lucide-react"
+import {
+  AppWindow,
+  Box,
+  Clock,
+  Database,
+  Globe,
+  KeyRound,
+  Layers,
+  LogOut,
+  Menu,
+  Server,
+  UserRound,
+  Users,
+  UsersRound,
+} from "lucide-react"
 
 import { ApiErrorAlert } from "@/components/api-error"
 import { Logo } from "@/components/logo"
@@ -22,14 +44,41 @@ export const Route = createFileRoute("/console")({
   component: ConsoleLayout,
 })
 
-const nav = [
-  { to: "/console", label: "Apps", icon: AppWindow, exact: true, admin: false },
-  { to: "/console/teams", label: "Teams", icon: UsersRound, exact: false, admin: false },
-  { to: "/console/users", label: "Users", icon: Users, exact: false, admin: true },
-  { to: "/console/fleet", label: "Fleet", icon: Server, exact: false, admin: true },
-  { to: "/console/domains", label: "Domains", icon: Globe, exact: false, admin: true },
-  { to: "/console/tokens", label: "Tokens", icon: KeyRound, exact: false, admin: false },
-  { to: "/console/account", label: "Account", icon: UserRound, exact: false, admin: false },
+const groups = [
+  {
+    label: "Build",
+    links: [{ to: "/console", label: "Apps", icon: AppWindow, exact: true, admin: false }],
+  },
+  {
+    label: "Storage",
+    links: [
+      { to: "/console/kv", label: "KV", icon: Database, exact: false, admin: false },
+      { to: "/console/objects", label: "Durable objects", icon: Box, exact: false, admin: false },
+    ],
+  },
+  {
+    label: "Messaging & jobs",
+    links: [
+      { to: "/console/queues", label: "Queues", icon: Layers, exact: false, admin: false },
+      { to: "/console/cron", label: "Cron jobs", icon: Clock, exact: false, admin: false },
+    ],
+  },
+  {
+    label: "Platform",
+    links: [
+      { to: "/console/fleet", label: "Fleet", icon: Server, exact: false, admin: true },
+      { to: "/console/domains", label: "Domains", icon: Globe, exact: false, admin: true },
+    ],
+  },
+  {
+    label: "Settings",
+    links: [
+      { to: "/console/teams", label: "Teams", icon: UsersRound, exact: false, admin: false },
+      { to: "/console/users", label: "Users", icon: Users, exact: false, admin: true },
+      { to: "/console/tokens", label: "Tokens", icon: KeyRound, exact: false, admin: false },
+      { to: "/console/account", label: "Account", icon: UserRound, exact: false, admin: false },
+    ],
+  },
 ] as const
 
 function ConsoleLayout() {
@@ -65,31 +114,16 @@ function ConsoleLayout() {
   }
 
   const team = me.data.teams[0]?.name
-  // Users, Fleet and Domains are for admins only.
-  const links = nav.filter((n) => !n.admin || me.data.admin)
   return (
     <div className="flex min-h-svh">
-      <aside className="sticky top-0 hidden h-svh w-60 shrink-0 flex-col gap-6 border-r p-4 md:flex">
+      <aside className="sticky top-0 hidden h-svh w-60 shrink-0 flex-col gap-6 overflow-y-auto border-r p-4 md:flex">
         <Logo />
         {team && (
           <p className="truncate text-sm text-muted-foreground">
             Team <span className="font-medium text-foreground">{team}</span>
           </p>
         )}
-        <nav className="flex flex-col gap-1">
-          {links.map((n) => (
-            <Button key={n.to} asChild variant="ghost" className="justify-start">
-              <Link
-                to={n.to}
-                activeOptions={{ exact: n.exact }}
-                className="text-muted-foreground data-[status=active]:bg-muted data-[status=active]:text-foreground"
-              >
-                <n.icon />
-                {n.label}
-              </Link>
-            </Button>
-          ))}
-        </nav>
+        <Nav admin={me.data.admin} />
         <div className="mt-auto flex flex-col gap-2">
           <p className="truncate text-xs text-muted-foreground">
             {me.data.email}
@@ -100,7 +134,8 @@ function ConsoleLayout() {
       </aside>
       <div className="flex min-w-0 flex-1 flex-col">
         <header className="flex h-14 items-center justify-between gap-4 border-b px-6">
-          <div className="md:hidden">
+          <div className="flex items-center gap-2 md:hidden">
+            <MobileMenu admin={me.data.admin} />
             <Logo />
           </div>
           <div className="ml-auto flex items-center gap-1">
@@ -110,24 +145,64 @@ function ConsoleLayout() {
             </div>
           </div>
         </header>
-        <main className="mx-auto w-full max-w-5xl flex-1 px-6 py-8 pb-24 md:pb-8">
+        <main className="mx-auto w-full max-w-5xl flex-1 px-6 py-8">
           <Outlet />
         </main>
       </div>
-      <nav className="fixed inset-x-0 bottom-0 flex border-t bg-background md:hidden">
-        {links.map((n) => (
-          <Link
-            key={n.to}
-            to={n.to}
-            activeOptions={{ exact: n.exact }}
-            className="flex flex-1 flex-col items-center gap-1 py-2 text-xs text-muted-foreground data-[status=active]:text-foreground"
-          >
-            <n.icon className="size-5" />
-            {n.label}
-          </Link>
-        ))}
-      </nav>
     </div>
+  )
+}
+
+/** Every page, in groups; Users, Fleet and Domains are for admins only. */
+function Nav({ admin, onNavigate }: { admin: boolean; onNavigate?: () => void }) {
+  return (
+    <nav aria-label="Console" className="flex flex-col gap-4">
+      {groups.map((g) => {
+        const links = g.links.filter((l) => !l.admin || admin)
+        if (links.length === 0) return null
+        return (
+          <div key={g.label} className="flex flex-col gap-1">
+            <p className="px-3 text-xs font-medium text-muted-foreground">{g.label}</p>
+            {links.map((l) => (
+              <Button key={l.to} asChild variant="ghost" className="justify-start">
+                <Link
+                  to={l.to}
+                  activeOptions={{ exact: l.exact }}
+                  onClick={onNavigate}
+                  className="text-muted-foreground data-[status=active]:bg-muted data-[status=active]:text-foreground"
+                >
+                  <l.icon />
+                  {l.label}
+                </Link>
+              </Button>
+            ))}
+          </div>
+        )
+      })}
+    </nav>
+  )
+}
+
+/** The same pages on a phone, in a drawer. */
+function MobileMenu({ admin }: { admin: boolean }) {
+  const [open, setOpen] = useState(false)
+  return (
+    <Sheet open={open} onOpenChange={setOpen}>
+      <SheetTrigger asChild>
+        <Button variant="ghost" size="icon" aria-label="Menu">
+          <Menu />
+        </Button>
+      </SheetTrigger>
+      <SheetContent side="left">
+        <SheetHeader>
+          <SheetTitle>Console</SheetTitle>
+          <SheetDescription className="sr-only">Go to a page</SheetDescription>
+        </SheetHeader>
+        <div className="overflow-y-auto px-4 pb-4">
+          <Nav admin={admin} onNavigate={() => setOpen(false)} />
+        </div>
+      </SheetContent>
+    </Sheet>
   )
 }
 

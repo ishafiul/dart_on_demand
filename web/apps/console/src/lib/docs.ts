@@ -14,9 +14,8 @@ const topics = {
   kv: { page: "/docs/kv", repo: "kv.md" },
   kvLimit: { page: "/docs/kv#limit", repo: "kv.md" },
   queues: { repo: "queues.md" },
-  queuesLimit: { repo: "queues.md#what-to-expect" },
+  cron: { repo: "cron.md" },
   objects: { page: "/docs/objects", repo: "durable-objects.md" },
-  websockets: { page: "/docs/objects#websockets", repo: "durable-objects.md#websockets" },
 } satisfies Record<string, Topic>
 
 export function docsUrl(topic: keyof typeof topics) {

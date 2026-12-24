@@ -1,12 +1,12 @@
 import { useId, useState } from "react"
 import { keepPreviousData } from "@tanstack/react-query"
-import { createFileRoute } from "@tanstack/react-router"
+import { Link, createFileRoute } from "@tanstack/react-router"
 import {
   getQueuesOverviewQueryOptions,
   useQueueMessages,
   useQueuesOverviewSuspense,
 } from "@workspace/api/endpoints/queues"
-import type { AppQueue, QueueMessage, QueuesOverview } from "@workspace/api/model"
+import type { AppQueue, QueueMessage } from "@workspace/api/model"
 import { Alert, AlertDescription, AlertTitle } from "@workspace/ui/components/alert"
 import { Badge } from "@workspace/ui/components/badge"
 import { Button } from "@workspace/ui/components/button"
@@ -18,7 +18,6 @@ import {
   CardTitle,
 } from "@workspace/ui/components/card"
 import { Panel, PanelStat, PanelStats, PanelValue } from "@workspace/ui/components/panel"
-import { Progress } from "@workspace/ui/components/progress"
 import {
   Sheet,
   SheetContent,
@@ -39,182 +38,95 @@ import { Terminal } from "@workspace/ui/components/terminal"
 import { CircleAlert } from "lucide-react"
 
 import { ApiErrorAlert } from "@/components/api-error"
+import { LimitAlert, NO_MESSAGES } from "@/components/console/limit-alert"
+import { queueTitle } from "@/components/console/resource-cells"
+import { ResourceHeader } from "@/components/console/resource-header"
+import { routeStates } from "@/components/console/route-states"
 import { docsUrl } from "@/lib/docs"
 import { bytes, count, fromNow, pretty } from "@/lib/format"
 
-export const Route = createFileRoute("/console/apps/$name/queues")({
-  // Starts the request without waiting for it: the page shows its skeleton.
+export const Route = createFileRoute("/console/queues/$app/$queue")({
+  head: ({ params }) => ({ meta: [{ title: `${params.queue} · Dart on Demand` }] }),
   loader: ({ context, params }) => {
-    void context.queryClient.prefetchQuery(getQueuesOverviewQueryOptions(params.name))
+    void context.queryClient.prefetchQuery(getQueuesOverviewQueryOptions(params.app))
   },
-  pendingComponent: () => <Skeleton className="h-48 w-full" />,
-  errorComponent: ({ error }) => <ApiErrorAlert error={error} />,
-  component: Queues,
+  ...routeStates,
+  component: Queue,
 })
 
 const REFRESH = 10_000
 
-function Queues() {
-  const { name } = Route.useParams()
-  const { data } = useQueuesOverviewSuspense(name, { query: { refetchInterval: REFRESH } })
-  const [picked, setPicked] = useState<string>()
-  const queue = data.queues.find((q) => q.id === picked) ?? data.queues.at(0)
-
-  if (!queue) return <NoQueues />
+function Queue() {
+  const { app, queue: wanted } = Route.useParams()
+  const data = useQueuesOverviewSuspense(app, { query: { refetchInterval: REFRESH } }).data
+  const queue = data.queues.find((q) => q.name === wanted || q.id === wanted)
+  if (!queue) {
+    return <p className="text-muted-foreground">The app has no queue {wanted}, or it is empty.</p>
+  }
   return (
     <div className="flex flex-col gap-6">
-      <Usage data={data} />
-      <QueueList queues={data.queues} picked={queue.id} onPick={setPicked} />
-      <Messages key={`${name}/${queue.id}`} app={name} queue={queue} />
+      <ResourceHeader
+        list={{ to: "/console/queues", label: "Queues" }}
+        app={app}
+        name={queueTitle(queue)}
+        declared={queue.declared}
+      />
+      <LimitAlert
+        what="messages"
+        used={data.sent}
+        limit={data.limit}
+        resetsOn={data.resets_on}
+        then={NO_MESSAGES}
+      />
+      <div className="flex flex-col gap-4">
+        <Panel>
+          <PanelStats>
+            <PanelStat label={queue.due_since != null ? `Due, first ${fromNow(queue.due_since)}` : "Due"}>
+              <PanelValue>{count(queue.due)}</PanelValue>
+            </PanelStat>
+            <PanelStat label={queue.next_due != null ? `Later, first ${fromNow(queue.next_due)}` : "Later"}>
+              <PanelValue>{count(queue.later)}</PanelValue>
+            </PanelStat>
+            <PanelStat label="Dead letters">
+              <PanelValue tone={queue.dead_letters > 0 ? "warning" : "default"}>
+                {count(queue.dead_letters)}
+              </PanelValue>
+            </PanelStat>
+            <PanelStat label="Sent this month">
+              <PanelValue>{count(queue.sent)}</PanelValue>
+            </PanelStat>
+          </PanelStats>
+        </Panel>
+        <p className="text-sm text-muted-foreground">
+          Due messages include those the app is handling right now. <AfterLastTry app={app} queue={queue} />
+          {queue.node != null && ` Served by ${queue.node}.`}{" "}
+          <a href={docsUrl("queues")} className="underline underline-offset-4">
+            About queues
+          </a>
+        </p>
+      </div>
+      <Messages key={`${app}/${queue.id}`} app={app} queue={queue} />
     </div>
   )
 }
 
-/** What a queue is called; one no version declares has only its id. */
-function title(q: AppQueue) {
-  return q.name ?? q.id.slice(0, 12)
-}
-
-/** Messages this month against the limit, and what waits in all queues. */
-function Usage({ data }: { data: QueuesOverview }) {
-  const { limit, sent } = data
-  const used = limit ? sent / limit : 0
-  const total = (of: (q: AppQueue) => number) => data.queues.reduce((n, q) => n + of(q), 0)
-  const dead = total((q) => q.dead_letters)
+/** What happens to a message that keeps failing. */
+function AfterLastTry({ app, queue: q }: { app: string; queue: AppQueue }) {
+  if (q.max_retries == null) return null
+  const times = q.max_retries === 0 ? "once" : `${q.max_retries + 1} times`
+  if (q.dead_letter == null) return <>One that fails {times} is dropped.</>
   return (
-    <div className="flex flex-col gap-4">
-      {limit != null && sent >= limit && (
-        <Alert variant="destructive">
-          <CircleAlert />
-          <AlertTitle>No messages left this month</AlertTitle>
-          <AlertDescription>
-            The app sent its {count(limit)} messages for {data.month}. Until {data.resets_on},
-            sending fails with status 429. Messages already sent are still handled.
-          </AlertDescription>
-        </Alert>
-      )}
-      <Panel>
-        <PanelStats>
-          <PanelStat label={limit != null ? `Sent this month, of ${count(limit)}` : "Sent this month"}>
-            <PanelValue tone={used >= 0.8 ? "warning" : "default"}>{count(sent)}</PanelValue>
-            {limit != null && (
-              <Progress value={Math.min(used, 1) * 100} aria-label="Share of the month's messages sent" />
-            )}
-          </PanelStat>
-          <PanelStat label="Count starts again">
-            <PanelValue>{data.resets_on}</PanelValue>
-          </PanelStat>
-          <PanelStat label="Waiting">
-            <PanelValue>{count(total((q) => q.due + q.later))}</PanelValue>
-          </PanelStat>
-          <PanelStat label="Of them, dead letters">
-            <PanelValue tone={dead > 0 ? "warning" : "default"}>{count(dead)}</PanelValue>
-          </PanelStat>
-        </PanelStats>
-      </Panel>
-      <p className="text-sm text-muted-foreground">
-        A message counts once, when it's sent. Retries and dead letters don't.{" "}
-        <a href={docsUrl("queuesLimit")} className="underline underline-offset-4">
-          About the limit
-        </a>
-      </p>
-    </div>
-  )
-}
-
-function QueueList({
-  queues,
-  picked,
-  onPick,
-}: {
-  queues: Array<AppQueue>
-  picked: string
-  onPick: (id: string) => void
-}) {
-  return (
-    <Card>
-      <CardHeader>
-        <CardTitle>Queues</CardTitle>
-        <CardDescription>
-          The app's <code className="font-mono">[[queue]]</code> settings. Pick one to see its
-          messages. Due messages include those the app is handling right now.
-        </CardDescription>
-      </CardHeader>
-      <CardContent>
-        <Table aria-label="Queues">
-          <TableHeader>
-            <TableRow>
-              <TableHead>Queue</TableHead>
-              <TableHead>Due</TableHead>
-              <TableHead>Later</TableHead>
-              <TableHead>Failed before</TableHead>
-              <TableHead>Sent this month</TableHead>
-              <TableHead>After the last try</TableHead>
-              <TableHead>Served by</TableHead>
-            </TableRow>
-          </TableHeader>
-          <TableBody>
-            {queues.map((q) => (
-              <TableRow key={q.id}>
-                <TableCell>
-                  <div className="flex items-center gap-2">
-                    <Button
-                      variant={q.id === picked ? "secondary" : "ghost"}
-                      size="sm"
-                      aria-pressed={q.id === picked}
-                      onClick={() => onPick(q.id)}
-                    >
-                      <span className="font-mono">{title(q)}</span>
-                    </Button>
-                    {!q.declared && <Badge variant="outline">not in settings</Badge>}
-                    {q.dead_letters > 0 && (
-                      <Badge variant="destructive">
-                        {count(q.dead_letters)} dead {q.dead_letters === 1 ? "letter" : "letters"}
-                      </Badge>
-                    )}
-                  </div>
-                </TableCell>
-                <TableCell>
-                  <Waiting n={q.due} when={q.due_since} />
-                </TableCell>
-                <TableCell>
-                  <Waiting n={q.later} when={q.next_due} />
-                </TableCell>
-                <TableCell>
-                  <span className="tabular-nums">{count(q.retrying)}</span>
-                </TableCell>
-                <TableCell>
-                  <span className="tabular-nums">{count(q.sent)}</span>
-                </TableCell>
-                <TableCell>
-                  <span className="text-muted-foreground">{afterLastTry(q)}</span>
-                </TableCell>
-                <TableCell>
-                  <span className="text-muted-foreground">
-                    {q.node ? <code className="font-mono">{q.node}</code> : "no node"}
-                  </span>
-                </TableCell>
-              </TableRow>
-            ))}
-          </TableBody>
-        </Table>
-      </CardContent>
-    </Card>
-  )
-}
-
-function afterLastTry(q: AppQueue) {
-  if (!q.declared) return "-"
-  return q.dead_letter ? `to ${q.dead_letter}` : "dropped"
-}
-
-/** How many wait, and since or until when the first of them. */
-function Waiting({ n, when }: { n: number; when?: number | null }) {
-  return (
-    <span className="tabular-nums">
-      {count(n)}
-      {when != null && <span className="text-muted-foreground"> · {fromNow(when)}</span>}
-    </span>
+    <>
+      One that fails {times} moves to{" "}
+      <Link
+        to="/console/queues/$app/$queue"
+        params={{ app, queue: q.dead_letter }}
+        className="font-mono underline underline-offset-4"
+      >
+        {q.dead_letter}
+      </Link>
+      .
+    </>
   )
 }
 
@@ -237,9 +149,7 @@ function Messages({ app, queue }: { app: string; queue: AppQueue }) {
   return (
     <Card>
       <CardHeader>
-        <CardTitle id={heading}>
-          Waiting in <span className="font-mono">{title(queue)}</span>
-        </CardTitle>
+        <CardTitle id={heading}>Waiting messages</CardTitle>
         <CardDescription>
           Read-only, in the order they're due. A message handled in the last second or two may
           still show.
@@ -352,7 +262,7 @@ function Message({ message: m, queue }: { message: QueueMessage; queue: AppQueue
           <span className="font-mono break-all">{m.id}</span>
         </SheetTitle>
         <SheetDescription>
-          {bytes(m.size)} in {title(queue)}
+          {bytes(m.size)} in {queueTitle(queue)}
         </SheetDescription>
       </SheetHeader>
       <div className="flex min-h-0 flex-1 flex-col gap-4 px-4 pb-4">
@@ -381,30 +291,5 @@ function Message({ message: m, queue }: { message: QueueMessage; queue: AppQueue
         )}
       </div>
     </>
-  )
-}
-
-function NoQueues() {
-  return (
-    <Card>
-      <CardHeader>
-        <CardTitle>No queues yet</CardTitle>
-        <CardDescription>
-          Answer a request now and do the slow part later. Give the app a queue in its settings (
-          <code className="font-mono">app.toml</code>), deploy, and use it with the{" "}
-          <code className="font-mono">dod_platform</code> package.
-        </CardDescription>
-      </CardHeader>
-      <CardContent>
-        <div className="flex flex-col gap-3">
-          <Terminal size="auto">
-            <pre>{`[[queue]]\nname = "emails"`}</pre>
-          </Terminal>
-          <a href={docsUrl("queues")} className="text-sm underline underline-offset-4">
-            How to use it
-          </a>
-        </div>
-      </CardContent>
-    </Card>
   )
 }
