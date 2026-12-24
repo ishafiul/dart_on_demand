@@ -33,6 +33,9 @@ pub struct NodeReport {
     /// The node's kv settings; absent from nodes older than kv.
     #[serde(default)]
     pub kv: Option<NodeKv>,
+    /// The node's queue settings; absent from nodes older than queues.
+    #[serde(default)]
+    pub queues: Option<NodeQueues>,
     /// The node's release (`v0.4.0`); empty from older nodes.
     #[serde(default)]
     pub version: String,
@@ -52,6 +55,13 @@ pub struct NodeReport {
 pub struct NodeKv {
     /// Writes allowed per app per month; none means no limit.
     pub write_limit: Option<u64>,
+}
+
+/// A node's queue settings.
+#[derive(Deserialize, ToSchema)]
+pub struct NodeQueues {
+    /// Messages allowed per app per month; none means no limit.
+    pub limit: Option<u64>,
 }
 
 /// Upper bounds of the latency buckets nodes count in, in milliseconds; one

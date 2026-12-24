@@ -41,6 +41,8 @@ pub struct LiveService {
     apps: AppService,
     /// The kv write limit the last reporting node uses.
     kv_limit: Arc<Mutex<Option<Option<u64>>>>,
+    /// The same for messages sent to queues.
+    queue_limit: Arc<Mutex<Option<Option<u64>>>>,
     /// node -> when it last reported, its platform and Dart version.
     platforms: Arc<Mutex<HashMap<String, NodePlatform>>>,
     /// node -> its last report, for the fleet page.
@@ -70,7 +72,7 @@ impl Drop for Watching {
 
 impl LiveService {
     pub fn new(db: DatabaseConnection, apps: AppService) -> LiveService {
-        LiveService { db, seen: Default::default(), watchers: Default::default(), pruned: Default::default(), apps, kv_limit: Default::default(), platforms: Default::default(), nodes: Default::default() }
+        LiveService { db, seen: Default::default(), watchers: Default::default(), pruned: Default::default(), apps, kv_limit: Default::default(), queue_limit: Default::default(), platforms: Default::default(), nodes: Default::default() }
     }
 
     /// Keeps a node's report; answers with the apps whose live logs are
@@ -79,6 +81,9 @@ impl LiveService {
         let now = Utc::now();
         if let Some(kv) = &r.kv {
             *self.kv_limit.lock().unwrap() = Some(kv.write_limit);
+        }
+        if let Some(q) = &r.queues {
+            *self.queue_limit.lock().unwrap() = Some(q.limit);
         }
         if !r.target.is_empty() {
             self.platforms.lock().unwrap().insert(node.to_string(), (now, r.target.clone(), r.dart.clone()));
@@ -159,6 +164,11 @@ impl LiveService {
     /// Some(None) for no limit.
     pub fn kv_write_limit(&self) -> Option<Option<u64>> {
         *self.kv_limit.lock().unwrap()
+    }
+
+    /// The limit on messages an app sends in a month, the same way.
+    pub fn queue_limit(&self) -> Option<Option<u64>> {
+        *self.queue_limit.lock().unwrap()
     }
 
     /// The platforms and Dart versions of the nodes that reported lately.

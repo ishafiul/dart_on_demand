@@ -826,6 +826,132 @@
         ]
       }
     },
+    "/v1/apps/{name}/queues": {
+      "get": {
+        "tags": [
+          "queues"
+        ],
+        "summary": "An app's queues, and the messages it sent this month against its limit.",
+        "operationId": "queues_overview",
+        "parameters": [
+          {
+            "name": "name",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "OK",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/QueuesOverview"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "Not found",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "token": []
+          }
+        ]
+      }
+    },
+    "/v1/apps/{name}/queues/{id}/messages": {
+      "get": {
+        "tags": [
+          "queues"
+        ],
+        "summary": "A page of the messages waiting in a queue. They are shown, never changed,\nfrom here.",
+        "operationId": "queue_messages",
+        "parameters": [
+          {
+            "name": "name",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "id",
+            "in": "path",
+            "description": "The queue's `id`",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "cursor",
+            "in": "query",
+            "description": "The `cursor` of the previous page.",
+            "required": false,
+            "schema": {
+              "type": [
+                "string",
+                "null"
+              ]
+            }
+          },
+          {
+            "name": "limit",
+            "in": "query",
+            "description": "Messages per page, 1 to 100 (default 50).",
+            "required": false,
+            "schema": {
+              "type": [
+                "integer",
+                "null"
+              ],
+              "minimum": 0
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "OK",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/QueueMessagePage"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "Not found",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "token": []
+          }
+        ]
+      }
+    },
     "/v1/apps/{name}/rollback": {
       "post": {
         "tags": [
@@ -3487,6 +3613,106 @@
           }
         }
       },
+      "AppQueue": {
+        "type": "object",
+        "description": "A `[[queue]]`. Its messages are due, or put off (a delay, or the wait\nbefore a retry).",
+        "required": [
+          "id",
+          "declared",
+          "due",
+          "later",
+          "retrying",
+          "dead_letters",
+          "sent"
+        ],
+        "properties": {
+          "dead_letter": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "The queue its messages move to when every try failed."
+          },
+          "dead_letters": {
+            "type": "integer",
+            "format": "int64",
+            "description": "Those of both that another queue gave up on.",
+            "minimum": 0
+          },
+          "declared": {
+            "type": "boolean",
+            "description": "In the live version's settings. Messages of a queue that isn't wait\nuntil it is again, or 14 days."
+          },
+          "due": {
+            "type": "integer",
+            "format": "int64",
+            "description": "Messages due now, with those being handled.",
+            "minimum": 0
+          },
+          "due_since": {
+            "type": [
+              "integer",
+              "null"
+            ],
+            "format": "int64",
+            "description": "Since when the longest waiting message is due, ms since the epoch.",
+            "minimum": 0
+          },
+          "id": {
+            "type": "string"
+          },
+          "later": {
+            "type": "integer",
+            "format": "int64",
+            "description": "Messages put off until later.",
+            "minimum": 0
+          },
+          "max_retries": {
+            "type": [
+              "integer",
+              "null"
+            ],
+            "format": "int32",
+            "description": "Tries after the first.",
+            "minimum": 0
+          },
+          "name": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "None if no version of the app says what it was called."
+          },
+          "next_due": {
+            "type": [
+              "integer",
+              "null"
+            ],
+            "format": "int64",
+            "description": "When the first of the later ones is due, ms since the epoch.",
+            "minimum": 0
+          },
+          "node": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "The node serving it now; none while no node has it."
+          },
+          "retrying": {
+            "type": "integer",
+            "format": "int64",
+            "description": "Those of both that failed before.",
+            "minimum": 0
+          },
+          "sent": {
+            "type": "integer",
+            "format": "int64",
+            "description": "Messages sent to it this month.",
+            "minimum": 0
+          }
+        }
+      },
       "AppReport": {
         "type": "object",
         "description": "One app on one node.",
@@ -5031,6 +5257,21 @@
           }
         }
       },
+      "NodeQueues": {
+        "type": "object",
+        "description": "A node's queue settings.",
+        "properties": {
+          "limit": {
+            "type": [
+              "integer",
+              "null"
+            ],
+            "format": "int64",
+            "description": "Messages allowed per app per month; none means no limit.",
+            "minimum": 0
+          }
+        }
+      },
       "NodeReport": {
         "type": "object",
         "description": "`POST /v1/node/report`: what a node sees now.",
@@ -5099,6 +5340,17 @@
           "paused": {
             "type": "boolean",
             "description": "Whether it's paused now."
+          },
+          "queues": {
+            "oneOf": [
+              {
+                "$ref": "#/components/schemas/NodeQueues",
+                "description": "The node's queue settings; absent from nodes older than queues."
+              },
+              {
+                "type": "null"
+              }
+            ]
           },
           "requests": {
             "type": "object",
@@ -5184,6 +5436,159 @@
           "target": {
             "type": "string",
             "description": "`linux-x64`, `linux-arm64`, `macos-arm64`, ..."
+          }
+        }
+      },
+      "QueueMessage": {
+        "type": "object",
+        "required": [
+          "id",
+          "sent_at",
+          "due_at",
+          "expires_at",
+          "tries",
+          "body",
+          "size",
+          "truncated"
+        ],
+        "properties": {
+          "body": {
+            "type": "string",
+            "description": "Its JSON, up to 16 KB of it."
+          },
+          "due_at": {
+            "type": "integer",
+            "format": "int64",
+            "description": "When it may be handled, ms since the epoch.",
+            "minimum": 0
+          },
+          "expires_at": {
+            "type": "integer",
+            "format": "int64",
+            "description": "When it is dropped if nothing handled it, ms since the epoch.",
+            "minimum": 0
+          },
+          "from": {
+            "oneOf": [
+              {
+                "$ref": "#/components/schemas/QueueOrigin",
+                "description": "Set on a dead letter."
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "id": {
+            "type": "string"
+          },
+          "sent_at": {
+            "type": "integer",
+            "format": "int64",
+            "description": "When it was sent, ms since the epoch.",
+            "minimum": 0
+          },
+          "size": {
+            "type": "integer",
+            "format": "int64",
+            "description": "The whole JSON's size in bytes.",
+            "minimum": 0
+          },
+          "tries": {
+            "type": "integer",
+            "format": "int32",
+            "description": "Attempts that failed.",
+            "minimum": 0
+          },
+          "truncated": {
+            "type": "boolean",
+            "description": "Only the start of the body is here."
+          }
+        }
+      },
+      "QueueMessagePage": {
+        "type": "object",
+        "required": [
+          "messages"
+        ],
+        "properties": {
+          "cursor": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "Where the next page starts; none on the last page."
+          },
+          "messages": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/QueueMessage"
+            },
+            "description": "In the order they are due."
+          }
+        }
+      },
+      "QueueOrigin": {
+        "type": "object",
+        "description": "The queue that gave up on a message.",
+        "required": [
+          "queue",
+          "id",
+          "error"
+        ],
+        "properties": {
+          "error": {
+            "type": "string",
+            "description": "Why the last attempt failed."
+          },
+          "id": {
+            "type": "string",
+            "description": "The message's id there."
+          },
+          "queue": {
+            "type": "string"
+          }
+        }
+      },
+      "QueuesOverview": {
+        "type": "object",
+        "description": "An app's queues and the messages it sent this month.",
+        "required": [
+          "month",
+          "sent",
+          "resets_on",
+          "queues"
+        ],
+        "properties": {
+          "limit": {
+            "type": [
+              "integer",
+              "null"
+            ],
+            "format": "int64",
+            "description": "Messages allowed per month; none means no limit.",
+            "minimum": 0
+          },
+          "month": {
+            "type": "string",
+            "description": "The month messages are counted in, UTC: `2026-12`."
+          },
+          "queues": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/AppQueue"
+            },
+            "description": "Those in the live version's settings, in their order, then others\nthat still have messages."
+          },
+          "resets_on": {
+            "type": "string",
+            "description": "When the count starts again: `2027-01-01`."
+          },
+          "sent": {
+            "type": "integer",
+            "format": "int64",
+            "description": "Messages sent this month, over all its queues. Retries and dead\nletters don't count.",
+            "minimum": 0
           }
         }
       },
@@ -6044,6 +6449,10 @@
     {
       "name": "kv",
       "description": "Apps' key-value stores: usage, keys and values (read-only)"
+    },
+    {
+      "name": "queues",
+      "description": "Apps' queues: usage and waiting messages (read-only)"
     },
     {
       "name": "nodes",

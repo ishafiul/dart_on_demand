@@ -18,6 +18,7 @@ pub mod live;
 pub mod login;
 pub mod mail;
 pub mod nodes;
+pub mod queues;
 pub mod secrets;
 pub mod settings;
 pub mod setup;

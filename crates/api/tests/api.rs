@@ -996,6 +996,106 @@ async fn kv_stores_usage_and_keys() {
 }
 
 #[tokio::test]
+async fn queues_usage_and_messages() {
+    use store::kv::{cell_prefix, encode_ops, Epoch, LogName, Op, Owner, Segment};
+    use store::queue::{cell_id, key, Msg, Origin, SENT};
+    let (api, admin) = setup(1 << 20).await;
+    let bob = api.user(&admin, "bob@example.com").await;
+    let carol = api.user(&admin, "carol@example.com").await;
+    let (v1, sha1) = snapshot("queues");
+    api.upload("bob", &bob, &sha1, &v1).await;
+    let deploy = |settings: &'static str| json!({ "build": sha1, "settings": settings });
+    // `old` was in the first version only.
+    let (s, d) = api.send(Method::POST, "/v1/apps/shop/deploys", &bob, deploy("[[queue]]\nname = \"old\"\n")).await;
+    assert_eq!(s, StatusCode::CREATED, "{d}");
+    let shop = app_id(&d);
+    let settings = "[[queue]]\nname = \"emails\"\nmax_retries = 5\ndead_letter = \"failed\"\n\n[[queue]]\nname = \"failed\"\n";
+    assert_eq!(api.send(Method::POST, "/v1/apps/shop/deploys", &bob, deploy(settings)).await.0, StatusCode::CREATED);
+
+    // Nothing sent yet.
+    let (s, o) = api.get("/v1/apps/shop/queues", &bob).await;
+    assert_eq!(s, StatusCode::OK, "{o}");
+    assert_eq!((o["sent"].as_u64(), o["limit"].as_u64()), (Some(0), Some(30_000)));
+    let failed = json!({ "id": cell_id("failed"), "name": "failed", "declared": true, "due": 0, "later": 0, "retrying": 0, "dead_letters": 0,
+                         "due_since": null, "next_due": null, "sent": 0, "dead_letter": null, "max_retries": 3, "node": null });
+    assert_eq!(o["queues"][1], failed);
+    let messages = |queue: &str, query: &str| format!("/v1/apps/shop/queues/{}/messages{query}", cell_id(queue));
+    assert_eq!(api.get(&messages("emails", ""), &bob).await.1, json!({ "messages": [], "cursor": null }));
+
+    // Cells written the way a node writes them.
+    let st = api.bucket.store.clone();
+    let write = |queue: &str, messages: Vec<(u64, u64, Msg)>, sent: (&str, u64)| {
+        let prefix = cell_prefix(&shop, &format!("queue.{}", cell_id(queue)));
+        let owner = Owner { node: "node-1".into(), epoch: 1, history: vec![Epoch { epoch: 1, from: 1 }] };
+        st.put(&format!("{prefix}owner.json"), &serde_json::to_vec(&owner).unwrap()).unwrap();
+        let mut ops: Vec<Op> = messages.iter().map(|(at, until, m)| Op::Put(key(*at, &m.id), *until, serde_json::to_vec(m).unwrap())).collect();
+        ops.push(Op::Put(SENT.to_vec(), 0, serde_json::to_vec(&sent).unwrap()));
+        let mut enc = Vec::new();
+        encode_ops(&ops, &mut enc);
+        st.put(&LogName { first: 1, last: 1, epoch: 1 }.key(&prefix), &Segment::encode(false, 1, 1, 1, &enc)).unwrap();
+    };
+    let msg = |id: &str, tries: u32, body: &str| Msg { id: id.into(), sent: 1_000, tries, body: body.into(), from: None };
+    let month = o["month"].as_str().unwrap().to_string();
+    let (later, never) = (4_000_000_000_000u64, 5_000_000_000_000u64);
+    let long = format!("\"{}\"", "é".repeat(10_000));
+    write(
+        "emails",
+        vec![
+            (2_000, never, msg("a", 0, r#"{"to":"ada"}"#)),
+            (3_000, never, msg("b", 2, &long)),
+            (3_000, 4_000, msg("expired", 0, "1")),
+            (later, never, msg("c", 0, "3")),
+        ],
+        (&month, 7),
+    );
+    let from = Some(Origin { queue: "emails".into(), id: "z".into(), error: "boom".into() });
+    write("failed", vec![(2_000, never, Msg { from, ..msg("d", 0, "4") })], ("2020-01", 9));
+    write("old", vec![(2_000, never, msg("e", 0, "5"))], (&month, 1));
+    // Another without messages isn't shown, but what it sent counts.
+    write("older", vec![], (&month, 2));
+
+    let (_, o) = api.get("/v1/apps/shop/queues", &bob).await;
+    assert_eq!(o["sent"], 10);
+    assert_eq!(o["queues"].as_array().unwrap().len(), 3, "{o}");
+    assert_eq!(
+        o["queues"][0],
+        json!({ "id": cell_id("emails"), "name": "emails", "declared": true, "due": 2, "later": 1, "retrying": 1, "dead_letters": 0,
+                "due_since": 2_000, "next_due": later, "sent": 7, "dead_letter": "failed", "max_retries": 5, "node": "node-1" })
+    );
+    assert_eq!((o["queues"][1]["dead_letters"].as_u64(), o["queues"][1]["sent"].as_u64()), (Some(1), Some(0)));
+    let old = &o["queues"][2];
+    assert_eq!((old["name"].as_str(), old["declared"].as_bool(), old["due"].as_u64()), (Some("old"), Some(false), Some(1)));
+
+    // Its messages, a page at a time.
+    let (_, p) = api.get(&messages("emails", "?limit=2"), &bob).await;
+    assert_eq!(
+        p["messages"][0],
+        json!({ "id": "a", "sent_at": 1_000, "due_at": 2_000, "expires_at": never, "tries": 0, "body": r#"{"to":"ada"}"#, "size": 12, "truncated": false, "from": null })
+    );
+    let b = &p["messages"][1];
+    assert_eq!((b["tries"].as_u64(), b["size"].as_u64(), b["truncated"].as_bool()), (Some(2), Some(20_002), Some(true)));
+    assert_eq!(b["body"].as_str().unwrap().len(), 16_383, "cut between characters");
+    let (_, p) = api.get(&messages("emails", &format!("?limit=2&cursor={}", p["cursor"].as_str().unwrap())), &bob).await;
+    assert_eq!((p["messages"].as_array().unwrap().len(), p["messages"][0]["id"].as_str(), &p["cursor"]), (1, Some("c"), &Value::Null));
+    let (_, p) = api.get(&messages("failed", ""), &bob).await;
+    assert_eq!(p["messages"][0]["from"], json!({ "queue": "emails", "id": "z", "error": "boom" }));
+
+    // Only the app's team sees it, and only queues.
+    assert_eq!(api.get("/v1/apps/shop/queues", &carol).await.0, StatusCode::NOT_FOUND);
+    assert_eq!(api.get(&messages("emails", ""), &carol).await.0, StatusCode::NOT_FOUND);
+    assert_eq!(api.get("/v1/apps/shop/queues/nope/messages", &bob).await.0, StatusCode::NOT_FOUND);
+
+    // The limit is the one nodes report; older nodes say nothing about it.
+    let (_, n) = api.send(Method::POST, "/v1/nodes", &admin, json!({ "name": "node-1" })).await;
+    let node = n["token"].as_str().unwrap().to_string();
+    for (queues, limit) in [(json!({ "limit": 100 }), json!(100)), (Value::Null, json!(100)), (json!({ "limit": null }), Value::Null)] {
+        let r = json!({ "cores": 1, "idle_timeout_secs": 20, "apps": [], "queues": queues });
+        assert_eq!(api.send(Method::POST, "/v1/node/report", &node, r).await.0, StatusCode::OK);
+        assert_eq!(api.get("/v1/apps/shop/queues", &bob).await.1["limit"], limit);
+    }
+}
+
+#[tokio::test]
 async fn serves_the_console_at_its_own_origin() {
     // Given: the console's build next to the service
     let dir = tempfile::tempdir().unwrap();
