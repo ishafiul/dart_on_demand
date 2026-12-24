@@ -59,7 +59,7 @@ Measured on an M4 Mac and in a Linux test server. Details in [Performance](docs/
 - ✅ Key-value storage that survives restarts ([KV](docs/kv.md))
 - ✅ Postgres through the node's connection pool: an app that wakes up gets a logged-in connection in about a millisecond, and never sees the password ([docs](docs/postgres.md))
 - ✅ Durable objects: exact counters and shared state, with alarms ([docs](docs/durable-objects.md))
-- ✅ Cron jobs: the app wakes for each run, on one server ([docs](docs/cron.md))
+- ✅ Cron jobs: the app wakes for each run, on one server ([docs](docs/cron.md)); Serverpod's future calls wake it too
 - ✅ WebSockets, including sockets that keep working while the app sleeps
 - ✅ Per-app limits: memory, CPU, open files, network on or off
 - ✅ Busy apps get more copies on the same machine, and go back to one (then zero) when it's quiet
@@ -166,4 +166,4 @@ Bug reports, fixes, docs and examples are welcome: see [Contributing](CONTRIBUTI
 
 Dart on Demand is licensed under the [GNU AGPL-3.0](LICENSE): use it freely, including commercially, but if you run a modified version for others, including as a hosted service, you must publish your changes under the same license.
 
-The SDK packages your apps use ([`sdk`](sdk/LICENSE) and [`dod_platform`](dod_platform/LICENSE)) and the [examples](examples/LICENSE) are MIT, so your own apps can use any license.
+The SDK packages your apps use ([`sdk`](sdk/LICENSE), [`dod_platform`](dod_platform/LICENSE) and [`dod_serverpod`](dod_serverpod/LICENSE)) and the [examples](examples/LICENSE) are MIT, so your own apps can use any license.

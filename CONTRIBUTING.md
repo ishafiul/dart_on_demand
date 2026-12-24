@@ -26,7 +26,7 @@ The first run builds everything and prints a link to create your admin account. 
 | `crates/cli` | `dod`, the command line |
 | `crates/store` | the bucket: deploys, versions, static files, sealed secrets, on a folder or S3 |
 | `crates/platform`, `crates/pgpool`, `crates/nodelog` | KV and durable objects, the Postgres pool, the request log |
-| `sdk`, `dod_platform` | the Dart packages apps use (MIT licensed) |
+| `sdk`, `dod_platform`, `dod_serverpod` | the Dart packages apps use (MIT licensed) |
 | `web/apps/console`, `web/apps/site` | the console and the public site ([web/README.md](web/README.md)) |
 | `examples` | an app for each framework and feature (MIT licensed) |
 | `install.sh` | the server installer |
@@ -63,6 +63,6 @@ If you change something people see, also:
 
 ## Licensing
 
-The platform (the Rust crates, the web apps and the installer) is licensed under the [GNU AGPL-3.0](LICENSE). The SDK packages (`sdk`, `dod_platform`) and the examples are [MIT](sdk/LICENSE), so the apps you build and deploy on Dart on Demand can use any license.
+The platform (the Rust crates, the web apps and the installer) is licensed under the [GNU AGPL-3.0](LICENSE). The SDK packages (`sdk`, `dod_platform`, `dod_serverpod`) and the examples are [MIT](sdk/LICENSE), so the apps you build and deploy on Dart on Demand can use any license.
 
 By opening a pull request, you agree that your contribution is licensed under the license of the part you change.
