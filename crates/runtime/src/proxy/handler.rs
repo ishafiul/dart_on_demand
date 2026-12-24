@@ -90,7 +90,12 @@ struct Forwarded {
 /// app label for its log line.
 pub(super) type Fail = (String, Response<Full<Bytes>>);
 
+/// The apps are listed only on a node for local use: a server doesn't tell
+/// visitors what else it runs.
 pub(super) fn not_found(node: &Node, name: &str) -> Response<Full<Bytes>> {
+    if !node.is_local() {
+        return text(StatusCode::NOT_FOUND, format!("app '{name}' not found\n"));
+    }
     text(
         StatusCode::NOT_FOUND,
         match node.cfg.bucket {
@@ -104,13 +109,28 @@ pub(super) fn not_found(node: &Node, name: &str) -> Response<Full<Bytes>> {
     )
 }
 
+/// 502 for an app that couldn't answer. Why goes into the request's log
+/// line, for the app's team; the visitor is told only on a node for local
+/// use, since it can hold paths, settings and output of the server.
+pub(super) fn failed(node: &Node, app: &str, what: &str, why: &str, rl: &mut ReqLog) -> Response<Full<Bytes>> {
+    rl.note = format!("{what}: {}", why.chars().take(500).collect::<String>());
+    let body = match node.is_local() {
+        true => format!("app '{app}' {what}: {why}\n"),
+        false => format!("app '{app}' {what}\n"),
+    };
+    text(StatusCode::BAD_GATEWAY, body)
+}
+
 async fn route(node: &Node, ctx: &ConnCtx, req: Request<Incoming>, rl: &mut ReqLog) -> Result<Forwarded, Fail> {
-    let Some(name) = app_name(&req) else {
+    let Some(name) = app_name(&req, || node.is_local()) else {
         rl.note = "no app selected".into();
-        let msg = format!(
-            "no app selected. Use Host: <app>.localhost or header x-app: <app>\navailable: {:?}\n",
-            node.apps.available()
-        );
+        let msg = match node.is_local() {
+            true => format!(
+                "no app selected. Use Host: <app>.localhost or header x-app: <app>\navailable: {:?}\n",
+                node.apps.available()
+            ),
+            false => "no app at this address\n".to_string(),
+        };
         return Err(("-".into(), text(StatusCode::BAD_REQUEST, msg)));
     };
     if !valid_name(name) {
@@ -159,9 +179,7 @@ async fn route(node: &Node, ctx: &ConnCtx, req: Request<Incoming>, rl: &mut ReqL
             Ok(Err(FwdErr::Connect(e, _))) | Ok(Err(FwdErr::Other(e))) => {
                 drop(in_flight);
                 rl.proc = None;
-                let body = format!("app '{}' error: {e}\n", app.name());
-                rl.note = e;
-                return Err((app.name().to_string(), text(StatusCode::BAD_GATEWAY, body)));
+                return Err((app.name().to_string(), failed(node, app.name(), "didn't answer", &e, rl)));
             }
             Err(_) => {
                 drop(in_flight);
@@ -201,9 +219,7 @@ pub(super) async fn enter(node: &Node, app: &Arc<App>, force_check: bool, rl: &m
             Err((app.name().to_string(), resp))
         }
         Ensured::Failed(e) => {
-            rl.note = "start failed".into();
-            let body = format!("app '{}' failed to start: {e}\n", app.name());
-            Err((app.name().to_string(), text(StatusCode::BAD_GATEWAY, body)))
+            Err((app.name().to_string(), failed(node, app.name(), "failed to start", &e.to_string(), rl)))
         }
     }
 }

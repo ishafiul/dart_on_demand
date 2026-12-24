@@ -143,7 +143,7 @@ impl ReqLog {
                 app: app.to_string(),
                 seq: 0,
                 at: crate::telemetry::recent::now_ms(),
-                method: self.method.to_string(),
+                method: self.method.as_str().chars().take(32).collect(),
                 path: path.to_string(),
                 status: self.status,
                 micros: wall.as_micros() as u64,

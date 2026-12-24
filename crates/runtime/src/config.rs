@@ -13,6 +13,10 @@ pub struct Config {
     /// RUNTIME_PUBLIC_URL: where apps are reached, `https://{app}.dod.run`.
     /// Each app gets its own address in `APP_URL` (and its parts).
     pub public_url: AppUrls,
+    /// RUNTIME_X_APP: `on` lets a request name its app with an `x-app`
+    /// header, lists the apps on error pages and says why one failed; `off`
+    /// doesn't. None: on while apps are reached at `*.localhost`.
+    pub x_app: Option<bool>,
     pub apps_dir: PathBuf,
     /// RUNTIME_BUCKET: serve apps deployed with `dod deploy` instead of
     /// the files in `apps_dir`. A path or `file://` URL.
@@ -242,7 +246,14 @@ impl Config {
             Some(v) => AppUrls::parse(&v).map_err(|e| format!("RUNTIME_PUBLIC_URL={e}"))?,
             None => AppUrls::parse(&format!("http://{{app}}.localhost:{port}"))?,
         };
+        let x_app = match nonempty("RUNTIME_X_APP").as_deref() {
+            None => None,
+            Some("on") => Some(true),
+            Some("off") => Some(false),
+            Some(v) => return Err(format!("RUNTIME_X_APP={v:?} is not on|off")),
+        };
         Ok(Config {
+            x_app,
             listen: std::env::var("RUNTIME_LISTEN").ok(),
             port,
             public_url,
@@ -316,6 +327,7 @@ impl Config {
                 },
                 idle: env_secs("RUNTIME_PG_IDLE", 300.0),
                 wait: env_secs("RUNTIME_PG_WAIT", 10.0),
+                ca_dir: nonempty("RUNTIME_PG_CA_DIR").unwrap_or_else(|| "/etc/dod/ca".into()).into(),
             },
             startup_timeout: env_secs("RUNTIME_STARTUP_TIMEOUT", 10.0),
             request_timeout: env_secs("RUNTIME_REQUEST_TIMEOUT", 30.0),

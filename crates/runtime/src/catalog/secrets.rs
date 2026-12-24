@@ -13,14 +13,48 @@
 //! remembered: those apps start once the service is back.
 
 use std::collections::{BTreeMap, HashMap};
-use std::sync::Mutex;
+use std::sync::{Arc, Mutex, RwLock};
 use std::time::Duration;
 
 use serde::Deserialize;
 use ureq::Agent;
 
+/// The deploy service's address, shared by everything that calls it: it
+/// moves from plain HTTP to HTTPS when the service gets a domain.
+#[derive(Clone)]
+pub struct Service(Arc<RwLock<String>>);
+
+impl From<&str> for Service {
+    fn from(url: &str) -> Service {
+        Service(Arc::new(RwLock::new(url.trim_end_matches('/').to_string())))
+    }
+}
+
+impl Service {
+    pub fn url(&self) -> String {
+        self.0.read().unwrap().clone()
+    }
+
+    pub fn set(&self, url: &str) {
+        *self.0.write().unwrap() = url.trim_end_matches('/').to_string();
+    }
+
+    /// Reached over plain HTTP, from another machine: what it sends (the
+    /// node's token, the env key) can be read on the way.
+    pub fn is_plain(&self) -> bool {
+        let url = self.url();
+        let Some(rest) = url.strip_prefix("http://") else { return false };
+        let host = rest.split('/').next().unwrap_or(rest);
+        let host = match host.strip_prefix('[') {
+            Some(v6) => v6.split(']').next().unwrap_or(v6),
+            None => host.split(':').next().unwrap_or(host),
+        };
+        host != "localhost" && !host.parse::<std::net::IpAddr>().is_ok_and(|ip| ip.is_loopback())
+    }
+}
+
 pub struct SecretsClient {
-    api: String,
+    api: Service,
     auth: String,
     agent: Agent,
     /// For `changes`, which the service holds open while nothing changes.
@@ -60,7 +94,7 @@ struct ErrorBody {
 }
 
 impl SecretsClient {
-    pub fn new(api: &str, token: &str) -> SecretsClient {
+    pub fn new(api: impl Into<Service>, token: &str) -> SecretsClient {
         let agent: Agent = Agent::config_builder()
             .http_status_as_error(false)
             .timeout_global(Some(Duration::from_secs(10)))
@@ -72,7 +106,7 @@ impl SecretsClient {
             .build()
             .into();
         SecretsClient {
-            api: api.trim_end_matches('/').to_string(),
+            api: api.into(),
             auth: format!("Bearer {token}"),
             agent,
             waiting,
@@ -80,13 +114,13 @@ impl SecretsClient {
         }
     }
 
-    pub fn describe(&self) -> &str {
-        &self.api
+    pub fn describe(&self) -> String {
+        self.api.url()
     }
 
     /// Which apps changed after `after`, waiting up to `wait` seconds for one.
     pub fn changes(&self, epoch: Option<&str>, after: Option<u64>, wait: u64) -> Result<Changes, String> {
-        let mut url = format!("{}/v1/node/changes?wait={wait}", self.api);
+        let mut url = format!("{}/v1/node/changes?wait={wait}", self.api.url());
         if let (Some(e), Some(a)) = (epoch, after) {
             url.push_str(&format!("&epoch={e}&after={a}"));
         }
@@ -95,11 +129,11 @@ impl SecretsClient {
             .get(&url)
             .header("authorization", &self.auth)
             .call()
-            .map_err(|e| format!("cannot reach the deploy service at {}: {e}", self.api))?;
+            .map_err(|e| format!("cannot reach the deploy service at {}: {e}", self.api.url()))?;
         match resp.status().as_u16() {
-            200 => resp.body_mut().read_json().map_err(|e| format!("unexpected answer from {}: {e}", self.api)),
-            401 => Err(format!("{} refused this node's token (RUNTIME_NODE_TOKEN)", self.api)),
-            s => Err(format!("{} answered {s} for changes", self.api)),
+            200 => resp.body_mut().read_json().map_err(|e| format!("unexpected answer from {}: {e}", self.api.url())),
+            401 => Err(format!("{} refused this node's token (RUNTIME_NODE_TOKEN)", self.api.url())),
+            s => Err(format!("{} answered {s} for changes", self.api.url())),
         }
     }
 
@@ -109,22 +143,22 @@ impl SecretsClient {
         struct Key {
             key: String,
         }
-        let url = format!("{}/v1/node/env-key", self.api);
+        let url = format!("{}/v1/node/env-key", self.api.url());
         let mut resp = self
             .agent
             .get(&url)
             .header("authorization", &self.auth)
             .call()
-            .map_err(|e| format!("cannot reach the deploy service at {}: {e}", self.api))?;
+            .map_err(|e| format!("cannot reach the deploy service at {}: {e}", self.api.url()))?;
         match resp.status().as_u16() {
             200 => {
-                let k: Key = resp.body_mut().read_json().map_err(|e| format!("unexpected answer from {}: {e}", self.api))?;
+                let k: Key = resp.body_mut().read_json().map_err(|e| format!("unexpected answer from {}: {e}", self.api.url()))?;
                 store::envseal::EnvKey::from_hex(&k.key)
             }
-            401 => Err(format!("{} refused this node's token (RUNTIME_NODE_TOKEN)", self.api)),
+            401 => Err(format!("{} refused this node's token (RUNTIME_NODE_TOKEN)", self.api.url())),
             // An older deploy service, without sealed secrets.
-            404 => Err(format!("{} doesn't give env keys: update it", self.api)),
-            s => Err(format!("{} answered {s} for the env key", self.api)),
+            404 => Err(format!("{} doesn't give env keys: update it", self.api.url())),
+            s => Err(format!("{} answered {s} for the env key", self.api.url())),
         }
     }
 
@@ -162,14 +196,14 @@ impl SecretsClient {
     }
 
     fn fetch_from_service(&self, app: &str) -> Result<NodeEnv, FetchErr> {
-        let url = format!("{}/v1/node/apps/{app}/env", self.api);
+        let url = format!("{}/v1/node/apps/{app}/env", self.api.url());
         let unreachable = |msg: String| FetchErr { unreachable: true, msg };
         let mut resp = self
             .agent
             .get(&url)
             .header("authorization", &self.auth)
             .call()
-            .map_err(|e| unreachable(format!("secrets: cannot reach the deploy service at {}: {e}", self.api)))?;
+            .map_err(|e| unreachable(format!("secrets: cannot reach the deploy service at {}: {e}", self.api.url())))?;
         let status = resp.status().as_u16();
         if status != 200 {
             let text = resp.body_mut().read_to_string().unwrap_or_default();
@@ -177,11 +211,11 @@ impl SecretsClient {
             return Err(match status {
                 401 => FetchErr {
                     unreachable: false,
-                    msg: format!("secrets: {} refused this node's token (RUNTIME_NODE_TOKEN; make one with `api node add`)", self.api),
+                    msg: format!("secrets: {} refused this node's token (RUNTIME_NODE_TOKEN; make one with `api node add`)", self.api.url()),
                 },
                 // The service, or the proxy in front of it, is down or overloaded.
-                s if s >= 500 => unreachable(format!("secrets: {} answered {s}: {msg}", self.api)),
-                s => FetchErr { unreachable: false, msg: format!("secrets: {} answered {s}: {msg}", self.api) },
+                s if s >= 500 => unreachable(format!("secrets: {} answered {s}: {msg}", self.api.url())),
+                s => FetchErr { unreachable: false, msg: format!("secrets: {} answered {s}: {msg}", self.api.url()) },
             });
         }
         resp.body_mut().read_json().map_err(|e| unreachable(format!("secrets: unexpected answer: {e}")))
@@ -216,10 +250,24 @@ mod tests {
     }
 
     #[test]
+    fn knows_plain_http() {
+        for (url, plain) in [
+            ("http://203.0.113.7", true),
+            ("http://10.0.0.5:8100/", true),
+            ("http://127.0.0.1:8100", false),
+            ("http://localhost:8100", false),
+            ("http://[::1]:8100", false),
+            ("https://deploy.example.com", false),
+        ] {
+            assert_eq!(super::Service::from(url).is_plain(), plain, "{url}");
+        }
+    }
+
+    #[test]
     fn remembers_secrets_while_the_service_is_down() {
         let ok = r#"{"revision":3,"env":{"KEY":"v"}}"#;
         let (url, t) = service(vec![(200, ok), (503, r#"{"error":"busy"}"#)]);
-        let c = SecretsClient::new(&url, "dodn_x");
+        let c = SecretsClient::new(url.as_str(), "dodn_x");
         assert_eq!(c.fetch("shop", 3).unwrap()["KEY"], "v");
         // 503: the values from before stand in.
         assert_eq!(c.fetch("shop", 3).unwrap()["KEY"], "v");
@@ -236,7 +284,7 @@ mod tests {
     fn forgets_secrets_when_refused() {
         let ok = r#"{"revision":1,"env":{"KEY":"v"}}"#;
         let (url, t) = service(vec![(200, ok), (401, r#"{"error":"no"}"#)]);
-        let c = SecretsClient::new(&url, "dodn_x");
+        let c = SecretsClient::new(url.as_str(), "dodn_x");
         c.fetch("shop", 1).unwrap();
         assert!(c.fetch("shop", 1).unwrap_err().contains("refused"));
         t.join().unwrap();

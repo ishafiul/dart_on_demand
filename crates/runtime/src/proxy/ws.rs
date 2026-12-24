@@ -28,7 +28,7 @@ use tokio_tungstenite::tungstenite::handshake::derive_accept_key;
 
 use super::body::{text, InFlight};
 use super::conn::ConnCtx;
-use super::handler::{enter, not_found, Fail};
+use super::handler::{enter, failed, not_found, Fail};
 use super::reqlog::ReqLog;
 use super::resolve::{app_name, valid_name};
 use crate::node::Node;
@@ -52,7 +52,7 @@ pub fn is_websocket<B>(req: &Request<B>) -> bool {
 const HANDSHAKE: &[&str] = &["upgrade", "connection", "sec-websocket-accept", "sec-websocket-protocol", "sec-websocket-extensions"];
 
 pub async fn handle(node: &Arc<Node>, ctx: &ConnCtx, mut req: Request<Incoming>, rl: &mut ReqLog) -> Result<(String, Response<Full<Bytes>>), Fail> {
-    let Some(name) = app_name(&req).map(str::to_string) else {
+    let Some(name) = app_name(&req, || node.is_local()).map(str::to_string) else {
         return Err(("-".into(), text(StatusCode::BAD_REQUEST, "no app selected\n")));
     };
     if !valid_name(&name) {
@@ -79,7 +79,7 @@ pub async fn handle(node: &Arc<Node>, ctx: &ConnCtx, mut req: Request<Incoming>,
     let sent = tokio::time::timeout(node.cfg.request_timeout, send(&instance.pool.target, req)).await;
     let mut resp = match sent {
         Ok(Ok(r)) => r,
-        Ok(Err(e)) => return Err((name, text(StatusCode::BAD_GATEWAY, format!("app '{}' error: {e}\n", app.name())))),
+        Ok(Err(e)) => return Err((name, failed(node, app.name(), "didn't answer", &e.to_string(), rl))),
         Err(_) => return Err((name, text(StatusCode::GATEWAY_TIMEOUT, format!("app '{}' timed out\n", app.name())))),
     };
 

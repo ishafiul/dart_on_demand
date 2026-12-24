@@ -13,7 +13,7 @@ pub mod stats;
 use std::sync::Arc;
 
 use crate::apps::{Registry, Supervisor};
-use crate::catalog::secrets::SecretsClient;
+use crate::catalog::secrets::{SecretsClient, Service};
 use crate::catalog::{BucketCatalog, Catalog, DirCatalog};
 use crate::config::Config;
 use crate::launcher::{DartAot, Launcher};
@@ -28,11 +28,19 @@ pub struct Node {
     /// Where apps are reached, for their `APP_URL`; the deploy service
     /// changes it when an admin sets the apps' domain.
     pub app_urls: Arc<std::sync::RwLock<store::url::AppUrls>>,
+    /// The deploy service (RUNTIME_API), if it has one.
+    pub service: Option<Service>,
+    /// The key for secrets sealed in the bucket.
+    pub env_keys: Option<Arc<EnvKeys>>,
+    /// When HTTPS to the deploy service was last tried.
+    https_tried: std::sync::Mutex<Option<std::time::Instant>>,
 }
 
 impl Node {
     pub fn new(cfg: Config) -> Result<Node, String> {
         let platform = Platform::open(&cfg.platform())?;
+        let service = cfg.api.as_deref().map(|api| moved(api.into(), &cfg.data_dir));
+        let mut keys = None;
         let catalog: Arc<dyn Catalog> = match &cfg.bucket {
             Some(url) => {
                 // dartaotruntime is <sdk>/bin/dartaotruntime; the SDK has a `version` file.
@@ -41,8 +49,8 @@ impl Node {
                     dart: sdk.and_then(store::bucket::sdk_version).unwrap_or_default(),
                     target: store::bucket::host_target(),
                 };
-                let secrets = match (&cfg.api, &cfg.node_token) {
-                    (Some(api), Some(token)) => Some(SecretsClient::new(api, token)),
+                let secrets = match (&service, &cfg.node_token) {
+                    (Some(api), Some(token)) => Some(SecretsClient::new(api.clone(), token)),
                     (None, None) => None,
                     _ => return Err("set both RUNTIME_API and RUNTIME_NODE_TOKEN, or neither".into()),
                 };
@@ -54,7 +62,7 @@ impl Node {
                     secrets,
                 )?;
                 c.set_removals(platform.clone());
-                env_key(&c, &cfg);
+                keys = env_keys(&c, &cfg, &service);
                 c.watch(cfg.deploy_poll);
                 c
             }
@@ -97,7 +105,7 @@ impl Node {
             supervisor.paused.store(true, std::sync::atomic::Ordering::SeqCst);
             log(Event::Info, "-", "paused from the console before it stopped: starting no apps until resumed");
         }
-        Ok(Node { apps: Registry::new(catalog), supervisor, cfg, app_urls })
+        Ok(Node { apps: Registry::new(catalog), supervisor, cfg, app_urls, service, env_keys: keys, https_tried: Default::default() })
     }
 
     /// Keeps whether the node is paused in RUNTIME_DATA, for its next start.
@@ -135,43 +143,132 @@ fn env_key_file(data_dir: &std::path::Path) -> std::path::PathBuf {
     data_dir.join("env-key")
 }
 
-/// The key that opens app secrets sealed in the bucket: the one kept in
-/// RUNTIME_DATA at once, so apps with secrets start while the deploy service
-/// is down, and then the deploy service's, kept for the next start. Asked
-/// until it answers.
-fn env_key(c: &Arc<BucketCatalog>, cfg: &Config) {
-    let file = env_key_file(&cfg.data_dir);
-    let kept = std::fs::read_to_string(&file).ok().and_then(|t| store::envseal::EnvKey::from_hex(&t).ok());
-    if let Some(k) = &kept {
-        c.set_env_key(k.clone());
+/// The key that opens app secrets sealed in the bucket, from the deploy
+/// service. Kept in RUNTIME_DATA, so apps with secrets start while the
+/// service is down.
+pub struct EnvKeys {
+    catalog: Arc<BucketCatalog>,
+    client: SecretsClient,
+    dir: std::path::PathBuf,
+    asking: std::sync::atomic::AtomicBool,
+}
+
+impl EnvKeys {
+    /// The service's key is `id` now: asks for it if this node has another.
+    /// Removing a node replaces the key.
+    pub fn follow(self: &Arc<EnvKeys>, id: &str) {
+        if self.catalog.env_key_id().is_some_and(|have| have != id) {
+            log(Event::Info, "-", "the deploy service replaced the env key: getting the new one");
+            self.ask();
+        }
     }
-    let (Some(api), Some(token)) = (&cfg.api, &cfg.node_token) else { return };
-    let client = SecretsClient::new(api, token);
-    let c = c.clone();
-    let dir = cfg.data_dir.clone();
-    std::thread::spawn(move || {
-        let mut wait = std::time::Duration::from_secs(2);
-        loop {
-            match client.env_key() {
-                Ok(k) => {
-                    if kept.as_ref().map(|o| o.to_hex()) != Some(k.to_hex()) {
-                        if let Err(e) = write_private(&dir, &file, &format!("{}\n", k.to_hex())) {
-                            log(Event::Warn, "-", format!("{}: {e}; the env key is kept in memory only", file.display()));
+
+    /// Asks until the service answers, one asker at a time.
+    fn ask(self: &Arc<EnvKeys>) {
+        use std::sync::atomic::Ordering;
+        if self.asking.swap(true, Ordering::SeqCst) {
+            return;
+        }
+        let me = self.clone();
+        std::thread::spawn(move || {
+            let mut wait = std::time::Duration::from_secs(2);
+            loop {
+                match me.client.env_key() {
+                    Ok(k) => {
+                        if me.catalog.env_key_id() != Some(k.id()) {
+                            let file = env_key_file(&me.dir);
+                            if let Err(e) = write_private(&me.dir, &file, &format!("{}\n", k.to_hex())) {
+                                log(Event::Warn, "-", format!("{}: {e}; the env key is kept in memory only", file.display()));
+                            }
+                            me.catalog.set_env_key(k);
                         }
+                        me.asking.store(false, Ordering::SeqCst);
+                        return;
                     }
-                    c.set_env_key(k);
-                    return;
-                }
-                Err(e) => {
-                    if kept.is_none() {
-                        log(Event::Warn, "-", format!("env key: {e}; apps with secrets get them from the deploy service until it answers"));
+                    Err(e) => {
+                        if me.catalog.env_key_id().is_none() {
+                            log(Event::Warn, "-", format!("env key: {e}; apps with secrets get them from the deploy service until it answers"));
+                        }
+                        std::thread::sleep(wait);
+                        wait = (wait * 2).min(std::time::Duration::from_secs(60));
                     }
-                    std::thread::sleep(wait);
-                    wait = (wait * 2).min(std::time::Duration::from_secs(60));
                 }
             }
-        }
+        });
+    }
+}
+
+/// The key kept from the last run at once, and then the service's.
+fn env_keys(c: &Arc<BucketCatalog>, cfg: &Config, service: &Option<Service>) -> Option<Arc<EnvKeys>> {
+    let kept = std::fs::read_to_string(env_key_file(&cfg.data_dir)).ok();
+    if let Some(k) = kept.and_then(|t| store::envseal::EnvKey::from_hex(&t).ok()) {
+        c.set_env_key(k);
+    }
+    let (service, token) = (service.clone()?, cfg.node_token.as_ref()?);
+    let keys = Arc::new(EnvKeys {
+        catalog: c.clone(),
+        client: SecretsClient::new(service, token),
+        dir: cfg.data_dir.clone(),
+        asking: Default::default(),
     });
+    keys.ask();
+    Some(keys)
+}
+
+fn api_url_file(data_dir: &std::path::Path) -> std::path::PathBuf {
+    data_dir.join("api-url")
+}
+
+/// Where the deploy service is: RUNTIME_API, or the HTTPS address it moved
+/// to since (`api-url` holds both, so a changed RUNTIME_API wins).
+fn moved(s: Service, data_dir: &std::path::Path) -> Service {
+    if let Some((from, to)) = std::fs::read_to_string(api_url_file(data_dir)).ok().as_deref().and_then(|t| t.trim().split_once(' ')) {
+        if s.is_plain() && from == s.url() && to.starts_with("https://") {
+            s.set(to);
+        }
+    }
+    s
+}
+
+impl Node {
+    /// For local use: apps are reached at `*.localhost` (or RUNTIME_X_APP
+    /// says so). Then a request may name its app with `x-app`, and errors
+    /// list the apps and say what went wrong.
+    pub fn is_local(&self) -> bool {
+        self.cfg.x_app.unwrap_or_else(|| {
+            let pattern = self.app_urls.read().unwrap().pattern();
+            let host = pattern.split("://").last().unwrap_or_default();
+            host.split([':', '/']).next().is_some_and(|h| h.ends_with(".localhost"))
+        })
+    }
+
+    /// The deploy service has an HTTPS address: a node that joined over
+    /// plain HTTP uses it from now on, once it works from here. Blocks.
+    pub fn move_to_https(&self, url: &str) {
+        let Some(s) = self.service.as_ref().filter(|s| s.is_plain() && url.starts_with("https://")) else { return };
+        {
+            let mut tried = self.https_tried.lock().unwrap();
+            if tried.is_some_and(|at| at.elapsed() < std::time::Duration::from_secs(60)) {
+                return;
+            }
+            *tried = Some(std::time::Instant::now());
+        }
+        let url = url.trim_end_matches('/');
+        let agent: ureq::Agent =
+            ureq::Agent::config_builder().timeout_global(Some(std::time::Duration::from_secs(10))).max_redirects(0).build().into();
+        match agent.get(format!("{url}/health")).call() {
+            Ok(r) if r.status().as_u16() == 200 => {}
+            Ok(r) => return log(Event::Warn, "-", format!("staying on {}: {url}/health answered {}", s.url(), r.status())),
+            Err(e) => return log(Event::Warn, "-", format!("staying on {}: {url} doesn't work from here: {e}", s.url())),
+        }
+        let line = format!("{} {url}\n", s.url());
+        s.set(url);
+        log(Event::Info, "-", format!("the deploy service is at {url} now: using it instead of plain HTTP"));
+        let f = api_url_file(&self.cfg.data_dir);
+        if let Err(e) = write_private(&self.cfg.data_dir, &f, &line) {
+            log(Event::Warn, "-", format!("{}: {e}", f.display()));
+        }
+    }
 }
 
 /// Writes `text` into `file` (in `dir`), readable by this user only.
@@ -234,7 +331,7 @@ pub async fn run(mut cfg: Config) -> Result<(), String> {
     });
     tokio::spawn(cron::follow(node.clone()));
     tokio::spawn(stats::report(node.clone()));
-    if let (Some(api), Some(token)) = (node.cfg.api.clone(), node.cfg.node_token.clone()) {
+    if let (Some(api), Some(token)) = (node.service.clone(), node.cfg.node_token.clone()) {
         tokio::spawn(report::run(node.clone(), api, token));
     }
     proxy::serve(node.clone(), listeners);
@@ -332,5 +429,27 @@ fn banner(node: &Node) {
             (None, false) => "no RUNTIME_API and no env key: apps with secrets (dod env) won't start here".into(),
         };
         log(Event::Info, "-", secrets);
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn remembers_where_the_service_moved() {
+        let dir = std::env::temp_dir().join(format!("runtime-api-url-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let at = |api: &str| moved(Service::from(api), &dir).url();
+        assert_eq!(at("http://203.0.113.7/"), "http://203.0.113.7");
+        std::fs::write(api_url_file(&dir), "http://203.0.113.7 https://deploy.example.com\n").unwrap();
+        assert_eq!(at("http://203.0.113.7/"), "https://deploy.example.com");
+        // RUNTIME_API was changed since.
+        assert_eq!(at("http://203.0.113.8"), "http://203.0.113.8");
+        assert_eq!(at("https://other.example.com"), "https://other.example.com");
+        // Never back to plain HTTP.
+        std::fs::write(api_url_file(&dir), "http://203.0.113.7 http://198.51.100.1\n").unwrap();
+        assert_eq!(at("http://203.0.113.7"), "http://203.0.113.7");
+        std::fs::remove_dir_all(&dir).unwrap();
     }
 }
