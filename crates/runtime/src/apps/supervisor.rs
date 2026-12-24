@@ -46,6 +46,9 @@ pub struct Supervisor {
     /// RUNTIME_APPS_FIREWALL: no app starts until this file holds our pid.
     pub apps_firewall: Option<PathBuf>,
     pub firewall_ready: AtomicBool,
+    /// Processes of replaced versions that still work on cron runs. They get
+    /// no requests, and stop when the runs are done.
+    pub finishing: std::sync::Mutex<Vec<(Arc<App>, Running)>>,
     /// Set by `shutdown`: no app starts again while the node stops.
     pub stopping: AtomicBool,
     /// Paused by an admin in the console: apps are stopped and none starts
@@ -142,18 +145,15 @@ impl Supervisor {
         Ensured::Ready { instance: procs.copies[0].as_ref().unwrap().instance.clone(), cold, before }
     }
 
-    /// The private directory of the app's copy 0 while it runs (its sockets,
-    /// home, tmp): where durable objects reach it.
-    pub fn app_dir(&self, app: &App) -> std::path::PathBuf {
-        self.copy_dir(app, 0)
-    }
-
-    /// The private directory of one copy.
+    /// The private directory for the next process of one copy (its sockets,
+    /// home, tmp).
     fn copy_dir(&self, app: &App, k: usize) -> std::path::PathBuf {
-        match k {
-            0 => self.socket_dir.join(format!("a{}", app.id)),
-            k => self.socket_dir.join(format!("a{}c{k}", app.id)),
-        }
+        self.socket_dir.join(match (k, app.left.load(Ordering::Relaxed)) {
+            (0, 0) => format!("a{}", app.id),
+            // A process before it may still be in the other ones.
+            (0, n) => format!("a{}n{n}", app.id),
+            (k, _) => format!("a{}c{k}", app.id),
+        })
     }
 
     /// Most copies of `spec`'s app.
@@ -306,7 +306,7 @@ impl Supervisor {
             app.name(),
             format!("{}{version}pid {pid}{port}, ready in {}{}{why}", copy_note(k), ms(t0.elapsed()), limits_note(&spec)),
         );
-        let instance = Arc::new(Instance { pid, started: Instant::now(), pool, spec: Arc::new(spec), copy: k });
+        let instance = Arc::new(Instance::new(pid, pool, Arc::new(spec), k, dir));
         Ok(Running { child, instance, cgroup: spawned.cgroup, _platform: platform, _pg: pg, _dir: dir_guard })
     }
 
@@ -366,12 +366,13 @@ impl Supervisor {
                 match self.catalog.revision(app.name()) {
                     Revision::Is(v) if spec.version.as_deref() != Some(v.as_str()) => {
                         // New requests wait on the lock, then start the new version.
-                        self.drain(&app, procs).await;
+                        self.drain(&app, procs, false).await;
+                        self.leave_crons(&app, procs, &v);
                         self.stop_all(&app, procs, &format!("replaced by version {v}")).await;
                         continue;
                     }
                     Revision::Missing => {
-                        self.drain(&app, procs).await;
+                        self.drain(&app, procs, true).await;
                         self.stop_all(&app, procs, "removed").await;
                         registry.forget(&app);
                         self.pg.forget(app.name());
@@ -382,8 +383,46 @@ impl Supervisor {
                 self.stop_idle(&app, procs).await;
                 self.scale(&app, procs, registry, &spec, machine_cpu).await;
             }
+            self.stop_finished(false).await;
             self.make_room(registry, None).await;
         }
+    }
+
+    /// A new version takes over: a process with cron runs is left to finish
+    /// them, however long they take (each ends at its job's timeout).
+    fn leave_crons(&self, app: &Arc<App>, procs: &mut Procs, version: &str) {
+        for k in 0..procs.copies.len() {
+            let runs = procs.copies[k].as_ref().map_or(0, |r| r.instance.crons());
+            if runs == 0 {
+                continue;
+            }
+            let r = procs.copies[k].take().unwrap();
+            log(Event::Info, app.name(), format!("version {version} takes over; pid {} first finishes {runs} cron job(s)", r.instance.pid));
+            r.instance.pool.clear();
+            app.left.fetch_add(1, Ordering::Relaxed);
+            self.finishing.lock().unwrap().push((app.clone(), r));
+        }
+        app.shrink(procs);
+    }
+
+    /// Stops processes of replaced versions whose cron runs are done, or
+    /// all of them.
+    async fn stop_finished(&self, all: bool) {
+        let done: Vec<_> = self.finishing.lock().unwrap().extract_if(.., |(_, r)| all || r.instance.crons() == 0).collect();
+        futures_util::future::join_all(done.into_iter().map(|(app, r)| async move {
+            self.stop(&app, r, "replaced, its cron jobs are done").await;
+        }))
+        .await;
+    }
+
+    /// The node stops running apps: replaced versions get up to
+    /// `drain_timeout` for their cron runs too.
+    async fn finish_crons(&self) {
+        let deadline = Instant::now() + self.drain_timeout;
+        while self.finishing.lock().unwrap().iter().any(|(_, r)| r.instance.crons() > 0) && Instant::now() < deadline {
+            tokio::time::sleep(Duration::from_millis(10)).await;
+        }
+        self.stop_finished(true).await;
     }
 
     /// Notices crashed copies and kills copies over their memory limit (where
@@ -534,15 +573,20 @@ impl Supervisor {
     }
 
     /// Closes every copy and waits for requests in flight to finish, up to
-    /// `drain_timeout`. Under the app's lock.
-    async fn drain(&self, app: &App, procs: &Procs) {
+    /// `drain_timeout`; with `crons`, for cron runs too. Under the app's lock.
+    async fn drain(&self, app: &App, procs: &Procs, crons: bool) {
         for r in procs.running() {
             app.close(r.instance.copy);
         }
         let deadline = Instant::now() + self.drain_timeout;
-        while app.in_flight() > 0 {
+        loop {
+            let runs: usize = if crons { procs.running().map(|r| r.instance.crons()).sum() } else { 0 };
+            let left = app.in_flight() + runs;
+            if left == 0 {
+                return;
+            }
             if Instant::now() > deadline {
-                log(Event::Warn, app.name(), format!("{} requests still running after {:?}, stopping anyway", app.in_flight(), self.drain_timeout));
+                log(Event::Warn, app.name(), format!("{left} requests still running after {:?}, stopping anyway", self.drain_timeout));
                 return;
             }
             tokio::time::sleep(Duration::from_millis(1)).await;
@@ -557,11 +601,11 @@ impl Supervisor {
         let stops = registry.all().into_iter().map(|app| async move {
             let mut g = app.proc.lock().await;
             if g.any() {
-                self.drain(&app, &g).await;
+                self.drain(&app, &g, true).await;
                 self.stop_all(&app, &mut g, "node paused").await;
             }
         });
-        futures_util::future::join_all(stops).await;
+        tokio::join!(futures_util::future::join_all(stops), self.finish_crons());
     }
 
     /// Resumes a paused node: apps start again on their next request.
@@ -578,7 +622,7 @@ impl Supervisor {
             let mut g = app.proc.lock().await;
             if g.any() {
                 let in_flight = app.in_flight();
-                self.drain(&app, &g).await;
+                self.drain(&app, &g, true).await;
                 let why = match in_flight {
                     0 => "runtime exiting".to_string(),
                     1 => "runtime exiting, finished 1 request first".to_string(),
@@ -587,7 +631,7 @@ impl Supervisor {
                 self.stop_all(&app, &mut g, &why).await;
             }
         });
-        futures_util::future::join_all(stops).await;
+        tokio::join!(futures_util::future::join_all(stops), self.finish_crons());
         let _ = std::fs::remove_dir_all(&self.socket_dir);
     }
 }

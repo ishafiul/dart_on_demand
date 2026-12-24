@@ -5,7 +5,6 @@
 
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicU64, Ordering};
-use std::sync::Mutex;
 
 use sha2::{Digest, Sha256};
 
@@ -17,9 +16,10 @@ pub struct FsStore {
 
 static TMP_SEQ: AtomicU64 = AtomicU64::new(0);
 
-/// Conditional writes check and write under this lock: they are atomic
-/// within one process (tests, a single node), not between processes.
-static CAS: Mutex<()> = Mutex::new(());
+/// Conditional writes check and write while holding a lock on this file, so
+/// they are atomic between processes too: several nodes on one machine can
+/// share a directory, as several machines share a real bucket.
+const CAS_LOCK: &str = ".cas-lock";
 
 fn tag(data: &[u8]) -> String {
     Sha256::digest(data).iter().map(|b| format!("{b:02x}")).collect()
@@ -130,7 +130,10 @@ impl BlobStore for FsStore {
     }
 
     fn put_if(&self, key: &str, data: &[u8], expect: Option<&str>) -> Result<Option<String>, String> {
-        let _held = CAS.lock().unwrap_or_else(|e| e.into_inner());
+        let lock = self.root.join(CAS_LOCK);
+        let err = |e: std::io::Error| format!("{}: {e}", lock.display());
+        let held = std::fs::File::options().create(true).append(true).open(&lock).map_err(err)?;
+        held.lock().map_err(err)?; // until it's dropped
         let now = self.get(key)?.map(|b| tag(&b));
         if now.as_deref() != expect {
             return Ok(None);
@@ -169,6 +172,13 @@ mod tests {
         assert_eq!(s.put_if("lock.json", b"b", Some("stale")).unwrap(), None);
         let t2 = s.put_if("lock.json", b"b", Some(&t)).unwrap().unwrap();
         assert_eq!(s.get_tagged("lock.json").unwrap(), Some((b"b".to_vec(), t2)));
+        assert_eq!(s.children("").unwrap(), ["apps", "lock.json"], "the lock file isn't an object");
+        // However many try at once.
+        let won = std::thread::scope(|t| {
+            let all: Vec<_> = (0..16u8).map(|i| t.spawn({ let s = &s; move || s.put_if("race.json", &[i], None).unwrap().is_some() })).collect();
+            all.into_iter().map(|h| h.join().unwrap()).filter(|won| *won).count()
+        });
+        assert_eq!(won, 1);
         std::fs::remove_dir_all(root).unwrap();
     }
 }

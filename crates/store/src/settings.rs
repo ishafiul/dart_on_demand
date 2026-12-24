@@ -9,6 +9,8 @@ use std::time::Duration;
 
 use serde::Deserialize;
 
+use crate::cron::Schedule;
+
 /// The range an app's own `idle_timeout` may take, in seconds: short enough
 /// that one app can't hold a node's memory for long, long enough to matter.
 pub const IDLE_TIMEOUT_SECS: std::ops::RangeInclusive<f64> = 5.0..=600.0;
@@ -23,6 +25,15 @@ pub const PG_MAX_CONNECTIONS: std::ops::RangeInclusive<usize> = 1..=100;
 /// The range of an app's own `max_in_flight`: requests one copy works on at
 /// once before the node answers 503.
 pub const MAX_IN_FLIGHT: std::ops::RangeInclusive<usize> = 1..=100_000;
+
+/// The range of a `[[cron]]` job's `timeout`, in seconds.
+pub const CRON_TIMEOUT_SECS: std::ops::RangeInclusive<f64> = 1.0..=86_400.0;
+
+/// How long a `[[cron]]` job may take when it doesn't say.
+pub const CRON_TIMEOUT: Duration = Duration::from_secs(900);
+
+/// The most `[[cron]]` jobs one app may have.
+pub const MAX_CRONS: usize = 100;
 
 /// Environment variables the runtime sets for every app.
 pub const RESERVED_ENV: &[&str] = &[
@@ -135,6 +146,12 @@ pub enum Listen {
 /// [[durable_objects]] # objects, each with its own storage; the app registers
 /// binding = "COUNTERS" # their class: DurableObjects.register('COUNTERS', Counter.new)
 ///
+/// [[cron]]             # runs on a schedule, waking the app: CronJobs.on('cleanup', ...)
+/// name = "cleanup"
+/// schedule = "0 8 * * MON-FRI"   # UTC
+/// path = "/tasks/cleanup"        # optional: POST here instead of the handler
+/// timeout = 900        # seconds a run may take (1 to 86400; default 900)
+///
 /// [env]
 /// DATABASE_URL = "postgres://..."
 /// # "${NAME}" in a value becomes a runtime variable, for servers that read it
@@ -168,6 +185,29 @@ pub struct AppFile {
     pub durable_objects: Vec<ObjectBinding>,
     #[serde(default)]
     pub postgres: Vec<PostgresBinding>,
+    #[serde(default)]
+    pub cron: Vec<CronEntry>,
+}
+
+/// `[[cron]]`: a job the node runs on a schedule, once for the whole fleet.
+#[derive(Deserialize, Debug)]
+#[serde(deny_unknown_fields)]
+pub struct CronEntry {
+    /// `CronJobs.on('cleanup', ...)`.
+    pub name: String,
+    pub schedule: String,
+    pub path: Option<String>,
+    pub timeout: Option<f64>,
+}
+
+/// A checked [`CronEntry`].
+#[derive(Clone, Debug, PartialEq)]
+pub struct CronJob {
+    pub name: String,
+    pub schedule: Schedule,
+    /// Where the app's web server takes it; None: its `CronJobs.on` handler.
+    pub path: Option<String>,
+    pub timeout: Duration,
 }
 
 /// `[[postgres]]`: a Postgres database the app reaches through the node's
@@ -226,6 +266,8 @@ pub struct Settings {
     pub objects: Vec<String>,
     /// Its `[[postgres]]` databases.
     pub postgres: Vec<PostgresBinding>,
+    /// Its `[[cron]]` jobs.
+    pub cron: Vec<CronJob>,
     /// Its static files' folder, relative to the settings file. `dod deploy`
     /// packs it; nodes only see the bundle.
     pub assets: Option<String>,
@@ -322,7 +364,39 @@ pub fn parse_settings(text: &str, defaults: &Limits) -> Result<Settings, String>
         }
         objects.push(o.binding);
     }
-    Ok(Settings { limits, env: file.env, listen, args: file.args, idle_timeout, max_copies: file.max_copies, max_in_flight: file.max_in_flight, kv, objects, postgres, assets: file.assets, spa: file.spa.unwrap_or(false) })
+    let cron = cron_jobs(file.cron)?;
+    Ok(Settings { limits, env: file.env, listen, args: file.args, idle_timeout, max_copies: file.max_copies, max_in_flight: file.max_in_flight, kv, objects, postgres, cron, assets: file.assets, spa: file.spa.unwrap_or(false) })
+}
+
+fn cron_jobs(entries: Vec<CronEntry>) -> Result<Vec<CronJob>, String> {
+    if entries.len() > MAX_CRONS {
+        return Err(format!("{} cron jobs: an app may have {MAX_CRONS}", entries.len()));
+    }
+    let mut jobs: Vec<CronJob> = Vec::new();
+    for c in entries {
+        let name = c.name;
+        if !crate::valid_name(&name) {
+            return Err(format!("cron {name:?}: use letters, digits, - and _ in its name, like \"cleanup\""));
+        }
+        if jobs.iter().any(|j| j.name == name) {
+            return Err(format!("cron {name:?} is declared twice"));
+        }
+        let schedule = Schedule::parse(&c.schedule).map_err(|e| format!("cron {name}: {e}"))?;
+        if let Some(p) = &c.path {
+            let ok = p.starts_with('/') && !p.starts_with("//") && p.bytes().all(|b| b.is_ascii_graphic() && b != b'#');
+            if !ok {
+                return Err(format!("cron {name}: path {p:?} must be a path on the app, like \"/tasks/cleanup\""));
+            }
+        }
+        let timeout = match c.timeout {
+            Some(t) if !CRON_TIMEOUT_SECS.contains(&t) => {
+                return Err(format!("cron {name}: timeout must be {} to {} seconds, got {t}", CRON_TIMEOUT_SECS.start(), CRON_TIMEOUT_SECS.end()))
+            }
+            t => t.map_or(CRON_TIMEOUT, Duration::from_secs_f64),
+        };
+        jobs.push(CronJob { name, schedule, path: c.path, timeout });
+    }
+    Ok(jobs)
 }
 
 /// A size in a settings file: `"256MB"`, `"1.5GB"`, `"none"`, or bytes.
@@ -409,6 +483,23 @@ mod tests {
         assert!(parse_settings("max_copies = 17\n", &Limits::default()).is_err());
         assert_eq!(parse_settings("max_in_flight = 500\n", &Limits::default()).unwrap().max_in_flight, Some(500));
         assert!(parse_settings("max_in_flight = 0\n", &Limits::default()).is_err());
+    }
+
+    #[test]
+    fn cron_jobs() {
+        let parse = |t: &str| parse_settings(t, &Limits::default()).map(|s| s.cron);
+        let jobs = parse("[[cron]]\nname = \"cleanup\"\nschedule = \"0 8 * * *\"\n[[cron]]\nname = \"sync\"\nschedule = \"*/5 * * * *\"\npath = \"/tasks/sync?full=1\"\ntimeout = 60\n").unwrap();
+        assert_eq!((jobs[0].name.as_str(), jobs[0].timeout, &jobs[0].path), ("cleanup", CRON_TIMEOUT, &None));
+        assert_eq!((jobs[1].timeout.as_secs(), jobs[1].path.as_deref()), (60, Some("/tasks/sync?full=1")));
+        let job = |extra: &str| parse(&format!("[[cron]]\nname = \"a\"\nschedule = \"0 8 * * *\"\n{extra}"));
+        assert!(job("").is_ok());
+        for bad in ["path = \"tasks\"\n", "path = \"//evil.com/x\"\n", "path = \"/a b\"\n", "timeout = 0\n", "timeout = 90000\n", "every = 5\n"] {
+            assert!(job(bad).is_err(), "{bad}");
+        }
+        assert!(job("[[cron]]\nname = \"a\"\nschedule = \"0 9 * * *\"\n").unwrap_err().contains("twice"));
+        assert!(parse("[[cron]]\nname = \"a b\"\nschedule = \"0 8 * * *\"\n").is_err());
+        let e = parse("[[cron]]\nname = \"a\"\nschedule = \"0 25 * * *\"\n").unwrap_err();
+        assert!(e.contains("cron a") && e.contains("hour"), "{e}");
     }
 
     #[test]

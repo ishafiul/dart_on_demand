@@ -276,6 +276,10 @@ impl Segment {
 /// (`at` in ms since the epoch, 16 hex digits). One per object with an alarm.
 pub const ALARMS: &str = "kv/alarms/";
 
+/// The binding of the cells that keep `[[cron]]` jobs' next runs (`cron.<id>`),
+/// one per job. Lower case, so no app's own binding can be it.
+pub const CRON: &str = "cron";
+
 /// A wake entry's key.
 pub fn wake_key(app: &str, binding: &str, id: &str, at: u64) -> String {
     format!("{ALARMS}{app}@{binding}@{id}@{at:016x}")
@@ -286,7 +290,7 @@ pub fn parse_wake(name: &str) -> Option<(String, String, String, u64)> {
     let mut p = name.split('@');
     let (app, binding, id, at) = (p.next()?, p.next()?, p.next()?, p.next()?);
     let hex_id = id.len() == 64 && id.bytes().all(|b| b.is_ascii_digit() || (b'a'..=b'f').contains(&b));
-    if p.next().is_some() || !crate::valid_name(app) || !crate::settings::valid_binding(binding) || !hex_id {
+    if p.next().is_some() || !crate::valid_name(app) || !(binding == CRON || crate::settings::valid_binding(binding)) || !hex_id {
         return None;
     }
     Some((app.into(), binding.into(), id.into(), u64::from_str_radix(at, 16).ok()?))

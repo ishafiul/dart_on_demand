@@ -1,0 +1,102 @@
+# Cron jobs
+
+Run work on a schedule: a nightly cleanup, a report every Monday, a sync every five minutes. The node wakes the app for each run, so nothing has to stay up in between. Each run happens on one server, however many you have.
+
+Declare the job in the app's settings (`app.toml`):
+
+```toml
+[[cron]]
+name = "cleanup"
+schedule = "0 3 * * *"   # every day at 03:00 UTC
+```
+
+and handle it with the `dod_platform` package, which works with any framework or none:
+
+```dart
+import 'package:dod_platform/dod_platform.dart';
+
+Future<void> main() async {
+  CronJobs.on('cleanup', (run) async {
+    await deleteOldRows(before: run.scheduledTime);
+  });
+  // ...then start your server as usual
+}
+```
+
+`dod deploy` puts the schedule in place within seconds. A rollback brings back the old version's schedules, and a removed job stops.
+
+## Or a path
+
+With a `path`, the node sends a request to the app's own web server instead. That needs no package:
+
+```toml
+[[cron]]
+name = "report"
+schedule = "0 8 * * MON-FRI"
+path = "/jobs/report"
+```
+
+It is a `POST` with the header `x-dod-cron: report` and a JSON body:
+
+```json
+{"name": "report", "schedule": "0 8 * * MON-FRI", "scheduledTime": 1798185600000, "attempt": 1}
+```
+
+Answer with any 2xx status when the work is done: the app may be stopped once it has answered. Any other status, redirects included, is a failed run. **Check the header:** anyone can call the address, but only the node can send `x-dod-cron`, because it removes `x-dod-*` headers from requests that come in.
+
+## Settings
+
+| Key | |
+|---|---|
+| `name` | The job's name, as in `CronJobs.on('<name>', ...)`. A new name is a new job. |
+| `schedule` | Five fields: minute, hour, day of the month, month, day of the week. Always UTC. |
+| `path` | Optional: `POST` here instead of calling the handler. |
+| `timeout` | How many seconds a run may take: 1 to 86400, default 900 (15 minutes). |
+
+Up to 100 jobs per app. Fields take numbers, names (`JAN`, `MON`), ranges (`1-5`), lists (`0,30`) and steps (`*/5`). Days of the week are numbered as in crontab: 1 is Monday, and both 0 and 7 are Sunday. As in crontab too, if the day of the month and the day of the week are both set, either one matches.
+
+| Schedule | Runs |
+|---|---|
+| `*/5 * * * *` | every 5 minutes |
+| `0 3 * * *` | every day at 03:00 |
+| `0 8 * * MON-FRI` | at 08:00 on weekdays |
+| `0 0 1 * *` | on the 1st of the month at midnight |
+
+## What to expect
+
+- **One run at a time.** A job never overlaps itself: runs that come due while one is going are skipped.
+- **A failed run is tried again.** If the handler throws, the path doesn't answer 2xx, or the app crashes, the node tries again after 4 seconds, then 8, 16 and so on, 6 times in all, but never past the next run. `run.attempt` counts them. Call `run.noRetry()` (or answer with the header `x-dod-cron-no-retry: 1`) when trying again won't help.
+- **A run over its `timeout` is given up** and not tried again.
+- **A run can, rarely, happen twice.** If a server dies in the middle, another one starts the run again, within about a minute. `run.scheduledTime` is the same both times: use it to make sure work such as sending an invoice happens once.
+- **After downtime, one run is made up for.** If every server was off for three hourly runs, the job runs once when one is back.
+- **A deploy doesn't cut a run off.** The old version finishes it while the new one takes the requests. When a server stops or is paused, runs get as long as requests do (`RUNTIME_REQUEST_TIMEOUT`, 30 seconds by default); after that, another server starts them again.
+- **Await your work.** The app may be stopped when the handler returns. For work you start but don't await, use `run.waitUntil(future)`.
+- **No KV writes are used up** by schedules and retries.
+
+The app's log shows each run (`cron cleanup: ran in 1.2s`), and why one failed.
+
+## Locally
+
+Under `dart run` and in tests nothing is scheduled. Run a job yourself; it throws what the handler throws:
+
+```dart
+await CronJobs.trigger('cleanup');
+```
+
+## With your framework
+
+`CronJobs.on` goes in `main`, before the server starts. In Dart Frog that is `run` in a [custom entrypoint](https://dart-frog.dev/advanced/custom-entrypoint), `main.dart`. In Serverpod it goes in `lib/server.dart`, after `Serverpod(...)` is made, with a session for the work:
+
+```dart
+CronJobs.on('cleanup', (run) => pod.withSession((session) async {
+      session.log('cleaning up');
+    }));
+```
+
+Serverpod's own future calls, `callRecurring().cron(...)` included, still run only while the app is awake. Use `[[cron]]` for work that must happen on time.
+
+## Notes
+
+- Update every server to a version with cron before you deploy an app that uses it: an older node refuses settings it doesn't know, and won't start the app.
+- A static site can't have cron jobs: it has no server to run them.
+- Example: [`examples/shelf_cron`](../examples/shelf_cron), with a handler and a path.

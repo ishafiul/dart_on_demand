@@ -53,4 +53,4 @@ dod deploy --name serverpod_hello
 - Only the API server is served: leave the Insights and web server ports unset.
 - To add a database, use Postgres through `SERVERPOD_DATABASE_*` variables (the password with `dod env set`). Serverpod's SQLite library ships with the build now (see [Native libraries](../../docs/apps.md#native-libraries)), but it isn't tested here.
 - Run migrations separately (`--apply-migrations`), not on every cold start.
-- Future calls run only while the app is awake.
+- Future calls run only while the app is awake. For work on a schedule, use [cron jobs](../../docs/cron.md).

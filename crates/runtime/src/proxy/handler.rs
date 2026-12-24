@@ -26,7 +26,17 @@ fn content_type(h: &hyper::HeaderMap) -> Option<String> {
     Some(v.split(';').next().unwrap_or(v).trim().chars().take(100).collect())
 }
 
-pub async fn handle(node: Arc<Node>, ctx: Arc<ConnCtx>, req: Request<Incoming>) -> Result<Response<RespBody>, Infallible> {
+/// Drops `x-dod-*` headers a client sent: only the node sets those, so an app
+/// can trust them (`x-dod-cron` marks a `[[cron]]` run).
+fn drop_node_headers(h: &mut hyper::HeaderMap) {
+    let ours: Vec<_> = h.keys().filter(|k| k.as_str().starts_with("x-dod-")).cloned().collect();
+    for k in ours {
+        h.remove(k);
+    }
+}
+
+pub async fn handle(node: Arc<Node>, ctx: Arc<ConnCtx>, mut req: Request<Incoming>) -> Result<Response<RespBody>, Infallible> {
+    drop_node_headers(req.headers_mut());
     let mut rl = ReqLog::new(node.cfg.req_log, &req, ctx.peer);
     if super::ws::is_websocket(&req) {
         let (app, resp) = match super::ws::handle(&node, &ctx, req, &mut rl).await {

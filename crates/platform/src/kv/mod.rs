@@ -231,6 +231,12 @@ pub struct Kv {
     declared: Mutex<HashMap<String, Vec<String>>>,
 }
 
+/// A cell the node keeps for itself (a `[[cron]]` job's), whose writes aren't
+/// the app's.
+fn node_own(cell: &str) -> bool {
+    cell.split_once('.').is_some_and(|(binding, _)| binding == log::CRON)
+}
+
 fn cell_prefix(app: &str, binding: &str) -> String {
     format!("kv/cells/{app}/{binding}/")
 }
@@ -458,6 +464,9 @@ impl Kv {
         let mut total = 0;
         for s in &slots {
             seen.insert(s.binding.clone());
+            if node_own(&s.binding) {
+                continue;
+            }
             let open = match s.state.try_lock() {
                 Ok(st) => match &*st {
                     State::Open(c) => Some(c.clone()),
@@ -476,7 +485,7 @@ impl Kv {
         if let Some(dir) = dir {
             for e in dir.flatten() {
                 let name = e.file_name().to_string_lossy().into_owned();
-                if let Some(b) = name.strip_suffix(".redb").filter(|b| !seen.contains(*b)) {
+                if let Some(b) = name.strip_suffix(".redb").filter(|b| !seen.contains(*b) && !node_own(b)) {
                     total += self.counted(app, b, month);
                 }
             }
@@ -612,6 +621,14 @@ impl Kv {
         }
     }
 
+    /// Lets one cell go now, so another node can take it.
+    pub fn let_go(&self, app: &str, cell: &str) {
+        let slot = self.slots.lock().unwrap().get(&(app.to_string(), cell.to_string())).cloned();
+        if let Some(s) = slot {
+            self.release(&s, Duration::from_secs(5));
+        }
+    }
+
     /// Closes every cell, letting go of those whose writes are all in the
     /// bucket. On shutdown.
     pub fn close_all(&self) {
@@ -674,7 +691,14 @@ impl Kv {
             std::fs::remove_dir_all(&dir).map_err(|e| format!("{}: {e}", dir.display()))?;
         }
         delete_tree(&*self.store, &format!("kv/cells/{app}/"))?;
-        self.store.delete(&format!("kv/cells/{app}"))
+        self.store.delete(&format!("kv/cells/{app}"))?;
+        // Its alarms, so no node tries to wake it.
+        for name in self.store.children(log::ALARMS)? {
+            if log::parse_wake(&name).is_some_and(|(a, ..)| a == app) {
+                self.store.delete(&format!("{}{name}", log::ALARMS))?;
+            }
+        }
+        Ok(())
     }
 
     /// Apps with data here or in the bucket.

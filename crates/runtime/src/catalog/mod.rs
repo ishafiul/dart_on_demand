@@ -114,6 +114,9 @@ pub trait Catalog: Send + Sync {
     fn revision(&self, _name: &str) -> Revision {
         Revision::Unversioned
     }
+    /// Every app that has a server, and its live version's settings file
+    /// (empty: none). Cheap: from memory, or from files next to the apps.
+    fn all_settings(&self) -> BTreeMap<String, String>;
     /// The app's static files, from memory; None if it has none.
     fn site(&self, _name: &str) -> Option<Site> {
         None

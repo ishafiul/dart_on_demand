@@ -17,6 +17,7 @@ Most of them are live on a demo server, deployed with `dod deploy`. The first re
 | [serverpod_hello](serverpod_hello) | A Serverpod project on its own port (`listen = "port"`) | [serverpod_hello.craftiq.studio](https://serverpod_hello.craftiq.studio) |
 | [shelf_kv](shelf_kv) | State in the node's key-value store, kept while the app sleeps | [shelf_kv.craftiq.studio](https://shelf_kv.craftiq.studio) |
 | [shelf_do](shelf_do) | Durable objects: exact counters, a guestbook, alarms, chat rooms over WebSockets | [shelf_do.craftiq.studio](https://shelf_do.craftiq.studio) |
+| [shelf_cron](shelf_cron) | Cron jobs, one through a handler and one through a path | — |
 | [port_server](port_server) | A plain `dart:io` server on its own TCP port (`listen = "port"`) | [port_server.craftiq.studio](https://port_server.craftiq.studio) |
 | [shelf_postgres](shelf_postgres) | Postgres (Neon) through the node's connection pool | [shelf_postgres.craftiq.studio](https://shelf_postgres.craftiq.studio) |
 | [flutter_web](flutter_web) | A Flutter web app as a static site: no server process, deep links through the single-page fallback | [flutter-web-uk3u3t.craftiq.studio](https://flutter-web-uk3u3t.craftiq.studio) |
@@ -25,9 +26,9 @@ Most of them are live on a demo server, deployed with `dod deploy`. The first re
 
 Each example's README lists its endpoints, with commands to try them.
 
-Not deployed: `busy` and `probe` stay local, since a public copy would let anyone load the server or map its sandbox. `shelf_postgres` runs on a Neon database far from the demo server, so its queries are slow; its README explains each delay.
+Not deployed: `shelf_cron` needs servers updated to this version first. `busy` and `probe` stay local, since a public copy would let anyone load the server or map its sandbox. `shelf_postgres` runs on a Neon database far from the demo server, so its queries are slow; its README explains each delay.
 
-`serverpod_hello`, `shelf_kv`, `shelf_do` and `port_server` serve their own TCP port (`listen = "port"`). They answer once the server runs `install.sh` from this version: older installs drop an app's answers on its own port.
+`serverpod_hello`, `shelf_kv`, `shelf_do`, `shelf_cron` and `port_server` serve their own TCP port (`listen = "port"`). They answer once the server runs `install.sh` from this version: older installs drop an app's answers on its own port.
 
 Try a few:
 

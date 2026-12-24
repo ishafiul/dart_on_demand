@@ -65,6 +65,15 @@ impl Schedule {
         (out, None)
     }
 
+    /// Marks an alarm as being fired here; false if it already is.
+    pub(crate) fn started(&self, key: &(String, String, String)) -> bool {
+        self.firing.lock().unwrap().insert(key.clone())
+    }
+
+    pub(crate) fn finished(&self, key: &(String, String, String)) {
+        self.firing.lock().unwrap().remove(key);
+    }
+
     pub fn len(&self) -> usize {
         self.due.lock().unwrap().len()
     }
@@ -83,7 +92,13 @@ impl Objects {
                 let (due, next) = me.alarms.take_due(now_ms());
                 for (at, app, binding, id) in due {
                     let me = me.clone();
-                    tokio::spawn(async move { me.fire(&app, &binding, &id, at).await });
+                    tokio::spawn(async move {
+                        if binding == store::kv::CRON {
+                            me.fire_cron(&app, &id).await
+                        } else {
+                            me.fire(&app, &binding, &id, at).await
+                        }
+                    });
                 }
                 let wait = next.map_or(SCAN_EVERY, |n| Duration::from_millis(n.saturating_sub(now_ms())).min(SCAN_EVERY));
                 tokio::select! {
@@ -105,6 +120,20 @@ impl Objects {
                 tokio::time::sleep(SCAN_EVERY).await;
             }
         });
+    }
+
+    /// After an alarm changed in its cell, from `before` to `at` (0: none):
+    /// the wake entry that lets any node fire it, and this node's timer.
+    pub(crate) fn alarm_moved(&self, app: &str, t: &Target, before: Option<u64>, at: u64) -> Result<(), String> {
+        let store = self.kv.store();
+        if at != 0 {
+            store.put(&wake_key(app, &t.binding, &t.id, at), b"").map_err(|e| format!("the alarm is saved but its wake entry isn't: {e}"))?;
+            self.alarms.add(app, &t.binding, &t.id, at);
+        }
+        if let Some(old) = before.filter(|old| *old != at) {
+            let _ = store.delete(&wake_key(app, &t.binding, &t.id, old));
+        }
+        Ok(())
     }
 
     /// Asks the object's owner (maybe this node) to fire its alarm.

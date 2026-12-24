@@ -401,6 +401,9 @@ impl Bucket {
             if libs.is_some() {
                 return Err("a static site has no build to load native libraries".into());
             }
+            if !parsed.cron.is_empty() {
+                return Err("a static site has no server to run [[cron]] jobs".into());
+            }
         } else if !self.has_build(build)? {
             return Err(format!("build {} is not in the bucket", build.get(..12).unwrap_or(build)));
         }

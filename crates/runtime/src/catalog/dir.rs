@@ -28,6 +28,11 @@ impl DirCatalog {
 }
 
 impl Catalog for DirCatalog {
+    fn all_settings(&self) -> std::collections::BTreeMap<String, String> {
+        let text = |name: &str| std::fs::read_to_string(self.dir.join(format!("{name}.toml"))).unwrap_or_default();
+        self.names().into_iter().map(|n| (n.clone(), text(&n))).collect()
+    }
+
     fn exists(&self, name: &str) -> bool {
         self.artifact(name).is_some()
     }
@@ -108,6 +113,7 @@ mod tests {
         assert_eq!(s.limits.cpu, Some(0.5));
         assert!(!s.limits.network);
         assert_eq!(s.env.get("DATABASE_URL").map(String::as_str), Some("x"));
+        assert!(c.all_settings()["a"].starts_with("memory"));
         assert!(c.load("missing").unwrap().is_none());
         std::fs::remove_dir_all(dir).unwrap();
     }
