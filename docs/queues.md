@@ -100,7 +100,7 @@ Queues.on('failed-emails', (message) async {
 
 ## In the console
 
-An app's Queues tab shows the messages it sent this month against the limit, and for each queue how many are due, put off or failed before, and its dead letters. Pick a queue to read its messages: the body, how often it failed and, for a dead letter, where it comes from and the last error. It is read-only, and works while the app sleeps. Messages the app is handling right now are shown as due.
+The Queues page lists the queues of all your apps: how many messages are due, put off or failed before, and dead letters, with queues that have those first. Open a queue to read its messages: the body, how often it failed and, for a dead letter, where it comes from and the last error. An app's Resources tab shows the messages it sent this month against the limit. All of it is read-only, and works while the app sleeps. Messages the app is handling right now are shown as due.
 
 The app's log shows each batch (`queue emails: 3 message(s) handled in 0.4s`), and why messages failed.
 
