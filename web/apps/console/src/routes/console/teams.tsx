@@ -1,6 +1,6 @@
 import { useState } from "react"
 import { useQueryClient } from "@tanstack/react-query"
-import { createFileRoute } from "@tanstack/react-router"
+import { Link, createFileRoute } from "@tanstack/react-router"
 import {
   getListMembersQueryKey,
   getListTeamsQueryKey,
@@ -71,6 +71,7 @@ import { Plus, UserPlus } from "lucide-react"
 import { ApiErrorAlert } from "@/components/api-error"
 import { PageHeader } from "@/components/page-header"
 import { ago } from "@/lib/format"
+import { chooseTeam } from "@/lib/team"
 
 export const Route = createFileRoute("/console/teams")({
   head: () => ({ meta: [{ title: "Teams · Dart on Demand" }] }),
@@ -119,6 +120,8 @@ function useRefresh(team: string) {
 function TeamCard({ team }: { team: TeamDto }) {
   const me = useMe()
   const members = useListMembers(team.name)
+  // Lists show only the apps of teams you are in, admins included.
+  const mine = me.data?.teams.some((t) => t.name === team.name)
   // Admins act as owners of every team.
   const canManage = team.role === "owner" || me.data?.admin === true
   return (
@@ -132,11 +135,18 @@ function TeamCard({ team }: { team: TeamDto }) {
             ? `${members.data.length} ${members.data.length === 1 ? "person" : "people"}`
             : "Loading members…"}
         </CardDescription>
-        {canManage && (
-          <CardAction>
-            <AddMember team={team.name} />
-          </CardAction>
-        )}
+        <CardAction>
+          <div className="flex flex-wrap justify-end gap-2">
+            {mine && (
+              <Button asChild variant="outline" size="sm">
+                <Link to="/console" onClick={() => chooseTeam(team.name)}>
+                  Show apps
+                </Link>
+              </Button>
+            )}
+            {canManage && <AddMember team={team.name} />}
+          </div>
+        </CardAction>
       </CardHeader>
       <CardContent>
         {members.isPending ? (

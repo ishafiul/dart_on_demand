@@ -47,7 +47,7 @@ Everything about accounts and teams is in the console. There are no CLI commands
   - **New invite link / Reset password:** a fresh link, for an expired invite or a forgotten password.
   - **Make admin / Remove admin:** there's always at least one admin.
   - **Remove:** signs them out everywhere and revokes their tokens. It's refused for yourself, for the only owner of a team others are in (make someone else an owner first), and for the only member of a team that still has apps. Their personal team goes too when nothing is left in it.
-- **Teams:** your teams and their members. Owners (and admins) add people who have an account, switch them between member and owner, and remove them; anyone can leave. A team always keeps one owner.
+- **Teams:** your teams and their members. Owners (and admins) add people who have an account, switch them between member and owner, and remove them; anyone can leave. A team always keeps one owner. The switcher at the top of the sidebar picks whose apps, stores, queues and jobs the console shows: one team's, or all of yours.
 - **Account:** change your password.
 - **Tokens:** tokens for CI and other machines.
 

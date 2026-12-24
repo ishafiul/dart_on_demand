@@ -37,6 +37,7 @@ import {
 
 import { ApiErrorAlert } from "@/components/api-error"
 import { Logo } from "@/components/logo"
+import { TeamSwitcher } from "@/components/console/team-switcher"
 import { ThemeToggle } from "@/components/theme-toggle"
 
 export const Route = createFileRoute("/console")({
@@ -113,16 +114,11 @@ function ConsoleLayout() {
     )
   }
 
-  const team = me.data.teams[0]?.name
   return (
     <div className="flex min-h-svh">
       <aside className="sticky top-0 hidden h-svh w-60 shrink-0 flex-col gap-6 overflow-y-auto border-r p-4 md:flex">
         <Logo />
-        {team && (
-          <p className="truncate text-sm text-muted-foreground">
-            Team <span className="font-medium text-foreground">{team}</span>
-          </p>
-        )}
+        <TeamSwitcher />
         <Nav admin={me.data.admin} />
         <div className="mt-auto flex flex-col gap-2">
           <p className="truncate text-xs text-muted-foreground">
@@ -198,7 +194,8 @@ function MobileMenu({ admin }: { admin: boolean }) {
           <SheetTitle>Console</SheetTitle>
           <SheetDescription className="sr-only">Go to a page</SheetDescription>
         </SheetHeader>
-        <div className="overflow-y-auto px-4 pb-4">
+        <div className="flex flex-col gap-6 overflow-y-auto px-4 pb-4">
+          <TeamSwitcher onNavigate={() => setOpen(false)} />
           <Nav admin={admin} onNavigate={() => setOpen(false)} />
         </div>
       </SheetContent>
