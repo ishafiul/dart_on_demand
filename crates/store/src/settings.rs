@@ -35,6 +35,14 @@ pub const CRON_TIMEOUT: Duration = Duration::from_secs(900);
 /// The most `[[cron]]` jobs one app may have.
 pub const MAX_CRONS: usize = 100;
 
+/// The most `[[queue]]`s one app may have, and the ranges of their settings.
+pub const MAX_QUEUES: usize = 100;
+pub const QUEUE_BATCH: std::ops::RangeInclusive<usize> = 1..=100;
+pub const QUEUE_WAIT_SECS: std::ops::RangeInclusive<f64> = 0.0..=60.0;
+pub const QUEUE_RETRIES: std::ops::RangeInclusive<u32> = 0..=100;
+pub const QUEUE_RETRY_DELAY_SECS: std::ops::RangeInclusive<f64> = 0.0..=86_400.0;
+pub const QUEUE_CONCURRENCY: std::ops::RangeInclusive<usize> = 1..=20;
+
 /// Environment variables the runtime sets for every app.
 pub const RESERVED_ENV: &[&str] = &[
     "APP_SOCKET",
@@ -152,6 +160,16 @@ pub enum Listen {
 /// path = "/tasks/cleanup"        # optional: POST here instead of the handler
 /// timeout = 900        # seconds a run may take (1 to 86400; default 900)
 ///
+/// [[queue]]            # messages handled later: Queue('emails').send(...),
+/// name = "emails"      # Queues.on('emails', ...)
+/// max_batch = 10       # most messages in a batch (1 to 100; default 10)
+/// max_wait = 0         # seconds a message may wait for a fuller batch (0 to 60; default 0)
+/// max_retries = 3      # tries after the first (0 to 100; default 3)
+/// retry_delay = 30     # seconds before each (default: 4, then doubling, up to an hour)
+/// max_concurrency = 1  # batches at once (1 to 20; default 1)
+/// timeout = 900        # seconds a batch may take (1 to 86400; default 900)
+/// dead_letter = "failed" # another queue, for messages that failed every try
+///
 /// [env]
 /// DATABASE_URL = "postgres://..."
 /// # "${NAME}" in a value becomes a runtime variable, for servers that read it
@@ -187,6 +205,37 @@ pub struct AppFile {
     pub postgres: Vec<PostgresBinding>,
     #[serde(default)]
     pub cron: Vec<CronEntry>,
+    #[serde(default)]
+    pub queue: Vec<QueueEntry>,
+}
+
+/// `[[queue]]`: messages the app sends and handles later.
+#[derive(Deserialize, Debug)]
+#[serde(deny_unknown_fields)]
+pub struct QueueEntry {
+    /// `Queue('emails')`, `Queues.on('emails', ...)`.
+    pub name: String,
+    pub max_batch: Option<usize>,
+    pub max_wait: Option<f64>,
+    pub max_retries: Option<u32>,
+    pub retry_delay: Option<f64>,
+    pub max_concurrency: Option<usize>,
+    pub timeout: Option<f64>,
+    pub dead_letter: Option<String>,
+}
+
+/// A checked [`QueueEntry`].
+#[derive(Clone, Debug, PartialEq)]
+pub struct QueueConfig {
+    pub name: String,
+    pub max_batch: usize,
+    pub max_wait: Duration,
+    pub max_retries: u32,
+    /// None: longer after each failure.
+    pub retry_delay: Option<Duration>,
+    pub max_concurrency: usize,
+    pub timeout: Duration,
+    pub dead_letter: Option<String>,
 }
 
 /// `[[cron]]`: a job the node runs on a schedule, once for the whole fleet.
@@ -268,6 +317,8 @@ pub struct Settings {
     pub postgres: Vec<PostgresBinding>,
     /// Its `[[cron]]` jobs.
     pub cron: Vec<CronJob>,
+    /// Its `[[queue]]`s.
+    pub queue: Vec<QueueConfig>,
     /// Its static files' folder, relative to the settings file. `dod deploy`
     /// packs it; nodes only see the bundle.
     pub assets: Option<String>,
@@ -365,7 +416,8 @@ pub fn parse_settings(text: &str, defaults: &Limits) -> Result<Settings, String>
         objects.push(o.binding);
     }
     let cron = cron_jobs(file.cron)?;
-    Ok(Settings { limits, env: file.env, listen, args: file.args, idle_timeout, max_copies: file.max_copies, max_in_flight: file.max_in_flight, kv, objects, postgres, cron, assets: file.assets, spa: file.spa.unwrap_or(false) })
+    let queue = queues(file.queue)?;
+    Ok(Settings { limits, env: file.env, listen, args: file.args, idle_timeout, max_copies: file.max_copies, max_in_flight: file.max_in_flight, kv, objects, postgres, cron, queue, assets: file.assets, spa: file.spa.unwrap_or(false) })
 }
 
 fn cron_jobs(entries: Vec<CronEntry>) -> Result<Vec<CronJob>, String> {
@@ -397,6 +449,52 @@ fn cron_jobs(entries: Vec<CronEntry>) -> Result<Vec<CronJob>, String> {
         jobs.push(CronJob { name, schedule, path: c.path, timeout });
     }
     Ok(jobs)
+}
+
+fn queues(entries: Vec<QueueEntry>) -> Result<Vec<QueueConfig>, String> {
+    fn within<T: PartialOrd + std::fmt::Display + Copy>(queue: &str, key: &str, range: &std::ops::RangeInclusive<T>, v: Option<T>, default: T) -> Result<T, String> {
+        match v {
+            Some(v) if !range.contains(&v) => Err(format!("queue {queue}: {key} must be {} to {}, got {v}", range.start(), range.end())),
+            v => Ok(v.unwrap_or(default)),
+        }
+    }
+    if entries.len() > MAX_QUEUES {
+        return Err(format!("{} queues: an app may have {MAX_QUEUES}", entries.len()));
+    }
+    let names: Vec<String> = entries.iter().map(|q| q.name.clone()).collect();
+    let mut queues: Vec<QueueConfig> = Vec::new();
+    for q in entries {
+        let name = q.name;
+        if !crate::valid_name(&name) {
+            return Err(format!("queue {name:?}: use letters, digits, - and _ in its name, like \"emails\""));
+        }
+        if queues.iter().any(|o| o.name == name) {
+            return Err(format!("queue {name:?} is declared twice"));
+        }
+        if let Some(d) = &q.dead_letter {
+            if *d == name {
+                return Err(format!("queue {name}: dead_letter must be another queue"));
+            }
+            if !names.contains(d) {
+                return Err(format!("queue {name}: dead_letter {d:?} is no [[queue]] of this app: declare it too"));
+            }
+        }
+        let retry_delay = match q.retry_delay {
+            Some(_) => Some(Duration::from_secs_f64(within(&name, "retry_delay", &QUEUE_RETRY_DELAY_SECS, q.retry_delay, 0.0)?)),
+            None => None,
+        };
+        queues.push(QueueConfig {
+            max_batch: within(&name, "max_batch", &QUEUE_BATCH, q.max_batch, 10)?,
+            max_wait: Duration::from_secs_f64(within(&name, "max_wait", &QUEUE_WAIT_SECS, q.max_wait, 0.0)?),
+            max_retries: within(&name, "max_retries", &QUEUE_RETRIES, q.max_retries, 3)?,
+            retry_delay,
+            max_concurrency: within(&name, "max_concurrency", &QUEUE_CONCURRENCY, q.max_concurrency, 1)?,
+            timeout: Duration::from_secs_f64(within(&name, "timeout", &CRON_TIMEOUT_SECS, q.timeout, CRON_TIMEOUT.as_secs_f64())?),
+            dead_letter: q.dead_letter,
+            name,
+        });
+    }
+    Ok(queues)
 }
 
 /// A size in a settings file: `"256MB"`, `"1.5GB"`, `"none"`, or bytes.
@@ -500,6 +598,21 @@ mod tests {
         assert!(parse("[[cron]]\nname = \"a b\"\nschedule = \"0 8 * * *\"\n").is_err());
         let e = parse("[[cron]]\nname = \"a\"\nschedule = \"0 25 * * *\"\n").unwrap_err();
         assert!(e.contains("cron a") && e.contains("hour"), "{e}");
+    }
+
+    #[test]
+    fn queues() {
+        let parse = |t: &str| parse_settings(t, &Limits::default()).map(|s| s.queue);
+        let q = parse("[[queue]]\nname = \"emails\"\ndead_letter = \"failed\"\nmax_wait = 2.5\nretry_delay = 30\n[[queue]]\nname = \"failed\"\n").unwrap();
+        assert_eq!((q[0].dead_letter.as_deref(), q[0].max_wait, q[0].retry_delay), (Some("failed"), Duration::from_millis(2500), Some(Duration::from_secs(30))));
+        assert_eq!((q[1].max_batch, q[1].max_retries, q[1].max_concurrency, q[1].retry_delay, q[1].timeout), (10, 3, 1, None, CRON_TIMEOUT));
+        let queue = |extra: &str| parse(&format!("[[queue]]\nname = \"a\"\n{extra}"));
+        assert!(queue("max_retries = 0\n").is_ok());
+        for bad in ["max_batch = 0\n", "max_batch = 101\n", "max_wait = 61\n", "max_wait = -1\n", "max_retries = 101\n", "max_concurrency = 0\n", "timeout = 0\n", "size = 1\n", "[[queue]]\nname = \"a\"\n", "dead_letter = \"a\"\n"] {
+            assert!(queue(bad).is_err(), "{bad}");
+        }
+        assert!(queue("dead_letter = \"b\"\n").unwrap_err().contains("declare it"));
+        assert!(parse("[[queue]]\nname = \"a b\"\n").is_err());
     }
 
     #[test]
