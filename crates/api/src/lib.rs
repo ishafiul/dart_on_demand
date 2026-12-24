@@ -13,6 +13,7 @@ pub mod db;
 pub mod domains;
 pub mod entity;
 pub mod error;
+pub mod cron;
 pub mod kv;
 pub mod live;
 pub mod login;

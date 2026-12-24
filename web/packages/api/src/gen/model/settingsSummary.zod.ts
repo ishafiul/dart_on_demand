@@ -8,8 +8,12 @@
 import * as zod from 'zod';
 
 export const SettingsSummary = zod.object({
+  "cron": zod.array(zod.string()).describe('Its `[[cron]]` jobs\' names.'),
+  "durable_objects": zod.array(zod.string()).describe('Its `[[durable_objects]]` namespaces\' bindings.'),
   "env": zod.array(zod.string()).describe('Names of env variables.'),
-  "limits": zod.array(zod.string()).describe('Limits that were set (`memory`, `cpu`, ...).')
+  "kv": zod.array(zod.string()).describe('Its `[[kv]]` stores\' bindings.'),
+  "limits": zod.array(zod.string()).describe('Limits that were set (`memory`, `cpu`, ...).'),
+  "queues": zod.array(zod.string()).describe('Its `[[queue]]`s\' names.')
 })
 
 export type SettingsSummary = zod.input<typeof SettingsSummary>;

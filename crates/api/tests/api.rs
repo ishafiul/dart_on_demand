@@ -340,7 +340,7 @@ async fn deploy_through_the_api() {
     let (_, versions) = api.get("/v1/apps/hello/versions", &bob).await;
     assert_eq!(versions.as_array().unwrap().len(), 2);
     assert_eq!(versions[0]["live"], true);
-    assert_eq!(versions[1]["settings"], json!({ "limits": ["memory"], "env": ["API_KEY"] }));
+    assert_eq!(versions[1]["settings"], json!({ "limits": ["memory"], "env": ["API_KEY"], "kv": [], "durable_objects": [], "queues": [], "cron": [] }));
     assert!(!versions.to_string().contains("s3cret"));
 
     let (s, r) = api.send(Method::POST, "/v1/apps/hello/rollback", &bob, json!({})).await;
@@ -1093,6 +1093,56 @@ async fn queues_usage_and_messages() {
         assert_eq!(api.send(Method::POST, "/v1/node/report", &node, r).await.0, StatusCode::OK);
         assert_eq!(api.get("/v1/apps/shop/queues", &bob).await.1["limit"], limit);
     }
+}
+
+#[tokio::test]
+async fn cron_jobs_next_and_last_runs() {
+    use store::cron::{cell_id, LastRun, Owed, LAST, OWED};
+    use store::kv::{cell_prefix, encode_ops, Epoch, LogName, Op, Owner, Segment};
+    let (api, admin) = setup(1 << 20).await;
+    let bob = api.user(&admin, "bob@example.com").await;
+    let carol = api.user(&admin, "carol@example.com").await;
+    let (v1, sha1) = snapshot("cron");
+    api.upload("bob", &bob, &sha1, &v1).await;
+    let settings = "[[cron]]\nname = \"cleanup\"\nschedule = \"0 3 * * *\"\n\n[[cron]]\nname = \"report\"\nschedule = \"0 0 1 1 *\"\npath = \"/report\"\n\n[[queue]]\nname = \"emails\"\n\n[[kv]]\nbinding = \"CACHE\"\n";
+    let (s, d) = api.send(Method::POST, "/v1/apps/shop/deploys", &bob, json!({ "build": sha1, "settings": settings })).await;
+    assert_eq!(s, StatusCode::CREATED, "{d}");
+    let shop = app_id(&d);
+
+    // What the app uses, for lists over all apps.
+    let (_, apps) = api.get("/v1/apps", &bob).await;
+    let uses = &apps[0]["live"]["settings"];
+    assert_eq!((&uses["cron"], &uses["queues"], &uses["kv"], &uses["durable_objects"]), (&json!(["cleanup", "report"]), &json!(["emails"]), &json!(["CACHE"]), &json!([])));
+
+    // `cleanup` failed twice and waits for its next try; `report` isn't armed yet.
+    let prefix = cell_prefix(&shop, &format!("cron.{}", cell_id("cleanup")));
+    let st = api.bucket.store.clone();
+    let owner = Owner { node: "node-1".into(), epoch: 1, history: vec![Epoch { epoch: 1, from: 1 }] };
+    st.put(&format!("{prefix}owner.json"), &serde_json::to_vec(&owner).unwrap()).unwrap();
+    let last = LastRun { at: 1_000, started: 2_000, took: 30, attempt: 2, error: Some("500 boom".into()) };
+    let write = |txid: u64, alarm: u64| {
+        let owed = Owed { at: 1_000, due: 9_000, tried: 2 };
+        let ops = [Op::Alarm(alarm), Op::Put(OWED.to_vec(), 0, serde_json::to_vec(&owed).unwrap()), Op::Put(LAST.to_vec(), 0, serde_json::to_vec(&last).unwrap())];
+        let mut enc = Vec::new();
+        encode_ops(&ops, &mut enc);
+        st.put(&LogName { first: txid, last: txid, epoch: 1 }.key(&prefix), &Segment::encode(false, 1, txid, txid, &enc)).unwrap();
+    };
+    write(1, 9_000);
+    let (s, jobs) = api.get("/v1/apps/shop/cron", &bob).await;
+    assert_eq!(s, StatusCode::OK, "{jobs}");
+    assert_eq!(
+        jobs[0],
+        json!({ "name": "cleanup", "schedule": "0 3 * * *", "path": null, "next_run": 9_000, "retry": { "scheduled_at": 1_000, "tries": 2 },
+                "last_run": { "scheduled_at": 1_000, "started_at": 2_000, "took_ms": 30, "attempt": 2, "error": "500 boom" } })
+    );
+    assert_eq!((jobs[1]["path"].as_str(), &jobs[1]["last_run"], &jobs[1]["retry"]), (Some("/report"), &Value::Null, &Value::Null));
+    assert!(jobs[1]["next_run"].as_u64().unwrap() > 1_790_000_000_000, "by its schedule");
+    // Another alarm: the retry it owed is over.
+    write(2, 10_000);
+    let (_, jobs) = api.get("/v1/apps/shop/cron", &bob).await;
+    assert_eq!((jobs[0]["next_run"].as_u64(), &jobs[0]["retry"]), (Some(10_000), &Value::Null));
+
+    assert_eq!(api.get("/v1/apps/shop/cron", &carol).await.0, StatusCode::NOT_FOUND);
 }
 
 #[tokio::test]

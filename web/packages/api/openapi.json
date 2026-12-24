@@ -135,6 +135,55 @@
         ]
       }
     },
+    "/v1/apps/{name}/cron": {
+      "get": {
+        "tags": [
+          "cron"
+        ],
+        "summary": "An app's cron jobs: when each runs next, and how its last run went.",
+        "operationId": "list_cron_jobs",
+        "parameters": [
+          {
+            "name": "name",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "OK",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "array",
+                  "items": {
+                    "$ref": "#/components/schemas/AppCronJob"
+                  }
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "Not found",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "token": []
+          }
+        ]
+      }
+    },
     "/v1/apps/{name}/deploys": {
       "post": {
         "tags": [
@@ -3446,6 +3495,61 @@
           }
         }
       },
+      "AppCronJob": {
+        "type": "object",
+        "description": "A `[[cron]]` job in the live version's settings.",
+        "required": [
+          "name",
+          "schedule"
+        ],
+        "properties": {
+          "last_run": {
+            "oneOf": [
+              {
+                "$ref": "#/components/schemas/CronLastRun",
+                "description": "None if it hasn't run yet, or only on nodes that didn't keep this."
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "name": {
+            "type": "string"
+          },
+          "next_run": {
+            "type": [
+              "integer",
+              "null"
+            ],
+            "format": "int64",
+            "description": "When it runs next, ms since the epoch: by its schedule, a retry, or a\ntime the app asked for. In the past while it runs.",
+            "minimum": 0
+          },
+          "path": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "Where the app's web server takes it; none if its `CronJobs.on`\nhandler does."
+          },
+          "retry": {
+            "oneOf": [
+              {
+                "$ref": "#/components/schemas/CronRetry",
+                "description": "Set while a failed run waits to be tried again."
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "schedule": {
+            "type": "string",
+            "description": "Five fields, in UTC: `0 3 * * *`."
+          }
+        }
+      },
       "AppDto": {
         "type": "object",
         "required": [
@@ -4141,6 +4245,70 @@
           },
           "user": {
             "$ref": "#/components/schemas/UserDto"
+          }
+        }
+      },
+      "CronLastRun": {
+        "type": "object",
+        "description": "The last attempt at a run.",
+        "required": [
+          "scheduled_at",
+          "started_at",
+          "took_ms",
+          "attempt"
+        ],
+        "properties": {
+          "attempt": {
+            "type": "integer",
+            "format": "int32",
+            "description": "1 for the first.",
+            "minimum": 0
+          },
+          "error": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "Why it failed; none if it worked."
+          },
+          "scheduled_at": {
+            "type": "integer",
+            "format": "int64",
+            "description": "The run's own time, ms since the epoch.",
+            "minimum": 0
+          },
+          "started_at": {
+            "type": "integer",
+            "format": "int64",
+            "description": "When this attempt started, ms since the epoch.",
+            "minimum": 0
+          },
+          "took_ms": {
+            "type": "integer",
+            "format": "int64",
+            "description": "How long it took, in ms.",
+            "minimum": 0
+          }
+        }
+      },
+      "CronRetry": {
+        "type": "object",
+        "required": [
+          "scheduled_at",
+          "tries"
+        ],
+        "properties": {
+          "scheduled_at": {
+            "type": "integer",
+            "format": "int64",
+            "description": "The run's own time, ms since the epoch.",
+            "minimum": 0
+          },
+          "tries": {
+            "type": "integer",
+            "format": "int32",
+            "description": "Attempts that failed.",
+            "minimum": 0
           }
         }
       },
@@ -5822,9 +5990,27 @@
         "type": "object",
         "required": [
           "limits",
-          "env"
+          "env",
+          "kv",
+          "durable_objects",
+          "queues",
+          "cron"
         ],
         "properties": {
+          "cron": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            },
+            "description": "Its `[[cron]]` jobs' names."
+          },
+          "durable_objects": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            },
+            "description": "Its `[[durable_objects]]` namespaces' bindings."
+          },
           "env": {
             "type": "array",
             "items": {
@@ -5832,12 +6018,26 @@
             },
             "description": "Names of env variables."
           },
+          "kv": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            },
+            "description": "Its `[[kv]]` stores' bindings."
+          },
           "limits": {
             "type": "array",
             "items": {
               "type": "string"
             },
             "description": "Limits that were set (`memory`, `cpu`, ...)."
+          },
+          "queues": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            },
+            "description": "Its `[[queue]]`s' names."
           }
         }
       },
@@ -6453,6 +6653,10 @@
     {
       "name": "queues",
       "description": "Apps' queues: usage and waiting messages (read-only)"
+    },
+    {
+      "name": "cron",
+      "description": "Apps' cron jobs: next and last runs (read-only)"
     },
     {
       "name": "nodes",

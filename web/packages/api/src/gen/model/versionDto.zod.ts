@@ -18,8 +18,12 @@ export const VersionDto = zod.object({
   "libs": zod.string().nullish().describe('sha256 of its native libraries\' bundle, if it has one.'),
   "live": zod.boolean(),
   "settings": zod.object({
+  "cron": zod.array(zod.string()).describe('Its `[[cron]]` jobs\' names.'),
+  "durable_objects": zod.array(zod.string()).describe('Its `[[durable_objects]]` namespaces\' bindings.'),
   "env": zod.array(zod.string()).describe('Names of env variables.'),
-  "limits": zod.array(zod.string()).describe('Limits that were set (`memory`, `cpu`, ...).')
+  "kv": zod.array(zod.string()).describe('Its `[[kv]]` stores\' bindings.'),
+  "limits": zod.array(zod.string()).describe('Limits that were set (`memory`, `cpu`, ...).'),
+  "queues": zod.array(zod.string()).describe('Its `[[queue]]`s\' names.')
 }),
   "size": zod.int().min(versionDtoSizeMin),
   "spa": zod.boolean().describe('A single-page app: pages no file has get `index.html`.'),

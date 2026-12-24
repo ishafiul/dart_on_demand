@@ -51,6 +51,14 @@ pub struct SettingsSummary {
     pub limits: Vec<String>,
     /// Names of env variables.
     pub env: Vec<String>,
+    /// Its `[[kv]]` stores' bindings.
+    pub kv: Vec<String>,
+    /// Its `[[durable_objects]]` namespaces' bindings.
+    pub durable_objects: Vec<String>,
+    /// Its `[[queue]]`s' names.
+    pub queues: Vec<String>,
+    /// Its `[[cron]]` jobs' names.
+    pub cron: Vec<String>,
 }
 
 impl SettingsSummary {
@@ -61,7 +69,18 @@ impl SettingsSummary {
             Some(toml::Value::Table(e)) => e.keys().cloned().collect(),
             _ => Vec::new(),
         };
-        SettingsSummary { limits, env }
+        let names = |section: &str, key: &str| match t.get(section) {
+            Some(toml::Value::Array(a)) => a.iter().filter_map(|e| e.get(key)?.as_str().map(String::from)).collect(),
+            _ => Vec::new(),
+        };
+        SettingsSummary {
+            limits,
+            env,
+            kv: names("kv", "binding"),
+            durable_objects: names("durable_objects", "binding"),
+            queues: names("queue", "name"),
+            cron: names("cron", "name"),
+        }
     }
 }
 
