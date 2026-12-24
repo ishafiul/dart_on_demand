@@ -10,6 +10,7 @@
 pub mod assets;
 pub mod blob;
 pub mod bucket;
+pub mod cron;
 pub mod envseal;
 pub mod kv;
 pub mod settings;
