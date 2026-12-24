@@ -151,6 +151,8 @@ impl Platform {
                                 kv_http(store, app.to_string(), rest, Some(&allowed), false, req).await
                             } else if path.starts_with("/do/") || path.starts_with("/objects/") {
                                 objects::app_http(&objs, &app, &declared, &path, req).await
+                            } else if let Some(name) = path.strip_prefix("/cron/") {
+                                cron_http(&objs, &app, name, &req).await
                             } else {
                                 error(StatusCode::NOT_FOUND, &format!("no such endpoint: {path}"))
                             };
@@ -161,6 +163,21 @@ impl Platform {
                 });
             }
         })))
+    }
+}
+
+/// `PUT /cron/<job>?at=<ms>`: the app asks for a run at that time (DELETE: for
+/// none).
+async fn cron_http(objs: &Arc<objects::Objects>, app: &str, name: &str, req: &Request<Incoming>) -> Response<Full<Bytes>> {
+    let at = match *req.method() {
+        Method::DELETE => Ok(None),
+        Method::PUT => param(req.uri().query().unwrap_or(""), "at")
+            .and_then(|at| at.and_then(|at| at.parse().ok()).map(Some).ok_or_else(|| KvError::bad("want ?at=<ms since the epoch>"))),
+        _ => return error(StatusCode::METHOD_NOT_ALLOWED, "PUT or DELETE"),
+    };
+    match (decode(name), at) {
+        (Ok(name), Ok(at)) => objects::respond(objs.ask_cron(app, &name, at).await),
+        (Err(e), _) | (_, Err(e)) => error(StatusCode::BAD_REQUEST, &e.msg),
     }
 }
 
