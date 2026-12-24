@@ -28,7 +28,8 @@ use std::collections::HashMap;
 use std::sync::{Arc, Mutex, RwLock};
 use std::time::{Duration, Instant};
 
-use store::kv::{id_from_name, CRON};
+use store::cron::{cell_id, LastRun, Owed, LAST, OWED};
+use store::kv::CRON;
 use store::settings::CronJob;
 
 use super::kv::cell::Cell;
@@ -41,9 +42,7 @@ use nodelog::log::{log, Event};
 pub const MAX_ATTEMPTS: u32 = 6;
 /// Wait after the first failure; doubles after each.
 const BACKOFF_MS: u64 = 4_000;
-/// Where a cell keeps its [`Owed`].
-const OWED: &[u8] = b"owed";
-/// Where it keeps the time the app asked for, in ms.
+/// Where a cell keeps the time the app asked for, in ms.
 const ASKED: &[u8] = b"asked";
 /// An app may change that time once in this long: each change is a write to
 /// the bucket that doesn't count against its limit.
@@ -79,17 +78,6 @@ impl Jobs {
     fn saving(&self, app: &str, id: &str) -> Saving {
         self.saving.lock().unwrap().entry((app.to_string(), id.to_string())).or_default().clone()
     }
-}
-
-/// A failed run to try again.
-#[derive(serde::Serialize, serde::Deserialize)]
-struct Owed {
-    /// The run's own time.
-    at: u64,
-    /// The alarm set for the retry: any other alarm is not this retry.
-    due: u64,
-    /// Times it was tried.
-    tried: u32,
 }
 
 fn owed(cell: &Cell) -> Option<Owed> {
@@ -143,7 +131,7 @@ impl Objects {
     /// `app`'s live version has these jobs: from now on they are due here.
     /// An error means some may not be scheduled: call it again.
     pub async fn set_crons(self: &Arc<Self>, app: &str, jobs: Vec<CronJob>) -> Result<(), String> {
-        let ids: Vec<(String, String)> = jobs.iter().map(|j| (j.name.clone(), id_from_name(CRON, &j.name))).collect();
+        let ids: Vec<(String, String)> = jobs.iter().map(|j| (j.name.clone(), cell_id(&j.name))).collect();
         // Kept when empty: a run left from before must find that its job is gone.
         self.crons.live.write().unwrap().insert(app.to_string(), jobs.into());
         for (name, id) in ids {
@@ -167,7 +155,7 @@ impl Objects {
             return node_error(404, format!("no [[cron]] job {name:?} in the app's settings"));
         }
         let body = serde_json::json!(at).to_string();
-        self.call(app, &target(&id_from_name(CRON, name)), event(ASK, body), false).await
+        self.call(app, &target(&cell_id(name)), event(ASK, body), false).await
     }
 
     /// A job's alarm is due, as far as this node knows: asks the owner to
@@ -195,7 +183,7 @@ impl Objects {
         }
         let Some(jobs) = self.crons.of(app) else { return ObjResp::empty(204) };
         let Some(cell) = self.kv.open_cell(app, &t.cell()) else { return node_error(503, "the job moved; try again") };
-        let job = jobs.iter().find(|j| id_from_name(CRON, &j.name) == t.id).cloned();
+        let job = jobs.iter().find(|j| cell_id(&j.name) == t.id).cloned();
         if event == ARM {
             let Some(job) = job else { return ObjResp::empty(204) };
             let (me, a, id) = (self.clone(), app.to_string(), t.id.clone());
@@ -291,12 +279,18 @@ impl Objects {
         let wanted = asked(&cell) == Some(due);
         let owed = owed(&cell).filter(|o| o.due == due);
         let (at, tried) = owed.as_ref().map_or((due, 0), |o| (o.at, o.tried));
-        let mut retry = None;
+        let (mut retry, mut last) = (None, None);
         let started = now_ms();
         // A version since may have dropped the job, or moved its times.
         if let Some(job) = job.as_ref().filter(|j| owed.is_some() || j.schedule.matches(due) || wanted) {
             let label = format!("cron {}", job.name);
-            match self.deliver_cron(app, job, at, tried).await {
+            let outcome = self.deliver_cron(app, job, at, tried).await;
+            let error = match &outcome {
+                Outcome::Failed { why, .. } => Some(why.clone()),
+                _ => None,
+            };
+            last = Some(LastRun { at, started, took: now_ms().saturating_sub(started), attempt: tried + 1, error });
+            match outcome {
                 Outcome::Ran => {
                     let late = started.saturating_sub(at) / 1000;
                     let late = if tried == 0 && late >= 5 { format!(", {late}s late") } else { String::new() };
@@ -345,6 +339,9 @@ impl Objects {
             if ask != old {
                 ops.push(Op::Delete(ASKED.to_vec()));
             }
+            if let Some(l) = last {
+                ops.push(Op::Put(LAST.to_vec(), 0, serde_json::to_vec(&l).unwrap_or_default()));
+            }
             cell.write_all(ops).map_err(|e| e.msg)?;
             me.alarm_moved(&a, &target(&i), Some(due), alarm)
         })
@@ -384,7 +381,7 @@ impl Objects {
                 let text = String::from_utf8_lossy(&r.body);
                 let said = serde_json::from_str::<serde_json::Value>(&text).ok().and_then(|v| v["error"].as_str().map(str::to_string));
                 let why: String = said.unwrap_or_else(|| text.into_owned()).chars().take(300).collect();
-                failed(format!("{} {}", r.status, why.trim()), r.header(NO_RETRY).is_none())
+                failed(format!("{} {}", r.status, why.trim()).trim_end().to_string(), r.header(NO_RETRY).is_none())
             }
         }
     }
@@ -489,7 +486,7 @@ mod tests {
     }
 
     fn id() -> String {
-        id_from_name(CRON, "job")
+        cell_id("job")
     }
 
     fn cell(o: &Objects) -> Arc<Cell> {
@@ -585,6 +582,8 @@ mod tests {
         assert_eq!(app.runs().len(), MAX_ATTEMPTS as usize);
         assert!(owed(&cell(&a)).is_none());
         assert_eq!(cell(&a).alarm(), Some(next), "given up: back to the schedule");
+        let last = || serde_json::from_slice::<LastRun>(&cell(&a).get(LAST).unwrap().unwrap().value).unwrap();
+        assert_eq!((last().at, last().attempt, last().error.as_deref()), (at, MAX_ATTEMPTS, Some("500")));
 
         // A new run starts counting again.
         app.status.store(200, Ordering::SeqCst);

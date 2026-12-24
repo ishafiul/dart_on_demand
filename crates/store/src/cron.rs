@@ -15,6 +15,47 @@
 //! Each takes `*`, a value, a range `a-b`, a list `a,b` and a step `/n`. As in
 //! crontab, when both day fields are restricted a day matching either runs
 //! it, and a field starting with `*` isn't restricted.
+//!
+//! Also what a job's cell holds (binding [`CRON`](crate::kv::CRON), see
+//! [`crate::kv`]), besides its alarm: the next run. The runtime writes it; the
+//! deploy service reads it to show an app's jobs in the console.
+
+use serde::{Deserialize, Serialize};
+
+/// Where a cell keeps its [`Owed`].
+pub const OWED: &[u8] = b"owed";
+/// Where it keeps its [`LastRun`].
+pub const LAST: &[u8] = b"last";
+
+/// A failed run to try again.
+#[derive(Serialize, Deserialize, Debug, Clone, PartialEq)]
+pub struct Owed {
+    /// The run's own time.
+    pub at: u64,
+    /// The alarm set for the retry: any other alarm is not this retry.
+    pub due: u64,
+    /// Times it was tried.
+    pub tried: u32,
+}
+
+/// The last attempt at a run, times in ms.
+#[derive(Serialize, Deserialize, Debug, Clone, PartialEq)]
+pub struct LastRun {
+    /// The run's own time.
+    pub at: u64,
+    pub started: u64,
+    pub took: u64,
+    /// 1 for the first.
+    pub attempt: u32,
+    /// Why it failed.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub error: Option<String>,
+}
+
+/// The id of the cell of the job called `name`.
+pub fn cell_id(name: &str) -> String {
+    crate::kv::id_from_name(crate::kv::CRON, name)
+}
 
 const MINUTE: i64 = 60_000;
 const DAY: i64 = 1440;
