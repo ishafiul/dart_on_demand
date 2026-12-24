@@ -350,13 +350,18 @@ impl AppService {
         let (path, dir) = (tmp.path().to_path_buf(), self.tmp_dir.clone());
         let checked = tokio::task::spawn_blocking(move || {
             let check = tempfile::Builder::new().prefix("bundle-").tempdir_in(&dir).map_err(|e| format!("{}: {e}", dir.display()))?;
-            Ok(store::assets::unpack_with(&path, &check.path().join("files"), caps))
+            let files = check.path().join("files");
+            Ok(match store::assets::unpack_with(&path, &files, caps) {
+                Ok(p) if caps.what == store::assets::ASSETS.what => store::rules::check(&files).map(|_| p),
+                Ok(p) => Ok(p),
+                Err(e) => Err(e.rsplit_once(": ").map_or(e.as_str(), |(_, why)| why).to_string()),
+            })
         })
         .await
         .map_err(|e| ApiError::Internal(e.to_string()))?
         .map_err(ApiError::Internal)?;
         let files = checked
-            .map_err(|e| ApiError::BadRequest(format!("bad {what}: {}", e.rsplit_once(": ").map_or(e.as_str(), |(_, why)| why))))?
+            .map_err(|e: String| ApiError::BadRequest(format!("bad {what}: {e}")))?
             .files;
         Ok((tmp, files))
     }

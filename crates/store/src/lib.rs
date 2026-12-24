@@ -12,6 +12,7 @@ pub mod blob;
 pub mod bucket;
 pub mod envseal;
 pub mod kv;
+pub mod rules;
 pub mod settings;
 pub mod url;
 

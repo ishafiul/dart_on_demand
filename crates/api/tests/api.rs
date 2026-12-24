@@ -135,6 +135,17 @@ async fn deploy_with_static_files() {
     let (s, e) = put("bob", bob.clone(), junk_sha, junk).await;
     assert_eq!(s, StatusCode::BAD_REQUEST, "{e}");
     assert!(e["error"].as_str().unwrap().starts_with("bad assets"), "{e}");
+    // Rules with a mistake, from a `dod` that doesn't check them itself.
+    let old = tempfile::tempdir().unwrap();
+    let (folder, tar) = (old.path().join("site"), old.path().join("site.tar"));
+    std::fs::create_dir(&folder).unwrap();
+    std::fs::write(folder.join("_redirects"), "/ok /fine\n/a /b 404\n").unwrap();
+    store::assets::pack_with(&folder, &tar, &store::assets::Caps { what: "files", ..store::assets::ASSETS }).unwrap();
+    let bad = std::fs::read(&tar).unwrap();
+    let bad_sha: String = Sha256::digest(&bad).iter().map(|b| format!("{b:02x}")).collect();
+    let (s, e) = put("bob", bob.clone(), bad_sha, bad).await;
+    assert_eq!(s, StatusCode::BAD_REQUEST, "{e}");
+    assert!(e["error"].as_str().unwrap().starts_with("bad assets: _redirects line 2: status"), "{e}");
 
     let path = format!("/v1/teams/bob/assets/{site_sha}");
     assert_eq!(api.get(&path, &bob).await.0, StatusCode::NOT_FOUND);

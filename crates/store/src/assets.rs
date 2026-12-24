@@ -119,6 +119,9 @@ pub fn pack_except(dir: &Path, out: &Path, caps: &Caps, except: &[&str]) -> Resu
     if files.len() > caps.files {
         return Err(format!("{}: {} files, at most {} {} can go in one bundle", dir.display(), files.len(), caps.files, caps.what));
     }
+    if caps.what == ASSETS.what {
+        crate::rules::check(dir)?;
+    }
     let f = File::create(out).map_err(|e| format!("{}: {e}", out.display()))?;
     let mut tar = tar::Builder::new(BufWriter::new(f));
     let mut bytes = 0u64;
