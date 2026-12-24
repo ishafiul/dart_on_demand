@@ -28,13 +28,13 @@ use std::collections::HashMap;
 use std::sync::{Arc, Mutex, RwLock};
 use std::time::{Duration, Instant};
 
-use store::kv::CRON;
+use store::kv::{id_from_name, CRON};
 use store::settings::CronJob;
 
 use super::kv::cell::Cell;
 use super::kv::log::Op;
 use super::kv::{now_ms, MOVED};
-use super::objects::{id_from_name, node_error, ObjReq, ObjResp, Objects, Target};
+use super::objects::{node_error, ObjReq, ObjResp, Objects, Target};
 use nodelog::log::{log, Event};
 
 /// Times one run is tried.

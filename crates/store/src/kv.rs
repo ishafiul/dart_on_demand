@@ -20,6 +20,7 @@
 //! segments may overlap.
 
 use serde::{Deserialize, Serialize};
+use sha2::{Digest, Sha256};
 
 const MAGIC: &[u8; 6] = b"DODKV1";
 const LOG: u8 = b'L';
@@ -296,11 +297,24 @@ pub fn wake_key(app: &str, binding: &str, id: &str, at: u64) -> String {
 pub fn parse_wake(name: &str) -> Option<(String, String, String, u64)> {
     let mut p = name.split('@');
     let (app, binding, id, at) = (p.next()?, p.next()?, p.next()?, p.next()?);
-    let hex_id = id.len() == 64 && id.bytes().all(|b| b.is_ascii_digit() || (b'a'..=b'f').contains(&b));
-    if p.next().is_some() || !crate::valid_name(app) || !(reserved(binding) || crate::settings::valid_binding(binding)) || !hex_id {
+    if p.next().is_some() || !crate::valid_name(app) || !(reserved(binding) || crate::settings::valid_binding(binding)) || !valid_id(id) {
         return None;
     }
     Some((app.into(), binding.into(), id.into(), u64::from_str_radix(at, 16).ok()?))
+}
+
+/// An object's id from its name: the same name reaches the same object from
+/// every node. 64 hex digits.
+pub fn id_from_name(binding: &str, name: &str) -> String {
+    let mut h = Sha256::new();
+    h.update(binding.as_bytes());
+    h.update([0]);
+    h.update(name.as_bytes());
+    h.finalize().iter().map(|b| format!("{b:02x}")).collect()
+}
+
+pub fn valid_id(id: &str) -> bool {
+    id.len() == 64 && id.bytes().all(|b| b.is_ascii_digit() || (b'a'..=b'f').contains(&b))
 }
 
 /// `kv/cells/<app>/<BINDING>/`.

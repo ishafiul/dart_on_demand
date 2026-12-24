@@ -25,13 +25,14 @@ use std::sync::{Arc, Mutex, RwLock};
 use std::time::Duration;
 
 use store::kv::QUEUE;
+use store::queue::{cell_id, key, visible, Msg, Origin, SENT};
 use store::settings::QueueConfig;
 
 use super::alarms::wake_key;
 use super::kv::cell::Cell;
 use super::kv::log::Op;
 use super::kv::{month, now_ms, KvError, MOVED};
-use super::objects::{id_from_name, node_error, ObjReq, ObjResp, Objects, Target};
+use super::objects::{node_error, ObjReq, ObjResp, Objects, Target};
 use nodelog::log::{log, Event};
 
 /// A message's largest JSON, in bytes.
@@ -57,33 +58,10 @@ const MAX_BACKOFF_MS: u64 = 3_600_000;
 /// is tried once more instead.
 const DEAD_RETRY_MS: u64 = 60_000;
 
-const SENT: &[u8] = b"sent";
-
 /// `x-dod-event`s for a queue's cell.
 const SEND: &str = "queue-send";
 const LOOK: &str = "queue-look";
 const ARM: &str = "queue-arm";
-
-#[derive(serde::Serialize, serde::Deserialize, Clone, Debug, PartialEq)]
-struct Msg {
-    id: String,
-    /// When it was sent, ms.
-    sent: u64,
-    /// Failed attempts so far.
-    tries: u32,
-    /// JSON, as the app sent it.
-    body: String,
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    from: Option<From>,
-}
-
-/// Where a dead letter comes from.
-#[derive(serde::Serialize, serde::Deserialize, Clone, Debug, PartialEq)]
-struct From {
-    queue: String,
-    id: String,
-    error: String,
-}
 
 #[derive(serde::Serialize, serde::Deserialize)]
 struct New {
@@ -92,7 +70,7 @@ struct New {
     #[serde(default)]
     delay: f64,
     #[serde(default, skip_serializing_if = "Option::is_none")]
-    from: Option<From>,
+    from: Option<Origin>,
 }
 
 #[derive(serde::Serialize, serde::Deserialize)]
@@ -165,7 +143,7 @@ impl Queues {
     }
 
     fn config(&self, app: &str, id: &str) -> Option<QueueConfig> {
-        self.of(app)?.iter().find(|q| id_from_name(QUEUE, &q.name) == id).cloned()
+        self.of(app)?.iter().find(|q| cell_id(&q.name) == id).cloned()
     }
 
     fn here(&self, app: &str, id: &str) -> Arc<Queue> {
@@ -183,18 +161,10 @@ impl Guard {
     /// What it knows is about this ownership of the cell; else it starts over.
     fn at_epoch(&mut self, cell: &Cell) {
         if self.epoch != cell.epoch() {
-            let sent = cell.get(SENT).ok().flatten().and_then(|e| serde_json::from_slice(&e.value).ok());
+            let sent = cell.get(SENT).ok().flatten().and_then(|e| store::queue::sent(&e.value));
             *self = Guard { epoch: cell.epoch(), at: None, sending: self.sending, sent };
         }
     }
-}
-
-fn key(visible: u64, id: &str) -> Key {
-    format!("m/{visible:016x}/{id}").into_bytes()
-}
-
-fn visible(key: &[u8]) -> Option<u64> {
-    u64::from_str_radix(std::str::from_utf8(key.get(2..18)?).ok()?, 16).ok()
 }
 
 fn put(m: &Msg, visible: u64) -> Op {
@@ -286,7 +256,7 @@ impl Objects {
         let names: Vec<String> = queues.iter().map(|q| q.name.clone()).collect();
         self.queues.live.write().unwrap().insert(app.to_string(), queues.into());
         for name in names {
-            let r = self.call(app, &target(&id_from_name(QUEUE, &name)), event(ARM, vec![]), false).await;
+            let r = self.call(app, &target(&cell_id(&name)), event(ARM, vec![]), false).await;
             if !(200..300).contains(&r.status) {
                 return Err(format!("queue {name}: not ready yet: {}", String::from_utf8_lossy(&r.body)));
             }
@@ -328,7 +298,7 @@ impl Objects {
             Ok(serde_json::to_vec(&s).unwrap_or_default())
         };
         match checked() {
-            Ok(b) => self.call(app, &target(&id_from_name(QUEUE, name)), event(SEND, b), false).await,
+            Ok(b) => self.call(app, &target(&cell_id(name)), event(SEND, b), false).await,
             Err(e) => node_error(e.status, e.msg),
         }
     }
@@ -661,9 +631,9 @@ impl Objects {
         // Into the other queue before out of this one.
         for (k, m, error) in dead {
             if let Some(to) = &cfg.dead_letter {
-                let from = Some(From { queue: cfg.name.clone(), id: m.id.clone(), error });
+                let from = Some(Origin { queue: cfg.name.clone(), id: m.id.clone(), error });
                 let s = Sending { messages: vec![New { body: m.body.clone(), delay: 0.0, from }] };
-                let r = self.call(app, &target(&id_from_name(QUEUE, to)), event(SEND, serde_json::to_vec(&s).unwrap_or_default()), false).await;
+                let r = self.call(app, &target(&cell_id(to)), event(SEND, serde_json::to_vec(&s).unwrap_or_default()), false).await;
                 if !(200..300).contains(&r.status) {
                     log(Event::Warn, app, format!("{label}: a message can't be moved to {to} yet: {}", String::from_utf8_lossy(&r.body)));
                     soonest = soonest.min(now + DEAD_RETRY_MS);
@@ -843,7 +813,7 @@ mod tests {
     }
 
     fn id() -> String {
-        id_from_name(QUEUE, "jobs")
+        cell_id("jobs")
     }
 
     async fn send(o: &Arc<Objects>, bodies: &[&str], delay: f64) -> u16 {
@@ -854,7 +824,7 @@ mod tests {
 
     /// Messages in the cell, once nothing is being handled.
     async fn waiting(o: &Arc<Objects>, queue: &str) -> usize {
-        let id = id_from_name(QUEUE, queue);
+        let id = cell_id(queue);
         let q = o.queues.here("shop", &id);
         for _ in 0..1000 {
             if q.work.lock().unwrap().batches == 0 {
