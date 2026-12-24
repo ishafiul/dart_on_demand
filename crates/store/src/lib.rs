@@ -13,6 +13,7 @@ pub mod bucket;
 pub mod cron;
 pub mod envseal;
 pub mod kv;
+pub mod rules;
 pub mod settings;
 pub mod url;
 
