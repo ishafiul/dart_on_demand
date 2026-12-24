@@ -7,6 +7,7 @@ Every setting is an environment variable. On a server installed with `install.sh
 | `RUNTIME_PORT` | `8080` (on 127.0.0.1 and ::1) |
 | `RUNTIME_LISTEN` | one exact address instead, e.g. `0.0.0.0:8080` |
 | `RUNTIME_PUBLIC_URL` | `http://{app}.localhost:<RUNTIME_PORT>`: where apps are reached from outside, e.g. `https://{app}.dod.run`. Each app gets its own address in `APP_URL`, `APP_HOST`, `APP_PUBLIC_PORT` and `APP_SCHEME` |
+| `RUNTIME_X_APP` | `on` while apps are at `*.localhost`, else `off` (the installer sets `off`): whether a request may name its app with an `x-app` header, and error pages list the apps and say why one failed. Off, the reason is in the app's live logs and the node's log |
 | `RUNTIME_APPS` | `./apps` (when no bucket is set) |
 | `RUNTIME_BUCKET` | none; `s3://<bucket>` (with `S3_ENDPOINT` and `AWS_*` keys), a directory or `file://`: serve apps deployed with `dod` instead of `apps/` |
 | `RUNTIME_DATA` | `./.data/node`: this node's copy of the kv stores and durable objects it owns, and its id |
@@ -18,7 +19,7 @@ Every setting is an environment variable. On a server installed with `install.sh
 | `RUNTIME_MAX_COPIES` | half the cores (at least 1, at most 16): how many copies of one busy app may run; an app can set its own `max_copies` (see [Busy apps](isolation.md#busy-apps-more-copies)) |
 | `RUNTIME_EXTRA_COPIES` | the cores minus 2: how many copies beyond their first all apps together may run, so busy apps leave CPU for the node and each other |
 | `RUNTIME_MAX_IN_FLIGHT` | 1000: requests one copy of an app works on at once; more get 503 with `Retry-After: 1` (WebSockets don't count); an app can set its own `max_in_flight` (see [Too many requests](isolation.md#too-many-requests)) |
-| `RUNTIME_PG_*` | the Postgres pool: `ALLOW_PRIVATE`, `MAX_CONNECTIONS`, `IDLE`, `WAIT`, `LISTEN` (see [Postgres](postgres.md#settings)) |
+| `RUNTIME_PG_*` | the Postgres pool: `ALLOW_PRIVATE`, `MAX_CONNECTIONS`, `IDLE`, `WAIT`, `LISTEN`, `CA_DIR` (see [Postgres](postgres.md#settings)) |
 | `RUNTIME_APPS_FIREWALL` | none: a file the apps firewall writes the node's pid to; set, the node starts no app until it has (the installer sets `/run/dod-node/firewall`) |
 | `RUNTIME_APPS_LOCAL_PORTS` | none: ports on this machine apps may reach through the firewall, like `6379,9000` (read by the firewall script) |
 | `RUNTIME_APPS_MEMORY` | `75%` of the machine's memory; or a size like `6GB`, or `none`: how much all apps together may use. Over it, idle apps stop before their timeout, the least recently used first |

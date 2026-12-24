@@ -67,7 +67,13 @@
 #                         RustFS: http://<host>:9000, R2: https://<account>.r2.cloudflarestorage.com
 #   --s3-region REGION    [DOD_S3_REGION], default us-east-1 (R2: auto)
 #   --join URL            join the deploy service at URL as a node [DOD_JOIN]
+#                         On a machine that joined already, it gets the
+#                         bucket's settings again (after its keys changed)
 #   --token TOKEN         this node's token, from the Fleet page [DOD_NODE_TOKEN]
+#                         (not needed to join again)
+#   --allow-http          join over plain HTTP: the bucket's keys and app
+#                         secrets travel unencrypted, so only on a private
+#                         network [DOD_ALLOW_HTTP=1]
 #
 #   --version TAG         install this release, like v0.4.0 [DOD_VERSION],
 #                         default: the latest one
@@ -117,6 +123,7 @@ S3_REGION_OPT="${DOD_S3_REGION:-us-east-1}"
 S3_KEY_ID="${DOD_S3_ACCESS_KEY_ID:-}"
 S3_SECRET="${DOD_S3_SECRET_ACCESS_KEY:-}"
 JOIN_TOKEN="${DOD_NODE_TOKEN:-}"
+ALLOW_HTTP="${DOD_ALLOW_HTTP:-0}"
 SRC_DIR=""
 UNINSTALL=0
 PURGE=0
@@ -162,6 +169,7 @@ while [[ $# -gt 0 ]]; do
     --s3-region) S3_REGION_OPT="${2:?}"; shift 2 ;;
     --join) JOIN="${2:?}"; shift 2 ;;
     --token) JOIN_TOKEN="${2:?}"; shift 2 ;;
+    --allow-http) ALLOW_HTTP=1; shift ;;
     --uninstall) UNINSTALL=1; shift ;;
     --purge) PURGE=1; shift ;;
     -h|--help)
@@ -204,8 +212,16 @@ if [[ -n "$BUCKET" ]]; then
 fi
 if [[ -n "$JOIN" ]]; then
   [[ "$JOIN" == http://* || "$JOIN" == https://* ]] || die "--join wants the deploy service's address, like https://deploy.example.com"
-  [[ "$JOIN_TOKEN" == dodn_* ]] || die "--join needs --token dodn_...: add the node on the console's Fleet page to get both"
   JOIN="${JOIN%/}"
+  if [[ -f "$ETC/dod.env" ]]; then
+    ! grep -q '^API_ADDR=' "$ETC/dod.env" || die "this machine runs the deploy service itself, so it can't join another one"
+    [[ -n "$JOIN_TOKEN" ]] || JOIN_TOKEN="$(sed -n 's/^RUNTIME_NODE_TOKEN=//p' "$ETC/node.env" 2>/dev/null | tail -1)"
+  fi
+  if [[ "$JOIN" == http://* && "$ALLOW_HTTP" != 1 && ! "$JOIN" =~ ^http://(localhost|127\.0\.0\.1)(:|/|$) ]]; then
+    die "$JOIN is plain HTTP: this machine would get the bucket's keys and app secrets unencrypted.
+  Set the console's domain first (under Domains) and use the https:// address, or add --allow-http on a private network"
+  fi
+  [[ "$JOIN_TOKEN" == dodn_* ]] || die "--join needs --token dodn_...: add the node on the console's Fleet page to get both"
 fi
 
 # Caddy in front (ports 80 and 443, certificates), or a proxy of your own.
@@ -460,7 +476,7 @@ elif [[ -n "$BUCKET" ]]; then
     die "can't use $BUCKET: check the endpoint and keys (nothing was set up; run this again to retry)"
 fi
 
-if [[ -n "$JOIN" && ! -f "$ETC/dod.env" ]]; then
+if [[ -n "$JOIN" ]]; then
   say "Getting the shared bucket's settings from $JOIN"
   resp="$(curl -sS --max-time 20 -w '\n%{http_code}' -H "authorization: Bearer $JOIN_TOKEN" "$JOIN/v1/node/config")" ||
     die "can't reach $JOIN"
@@ -475,17 +491,33 @@ if [[ -n "$JOIN" && ! -f "$ETC/dod.env" ]]; then
   bucket="$(field bucket)"
   [[ "$bucket" == s3://* ]] || die "no shared bucket in $JOIN's answer: $body"
   APPS_URL="${APPS_URL:-$(field apps_url)}"
+  shared_settings() {
+    echo "RUNTIME_BUCKET=$(quoted "$bucket")"
+    echo "S3_ENDPOINT=$(quoted "$(field s3_endpoint)")"
+    echo "AWS_REGION=$(quoted "$(field s3_region)")"
+    echo "AWS_ACCESS_KEY_ID=$(quoted "$(field s3_access_key_id)")"
+    echo "AWS_SECRET_ACCESS_KEY=$(quoted "$(field s3_secret_access_key)")"
+  }
+fi
+
+if [[ -n "$JOIN" && -f "$ETC/dod.env" ]]; then
+  say "Updating the shared bucket's settings in $ETC/dod.env"
+  settings="$(shared_settings)" || exit 1
+  tmp="$(mktemp "$ETC/.dod.env.XXXXXX")"
+  grep -vE '^(RUNTIME_BUCKET|S3_ENDPOINT|AWS_REGION|AWS_ACCESS_KEY_ID|AWS_SECRET_ACCESS_KEY|RUNTIME_API)=' "$ETC/dod.env" > "$tmp" || true
+  printf '%s\nRUNTIME_API=%s\n' "$settings" "$JOIN" >> "$tmp"
+  chown root:"$SERVICE_USER" "$tmp"
+  chmod 640 "$tmp"
+  mv "$tmp" "$ETC/dod.env"
+elif [[ -n "$JOIN" ]]; then
+  settings="$(shared_settings)" || exit 1
   say "Writing $ETC/dod.env"
   {
     echo "# Dart on Demand settings for this node, which joined $JOIN."
     echo "# Edit, then: systemctl restart dod-node"
     echo
     echo "# The shared bucket, from the deploy service."
-    echo "RUNTIME_BUCKET=$(quoted "$bucket")"
-    echo "S3_ENDPOINT=$(quoted "$(field s3_endpoint)")"
-    echo "AWS_REGION=$(quoted "$(field s3_region)")"
-    echo "AWS_ACCESS_KEY_ID=$(quoted "$(field s3_access_key_id)")"
-    echo "AWS_SECRET_ACCESS_KEY=$(quoted "$(field s3_secret_access_key)")"
+    echo "$settings"
     echo
     echo "# The node that runs apps."
     if [[ "$LISTEN" == 127.0.0.1 ]]; then echo "RUNTIME_PORT=$NODE_PORT"; else echo "RUNTIME_LISTEN=$LISTEN:$NODE_PORT"; fi
@@ -499,11 +531,6 @@ if [[ -n "$JOIN" && ! -f "$ETC/dod.env" ]]; then
   } > "$ETC/dod.env"
   chown root:"$SERVICE_USER" "$ETC/dod.env"
   chmod 640 "$ETC/dod.env"
-  umask 027
-  echo "RUNTIME_NODE_TOKEN=$JOIN_TOKEN" > "$ETC/node.env"
-  umask 022
-  chown root:"$SERVICE_USER" "$ETC/node.env"
-  chmod 640 "$ETC/node.env"
 elif [[ ! -f "$ETC/dod.env" ]]; then
   host="$LISTEN"
   if [[ "$LISTEN" == 0.0.0.0 ]]; then
@@ -574,6 +601,14 @@ else
   [[ -z "$PUBLIC_URL$APPS_URL" ]] || warn "--public-url and --apps-url only apply to a first install; edit $ETC/dod.env to change them"
 fi
 
+if [[ -n "$JOIN" ]]; then
+  umask 027
+  echo "RUNTIME_NODE_TOKEN=$JOIN_TOKEN" > "$ETC/node.env"
+  umask 022
+  chown root:"$SERVICE_USER" "$ETC/node.env"
+  chmod 640 "$ETC/node.env"
+fi
+
 # Settings added by later versions of this script: written once, then yours.
 env_default() { # NAME VALUE COMMENT
   grep -q "^$1=" "$ETC/dod.env" || printf '\n# %s\n%s=%s\n' "$3" "$1" "$2" >> "$ETC/dod.env"
@@ -582,6 +617,8 @@ env_default RUNTIME_PG_LISTEN "127.0.0.1:$PG_PORT" "The node's Postgres pool, fo
 env_default RUNTIME_APPS_FIREWALL /run/dod-node/firewall \
   "Apps start only once the firewall blocks this machine's own services and cloud metadata for them ($FIREWALL)."
 
+env_default RUNTIME_X_APP off \
+  "Requests choose their app by address only, not with an x-app header, and error pages don't list the apps."
 env_default RUNTIME_UPDATE_FILE "$DATA/node/update-request" \
   "The console's Fleet page updates this machine: the node writes the release here, and dod-update.path installs it."
 
@@ -605,6 +642,7 @@ cat > /usr/local/bin/dod-server <<EOF
 # The deploy service's server commands, with the installed settings, as the
 # $SERVICE_USER user:
 #   dod-server bucket move s3://<bucket>   move the apps to an S3 bucket (RustFS, R2, S3)
+#   dod-server bucket keys                 use new S3 keys for the bucket
 #   dod-server node add <name>             a node token (the console's Fleet page does it too)
 #   dod-server --help
 set -euo pipefail
@@ -659,6 +697,22 @@ if [[ "${1:-}" == bucket && "${2:-}" == move ]]; then
   set_setting AWS_SECRET_ACCESS_KEY "$TO_AWS_SECRET_ACCESS_KEY"
   echo "Apps are now in $to (settings: $ETC/dod.env). Other machines can join from the console's Fleet page."
   echo "The old copy stays in $old: delete it once everything works."
+  exit 0
+fi
+if [[ "${1:-}" == bucket && "${2:-}" == keys ]]; then
+  [[ "$RUNTIME_BUCKET" == s3://* ]] || { echo "the apps are in $RUNTIME_BUCKET, a folder: it has no keys" >&2; exit 2; }
+  ask TO_AWS_ACCESS_KEY_ID "New access key ID for $RUNTIME_BUCKET" ""
+  ask TO_AWS_SECRET_ACCESS_KEY "New secret access key" "" secret
+  # Checked before anything changes; exported, so they never show in the process list.
+  ( export AWS_ACCESS_KEY_ID="$TO_AWS_ACCESS_KEY_ID" AWS_SECRET_ACCESS_KEY="$TO_AWS_SECRET_ACCESS_KEY"
+    runuser -p -u "$SERVICE_USER" -- "$PREFIX/current/bin/api" bucket check "$RUNTIME_BUCKET" ) ||
+    { echo "these keys don't work for $RUNTIME_BUCKET: nothing was changed" >&2; exit 1; }
+  set_setting AWS_ACCESS_KEY_ID "$TO_AWS_ACCESS_KEY_ID"
+  set_setting AWS_SECRET_ACCESS_KEY "$TO_AWS_SECRET_ACCESS_KEY"
+  systemctl restart dod-api dod-node
+  echo "This server uses the new keys. On each machine that joined, as root:"
+  echo "  curl -fsSL https://raw.githubusercontent.com/ishafiul/dart_on_demand/main/install.sh | sudo bash -s -- --join <this server's https:// address>"
+  echo "Then delete the old keys at your storage provider: until you do, they still work."
   exit 0
 fi
 exec runuser -u "$SERVICE_USER" -- "$PREFIX/current/bin/api" "$@"

@@ -41,7 +41,9 @@ curl hello.localhost:8080/some/path                 # Host subdomain
 curl -H 'x-app: hello' 127.0.0.1:8080/path    # header (takes priority)
 ```
 
-An unknown name returns 404 with the list of available apps. You can drop a new `.aot` into `apps/` while the runtime runs.
+The header only counts on a node for local use, whose apps are at `*.localhost` (or with `RUNTIME_X_APP=on`): on a server, apps are chosen by address alone.
+
+An unknown name returns 404 with the list of available apps (on a server, without the list). You can drop a new `.aot` into `apps/` while the runtime runs.
 
 Test CPU and memory with the `busy` app: `curl 'busy.localhost:8080/?ms=3000&mb=50'` (burns CPU for 3 s, holds 50 MB).
 
