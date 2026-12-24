@@ -65,7 +65,7 @@ impl Schedule {
         }
         let mut bits = [0u64; 5];
         for (i, f) in FIELDS.iter().enumerate() {
-            bits[i] = field(parts[i], f).map_err(&fail)?;
+            bits[i] = field(parts[i], f).map_err(fail)?;
         }
         let s = Schedule {
             minutes: bits[0],
