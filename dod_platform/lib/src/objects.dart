@@ -5,6 +5,8 @@ import 'dart:io';
 import 'dart:math';
 import 'dart:typed_data';
 
+import 'cron.dart' show handleCron;
+
 /// Makes a durable object. Its constructor runs at each activation: the
 /// first request after the app started, or after the object moved.
 typedef DurableObjectFactory = DurableObject Function(DurableObjectState state);
@@ -533,13 +535,22 @@ abstract final class DurableObjects {
   }
 }
 
+/// Starts listening for what the node sends (cron runs), if a node runs this
+/// app; false if none does.
+bool serveNodeEvents() {
+  if (!_onNode) return false;
+  _Runtime.current.registered();
+  return true;
+}
+
+bool get _onNode =>
+    (Platform.environment['DOD_PLATFORM_SOCKET'] ?? '').isNotEmpty && (Platform.environment['DOD_OBJECT_SOCKET'] ?? '').isNotEmpty;
+
 /// Where objects run: the node (on DOD), or this process (`dart run`, tests).
 abstract class _Runtime {
   static final _Runtime current = () {
-    final platform = Platform.environment['DOD_PLATFORM_SOCKET'];
-    final objects = Platform.environment['DOD_OBJECT_SOCKET'];
-    if (platform != null && platform.isNotEmpty && objects != null && objects.isNotEmpty) {
-      return _NodeRuntime(platform, objects);
+    if (_onNode) {
+      return _NodeRuntime(Platform.environment['DOD_PLATFORM_SOCKET']!, Platform.environment['DOD_OBJECT_SOCKET']!);
     }
     stderr.writeln('dod_platform: not run by DOD, so durable objects run in this process with '
         'storage in memory (fine for local development)');
@@ -776,6 +787,7 @@ class _NodeRuntime extends _Runtime {
     }
 
     try {
+      if (r.headers.value('x-dod-event') == 'cron') return await handleCron(r);
       final binding = r.headers.value('x-dod-object-binding') ?? '';
       final id = r.headers.value('x-dod-object-id') ?? '';
       final epoch = r.headers.value('x-dod-object-epoch') ?? '';
