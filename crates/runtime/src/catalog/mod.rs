@@ -14,6 +14,7 @@ mod dir;
 
 use std::collections::BTreeMap;
 use std::path::PathBuf;
+use std::sync::Arc;
 
 pub use bucket::BucketCatalog;
 pub use dir::DirCatalog;
@@ -69,6 +70,14 @@ pub struct Site {
     pub only: bool,
 }
 
+/// A bundle of static files on local disk.
+#[derive(Clone, Debug)]
+pub struct Files {
+    pub dir: PathBuf,
+    /// Its `_headers` and `_redirects`.
+    pub rules: Arc<store::rules::Rules>,
+}
+
 /// What the catalog currently says about an app, without loading it.
 #[derive(Debug, PartialEq, Eq)]
 pub enum Revision {
@@ -120,12 +129,12 @@ pub trait Catalog: Send + Sync {
     }
     /// Where static files `id` are on local disk, if they're there already
     /// (cheap: no disk access).
-    fn assets_ready(&self, _id: &str) -> Option<PathBuf> {
+    fn assets_ready(&self, _id: &str) -> Option<Files> {
         None
     }
     /// Downloads and unpacks static files `id`, if needed. Blocks: callers
     /// on the async runtime use `spawn_blocking`.
-    fn fetch_assets(&self, id: &str) -> Result<PathBuf, String> {
+    fn fetch_assets(&self, id: &str) -> Result<Files, String> {
         Err(format!("assets {id}: this catalog has none"))
     }
 }

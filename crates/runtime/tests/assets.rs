@@ -183,3 +183,53 @@ fn serves_static_sites_and_single_page_apps() {
     assert_eq!(api.status().as_u16(), 502, "the app is asked (and can't start)");
     let _ = std::fs::remove_dir_all(&dir);
 }
+
+#[test]
+fn applies_headers_and_redirects_without_starting_the_app() {
+    // Given a static site and an app that can't start, both with rules
+    let dir = std::env::temp_dir().join(format!("runtime-rules-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&dir);
+    std::fs::create_dir_all(&dir).unwrap();
+    let headers = "/*\n  X-Frame-Options: DENY\n  X-Tag: a\n/static/*\n  Cache-Control: public, max-age=31536000, immutable\n  X-Tag: b\n  ! X-Content-Type-Options\n";
+    let redirects = "/old/* /docs/:splat 301\n/api/v1/* https://api.example.com/:splat 308\n/shown /docs/ 200\n/bare /docs 200\n";
+    let files = [
+        ("index.html", "<h1>home</h1>"),
+        ("static/app.js", "app()"),
+        ("docs/index.html", "<h1>docs</h1>"),
+        ("_headers", headers),
+        ("_redirects", redirects),
+    ];
+    deploy_site(&dir, "blog", &files, "", false);
+    deploy_site(&dir, "full", &files, "", true);
+    let (_node, base) = start(&dir);
+    let a = agent();
+    let get = |app: &str, path: &str| a.get(format!("{base}{path}")).header("x-app", app).call().unwrap();
+    let h = |r: &ureq::http::Response<ureq::Body>, n: &str| r.headers().get(n).map(|v| v.to_str().unwrap().to_string());
+
+    for app in ["blog", "full"] {
+        // Headers: replaced, joined and removed; the same on a 304
+        let r = get(app, "/static/app.js");
+        assert_eq!(h(&r, "cache-control").as_deref(), Some("public, max-age=31536000, immutable"));
+        assert_eq!((h(&r, "x-tag").as_deref(), h(&r, "x-content-type-options")), (Some("a, b"), None));
+        assert_eq!(h(&r, "content-type").as_deref(), Some("text/javascript; charset=utf-8"));
+        let etag = h(&r, "etag").unwrap();
+        let r = a.get(format!("{base}/static/app.js")).header("x-app", app).header("if-none-match", &etag).call().unwrap();
+        assert_eq!((r.status().as_u16(), h(&r, "x-tag").as_deref()), (304, Some("a, b")));
+        assert_eq!(h(&get(app, "/"), "cache-control").as_deref(), Some("public, max-age=0, must-revalidate"));
+
+        // Redirects, for other methods too, and another page at an address
+        let r = get(app, "/old/a?x=1");
+        assert_eq!((r.status().as_u16(), h(&r, "location").as_deref()), (301, Some("/docs/a?x=1")));
+        let r = a.post(format!("{base}/api/v1/pay")).header("x-app", app).send("x").unwrap();
+        assert_eq!((r.status().as_u16(), h(&r, "location").as_deref()), (308, Some("https://api.example.com/pay")));
+        assert_eq!(get(app, "/shown").body_mut().read_to_string().unwrap(), "<h1>docs</h1>");
+        assert_eq!(h(&get(app, "/bare"), "location").as_deref(), Some("/docs/"));
+    }
+    // The rules themselves aren't served, and a missing file isn't kept for a year
+    let r = get("blog", "/_headers");
+    assert_eq!((r.status().as_u16(), h(&r, "x-frame-options").as_deref()), (404, Some("DENY")));
+    assert_eq!(get("full", "/_redirects").status().as_u16(), 502, "the app is asked");
+    let r = get("blog", "/static/gone.js");
+    assert_eq!((r.status().as_u16(), h(&r, "cache-control")), (404, None));
+    let _ = std::fs::remove_dir_all(&dir);
+}

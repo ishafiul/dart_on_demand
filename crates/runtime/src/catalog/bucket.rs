@@ -26,7 +26,7 @@ use store::envseal::EnvKey;
 use store::settings::parse_settings;
 
 use super::secrets::SecretsClient;
-use super::{AppSpec, Catalog, Limits, Removals, Revision, Site};
+use super::{AppSpec, Catalog, Files, Limits, Removals, Revision, Site};
 use crate::telemetry::log::{log, Event};
 
 /// The node's view of a bucket.
@@ -50,7 +50,7 @@ pub struct BucketCatalog {
     /// The whole bucket was read at least once.
     loaded: std::sync::atomic::AtomicBool,
     /// Static files unpacked on disk, by id: requests check this, not the disk.
-    assets_ready: RwLock<std::collections::HashSet<String>>,
+    assets_ready: RwLock<HashMap<String, Files>>,
     /// One download of each bundle at a time.
     assets_fetching: std::sync::Mutex<()>,
     /// One set-up of a build with native libraries at a time.
@@ -360,7 +360,7 @@ impl BucketCatalog {
             .read()
             .unwrap()
             .iter()
-            .filter(|(_, m)| !m.assets.is_empty() && !self.assets_ready.read().unwrap().contains(&m.assets))
+            .filter(|(_, m)| !m.assets.is_empty() && !self.assets_ready.read().unwrap().contains_key(&m.assets))
             .map(|(a, m)| (a.clone(), m.clone()))
             .collect();
         for (app, m) in assets {
@@ -572,6 +572,23 @@ impl BucketCatalog {
     }
 }
 
+impl BucketCatalog {
+    /// Static files `id` are in `dir`: reads their rules, once.
+    fn files_ready(&self, id: &str, dir: PathBuf) -> Files {
+        if let Some(f) = self.assets_ready.read().unwrap().get(id) {
+            return f.clone();
+        }
+        let (rules, problems) = store::rules::Rules::read(&dir);
+        for p in problems {
+            // Deployed before deploys checked them.
+            log(Event::Warn, "-", format!("static files {}: {p}; left out", &id[..12]));
+        }
+        let files = Files { dir, rules: Arc::new(rules) };
+        self.assets_ready.write().unwrap().insert(id.to_string(), files.clone());
+        files
+    }
+}
+
 impl Catalog for BucketCatalog {
     fn site(&self, name: &str) -> Option<Site> {
         let index = self.index.read().unwrap();
@@ -579,19 +596,18 @@ impl Catalog for BucketCatalog {
         Some(Site { assets: m.assets.clone(), spa: m.spa, only: m.is_static() })
     }
 
-    fn assets_ready(&self, id: &str) -> Option<PathBuf> {
-        self.assets_ready.read().unwrap().contains(id).then(|| self.assets_dir(id))
+    fn assets_ready(&self, id: &str) -> Option<Files> {
+        self.assets_ready.read().unwrap().get(id).cloned()
     }
 
-    fn fetch_assets(&self, id: &str) -> Result<PathBuf, String> {
+    fn fetch_assets(&self, id: &str) -> Result<Files, String> {
         if !store::bucket::is_sha256(id) {
             return Err(format!("bad static files id {id:?}"));
         }
         let _one = self.assets_fetching.lock().unwrap();
         let dir = self.assets_dir(id);
         if dir.is_dir() {
-            self.assets_ready.write().unwrap().insert(id.to_string());
-            return Ok(dir);
+            return Ok(self.files_ready(id, dir));
         }
         let root = self.cache.join("assets");
         std::fs::create_dir_all(&root).map_err(|e| format!("{}: {e}", root.display()))?;
@@ -613,8 +629,7 @@ impl Catalog for BucketCatalog {
             let _ = std::fs::remove_dir_all(&tmp);
         }
         result?;
-        self.assets_ready.write().unwrap().insert(id.to_string());
-        Ok(dir)
+        Ok(self.files_ready(id, dir))
     }
 
     fn exists(&self, name: &str) -> bool {
@@ -790,11 +805,11 @@ mod tests {
 
         assert_eq!(c.site("shop").map(|s| s.assets), Some(sha.clone()));
         assert_eq!(c.site("nope"), None);
-        assert_eq!(c.assets_ready(&sha), None, "not downloaded yet");
+        assert!(c.assets_ready(&sha).is_none(), "not downloaded yet");
         c.prefetch();
-        let dir = c.assets_ready(&sha).expect("ready after prefetch");
+        let dir = c.assets_ready(&sha).expect("ready after prefetch").dir;
         assert_eq!(std::fs::read_to_string(dir.join("css/site.css")).unwrap(), "body{}");
-        assert_eq!(c.fetch_assets(&sha).unwrap(), dir, "already there: no download");
+        assert_eq!(c.fetch_assets(&sha).unwrap().dir, dir, "already there: no download");
 
         // A new version without them: kept a week, then removed.
         std::thread::sleep(std::time::Duration::from_millis(1100));
