@@ -85,7 +85,7 @@ A test on one machine, with the database in Docker: the first connection took 65
 ## Security
 
 - **The password stays in the node.** The app gets a socket in its own private folder, which no other app can reach; that's how the node knows who's connecting. Over TCP, the password in `DB_PASSWORD` is random and only identifies the app to the node.
-- **TLS to the database checks the certificate** by default (public CAs). For a private CA, as with AWS RDS, add `sslrootcert=/path/on/the/node.pem` to the URL. `sslmode=require` encrypts without checking. `sslmode=disable` doesn't encrypt, for a database on a private network. `prefer` and `allow` are refused, since the node never quietly falls back to no encryption.
+- **TLS to the database checks the certificate** by default (public CAs). For a private CA, as with AWS RDS, the server's admin puts its certificate file in `/etc/dod/ca` on every node (readable by the `dod` user), and the URL names it: `sslrootcert=rds.pem`. Files elsewhere are refused, since the node reads them as itself. `sslmode=require` encrypts without checking. `sslmode=disable` doesn't encrypt, for a database on a private network. `prefer` and `allow` are refused, since the node never quietly falls back to no encryption.
 - **The login is bound to the TLS connection** when the database offers it (SCRAM-SHA-256-PLUS with `tls-server-end-point`, as libpq does): the node proves it logged in over the same connection whose certificate it saw, so a man in the middle with another certificate can't relay the login, even with `sslmode=require`. `channel_binding=require` makes it a must: the login fails if the database can't bind it, or lets the node in without SCRAM. `channel_binding=disable` turns it off; the default is `prefer`.
 - **Only safe addresses.** The node resolves the database's host itself and refuses link-local and cloud metadata addresses (`169.254.169.254`), always. It also refuses private and loopback addresses (`10.x`, `192.168.x`, `127.0.0.1`, ...) unless `RUNTIME_PG_ALLOW_PRIVATE=true`. Without this, an app with `network = false` could reach the machine's private network through its "database".
 - **One app can't use up the database:** `max_connections` caps its connections on each node.
@@ -99,6 +99,7 @@ A test on one machine, with the database in Docker: the first connection took 65
 | `RUNTIME_PG_MAX_CONNECTIONS` | 10 | connections per app and database on one node, unless the binding sets `max_connections` |
 | `RUNTIME_PG_IDLE` | 300 s | idle connections close after this long |
 | `RUNTIME_PG_WAIT` | 10 s | how long a connection waits when all are in use |
+| `RUNTIME_PG_CA_DIR` | `/etc/dod/ca` | the folder of CA files that `sslrootcert` in a database's URL may name |
 | `RUNTIME_PG_LISTEN` | `127.0.0.1:0` (a free port; the installer sets `127.0.0.1:8090`, which the apps firewall lets apps reach) | the loopback port for clients without Unix sockets; `off` for none |
 
 Not yet: transaction pooling (one connection serving many apps' connections between transactions), MySQL, and caching query results.

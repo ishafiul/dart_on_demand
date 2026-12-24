@@ -31,6 +31,7 @@ fn config() -> PgConfig {
         max_connections: 10,
         idle: Duration::from_secs(300),
         wait: Duration::from_millis(500),
+        ca_dir: "/etc/dod/ca".into(),
     }
 }
 
