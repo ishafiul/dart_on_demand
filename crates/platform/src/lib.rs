@@ -41,6 +41,16 @@ use tokio::task::JoinHandle;
 use nodelog::log::{cont, log, Event};
 use kv::{Action, Kv, KvConfig, KvError, Outcome};
 
+/// The message in an `{"error": "..."}` answer, if it is one. Reads that one
+/// field and skips the rest, since an app can answer anything.
+pub(crate) fn error_in(body: &[u8]) -> Option<String> {
+    #[derive(serde::Deserialize)]
+    struct ErrorBody {
+        error: String,
+    }
+    serde_json::from_slice::<ErrorBody>(body).ok().map(|b| b.error)
+}
+
 /// The node's storage, shared by every app's socket.
 pub struct Platform {
     pub kv: Arc<Kv>,
@@ -345,4 +355,17 @@ fn json(status: StatusCode, v: &impl serde::Serialize) -> Response<Full<Bytes>> 
         .header("content-type", "application/json")
         .body(Full::new(Bytes::from(serde_json::to_vec(v).unwrap_or_default())))
         .unwrap()
+}
+
+#[cfg(test)]
+mod error_tests {
+    use super::error_in;
+
+    #[test]
+    fn reads_only_the_error_message() {
+        assert_eq!(error_in(br#"{"error":"no room","more":[{"a":1}]}"#).as_deref(), Some("no room"));
+        for other in [&b"boom"[..], b"", b"[]", br#"{"error":5}"#, br#"{"message":"x"}"#] {
+            assert_eq!(error_in(other), None);
+        }
+    }
 }

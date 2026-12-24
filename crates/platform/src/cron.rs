@@ -379,8 +379,7 @@ impl Objects {
             Ok(Ok(r)) if (200..300).contains(&r.status) => Outcome::Ran,
             Ok(Ok(r)) => {
                 let text = String::from_utf8_lossy(&r.body);
-                let said = serde_json::from_str::<serde_json::Value>(&text).ok().and_then(|v| v["error"].as_str().map(str::to_string));
-                let why: String = said.unwrap_or_else(|| text.into_owned()).chars().take(300).collect();
+                let why: String = crate::error_in(&r.body).unwrap_or_else(|| text.into_owned()).chars().take(300).collect();
                 failed(format!("{} {}", r.status, why.trim()).trim_end().to_string(), r.header(NO_RETRY).is_none())
             }
         }

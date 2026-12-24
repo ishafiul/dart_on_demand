@@ -93,9 +93,7 @@ impl Client {
                 .map(Outcome::Page)
                 .map_err(|e| KvError::internal(format!("node at {addr}: bad list: {e}"))),
             _ => {
-                let msg = serde_json::from_slice::<serde_json::Value>(&body)
-                    .ok()
-                    .and_then(|v| v["error"].as_str().map(str::to_string))
+                let msg = crate::error_in(&body)
                     .unwrap_or_else(|| String::from_utf8_lossy(&body).into_owned());
                 Err(KvError { status, msg })
             }
