@@ -1,8 +1,9 @@
 import { useState } from "react"
 import { useQueryClient } from "@tanstack/react-query"
-import { createFileRoute } from "@tanstack/react-router"
+import { createFileRoute, useNavigate } from "@tanstack/react-router"
+import { useGetApp, useRemove } from "@workspace/api/endpoints/apps"
 import { useChangeEnv, useListEnv } from "@workspace/api/endpoints/env"
-import { Alert, AlertDescription } from "@workspace/ui/components/alert"
+import { Alert, AlertDescription, AlertTitle } from "@workspace/ui/components/alert"
 import {
   AlertDialog,
   AlertDialogAction,
@@ -41,21 +42,95 @@ import {
   TableHeader,
   TableRow,
 } from "@workspace/ui/components/table"
-import { Lock, Plus } from "lucide-react"
+import { CircleCheck, Lock, Plus, Undo2 } from "lucide-react"
 
 import { ApiErrorAlert } from "@/components/api-error"
+import { RollbackDialog } from "@/components/console/rollback-dialog"
 import { ago } from "@/lib/format"
 
-export const Route = createFileRoute("/console/apps/$name/env")({
-  component: Env,
+export const Route = createFileRoute("/console/apps/$name/settings")({
+  component: Settings,
 })
+
+function Settings() {
+  const { name } = Route.useParams()
+  const app = useGetApp(name)
+  const [rolledBack, setRolledBack] = useState<string>()
+  return (
+    <div className="flex flex-col gap-10">
+      <Env />
+      <section className="flex flex-col gap-4">
+        <h2 className="font-heading text-lg font-semibold">Live version</h2>
+        {rolledBack && (
+          <Alert>
+            <CircleCheck />
+            <AlertTitle>Rolled back</AlertTitle>
+            <AlertDescription>
+              Version {rolledBack} is live again. It took over once requests in flight finished.
+            </AlertDescription>
+          </Alert>
+        )}
+        <Card>
+          <CardContent>
+            <div className="flex flex-col gap-6">
+              <Action
+                title="Roll back"
+                text="Make an earlier version live again. You can also roll forward."
+              >
+                <RollbackDialog
+                  app={name}
+                  onDone={setRolledBack}
+                  trigger={
+                    <Button variant="outline">
+                      <Undo2 />
+                      Roll back
+                    </Button>
+                  }
+                />
+              </Action>
+              {app.data?.live && (
+                <Action
+                  title="Take offline"
+                  text="Nodes stop serving the app. Its versions stay, so a roll back brings it back."
+                >
+                  <TakeOffline app={name} />
+                </Action>
+              )}
+            </div>
+          </CardContent>
+        </Card>
+      </section>
+    </div>
+  )
+}
+
+function Action({
+  title,
+  text,
+  children,
+}: {
+  title: string
+  text: string
+  children: React.ReactNode
+}) {
+  return (
+    <div className="flex flex-wrap items-center justify-between gap-4">
+      <div>
+        <p className="font-medium">{title}</p>
+        <p className="text-sm text-muted-foreground">{text}</p>
+      </div>
+      {children}
+    </div>
+  )
+}
 
 function Env() {
   const { name } = Route.useParams()
   const env = useListEnv(name)
 
   return (
-    <div className="flex flex-col gap-4">
+    <section className="flex flex-col gap-4">
+      <h2 className="font-heading text-lg font-semibold">Env variables and secrets</h2>
       <div className="flex flex-wrap items-start justify-between gap-4">
         <p className="max-w-xl text-sm text-muted-foreground">
           Values are encrypted and write-only: nobody can read them back here
@@ -136,7 +211,7 @@ function Env() {
           </CardContent>
         </Card>
       )}
-    </div>
+    </section>
   )
 }
 
@@ -264,6 +339,46 @@ function RemoveVariable({ app, name }: { app: string; name: string }) {
             }
           >
             Remove
+          </AlertDialogAction>
+        </AlertDialogFooter>
+      </AlertDialogContent>
+    </AlertDialog>
+  )
+}
+
+function TakeOffline({ app }: { app: string }) {
+  const remove = useRemove()
+  const queryClient = useQueryClient()
+  const navigate = useNavigate()
+  return (
+    <AlertDialog>
+      <AlertDialogTrigger asChild>
+        <Button variant="outline">Take offline</Button>
+      </AlertDialogTrigger>
+      <AlertDialogContent>
+        <AlertDialogHeader>
+          <AlertDialogTitle>Take {app} offline?</AlertDialogTitle>
+          <AlertDialogDescription>
+            Nodes stop serving it within a few seconds. Its versions stay, so
+            a roll back brings it back.
+          </AlertDialogDescription>
+        </AlertDialogHeader>
+        <AlertDialogFooter>
+          <AlertDialogCancel>Cancel</AlertDialogCancel>
+          <AlertDialogAction
+            onClick={() =>
+              remove.mutate(
+                { name: app },
+                {
+                  onSuccess: () => {
+                    void queryClient.invalidateQueries()
+                    void navigate({ to: "/console/apps/$name", params: { name: app } })
+                  },
+                }
+              )
+            }
+          >
+            Take offline
           </AlertDialogAction>
         </AlertDialogFooter>
       </AlertDialogContent>

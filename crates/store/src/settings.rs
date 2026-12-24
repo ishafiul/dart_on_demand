@@ -40,6 +40,7 @@ pub const MAX_QUEUES: usize = 100;
 pub const QUEUE_BATCH: std::ops::RangeInclusive<usize> = 1..=100;
 pub const QUEUE_WAIT_SECS: std::ops::RangeInclusive<f64> = 0.0..=60.0;
 pub const QUEUE_RETRIES: std::ops::RangeInclusive<u32> = 0..=100;
+pub const QUEUE_RETRIES_DEFAULT: u32 = 3;
 pub const QUEUE_RETRY_DELAY_SECS: std::ops::RangeInclusive<f64> = 0.0..=86_400.0;
 pub const QUEUE_CONCURRENCY: std::ops::RangeInclusive<usize> = 1..=20;
 
@@ -486,7 +487,7 @@ fn queues(entries: Vec<QueueEntry>) -> Result<Vec<QueueConfig>, String> {
         queues.push(QueueConfig {
             max_batch: within(&name, "max_batch", &QUEUE_BATCH, q.max_batch, 10)?,
             max_wait: Duration::from_secs_f64(within(&name, "max_wait", &QUEUE_WAIT_SECS, q.max_wait, 0.0)?),
-            max_retries: within(&name, "max_retries", &QUEUE_RETRIES, q.max_retries, 3)?,
+            max_retries: within(&name, "max_retries", &QUEUE_RETRIES, q.max_retries, QUEUE_RETRIES_DEFAULT)?,
             retry_delay,
             max_concurrency: within(&name, "max_concurrency", &QUEUE_CONCURRENCY, q.max_concurrency, 1)?,
             timeout: Duration::from_secs_f64(within(&name, "timeout", &CRON_TIMEOUT_SECS, q.timeout, CRON_TIMEOUT.as_secs_f64())?),

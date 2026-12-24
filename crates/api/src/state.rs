@@ -28,6 +28,8 @@ pub struct AppState {
     pub setup: crate::setup::SetupService,
     pub live: crate::live::LiveService,
     pub kv: crate::kv::KvService,
+    pub queues: crate::queues::QueueService,
+    pub cron: crate::cron::CronService,
     /// Where the service and apps are reached; changed from the console.
     pub site: crate::site::Site,
     /// The domains and HTTPS, through Caddy.
@@ -54,6 +56,8 @@ impl AppState {
         let login = LoginService::new(db.clone(), site.clone());
         let bucket = Arc::new(bucket);
         let kv = crate::kv::KvService::new(bucket.clone());
+        let queues = crate::queues::QueueService::new(bucket.clone(), kv.clone());
+        let cron = crate::cron::CronService::new(bucket.clone(), kv.clone());
         let apps = AppService::new(db.clone(), bucket, teams.clone(), tmp_dir, max_build, site.clone());
         let users = UserService::new(db.clone(), login.clone());
         let live = crate::live::LiveService::new(db.clone(), apps.clone());
@@ -79,6 +83,8 @@ impl AppState {
             apps,
             teams,
             kv,
+            queues,
+            cron,
             site,
         }
     }

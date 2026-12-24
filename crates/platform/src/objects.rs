@@ -36,7 +36,8 @@ use http_body_util::{BodyExt, Full, Limited};
 use hyper::body::Incoming;
 use hyper::{Request, Response, StatusCode};
 use percent_encoding::{percent_decode_str, utf8_percent_encode, NON_ALPHANUMERIC};
-use sha2::{Digest, Sha256};
+
+pub use store::kv::{id_from_name, valid_id};
 
 use super::kv::log::Op;
 use super::kv::{Kv, KvError, Place, MOVED};
@@ -116,20 +117,6 @@ impl Target {
     pub fn cell(&self) -> String {
         format!("{}.{}", self.binding, self.id)
     }
-}
-
-/// An object's id from its name: the same name reaches the same object from
-/// every node. 64 hex digits.
-pub fn id_from_name(binding: &str, name: &str) -> String {
-    let mut h = Sha256::new();
-    h.update(binding.as_bytes());
-    h.update([0]);
-    h.update(name.as_bytes());
-    h.finalize().iter().map(|b| format!("{b:02x}")).collect()
-}
-
-pub fn valid_id(id: &str) -> bool {
-    id.len() == 64 && id.bytes().all(|b| b.is_ascii_digit() || (b'a'..=b'f').contains(&b))
 }
 
 pub struct Objects {

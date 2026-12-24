@@ -11,4 +11,5 @@ pub mod model;
 mod service;
 
 pub use handlers::router;
+pub(crate) use service::{live, now_ms, this_month};
 pub use service::KvService;

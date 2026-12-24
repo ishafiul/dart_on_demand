@@ -4,6 +4,7 @@
 //! - [`assets`]: an app's static files, packed into one bundle.
 //! - [`blob`]: the storage itself (today a directory; later S3, R2, GCS).
 //! - [`bucket`]: the layout on top of it: builds, versions, the live version.
+//! - [`queue`]: a queue's messages, in its kv cell.
 //! - [`settings`]: an app's limits and env, as written in its `.toml`.
 //! - [`url`]: each app's public address, from one pattern.
 
@@ -13,6 +14,7 @@ pub mod bucket;
 pub mod cron;
 pub mod envseal;
 pub mod kv;
+pub mod queue;
 pub mod rules;
 pub mod settings;
 pub mod url;

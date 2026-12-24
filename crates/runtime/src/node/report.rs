@@ -41,6 +41,7 @@ struct Report {
     /// Requests left out of `logs` (more than the node keeps between reports).
     logs_dropped: u64,
     kv: KvInfo,
+    queues: QueueInfo,
     /// This node's release (`v0.4.0`).
     version: &'static str,
     /// Paused by an admin: its apps are stopped.
@@ -55,6 +56,12 @@ struct Report {
 struct KvInfo {
     /// Writes allowed per app per month; null for no limit.
     write_limit: Option<u64>,
+}
+
+#[derive(Serialize)]
+struct QueueInfo {
+    /// Messages an app may send per month; null for no limit.
+    limit: Option<u64>,
 }
 
 /// The deploy service's answer.
@@ -198,6 +205,7 @@ pub async fn run(node: Arc<Node>, api: String, token: String) {
             logs: Vec::new(),
             logs_dropped: 0,
             kv: KvInfo { write_limit: node.cfg.kv_write_limit },
+            queues: QueueInfo { limit: node.cfg.queue_limit },
             version: store::VERSION,
             paused: node.supervisor.paused.load(Ordering::SeqCst),
             can_update: node.cfg.update_file.is_some(),

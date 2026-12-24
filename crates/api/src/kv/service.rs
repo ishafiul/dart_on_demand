@@ -30,9 +30,9 @@ pub struct KvService {
 }
 
 /// A store as read: who serves it, and its contents.
-struct Read {
-    node: Option<String>,
-    view: Arc<View>,
+pub(crate) struct Read {
+    pub node: Option<String>,
+    pub view: Arc<View>,
 }
 
 #[derive(Deserialize, Default)]
@@ -48,8 +48,16 @@ struct Binding {
     binding: String,
 }
 
-fn now_ms() -> u64 {
+pub(crate) fn now_ms() -> u64 {
     std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map(|d| d.as_millis() as u64).unwrap_or(0)
+}
+
+/// The UTC month of `ms` (`2026-11`), and the day the next one starts
+/// (`2026-12-01`).
+pub(crate) fn this_month(ms: u64) -> (String, String) {
+    let (y, m) = year_month(ms);
+    let next = if m == 12 { format!("{}-01-01", y + 1) } else { format!("{y}-{:02}-01", m + 1) };
+    (format!("{y}-{m:02}"), next)
 }
 
 /// The UTC year and month of `ms`.
@@ -64,7 +72,8 @@ fn year_month(ms: u64) -> (i64, u32) {
     (yoe + era * 400 + i64::from(m <= 2), m)
 }
 
-fn live(at: u64, now: u64) -> bool {
+/// An expiry that hasn't passed.
+pub(crate) fn live(at: u64, now: u64) -> bool {
     at == 0 || at > now
 }
 
@@ -91,6 +100,11 @@ impl KvService {
         if !store::settings::valid_binding(binding) {
             return Err(ApiError::NotFound(format!("no store {binding:?}")));
         }
+        self.read_cell(app, binding).await
+    }
+
+    /// Any cell's contents, by its name in the bucket.
+    pub(crate) async fn read_cell(&self, app: &str, binding: &str) -> ApiResult<Option<Read>> {
         let (st, cache, key) = (self.store(), self.cache.clone(), (app.to_string(), binding.to_string()));
         blocking(move || {
             // A segment can vanish between finding and reading it (the node
@@ -130,9 +144,7 @@ impl KvService {
         sockets: (u64, std::collections::BTreeMap<String, u64>),
     ) -> ApiResult<KvOverview> {
         let now = now_ms();
-        let (y, m) = year_month(now);
-        let month = format!("{y}-{m:02}");
-        let resets_on = if m == 12 { format!("{}-01-01", y + 1) } else { format!("{y}-{:02}-01", m + 1) };
+        let (month, resets_on) = this_month(now);
 
         let (declared, declared_objects) = self.declared(app).await?;
         let (st, a) = (self.store(), app.to_string());
@@ -326,5 +338,7 @@ mod tests {
         assert_eq!(year_month(1_796_083_199_000), (2026, 11));
         assert_eq!(year_month(1_796_083_200_000), (2026, 12));
         assert_eq!(year_month(951_782_400_000), (2000, 2));
+        assert_eq!(this_month(1_796_083_200_000), ("2026-12".into(), "2027-01-01".into()));
+        assert_eq!(this_month(1_796_083_199_000), ("2026-11".into(), "2026-12-01".into()));
     }
 }

@@ -61,6 +61,8 @@ export const reportBodyLogsItemStatusMin = 0;
 
 export const reportBodyLogsDroppedMin = 0;
 
+export const reportBodyQueuesOneLimitMin = 0;
+
 export const reportBodyRequestsItemAtMin = 0;
 
 export const reportBodyRequestsItemCpuMicrosMin = 0;
@@ -151,6 +153,9 @@ export const ReportBody = zod.object({
   "samples": zod.int().optional().describe('The process sampled while it ran: how many times, the sums and peaks\nof CPU (hundredths of a percent of one core) and memory (bytes).')
 }).describe('One app\'s requests in one minute, from a node.')).optional().describe('Per-minute summaries that finished since the last report.'),
   "paused": zod.boolean().optional().describe('Whether it\'s paused now.'),
+  "queues": zod.union([zod.object({
+  "limit": zod.int().min(reportBodyQueuesOneLimitMin).nullish().describe('Messages allowed per app per month; none means no limit.')
+}).describe('The node\'s queue settings; absent from nodes older than queues.'),zod.null()]).optional(),
   "requests": zod.record(zod.string(), zod.array(zod.object({
   "app": zod.string().optional(),
   "at": zod.int().min(reportBodyRequestsItemAtMin).describe('Unix time in milliseconds.'),

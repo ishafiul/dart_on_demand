@@ -95,8 +95,12 @@ Queues.on('failed-emails', (message) async {
 - **An app that doesn't start uses up no retries.** Nor does one without a handler for the queue. The messages wait, tried again after 4 seconds, then 8 and so on up to an hour, and at once after a deploy.
 - **A deploy doesn't cut a batch off.** The old version finishes it while the new one takes the requests. When a server stops or is paused, batches get as long as requests do (`RUNTIME_REQUEST_TIMEOUT`, 30 seconds by default); after that, another server starts them again.
 - **Messages are kept 14 days**, then dropped. A queue you take out of the settings keeps its messages that long too, and handles them if you put it back.
-- **30,000 messages a month per app**, counted when they are sent, in UTC months. Retries and dead letters don't count, and neither do they use up KV writes. `RUNTIME_QUEUE_LIMIT` on the node changes it (`none`: no limit).
+- **30,000 messages a month per app**, counted when they are sent, in UTC months. Retries and dead letters don't count, and neither do they use up KV writes. `RUNTIME_QUEUE_LIMIT` on the node changes it (`none`: no limit). Each server counts the queues it serves: an app whose queues are spread over several can send somewhat more.
 - **Each app has its own queues.** Another app can't send to them; give it an endpoint to call.
+
+## In the console
+
+The Queues page lists the queues of all your apps: how many messages are due, put off or failed before, and dead letters, with queues that have those first. Open a queue to read its messages: the body, how often it failed and, for a dead letter, where it comes from and the last error. An app's Resources tab shows the messages it sent this month against the limit. All of it is read-only, and works while the app sleeps. Messages the app is handling right now are shown as due.
 
 The app's log shows each batch (`queue emails: 3 message(s) handled in 0.4s`), and why messages failed.
 

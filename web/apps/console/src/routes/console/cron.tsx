@@ -1,0 +1,47 @@
+import { createFileRoute } from "@tanstack/react-router"
+import { getListAppsQueryOptions } from "@workspace/api/endpoints/apps"
+import { getListCronJobsQueryOptions } from "@workspace/api/endpoints/cron"
+
+import { LastRun, NextRun } from "@/components/console/resource-cells"
+import { ResourceList } from "@/components/console/resource-list"
+import { routeStates } from "@/components/console/route-states"
+
+export const Route = createFileRoute("/console/cron")({
+  head: () => ({ meta: [{ title: "Cron jobs · Dart on Demand" }] }),
+  loader: ({ context }) => {
+    void context.queryClient.prefetchQuery(getListAppsQueryOptions())
+  },
+  ...routeStates,
+  component: CronJobs,
+})
+
+function CronJobs() {
+  return (
+    <ResourceList
+      title="Cron jobs"
+      description="Work your apps do on a schedule, in UTC. Jobs whose last run failed come first."
+      kind="cron"
+      options={(app) => getListCronJobsQueryOptions(app)}
+      columns={["Schedule", "Next run", "Last run", "Handled by"]}
+      rows={(jobs) =>
+        jobs.map((j) => ({
+          name: j.name,
+          title: <span className="font-mono font-medium">{j.name}</span>,
+          urgent: j.last_run?.error != null,
+          cells: [
+            <code className="font-mono">{j.schedule}</code>,
+            <NextRun job={j} />,
+            <LastRun job={j} />,
+            <span className="font-mono text-muted-foreground">{j.path ?? "CronJobs.on"}</span>,
+          ],
+        }))
+      }
+      empty={{
+        title: "No cron jobs yet",
+        text: "Run work on a schedule, such as a nightly cleanup. Give an app a job in its settings (app.toml), deploy, and handle it with the dod_platform package.",
+        settings: `[[cron]]\nname = "cleanup"\nschedule = "0 3 * * *"`,
+        docs: "cron",
+      }}
+    />
+  )
+}

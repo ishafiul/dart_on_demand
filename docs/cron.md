@@ -73,6 +73,8 @@ Up to 100 jobs per app. Fields take numbers, names (`JAN`, `MON`), ranges (`1-5`
 - **Await your work.** The app may be stopped when the handler returns. For work you start but don't await, use `run.waitUntil(future)`.
 - **No KV writes are used up** by schedules and retries.
 
+In the console, the Cron jobs page lists the jobs of all your apps: when each runs next, and how its last run went, with the error if it failed.
+
 The app's log shows each run (`cron cleanup: ran in 1.2s`), and why one failed.
 
 ## Locally
