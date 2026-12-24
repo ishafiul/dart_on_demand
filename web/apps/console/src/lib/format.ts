@@ -39,11 +39,25 @@ export function clock(ms: number) {
   return new Date(ms).toLocaleTimeString("en-GB", { hour12: false })
 }
 
+/** JSON indented, anything else as it is. */
+export function pretty(text: string) {
+  try {
+    return JSON.stringify(JSON.parse(text), null, 2)
+  } catch {
+    return text
+  }
+}
+
 const rtf = new Intl.RelativeTimeFormat("en", { numeric: "auto" })
 
 /** `3 minutes ago` */
 export function ago(iso: string) {
-  const secs = Math.round((Date.parse(iso) - Date.now()) / 1000)
+  return fromNow(Date.parse(iso))
+}
+
+/** `3 minutes ago`, `in 2 hours` for a Unix time in milliseconds. */
+export function fromNow(ms: number) {
+  const secs = Math.round((ms - Date.now()) / 1000)
   const units: Array<[Intl.RelativeTimeFormatUnit, number]> = [
     ["day", 86400],
     ["hour", 3600],

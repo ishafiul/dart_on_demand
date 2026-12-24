@@ -36,7 +36,7 @@ import { CircleAlert, Search } from "lucide-react"
 
 import { ApiErrorAlert } from "@/components/api-error"
 import { docsUrl } from "@/lib/docs"
-import { bytes, count } from "@/lib/format"
+import { bytes, count, pretty } from "@/lib/format"
 
 export const Route = createFileRoute("/console/apps/$name/storage")({
   component: Storage,
@@ -415,15 +415,6 @@ function Value({ app, binding, keyName }: { app: string; binding: string; keyNam
       </div>
     </>
   )
-}
-
-/** JSON indented, anything else as it is. */
-function pretty(text: string) {
-  try {
-    return JSON.stringify(JSON.parse(text), null, 2)
-  } catch {
-    return text
-  }
 }
 
 function NoStores() {

@@ -27,6 +27,7 @@ import { Route as ConsoleAppsNameIndexRouteImport } from './routes/console/apps/
 import { Route as ConsoleAppsNameAnalyticsRouteImport } from './routes/console/apps/$name/analytics'
 import { Route as ConsoleAppsNameEnvRouteImport } from './routes/console/apps/$name/env'
 import { Route as ConsoleAppsNameLogsRouteImport } from './routes/console/apps/$name/logs'
+import { Route as ConsoleAppsNameQueuesRouteImport } from './routes/console/apps/$name/queues'
 import { Route as ConsoleAppsNameStorageRouteImport } from './routes/console/apps/$name/storage'
 
 const IndexRoute = IndexRouteImport.update({
@@ -120,6 +121,11 @@ const ConsoleAppsNameLogsRoute = ConsoleAppsNameLogsRouteImport.update({
   path: '/logs',
   getParentRoute: () => ConsoleAppsNameRouteRoute,
 } as any)
+const ConsoleAppsNameQueuesRoute = ConsoleAppsNameQueuesRouteImport.update({
+  id: '/queues',
+  path: '/queues',
+  getParentRoute: () => ConsoleAppsNameRouteRoute,
+} as any)
 const ConsoleAppsNameStorageRoute = ConsoleAppsNameStorageRouteImport.update({
   id: '/storage',
   path: '/storage',
@@ -144,6 +150,7 @@ export interface FileRoutesByFullPath {
   '/console/apps/$name/analytics': typeof ConsoleAppsNameAnalyticsRoute
   '/console/apps/$name/env': typeof ConsoleAppsNameEnvRoute
   '/console/apps/$name/logs': typeof ConsoleAppsNameLogsRoute
+  '/console/apps/$name/queues': typeof ConsoleAppsNameQueuesRoute
   '/console/apps/$name/storage': typeof ConsoleAppsNameStorageRoute
   '/console/apps/$name/': typeof ConsoleAppsNameIndexRoute
 }
@@ -163,6 +170,7 @@ export interface FileRoutesByTo {
   '/console/apps/$name/analytics': typeof ConsoleAppsNameAnalyticsRoute
   '/console/apps/$name/env': typeof ConsoleAppsNameEnvRoute
   '/console/apps/$name/logs': typeof ConsoleAppsNameLogsRoute
+  '/console/apps/$name/queues': typeof ConsoleAppsNameQueuesRoute
   '/console/apps/$name/storage': typeof ConsoleAppsNameStorageRoute
   '/console/apps/$name': typeof ConsoleAppsNameIndexRoute
 }
@@ -185,6 +193,7 @@ export interface FileRoutesById {
   '/console/apps/$name/analytics': typeof ConsoleAppsNameAnalyticsRoute
   '/console/apps/$name/env': typeof ConsoleAppsNameEnvRoute
   '/console/apps/$name/logs': typeof ConsoleAppsNameLogsRoute
+  '/console/apps/$name/queues': typeof ConsoleAppsNameQueuesRoute
   '/console/apps/$name/storage': typeof ConsoleAppsNameStorageRoute
   '/console/apps/$name/': typeof ConsoleAppsNameIndexRoute
 }
@@ -208,6 +217,7 @@ export interface FileRouteTypes {
     | '/console/apps/$name/analytics'
     | '/console/apps/$name/env'
     | '/console/apps/$name/logs'
+    | '/console/apps/$name/queues'
     | '/console/apps/$name/storage'
     | '/console/apps/$name/'
   fileRoutesByTo: FileRoutesByTo
@@ -227,6 +237,7 @@ export interface FileRouteTypes {
     | '/console/apps/$name/analytics'
     | '/console/apps/$name/env'
     | '/console/apps/$name/logs'
+    | '/console/apps/$name/queues'
     | '/console/apps/$name/storage'
     | '/console/apps/$name'
   id:
@@ -248,6 +259,7 @@ export interface FileRouteTypes {
     | '/console/apps/$name/analytics'
     | '/console/apps/$name/env'
     | '/console/apps/$name/logs'
+    | '/console/apps/$name/queues'
     | '/console/apps/$name/storage'
     | '/console/apps/$name/'
   fileRoutesById: FileRoutesById
@@ -389,6 +401,13 @@ declare module '@tanstack/react-router' {
       preLoaderRoute: typeof ConsoleAppsNameLogsRouteImport
       parentRoute: typeof ConsoleAppsNameRouteRoute
     }
+    '/console/apps/$name/queues': {
+      id: '/console/apps/$name/queues'
+      path: '/queues'
+      fullPath: '/console/apps/$name/queues'
+      preLoaderRoute: typeof ConsoleAppsNameQueuesRouteImport
+      parentRoute: typeof ConsoleAppsNameRouteRoute
+    }
     '/console/apps/$name/storage': {
       id: '/console/apps/$name/storage'
       path: '/storage'
@@ -403,6 +422,7 @@ interface ConsoleAppsNameRouteRouteChildren {
   ConsoleAppsNameAnalyticsRoute: typeof ConsoleAppsNameAnalyticsRoute
   ConsoleAppsNameEnvRoute: typeof ConsoleAppsNameEnvRoute
   ConsoleAppsNameLogsRoute: typeof ConsoleAppsNameLogsRoute
+  ConsoleAppsNameQueuesRoute: typeof ConsoleAppsNameQueuesRoute
   ConsoleAppsNameStorageRoute: typeof ConsoleAppsNameStorageRoute
   ConsoleAppsNameIndexRoute: typeof ConsoleAppsNameIndexRoute
 }
@@ -411,6 +431,7 @@ const ConsoleAppsNameRouteRouteChildren: ConsoleAppsNameRouteRouteChildren = {
   ConsoleAppsNameAnalyticsRoute: ConsoleAppsNameAnalyticsRoute,
   ConsoleAppsNameEnvRoute: ConsoleAppsNameEnvRoute,
   ConsoleAppsNameLogsRoute: ConsoleAppsNameLogsRoute,
+  ConsoleAppsNameQueuesRoute: ConsoleAppsNameQueuesRoute,
   ConsoleAppsNameStorageRoute: ConsoleAppsNameStorageRoute,
   ConsoleAppsNameIndexRoute: ConsoleAppsNameIndexRoute,
 }

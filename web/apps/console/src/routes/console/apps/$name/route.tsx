@@ -89,13 +89,14 @@ function AppLayout() {
           </AlertDescription>
         </Alert>
       )}
-      <nav className="flex gap-1 border-b">
+      <nav className="flex gap-1 overflow-x-auto border-b">
         {(
           [
             { to: "/console/apps/$name", label: "Overview", exact: true },
             { to: "/console/apps/$name/analytics", label: "Analytics", exact: false },
             { to: "/console/apps/$name/logs", label: "Logs", exact: false },
             { to: "/console/apps/$name/storage", label: "Storage", exact: false },
+            { to: "/console/apps/$name/queues", label: "Queues", exact: false },
             { to: "/console/apps/$name/env", label: "Env & secrets", exact: false },
           ] as const
         ).map((t) => (
@@ -104,7 +105,7 @@ function AppLayout() {
             to={t.to}
             params={{ name }}
             activeOptions={{ exact: t.exact }}
-            className="-mb-px border-b-2 border-transparent px-3 py-2 text-sm text-muted-foreground data-[status=active]:border-foreground data-[status=active]:text-foreground"
+            className="shrink-0 border-b-2 border-transparent px-3 py-2 text-sm text-muted-foreground data-[status=active]:border-foreground data-[status=active]:text-foreground"
           >
             {t.label}
           </Link>

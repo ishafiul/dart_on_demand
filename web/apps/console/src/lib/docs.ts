@@ -7,14 +7,19 @@
 const site = import.meta.env.VITE_DOCS_URL?.replace(/\/+$/, "")
 const repo = "https://github.com/ishafiul/dart_on_demand/blob/main/docs/"
 
+/** `page` is left out until the site has one: the link goes to GitHub. */
+type Topic = { page?: string; repo: string }
+
 const topics = {
   kv: { page: "/docs/kv", repo: "kv.md" },
   kvLimit: { page: "/docs/kv#limit", repo: "kv.md" },
+  queues: { repo: "queues.md" },
+  queuesLimit: { repo: "queues.md#what-to-expect" },
   objects: { page: "/docs/objects", repo: "durable-objects.md" },
   websockets: { page: "/docs/objects#websockets", repo: "durable-objects.md#websockets" },
-} as const
+} satisfies Record<string, Topic>
 
 export function docsUrl(topic: keyof typeof topics) {
-  const t = topics[topic]
-  return site ? site + t.page : repo + t.repo
+  const t: Topic = topics[topic]
+  return site && t.page ? site + t.page : repo + t.repo
 }
