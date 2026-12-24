@@ -1,5 +1,5 @@
 use chrono::{Duration, Utc};
-use sea_orm::DatabaseConnection;
+use sea_orm::{DatabaseConnection, TransactionTrait};
 
 use std::sync::Arc;
 
@@ -122,14 +122,24 @@ impl NodeService {
         if repo::by_name(&self.db, name).await?.is_some() {
             return Err(ApiError::Conflict(format!("there's already a node named {name}")));
         }
+        let plain = !self.site.secure() && !self.site.loopback();
+        if plain && !req.allow_http {
+            return Err(ApiError::Conflict(format!(
+                "this server is at {}, without HTTPS: a machine that joins would get the bucket's keys and app secrets \
+                 unencrypted. Set the console's domain first (under Domains), or allow plain HTTP if every machine is \
+                 on a private network",
+                self.site.public_url()
+            )));
+        }
         let new = token::generate_with(token::NODE_PREFIX);
         let n = repo::insert(&self.db, name, &new.hash).await?;
         let e = Event { user_id: by.map(AuthUser::id), team_id: None, app: None, action: "node.create", detail: name.into() };
         audit::record(&self.db, e).await?;
         let join_command = format!(
-            "curl -fsSL {INSTALLER} | sudo bash -s -- --join {} --token {}",
+            "curl -fsSL {INSTALLER} | sudo bash -s -- --join {} --token {}{}",
             self.site.public_url(),
-            new.raw
+            new.raw,
+            if plain { " --allow-http" } else { "" }
         );
         Ok(CreatedNode { node: n.into(), token: new.raw, join_command })
     }
@@ -142,6 +152,8 @@ impl NodeService {
         Ok(n.name)
     }
 
+    /// Removes a node: its token stops working, and the env key it holds is
+    /// replaced. Follow with [`crate::secrets::SecretService::seal_soon`].
     pub async fn remove(&self, me: &AuthUser, name: &str) -> ApiResult<()> {
         me.require_admin()?;
         if repo::by_name(&self.db, name).await?.is_some_and(|n| n.main) {
@@ -149,11 +161,14 @@ impl NodeService {
                 "{name} runs on the deploy service's own machine and can't be removed"
             )));
         }
-        if !repo::delete(&self.db, name).await? {
+        let tx = self.db.begin().await?;
+        if !repo::delete(&tx, name).await? {
             return Err(ApiError::NotFound(format!("no node named {name}")));
         }
         let e = Event { user_id: Some(me.id()), team_id: None, app: None, action: "node.remove", detail: name.into() };
-        audit::record(&self.db, e).await?;
+        audit::record(&tx, e).await?;
+        crate::secrets::replace_env_key(&tx).await?;
+        tx.commit().await?;
         Ok(())
     }
 }

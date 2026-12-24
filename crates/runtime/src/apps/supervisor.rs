@@ -9,7 +9,7 @@ use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::Arc;
 use std::time::{Duration, Instant};
 
-use tokio::io::{AsyncBufReadExt, BufReader};
+use tokio::io::AsyncReadExt;
 
 use super::app::{App, DirGuard, Instance, Procs, Running};
 use super::registry::Registry;
@@ -678,11 +678,62 @@ fn limits_note(spec: &AppSpec) -> String {
     }
 }
 
+/// Longer lines of an app's output are logged in pieces of this size: the
+/// node holds no more of a line, however long the app makes it.
+const MAX_LOG_LINE: usize = 16 << 10;
+
 fn pipe_logs<R: tokio::io::AsyncRead + Unpin + Send + 'static>(app: String, r: R, event: Event) {
-    tokio::spawn(async move {
-        let mut lines = BufReader::new(r).lines();
-        while let Ok(Some(line)) = lines.next_line().await {
-            log(event, &app, line);
+    tokio::spawn(read_lines(r, MAX_LOG_LINE, move |line| log(event, &app, line)));
+}
+
+/// Calls `each` for every line of `r` until it ends. Bytes that aren't UTF-8
+/// become `\u{fffd}`; a line over `max` bytes comes in pieces.
+async fn read_lines<R: tokio::io::AsyncRead + Unpin>(mut r: R, max: usize, mut each: impl FnMut(&str)) {
+    let mut line: Vec<u8> = Vec::new();
+    let mut buf = vec![0u8; 8 << 10];
+    let mut give = |line: &mut Vec<u8>| {
+        each(&String::from_utf8_lossy(line.strip_suffix(b"\r").unwrap_or(line)));
+        line.clear();
+    };
+    while let Ok(n @ 1..) = r.read(&mut buf).await {
+        for part in buf[..n].split_inclusive(|b| *b == b'\n') {
+            let ended = part.last() == Some(&b'\n');
+            line.extend_from_slice(if ended { &part[..part.len() - 1] } else { part });
+            while line.len() > max {
+                // Not in the middle of a character.
+                let cut = (max.saturating_sub(3)..=max).rev().find(|&i| line[i] & 0xc0 != 0x80).unwrap_or(max);
+                let rest = line.split_off(cut);
+                give(&mut line);
+                line = rest;
+            }
+            if ended {
+                give(&mut line);
+            }
         }
-    });
+    }
+    if !line.is_empty() {
+        give(&mut line);
+    }
+}
+
+#[cfg(test)]
+mod log_tests {
+    use super::read_lines;
+
+    async fn lines(input: &[u8], max: usize) -> Vec<String> {
+        let mut out = Vec::new();
+        read_lines(input, max, |l| out.push(l.to_string())).await;
+        out
+    }
+
+    #[tokio::test]
+    async fn app_output_in_lines() {
+        assert_eq!(lines(b"a\r\n\nb\nlast", 100).await, ["a", "", "b", "last"]);
+        // Bad bytes don't end it.
+        assert_eq!(lines(b"one\n\xff\xfe\ntwo\n", 100).await, ["one", "\u{fffd}\u{fffd}", "two"]);
+        // A long line comes in pieces, characters whole.
+        assert_eq!(lines("aé".repeat(3).as_bytes(), 4).await, ["aéa", "éa", "é"]);
+        let long = lines(&vec![b'x'; 100_000], 1000).await;
+        assert!(long.len() == 100 && long.iter().all(|l| l.len() == 1000));
+    }
 }

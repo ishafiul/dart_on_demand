@@ -46,6 +46,9 @@ pub struct NodeLive {
     pub mem_bytes: u64,
     /// Whether the node itself says it's paused (it follows within seconds).
     pub paused: bool,
+    /// It calls this service over plain HTTP from another machine: its
+    /// token and the bucket's keys can be read on the way.
+    pub plain_http: bool,
     /// It updates itself when told (installed with the update unit).
     pub can_update: bool,
     /// How its last update went: `updating v0.4.0`, `updated v0.4.0`, or
@@ -89,6 +92,11 @@ pub struct NodeConfig {
 pub struct CreateNode {
     /// `eu-1`, `mac-mini`.
     pub name: String,
+    /// Join over plain HTTP while the console has no HTTPS address. The
+    /// bucket's keys, the node's token and app secrets then travel
+    /// unencrypted: only for machines on a private network.
+    #[serde(default)]
+    pub allow_http: bool,
 }
 
 #[derive(Serialize, ToSchema)]

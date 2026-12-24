@@ -43,6 +43,7 @@ Allow ports 80 and 443 in your cloud provider's firewall (a security group), if 
 | `--bucket s3://NAME` with `--s3-endpoint URL` | keeps apps in an S3 bucket from the start, so more machines can join (see [Start on S3](#start-on-s3)) | a folder, `/var/lib/dod/bucket` |
 | `--s3-region REGION` | the bucket's region (R2: `auto`) | `us-east-1` |
 | `--join URL` with `--token TOKEN` | installs only a node, which joins the deploy service at URL (see [More machines](#more-machines)) | |
+| `--allow-http` | with `--join`: joins over plain HTTP, only for a private network | refuses |
 | `--uninstall` | removes the services and programs, keeps settings and data | |
 | `--uninstall --purge` | removes everything | |
 
@@ -59,7 +60,7 @@ Until you add a domain, everything is plain HTTP at the server's IP:
 
 **Adding your domains** (admins), in the console under **Domains**:
 
-1. Type the console's domain, like `deploy.example.com`, and the apps' domain, like `example.com` (each app is then `<app>.example.com`). The page shows the two DNS records to add, both pointing at the server's IP:
+1. Type the console's domain, like `deploy.example.com`, and the apps' domain, like `example.com` (each app is then `<app>.example.com`). If people you don't fully trust deploy apps, give the apps a domain of their own, like `example-apps.com`: browsers treat names under one domain as one site, so an app next to the console gets some of the trust they give it. The page shows the two DNS records to add, both pointing at the server's IP:
 
    | Type | Name | Points to |
    |---|---|---|
@@ -76,7 +77,7 @@ Apps learn their new address too: those started after the change get it in `APP_
 
 Changing a domain later works the same way. Clearing the console's domain puts the console back at the server's IP.
 
-Nodes that joined using the server's IP keep working after the console moves (their requests to `/v1/node/` are still passed on), but they talk to it over plain HTTP. Join new machines after you add the console's domain, so they use HTTPS.
+Nodes that joined using the server's IP move to the new address by themselves within a minute; until then the Fleet page marks them **Plain HTTP**. Over plain HTTP the server then only answers their reports, nothing with keys or secrets in it. What they sent and got before that could be read on the way: on a network you don't trust, remove and add them again, and [change the bucket's keys](#removing-a-machine-you-lost).
 
 **What it writes:** the domains are kept in the deploy service's database, and it gives Caddy its whole configuration through Caddy's admin socket (`/run/dod-caddy/admin.sock`, readable only by the `dod` user). Caddy keeps the last one it got, and its certificates, in `/var/lib/dod/caddy`. Don't edit `/etc/dod/Caddyfile`: it's only Caddy's very first configuration.
 
@@ -136,6 +137,7 @@ If the copy fails, the settings stay as they were and the services start on the 
 With the apps in S3, any Linux machine can run them too:
 
 1. On the console's **Fleet** page, **Add a machine** and give it a name. You get one command with its token.
+   It needs the console's domain and HTTPS first: joining sends the bucket's S3 keys, the key for app secrets and the node's token. On a private network you can allow plain HTTP instead.
 2. Run that command on the new machine, as root. It installs only the node, asks the deploy service for the bucket's settings, and starts. Add `--listen 0.0.0.0` to serve on every interface.
 3. Point your load balancer (or DNS) at every node's port 8080.
 
@@ -143,7 +145,7 @@ The node shows up on the Fleet page within seconds, with its version, platform, 
 
 - **Pause:** the node finishes the requests it's on, stops every app, and answers 503 (with `Retry-After`) until resumed, so a load balancer's health check moves traffic to the others. Use it before maintenance. It follows within a few seconds, and the page shows *Pausing…* until it has. A paused node stays paused when it restarts.
 - **Resume:** apps start again on their next request.
-- **Remove:** its token stops working at once. Uninstall it on the machine with `install.sh --uninstall`.
+- **Remove:** its token stops working at once, and the key that opens app secrets in the bucket is replaced. Uninstall it on the machine with `install.sh --uninstall`.
 
 The **main** node, the one on the machine with the deploy service and console, can't be paused or removed: the installer marks it. Only machines that joined can be.
 
@@ -155,6 +157,17 @@ The **main** node, the one on the machine with the deploy service and console, c
 Deploys, rollbacks and pausing wait for it.
 
 `dod node list`, `dod node pause <name>` and `dod node resume <name>` do the same from the CLI.
+
+### Removing a machine you lost
+
+A machine that joined holds the bucket's S3 keys, and could read the secrets of every app. If it was stolen, broken into, or isn't yours any more:
+
+1. **Remove** it on the Fleet page.
+2. At your storage provider, make new S3 keys for the bucket. Keep the old ones for now.
+3. On the main server, `sudo dod-server bucket keys`: it asks for the new keys, checks them, saves them and restarts the services.
+4. On each machine that joined, get them too: `curl -fsSL https://raw.githubusercontent.com/ishafiul/dart_on_demand/main/install.sh | sudo bash -s -- --join https://deploy.example.com`. It uses the token it has.
+5. Delete the old keys at the provider. Only now is the machine cut off from the bucket.
+6. Change the secrets themselves (`dod env set`), such as database passwords: the machine may have read the old values. If you set `RUNTIME_PEER_TOKEN`, change it on every node too.
 
 ## Updates
 
@@ -213,7 +226,7 @@ cd my_server && dod deploy                     # prints the app's address when i
 | `/opt/dod/releases` | it and the two before it |
 | `/opt/dod/caddy` | Caddy, downloaded from its releases and checked against their SHA-512 |
 | `/opt/dod/src` | the source, with `--from-source` |
-| `/usr/local/bin/dod-server` | the deploy service's server commands: `bucket move`, `node add`, `app adopt` (`dod-server --help`) |
+| `/usr/local/bin/dod-server` | the deploy service's server commands: `bucket move`, `bucket keys`, `node add`, `app adopt` (`dod-server --help`) |
 | `/usr/local/bin/dod` | the CLI |
 | `/usr/local/lib/dod/update` | run by `dod-update.service` when the console asks this machine to update |
 

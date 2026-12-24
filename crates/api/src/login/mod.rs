@@ -22,4 +22,4 @@ pub mod throttle;
 pub(crate) mod session;
 
 pub use handlers::{consent_router, console_router, oauth_router, web_router};
-pub use service::LoginService;
+pub use service::{Keep, LoginService, Tokens, CLIENT_ID};

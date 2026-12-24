@@ -128,8 +128,16 @@ pub fn record(app: &str, path: &str, status: u16, micros: u64, cold: bool, cpu_m
     }
 }
 
-/// Minutes that are over, oldest first. They're gone from here after this.
-pub fn take_finished() -> Vec<Minute> {
+impl Minute {
+    /// At most how big it is in a report, as JSON.
+    fn size(&self) -> usize {
+        1024 + 2 * self.app.len() + self.paths.keys().map(|p| 2 * p.len() + 24).sum::<usize>()
+    }
+}
+
+/// Minutes that are over, oldest first, at most `max_bytes` of JSON; the
+/// rest wait for the next report. They're gone from here after this.
+pub fn take_finished(max_bytes: usize) -> Vec<Minute> {
     let minute = now_minute();
     let mut s = state().lock().unwrap();
     let ended: Vec<String> = s.open.iter().filter(|(_, m)| m.minute < minute).map(|(a, _)| a.clone()).collect();
@@ -139,6 +147,13 @@ pub fn take_finished() -> Vec<Minute> {
     }
     let mut out = std::mem::take(&mut s.done);
     out.sort_by_key(|m| m.minute);
+    let mut total = 0;
+    let fit = out.iter().take_while(|m| {
+        total += m.size();
+        total <= max_bytes
+    });
+    let fit = fit.count();
+    s.done = out.split_off(fit);
     out
 }
 
@@ -163,13 +178,13 @@ mod tests {
         let m = s.open.get_mut("t_app").unwrap();
         m.minute -= 60; // pretend it's over
         drop(s);
-        let done: Vec<Minute> = take_finished().into_iter().filter(|m| m.app == "t_app").collect();
+        let done: Vec<Minute> = take_finished(usize::MAX).into_iter().filter(|m| m.app == "t_app").collect();
         let m = &done[0];
         assert_eq!((m.requests, m.s2xx, m.s5xx, m.cold_starts), (3, 2, 1, 1));
         assert_eq!((m.cpu_micros, m.cpu_samples), (400, 2));
         assert_eq!(m.paths.get("/orders"), Some(&2), "the query doesn't count");
         assert_eq!((m.latency[0], m.latency[5], m.latency[11]), (1, 1, 1), "≤1 ms, ≤50 ms, ≤5 s");
-        assert!(take_finished().iter().all(|m| m.app != "t_app"), "sent once");
+        assert!(take_finished(usize::MAX).iter().all(|m| m.app != "t_app"), "sent once");
     }
 
     #[test]

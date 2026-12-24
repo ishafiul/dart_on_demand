@@ -5,6 +5,7 @@ use std::path::Path;
 
 use axum::extract::Request;
 use axum::http::StatusCode;
+use axum::middleware::{from_fn, Next};
 use axum::response::IntoResponse;
 use axum::routing::get;
 use axum::{Json, Router};
@@ -17,7 +18,7 @@ use utoipa_axum::router::OpenApiRouter;
 use utoipa_scalar::{Scalar, Servable};
 
 use crate::state::AppState;
-use crate::{apps, cron, kv, live, login, nodes, queues, secrets, setup, teams, tokens, users};
+use crate::{apps, browser, cron, kv, live, login, nodes, queues, secrets, setup, teams, tokens, users};
 
 #[derive(OpenApi)]
 #[openapi(
@@ -91,13 +92,13 @@ pub fn with_console(state: AppState, console: Option<&Path>) -> Router {
     let router = router
         .route("/health", get(|| async { "ok" }))
         .route("/openapi.json", get(move || async move { Json(spec) }))
-        .merge(Scalar::with_url("/docs", api))
+        .merge(Scalar::with_url("/docs", api).title("Deploy API").custom_html(browser::docs_html()))
         .merge(crate::domains::web_router());
     let router = match console {
-        None => router.merge(login::web_router()).merge(setup::web_router()),
+        None => router.merge(login::web_router().merge(setup::web_router()).layer(from_fn(browser::own_forms))),
         Some(dir) => {
             let files = ServeDir::new(dir).fallback(ServeFile::new(dir.join(SHELL)));
-            router.merge(login::consent_router()).fallback(move |req: Request| {
+            router.merge(login::consent_router().layer(from_fn(browser::own_forms))).fallback(move |req: Request| {
                 let files = files.clone();
                 async move {
                     // A mistyped API path is a 404, not the console's page.
@@ -113,7 +114,9 @@ pub fn with_console(state: AppState, console: Option<&Path>) -> Router {
             })
         }
     };
-    router.layer(TraceLayer::new_for_http()).with_state(state)
+    let headers = browser::Headers::new(console.map(|dir| dir.join(SHELL)).as_deref());
+    let headers = from_fn(move |req: Request, next: Next| headers.clone().add(req, next));
+    router.layer(headers).layer(TraceLayer::new_for_http()).with_state(state)
 }
 
 /// The console's page for every route it has, from its SPA build.

@@ -6,11 +6,16 @@ use hyper::Request;
 pub use crate::catalog::valid_name;
 
 /// Which app does this request want?
-/// 1. `x-app: <name>` header
+/// 1. `x-app: <name>` header, where `by_header` says it counts: only on a
+///    node for local use ([`crate::node::Node::is_local`]). On a server,
+///    anyone could send it to reach one app at another's address, past what
+///    a proxy in front allows for that address.
 /// 2. first label of Host when it has a subdomain: `hello.localhost:8080` -> `hello`
-pub fn app_name<B>(req: &Request<B>) -> Option<&str> {
+pub fn app_name<B>(req: &Request<B>, by_header: impl FnOnce() -> bool) -> Option<&str> {
     if let Some(v) = req.headers().get("x-app").and_then(|v| v.to_str().ok()) {
-        return Some(v.trim());
+        if by_header() {
+            return Some(v.trim());
+        }
     }
     let host = req.headers().get(hyper::header::HOST)?.to_str().ok()?;
     let host = host.split(':').next()?;
@@ -38,20 +43,22 @@ mod tests {
 
     #[test]
     fn host_subdomain() {
-        assert_eq!(app_name(&req(Some("hello.localhost:8080"), None)), Some("hello"));
-        assert_eq!(app_name(&req(Some("busy.example.com"), None)), Some("busy"));
+        assert_eq!(app_name(&req(Some("hello.localhost:8080"), None), || true), Some("hello"));
+        assert_eq!(app_name(&req(Some("busy.example.com"), None), || true), Some("busy"));
     }
 
     #[test]
-    fn header_wins() {
-        assert_eq!(app_name(&req(Some("hello.localhost"), Some(" busy "))), Some("busy"));
+    fn header_wins_on_a_local_node() {
+        assert_eq!(app_name(&req(Some("hello.localhost"), Some(" busy ")), || true), Some("busy"));
+        assert_eq!(app_name(&req(Some("hello.example.com"), Some("busy")), || false), Some("hello"));
+        assert_eq!(app_name(&req(Some("203.0.113.7"), Some("busy")), || false), None);
     }
 
     #[test]
     fn no_app() {
-        assert_eq!(app_name(&req(Some("localhost:8080"), None)), None);
-        assert_eq!(app_name(&req(Some("127.0.0.1:8080"), None)), None);
-        assert_eq!(app_name(&req(None, None)), None);
+        assert_eq!(app_name(&req(Some("localhost:8080"), None), || true), None);
+        assert_eq!(app_name(&req(Some("127.0.0.1:8080"), None), || true), None);
+        assert_eq!(app_name(&req(None, None), || true), None);
     }
 
     #[test]

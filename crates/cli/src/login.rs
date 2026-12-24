@@ -1,6 +1,8 @@
 //! Where `dod login` keeps the service's address and your token:
 //! `~/.config/dod/config.toml` (or `$XDG_CONFIG_HOME/dod`), readable only
 //! by you. `DOD_API` and `DOD_TOKEN` override it, e.g. in CI.
+//!
+//! The saved token is only ever sent to the address it was saved for.
 
 use std::path::PathBuf;
 
@@ -29,11 +31,49 @@ pub fn saved() -> Login {
     path().and_then(|p| std::fs::read_to_string(p).ok()).and_then(|t| toml::from_str(&t).ok()).unwrap_or_default()
 }
 
-/// The saved login, with `DOD_API` / `DOD_TOKEN` on top. None if there's no token.
-pub fn load() -> Option<Login> {
-    let saved = saved();
-    let login = Login { api: var("DOD_API").unwrap_or(saved.api), token: var("DOD_TOKEN").unwrap_or(saved.token) };
-    (!login.token.is_empty() && !login.api.is_empty()).then_some(login)
+/// The login to use: `DOD_API` / `DOD_TOKEN`, else the saved one. None if
+/// there's no token; an error if the saved token is for another server.
+pub fn load() -> Result<Option<Login>, String> {
+    choose(saved(), var("DOD_API"), var("DOD_TOKEN"))
+}
+
+fn choose(saved: Login, api: Option<String>, token: Option<String>) -> Result<Option<Login>, String> {
+    let login = match (api, token) {
+        (Some(api), None) if !saved.token.is_empty() && !same_server(&api, &saved.api) => {
+            return Err(format!(
+                "DOD_API is {api}, but you're signed in to {}: set DOD_TOKEN too, or run `dod login --api {api}`",
+                saved.api
+            ));
+        }
+        (api, token) => Login { api: api.unwrap_or(saved.api), token: token.unwrap_or(saved.token) },
+    };
+    Ok((!login.token.is_empty() && !login.api.is_empty()).then_some(login))
+}
+
+fn same_server(a: &str, b: &str) -> bool {
+    a.trim().trim_end_matches('/') == b.trim().trim_end_matches('/')
+}
+
+/// What `dod` takes from a project's `.env`: where the SDKs are. Nothing
+/// about the server or your login, since a cloned project's `.env` was
+/// written by someone else.
+const FROM_ENV_FILE: [&str; 2] = ["DART_SDK", "FLUTTER_ROOT"];
+
+/// Reads `.env` in this directory or a parent (variables already set win).
+/// Returns its folder.
+pub fn read_env_file() -> Option<PathBuf> {
+    let path = env_file()?;
+    for (name, value) in dotenvy::from_path_iter(&path).ok()?.flatten() {
+        if FROM_ENV_FILE.contains(&name.as_str()) && std::env::var_os(&name).is_none() {
+            std::env::set_var(name, value);
+        }
+    }
+    path.parent().map(PathBuf::from)
+}
+
+fn env_file() -> Option<PathBuf> {
+    let dir = std::env::current_dir().ok()?;
+    dir.ancestors().map(|d| d.join(".env")).find(|p| p.is_file())
 }
 
 pub fn save(l: &Login) -> Result<PathBuf, String> {
@@ -86,6 +126,20 @@ fn write_private(p: &std::path::Path, text: &str) -> std::io::Result<()> {
 
 #[cfg(test)]
 mod tests {
+    use super::{choose, Login};
+
+    #[test]
+    fn a_saved_token_goes_only_to_its_server() {
+        let saved = || Login { api: "https://mine.example".into(), token: "dod_saved".into() };
+        let some = |s: &str| Some(s.to_string());
+        let pick = |api, token| choose(saved(), api, token).map(|l| l.map(|l| (l.api, l.token)));
+        assert_eq!(pick(None, None), Ok(Some(("https://mine.example".into(), "dod_saved".into()))));
+        assert!(pick(some("https://evil.example"), None).is_err());
+        assert_eq!(pick(some("https://mine.example/"), None), Ok(Some(("https://mine.example/".into(), "dod_saved".into()))));
+        assert_eq!(pick(some("https://ci.example"), some("dod_ci")), Ok(Some(("https://ci.example".into(), "dod_ci".into()))));
+        assert_eq!(choose(Login::default(), some("https://x.example"), None).map(|l| l.is_none()), Ok(true));
+    }
+
     #[test]
     fn quotes_round_trip() {
         let text = format!("api = {}\ntoken = {}\n", super::quote("http://a\"b"), super::quote("dod_x\\y"));

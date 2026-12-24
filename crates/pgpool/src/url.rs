@@ -42,7 +42,8 @@ pub struct DbUrl {
     pub database: String,
     pub tls: Tls,
     pub binding: Binding,
-    /// `sslrootcert`: a CA file on the node, for databases whose certificate
+    /// `sslrootcert`: a CA file in the node's folder of them
+    /// (`RUNTIME_PG_CA_DIR`), for databases whose certificate
     /// isn't from a public CA (AWS RDS, a private CA).
     pub root_cert: Option<PathBuf>,
 }

@@ -330,7 +330,7 @@ export const getChangePasswordUrl = () => {
 }
 
 /**
- * @summary Change your own password. A wrong current password counts as a failed
+ * @summary Change your own password. Your other sessions end. A wrong current password counts as a failed
 sign-in.
  */
 export const changePassword = async (changePasswordBody: ChangePassword, options?: Parameters<typeof apiFetch>[1]): Promise<void> => {
@@ -383,7 +383,7 @@ const {mutation: mutationOptions, request: requestOptions} = options ?
     export type ChangePasswordMutationVariables = {data: ChangePassword}
 
     /**
- * @summary Change your own password. A wrong current password counts as a failed
+ * @summary Change your own password. Your other sessions end. A wrong current password counts as a failed
 sign-in.
  */
 export const useChangePassword = <TError = ErrorType<ErrorBody>,

@@ -1,6 +1,6 @@
 use chrono::{DateTime, Utc};
 use sea_orm::{
-    ActiveModelTrait, ColumnTrait, ConnectionTrait, DbErr, EntityTrait, IntoActiveModel, QueryFilter, QueryOrder, Set,
+    ActiveModelTrait, ColumnTrait, ConnectionTrait, DbErr, EntityTrait, IntoActiveModel, PaginatorTrait, QueryFilter, QueryOrder, Set,
 };
 
 use crate::auth::token::NewToken;
@@ -41,6 +41,16 @@ pub async fn touch<C: ConnectionTrait>(db: &C, t: token::Model) -> Result<(), Db
     let mut a = t.into_active_model();
     a.last_used_at = Set(Some(Utc::now()));
     a.update(db).await.map(|_| ())
+}
+
+pub async fn count<C: ConnectionTrait>(db: &C, user_id: i64) -> Result<u64, DbErr> {
+    token::Entity::find().filter(token::Column::UserId.eq(user_id)).count(db).await
+}
+
+/// Deletes the user's tokens, except `keep`.
+pub async fn delete_others<C: ConnectionTrait>(db: &C, user_id: i64, keep: i64) -> Result<(), DbErr> {
+    let theirs = token::Entity::delete_many().filter(token::Column::UserId.eq(user_id));
+    theirs.filter(token::Column::Id.ne(keep)).exec(db).await.map(|_| ())
 }
 
 /// Deletes the user's token `id`; false if they have no such token.

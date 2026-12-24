@@ -56,10 +56,27 @@ pub async fn invite<C: ConnectionTrait>(db: &C, hash: &str) -> Result<Option<inv
     invite::Entity::find().filter(invite::Column::Hash.eq(hash)).one(db).await
 }
 
-pub async fn use_invite<C: ConnectionTrait>(db: &C, i: invite::Model) -> Result<(), DbErr> {
-    let mut a = i.into_active_model();
-    a.used_at = Set(Some(Utc::now()));
-    a.update(db).await.map(|_| ())
+/// Marks an invite used; false if it already was.
+pub async fn use_invite<C: ConnectionTrait>(db: &C, id: i64) -> Result<bool, DbErr> {
+    let r = invite::Entity::update_many()
+        .col_expr(invite::Column::UsedAt, Utc::now().into())
+        .filter(invite::Column::Id.eq(id))
+        .filter(invite::Column::UsedAt.is_null())
+        .exec(db)
+        .await?;
+    Ok(r.rows_affected == 1)
+}
+
+/// Ends the user's ways in that a password gave: sessions (except the one
+/// with hash `keep`), unused password links and unused `dod login` codes.
+pub async fn end_access<C: ConnectionTrait>(db: &C, user_id: i64, keep: Option<&str>) -> Result<(), DbErr> {
+    let sessions = session::Entity::delete_many().filter(session::Column::UserId.eq(user_id));
+    sessions.filter(session::Column::Hash.ne(keep.unwrap_or_default())).exec(db).await?;
+    let invites = invite::Entity::delete_many().filter(invite::Column::UserId.eq(user_id));
+    invites.filter(invite::Column::UsedAt.is_null()).exec(db).await?;
+    let codes = oauth_code::Entity::delete_many().filter(oauth_code::Column::UserId.eq(user_id));
+    codes.filter(oauth_code::Column::UsedAt.is_null()).exec(db).await?;
+    Ok(())
 }
 
 pub async fn set_password<C: ConnectionTrait>(db: &C, u: user::Model, hash: String) -> Result<(), DbErr> {

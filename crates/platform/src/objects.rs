@@ -790,6 +790,34 @@ mod tests {
         let _ = std::fs::remove_dir_all(dir);
     }
 
+    #[tokio::test(flavor = "multi_thread")]
+    async fn a_client_that_reads_too_slowly_is_dropped() {
+        use super::super::sockets::{Command, Info};
+        let dir = tempfile_dir("slow-socket");
+        let store: Arc<dyn BlobStore> = Arc::new(FsStore::open(&dir.join("bucket")).unwrap());
+        let (d, s) = (dir.clone(), store.clone());
+        let (kv, o, _) = tokio::task::spawn_blocking(move || node(&d, &s, "a", None)).await.unwrap();
+        let t = Target { binding: "ROOMS".into(), id: id_from_name("ROOMS", "lobby"), name: None };
+        o.call("shop", &t, req("/"), false).await;
+        let cell = kv.open_cell("shop", &t.cell()).unwrap();
+        let info = Info { id: "s".repeat(16), tags: vec![], attachment: "{}".into() };
+        o.sockets.register("shop", &t, cell.epoch(), cell.clone(), info.clone(), vec![]).unwrap();
+        // The client never reads.
+        let (_client, server) = tokio::io::duplex(4096);
+        assert!(o.attach(&info.id, server));
+        let mut sent = 0;
+        while o.sockets.count() == 1 && sent < 50 {
+            let text = Some("x".repeat(1 << 20));
+            let c = Command { id: info.id.clone(), text, binary: None, close: None, reason: None, attachment: None };
+            o.sockets.command("shop", "ROOMS", &t.id, cell.epoch(), c).unwrap();
+            sent += 1;
+            tokio::time::sleep(std::time::Duration::from_millis(20)).await;
+        }
+        assert!((5..50).contains(&sent), "dropped after {sent} messages of 1 MB");
+        assert!(!cell.pinned());
+        let _ = std::fs::remove_dir_all(dir);
+    }
+
     fn tempfile_dir(name: &str) -> std::path::PathBuf {
         let d = std::env::temp_dir().join(format!("objects-test-{}-{name}", std::process::id()));
         let _ = std::fs::remove_dir_all(&d);

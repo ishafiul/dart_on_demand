@@ -9,7 +9,8 @@ import * as zod from 'zod';
 
 export const ChangePassword = zod.object({
   "current": zod.string(),
-  "new": zod.string().describe('At least 10 characters.')
+  "new": zod.string().describe('At least 10 characters.'),
+  "revoke_tokens": zod.boolean().optional().describe('Also revoke your API tokens (except the one this request uses).')
 }).describe('`PUT /v1/me/password`.')
 
 export type ChangePassword = zod.input<typeof ChangePassword>;

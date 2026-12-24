@@ -8,13 +8,13 @@ use sea_orm::{DatabaseConnection, TransactionTrait};
 use super::model::{Account, ChangePassword, CreateUser, CreatedUser, InviteRequest, Me, UpdateUser};
 use super::repo;
 use crate::audit::{self, Event};
-use crate::auth::{password, token, AuthUser};
+use crate::auth::{password, AuthUser};
 use crate::entity::user;
 use crate::error::{ApiError, ApiResult};
-use crate::login::LoginService;
+use crate::login::throttle::client_key;
+use crate::login::{Keep, LoginService, Tokens};
 use crate::mail::{self, Mailer};
 use crate::teams::{self, Role};
-use crate::tokens;
 
 /// Invite requests per client address, and from everyone, per hour: enough
 /// for people, too few to flood the admins' inbox.
@@ -141,6 +141,7 @@ impl UserService {
 
     /// Counts an invite request; refused over the hourly limits.
     fn count_request(&self, client: Option<IpAddr>) -> ApiResult<()> {
+        let client = client.map(client_key);
         let mut m = self.requests.lock().unwrap();
         m.retain(|_, (_, since)| since.elapsed() < HOUR);
         let mut keys = vec![(None, REQUESTS_PER_HOUR)];
@@ -162,14 +163,16 @@ impl UserService {
     }
 
     /// Changes your own password; the current one must be right (and
-    /// wrong guesses count as failed sign-ins).
-    pub async fn change_password(&self, me: &AuthUser, req: ChangePassword, client: Option<IpAddr>) -> ApiResult<()> {
+    /// wrong guesses count as failed sign-ins). Every other session ends;
+    /// `session` is the cookie of this one.
+    pub async fn change_password(&self, me: &AuthUser, req: ChangePassword, session: Option<&str>, client: Option<IpAddr>) -> ApiResult<()> {
         password::check(&req.new).map_err(ApiError::BadRequest)?;
         let u = match self.login.password_login(&me.user.email, &req.current, client).await {
             Err(ApiError::Unauthorized) => return Err(ApiError::BadRequest("your current password isn't right".into())),
             r => r?,
         };
-        self.login.set_password(u, &req.new).await
+        let tokens = if req.revoke_tokens { Tokens::Only(me.token_id) } else { Tokens::All };
+        self.login.set_password(u, &req.new, Keep { session, tokens }).await
     }
 
     pub async fn me(&self, me: &AuthUser) -> ApiResult<Me> {
@@ -274,11 +277,11 @@ impl UserService {
         audit::record(&tx, Event { user_id: Some(user.id), team_id: Some(team.id), app: None, action: "user.create", detail })
             .await?;
         tx.commit().await?;
-        self.login.set_password(user.clone(), pw).await?;
+        self.login.set_password(user.clone(), pw, Keep { session: None, tokens: Tokens::All }).await?;
         repo::by_id(&self.db, user.id).await?.ok_or_else(|| ApiError::Internal("the new admin is gone".into()))
     }
 
-    /// Adds a user with a personal team and a first token. `by` is the admin
+    /// Adds a user with a personal team, and a link to set their password. `by` is the admin
     /// doing it; None in tests and server-side setup.
     pub async fn create(&self, by: Option<&AuthUser>, req: CreateUser) -> ApiResult<CreatedUser> {
         if let Some(by) = by {
@@ -287,15 +290,13 @@ impl UserService {
         let email = normalize_email(&req.email)?;
         let tx = self.db.begin().await?;
         let (user, team) = insert_account(&tx, &email, req.admin).await?;
-        let new = token::generate();
-        tokens::repo::insert(&tx, user.id, "first token", &new, None, "*").await?;
         let detail = format!("{email}{}", if req.admin { " (admin)" } else { "" });
         let event = Event { user_id: by.map(AuthUser::id), team_id: Some(team.id), app: None, action: "user.create", detail };
         audit::record(&tx, event).await?;
         tx.commit().await?;
         let setup_url = self.login.invite(user.id).await?;
         let emailed = self.mailer.try_send(mail::invite_email(&email, &setup_url, &self.login.site.public_url(), true)).await;
-        Ok(CreatedUser { user: user.into(), team: team.name, setup_url, token: new.raw, emailed })
+        Ok(CreatedUser { user: user.into(), team: team.name, setup_url, emailed })
     }
 }
 

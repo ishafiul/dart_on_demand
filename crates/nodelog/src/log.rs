@@ -6,7 +6,7 @@
 //! and counted, so a slow terminal can't grow memory without bound.
 //! Colors only when stdout is a terminal (set NO_COLOR to disable).
 
-use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicU64, AtomicUsize, Ordering};
 use std::sync::OnceLock;
 use std::time::{Duration, Instant};
 
@@ -107,8 +107,13 @@ pub fn blank() {
     emit(String::new());
 }
 
+/// Most bytes of lines waiting to be written; more are dropped and counted.
+const MAX_BYTES: usize = 32 << 20;
+
 struct Queue {
     q: crossbeam_queue::ArrayQueue<String>,
+    /// Bytes of the lines in `q`.
+    bytes: AtomicUsize,
     dropped: AtomicU64,
     /// Writer loop iterations; each one ends with everything it took flushed.
     cycles: AtomicU64,
@@ -122,6 +127,7 @@ fn queue() -> &'static Queue {
     Q.get_or_init(|| {
         let q: &'static Queue = Box::leak(Box::new(Queue {
             q: crossbeam_queue::ArrayQueue::new(64 * 1024),
+            bytes: AtomicUsize::new(0),
             dropped: AtomicU64::new(0),
             cycles: AtomicU64::new(0),
             sleeping: AtomicBool::new(false),
@@ -145,6 +151,7 @@ fn writer(q: &'static Queue) {
     loop {
         let mut n = 0;
         while let Some(line) = q.q.pop() {
+            q.bytes.fetch_sub(line.len(), Ordering::Relaxed);
             let _ = w.write_all(line.as_bytes());
             let _ = w.write_all(b"\n");
             n += 1;
@@ -185,7 +192,10 @@ fn writer(q: &'static Queue) {
 
 fn emit(line: String) {
     let q = queue();
-    if q.q.push(line).is_err() {
+    let len = line.len();
+    let full = q.bytes.fetch_add(len, Ordering::Relaxed) + len > MAX_BYTES;
+    if full || q.q.push(line).is_err() {
+        q.bytes.fetch_sub(len, Ordering::Relaxed);
         q.dropped.fetch_add(1, Ordering::Relaxed);
     }
     if q.sleeping.load(Ordering::Relaxed) && q.sleeping.swap(false, Ordering::SeqCst) {

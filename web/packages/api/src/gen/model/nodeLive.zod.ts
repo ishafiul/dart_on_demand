@@ -26,6 +26,7 @@ export const NodeLive = zod.object({
   "mem_bytes": zod.int().min(nodeLiveMemBytesMin),
   "online": zod.boolean().describe('Reported in the last 15 seconds.'),
   "paused": zod.boolean().describe('Whether the node itself says it\'s paused (it follows within seconds).'),
+  "plain_http": zod.boolean().describe('It calls this service over plain HTTP from another machine: its\ntoken and the bucket\'s keys can be read on the way.'),
   "reported_at": zod.iso.datetime({"offset":true}),
   "target": zod.string().describe('`linux-x64`, `macos-arm64`.'),
   "update_status": zod.string().nullish().describe('How its last update went: `updating v0.4.0`, `updated v0.4.0`, or\n`failed v0.4.0: <why>`.'),

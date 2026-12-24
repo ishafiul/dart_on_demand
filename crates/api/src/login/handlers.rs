@@ -71,10 +71,12 @@ async fn sign_out(State(st): State<AppState>, s: MaybeSession, headers: axum::ht
 #[utoipa::path(get, path = "/invites/{code}", tag = "session", params(("code" = String, Path)),
     responses((status = 200, description = "OK", body = InviteInfo), (status = 404, description = "Invalid, used or expired", body = ErrorBody)))]
 async fn get_invite(State(st): State<AppState>, Path(code): Path<String>) -> ApiResult<Json<InviteInfo>> {
-    Ok(Json(InviteInfo { email: st.login.invite_user(&code).await?.email }))
+    let u = st.login.invite_user(&code).await?;
+    Ok(Json(InviteInfo { tokens: st.login.token_count(u.id).await?, email: u.email }))
 }
 
-/// Accept an invite: set the password, then sign in to the console.
+/// Accept an invite: set the password, then sign in to the console. The
+/// account's other sessions, links and API tokens stop working.
 #[utoipa::path(post, path = "/invites/{code}", tag = "session", params(("code" = String, Path)), request_body = AcceptInvite,
     responses((status = 204, description = "Password set, signed in"), (status = 400, description = "The password is too weak", body = ErrorBody),
         (status = 404, description = "Invalid, used or expired", body = ErrorBody)))]
@@ -166,27 +168,27 @@ struct Code {
 
 async fn setup_page(State(st): State<AppState>, Query(q): Query<Code>) -> Response {
     match st.login.invite_user(&q.code).await {
-        Ok(u) => pages::setup(None, &q.code, &u.email),
+        Ok(u) => pages::setup(None, &q.code, &u.email, st.login.token_count(u.id).await.unwrap_or(0)),
         Err(ApiError::NotFound(m)) => pages::message(StatusCode::NOT_FOUND, "Link not valid", &m),
         Err(e) => internal(e),
     }
 }
 
 async fn setup(State(st): State<AppState>, Form(f): Form<SetupForm>) -> Response {
-    let email = match st.login.invite_user(&f.code).await {
-        Ok(u) => u.email,
+    let (email, tokens) = match st.login.invite_user(&f.code).await {
+        Ok(u) => (u.email, st.login.token_count(u.id).await.unwrap_or(0)),
         Err(ApiError::NotFound(m)) => return pages::message(StatusCode::NOT_FOUND, "Link not valid", &m),
         Err(e) => return internal(e),
     };
     if f.password != f.confirm {
-        return pages::setup(Some("The two passwords differ."), &f.code, &email);
+        return pages::setup(Some("The two passwords differ."), &f.code, &email, tokens);
     }
     match st.login.accept_invite(&f.code, &f.password).await {
         Ok(u) => match st.login.new_session(u.id).await {
             Ok((raw, _)) => with_cookie(Redirect::to("/?ok=password").into_response(), session::set(&raw, st.login.secure_cookies())),
             Err(e) => internal(e),
         },
-        Err(ApiError::BadRequest(m)) => pages::setup(Some(&m), &f.code, &email),
+        Err(ApiError::BadRequest(m)) => pages::setup(Some(&m), &f.code, &email, tokens),
         Err(ApiError::NotFound(m)) => pages::message(StatusCode::NOT_FOUND, "Link not valid", &m),
         Err(e) => internal(e),
     }

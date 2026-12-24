@@ -44,16 +44,16 @@ Everything about accounts and teams is in the console. There are no CLI commands
 
 - **Users** (admins only): everyone who can sign in, whether they've set a password yet, and their teams.
   - **Invite someone:** their email, and whether they're an admin. They get an account with a personal team and a link to set their password (emailed when the server sends email, and shown to copy either way). The link works once, for 7 days.
-  - **New invite link / Reset password:** a fresh link, for an expired invite or a forgotten password.
+  - **New invite link / Reset password:** a fresh link, for an expired invite or a forgotten password. Using it ends the account's other sessions and links, and revokes its API tokens.
   - **Make admin / Remove admin:** there's always at least one admin.
   - **Remove:** signs them out everywhere and revokes their tokens. It's refused for yourself, for the only owner of a team others are in (make someone else an owner first), and for the only member of a team that still has apps. Their personal team goes too when nothing is left in it.
 - **Teams:** your teams and their members. Owners (and admins) add people who have an account, switch them between member and owner, and remove them; anyone can leave. A team always keeps one owner. The switcher at the top of the sidebar picks whose apps, stores, queues and jobs the console shows: one team's, or all of yours.
-- **Account:** change your password.
+- **Account:** change your password. That signs you out everywhere else and cancels unused password links; tick **Also revoke my API tokens** if someone else may know the old one.
 - **Tokens:** tokens for CI and other machines.
 
 ## Signing in
 
-Failed sign-ins are limited, so passwords can't be guessed at speed: 10 per account and 30 per client address in 15 minutes, after which that account or address gets `429 Too Many Requests` (with `Retry-After`) until the 15 minutes are up, even with the right password. Behind a proxy on the same machine (Caddy, nginx, cloudflared), the client's address is the last one in `X-Forwarded-For`. At most half the cores check passwords at once, so a flood of sign-ins can't take the server's CPU.
+Failed sign-ins are limited, so passwords can't be guessed at speed: 10 per account and 30 per client address (for IPv6, per /64 network) in 15 minutes, after which that account or address gets `429 Too Many Requests` (with `Retry-After`) until the 15 minutes are up, even with the right password. Behind a proxy on the same machine (Caddy, nginx, cloudflared), the client's address is the last one in `X-Forwarded-For`. At most half the cores check passwords at once, so a flood of sign-ins can't take the server's CPU.
 
 `dod login` works like `wrangler login`:
 
@@ -79,7 +79,8 @@ What happens:
 This is OAuth 2 with PKCE and a loopback redirect, which is what `gh`, `gcloud` and Wrangler use. Why it's safe:
 - **The code is useless on its own:** it only works with a secret that never leaves `dod`, and only once.
 - **The redirect can't leave the machine:** it can only go to `127.0.0.1`.
-- **The pages are hardened:** they can't be framed, their forms carry a CSRF token, and the session cookie is `HttpOnly` and `SameSite`.
+- **The pages are hardened:** they can't be framed, their forms carry a CSRF token, and the session cookie is `HttpOnly` and `SameSite`. Over HTTPS its name starts with `__Host-`, so an app on a sibling domain can't set one. Forms sent from another site are refused.
+- **Only known scripts run:** a content security policy allows the console's own scripts only, and `/docs` loads one exact version of its viewer, which the browser checks against a hash.
 
 **Scopes:** every token has scopes, and every route checks the one it needs. A token that lacks one gets a clear error naming it.
 
@@ -90,7 +91,7 @@ This is OAuth 2 with PKCE and a loopback redirect, which is what `gh`, `gcloud` 
 | `env:write` | `dod env set` / `unset` |
 | `teams:write` | create teams, manage members |
 | `tokens:write` | create and revoke tokens |
-| `admin` | accounts and nodes (only offered to admins) |
+| `admin` | accounts, nodes, and other people's teams and apps (only offered to admins) |
 
 **Inviting people** (invite-only): an admin's token with the `admin` scope creates the account, and the response has the link to send them:
 
@@ -98,24 +99,24 @@ This is OAuth 2 with PKCE and a loopback redirect, which is what `gh`, `gcloud` 
 curl -X POST https://deploy.example.com/v1/users \
   -H "authorization: Bearer $DOD_TOKEN" -H 'content-type: application/json' \
   -d '{"email": "bob@example.com"}'
-# {"user": {...}, "team": "bob", "setup_url": "https://.../setup?code=...", "token": "dod_..."}
+# {"user": {...}, "team": "bob", "setup_url": "https://.../setup?code=..."}
 ```
 
 `setup_url` opens the console's page to set a password (it works once, for 7 days). `POST /v1/users/{email}/invite` makes a new link, `PATCH /v1/users/{email}` with `{"admin": true}` changes whether they're an admin, and `DELETE /v1/users/{email}` removes the account. The console's Users page does all of this.
 
-**The console** (`web/apps/console`) signs in with email and password and shows only your teams' apps: versions and roll back, env & secrets, and tokens. It uses a session cookie (HttpOnly, SameSite=Lax, 12 hours) for the API at the same origin. A request that changes something must also carry the `x-dod-console` header, which another site can't send (the API allows no cross-origin requests). The console is a single-page app that ships with the API: build it (`pnpm build` in `web/apps/console`) and set `API_CONSOLE_DIR` to its `dist/client`. The API then serves it at its own origin: `/v1/*`, `/oauth/*`, `/docs` and `/health` are the API, every other path is the console. Set `API_PUBLIC_URL` to that origin, so invite links open the console's `/setup` page and `dod login` signs in on the console's `/login` page. Without `API_CONSOLE_DIR`, the API serves plain sign-in, invite and consent pages of its own instead. In development, `pnpm dev` in `web/apps/console` serves it on port 3000 and passes `/v1` and `/oauth` to the API (`API_URL`). Its links to the docs go to `VITE_DOCS_URL` (the public site) when set at build time, else to these docs on GitHub.
+**The console** (`web/apps/console`) signs in with email and password and shows only your teams' apps: versions and roll back, env & secrets, and tokens. It uses a session cookie (`dod_session`, or `__Host-dod_session` over HTTPS; HttpOnly, SameSite=Lax, 12 hours) for the API at the same origin. A request that changes something must also carry the `x-dod-console` header, which another site can't send (the API allows no cross-origin requests). The console is a single-page app that ships with the API: build it (`pnpm build` in `web/apps/console`) and set `API_CONSOLE_DIR` to its `dist/client`. The API then serves it at its own origin: `/v1/*`, `/oauth/*`, `/docs` and `/health` are the API, every other path is the console. Set `API_PUBLIC_URL` to that origin, so invite links open the console's `/setup` page and `dod login` signs in on the console's `/login` page. Without `API_CONSOLE_DIR`, the API serves plain sign-in, invite and consent pages of its own instead. In development, `pnpm dev` in `web/apps/console` serves it on port 3000 and passes `/v1` and `/oauth` to the API (`API_URL`). Its links to the docs go to `VITE_DOCS_URL` (the public site) when set at build time, else to these docs on GitHub.
 
 **The public site** (`web/apps/site`: landing page and docs) is separate, server-rendered on Cloudflare Workers (`pnpm deploy:site` there). It calls no API.
 
 **Other ways to sign in:**
-- **No browser on the machine** (SSH, CI): `dod login --token dod_…`, `--paste`, or `DOD_API` and `DOD_TOKEN`.
-- **A narrower token**, for example for CI: `POST /v1/tokens` with `"scopes": "apps:read apps:deploy"`. A token can never have more scopes than the token that made it.
+- **No browser on the machine** (SSH, CI): `dod login --token dod_…`, `--paste`, or `DOD_API` and `DOD_TOKEN`. Set both in the environment, not in a `.env` file: `dod` ignores them there, and sends a saved token only to the server it was saved for.
+- **A narrower token**, for example for CI: `POST /v1/tokens` with `"scopes": "apps:read apps:deploy"`. A token can never have more scopes than the token that made it, or outlive it: one made with a token that expires expires with it, unless you ask for sooner.
 
 How it works:
 - **Accounts:** an admin adds each account in the console. It gets a personal team and an invite link (good for 7 days) to set a password. The first admin is made in the browser with the setup link (see [The first admin](#the-first-admin)).
-- **Your apps:** lists (`dod apps`, the console) show your teams' apps only, admins included. Admins can still open any app by name.
+- **Your apps:** lists (`dod apps`, the console) show your teams' apps only, admins included. Admins can still open any app by its id, with a token that has the `admin` scope.
 - **Tokens:** a token is `dod_` and 48 hex digits. Only its SHA-256 is stored, and the list shows just the first characters. `dod login` saves it in `~/.config/dod/config.toml`, readable only by you.
-- **Who can do what:** teams own apps. Members deploy, roll back and remove. Owners also manage members, and the last owner can't leave. Admins act as owners of every team.
+- **Who can do what:** teams own apps. Members deploy, roll back and remove. Owners also manage members, and the last owner can't leave. Admins act as owners of every team, in the console and with a token that has the `admin` scope; without it, an admin's token reaches only the teams they're in.
 - **Names and addresses:** an app's name (`shop`, from `pubspec.yaml` or `--name`) is unique in its team, so two teams can each have a `shop`. The first deploy of a name makes the app and gives it an id: the name and a random suffix, `shop-k3f9x2`. The id is unique on the server and is the app's address (`https://shop-k3f9x2.example.com`), and its name in the bucket, on nodes and in logs. `dod` and the API take either: the name, for your teams' apps, or the id (an exact id wins). When two of your teams have a `shop`, use its id, or `dod deploy --team`. Apps made before ids keep their name as their id, so their addresses don't change. Apps in the bucket with no owner are given to a team with `api app adopt`.
 - **What gets refused:**
   - a wrong hash or size

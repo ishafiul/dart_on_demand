@@ -14,12 +14,21 @@ use serde::{Deserialize, Serialize};
 use sysinfo::{Pid, ProcessRefreshKind, ProcessesToUpdate, System};
 
 use super::Node;
+use crate::catalog::secrets::Service;
 use crate::telemetry::log::{log, Event};
 use crate::telemetry::{history, minutes, recent};
 
 const EVERY: Duration = Duration::from_secs(2);
 /// While someone watches live logs.
 const WATCHED_EVERY: Duration = Duration::from_secs(1);
+/// While more waits than fits in one report.
+const BEHIND_EVERY: Duration = Duration::from_millis(100);
+/// Most bytes of request log in one report (a quarter as many of minutes,
+/// half as many of live logs), so the deploy service never refuses a report
+/// for its size. Halved after each failure, down to none: the apps' states
+/// get through whatever is wrong with the rest.
+const MAX_LOGS: usize = 1 << 20;
+const MIN_LOGS: usize = 64 << 10;
 
 #[derive(Serialize)]
 struct Report {
@@ -46,6 +55,8 @@ struct Report {
     version: &'static str,
     /// Paused by an admin: its apps are stopped.
     paused: bool,
+    /// It calls the deploy service over plain HTTP, from another machine.
+    plain_http: bool,
     /// It updates itself when told (RUNTIME_UPDATE_FILE).
     can_update: bool,
     /// How its last update went, from the update unit.
@@ -76,6 +87,12 @@ struct Answer {
     /// Where apps are reached now, with `{app}`.
     #[serde(default)]
     apps_url: Option<String>,
+    /// The deploy service's HTTPS address, once it has one.
+    #[serde(default)]
+    api_url: Option<String>,
+    /// Which env key opens the sealed secrets now ([`store::envseal::EnvKey::id`]).
+    #[serde(default)]
+    env_key: Option<String>,
     /// Update to this release, and that request's id.
     #[serde(default)]
     update_to: Option<String>,
@@ -118,8 +135,7 @@ struct AppReport {
     object_sockets: std::collections::BTreeMap<String, u64>,
 }
 
-pub async fn run(node: Arc<Node>, api: String, token: String) {
-    let url = format!("{}/v1/node/report", api.trim_end_matches('/'));
+pub async fn run(node: Arc<Node>, api: Service, token: String) {
     let auth = format!("Bearer {token}");
     let agent: ureq::Agent = ureq::Agent::config_builder()
         .http_status_as_error(false)
@@ -135,8 +151,15 @@ pub async fn run(node: Arc<Node>, api: String, token: String) {
     let dart = node.cfg.aot_runtime.parent().and_then(|bin| bin.parent()).and_then(store::bucket::sdk_version).unwrap_or_default();
     let mut sent_up_to = 0u64;
     let mut failing = false;
+    let mut max_logs = MAX_LOGS;
+    let mut behind = false;
     loop {
-        tokio::time::sleep(if recent::any_watched() { WATCHED_EVERY } else { EVERY }).await;
+        tokio::time::sleep(match recent::any_watched() {
+            _ if behind => BEHIND_EVERY,
+            true => WATCHED_EVERY,
+            false => EVERY,
+        })
+        .await;
         let apps = node.apps.all();
         // Reads the cells' counts from disk: off the async threads.
         let kv_writes: std::collections::HashMap<String, u64> = {
@@ -200,21 +223,22 @@ pub async fn run(node: Arc<Node>, api: String, token: String) {
                     }
                 })
                 .collect(),
-            requests: recent::since(sent_up_to),
-            minutes: minutes::take_finished(),
+            requests: recent::since(sent_up_to, max_logs / 2),
+            minutes: minutes::take_finished(max_logs / 4),
             logs: Vec::new(),
             logs_dropped: 0,
             kv: KvInfo { write_limit: node.cfg.kv_write_limit },
             queues: QueueInfo { limit: node.cfg.queue_limit },
             version: store::VERSION,
             paused: node.supervisor.paused.load(Ordering::SeqCst),
+            plain_http: api.is_plain(),
             can_update: node.cfg.update_file.is_some(),
             update_status: node.cfg.update_file.as_deref().and_then(update_status),
         };
         let mut report = report;
-        (report.logs, report.logs_dropped) = history::take();
+        (report.logs, report.logs_dropped) = history::take(max_logs);
         let newest = report.requests.values().flatten().map(|r| r.seq).max();
-        let (agent, url, auth) = (agent.clone(), url.clone(), auth.clone());
+        let (agent, url, auth) = (agent.clone(), format!("{}/v1/node/report", api.url()), auth.clone());
         let sent = tokio::task::spawn_blocking(move || {
             let resp = agent.post(&url).header("authorization", &auth).send_json(&report);
             match resp {
@@ -230,6 +254,13 @@ pub async fn run(node: Arc<Node>, api: String, token: String) {
                 recent::set_watched(answer.watch);
                 if let Some(u) = &answer.apps_url {
                     node.set_apps_url(u);
+                }
+                if let (Some(keys), Some(id)) = (&node.env_keys, &answer.env_key) {
+                    keys.follow(id);
+                }
+                if let Some(u) = answer.api_url.filter(|_| api.is_plain()) {
+                    let n = node.clone();
+                    let _ = tokio::task::spawn_blocking(move || n.move_to_https(&u)).await;
                 }
                 if let (Some(v), Some(id), Some(file)) = (&answer.update_to, &answer.update_id, &node.cfg.update_file) {
                     request_update(file, v, id);
@@ -263,13 +294,18 @@ pub async fn run(node: Arc<Node>, api: String, token: String) {
                     log(Event::Info, "-", "reporting to the deploy service again");
                 }
                 failing = false;
+                max_logs = (max_logs * 2).clamp(MIN_LOGS, MAX_LOGS);
+                behind = history::any();
             }
-            // Once per outage, not every two seconds; the requests wait.
-            Err(e) if !failing => {
-                log(Event::Info, "-", format!("can't report to the deploy service: {e}"));
+            // Logged once per outage, not every two seconds; the requests wait.
+            Err(e) => {
+                if !failing {
+                    log(Event::Info, "-", format!("can't report to the deploy service: {e}"));
+                }
                 failing = true;
+                behind = false;
+                max_logs = if max_logs > MIN_LOGS { max_logs / 2 } else { 0 };
             }
-            Err(_) => {}
         }
     }
 }

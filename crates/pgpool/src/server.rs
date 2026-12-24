@@ -46,11 +46,14 @@ pub struct ServerConn {
 }
 
 impl Target {
-    pub fn new(url: DbUrl, app: &str, allow_private: bool) -> Result<Target, String> {
+    pub fn new(url: DbUrl, app: &str, allow_private: bool, ca_dir: &std::path::Path) -> Result<Target, String> {
         let tls = match url.tls {
             Tls::Disable => None,
             Tls::Require => Some(Arc::new(tls_config(None, false)?)),
-            Tls::VerifyFull => Some(Arc::new(tls_config(url.root_cert.as_deref(), true)?)),
+            Tls::VerifyFull => {
+                let ca = url.root_cert.as_deref().map(|p| read_ca(ca_dir, p)).transpose()?;
+                Some(Arc::new(tls_config(ca.as_deref(), true)?))
+            }
         };
         Ok(Target { url, app: app.to_string(), allow_private, tls })
     }
@@ -388,7 +391,33 @@ fn error_text(e: &postgres_protocol::message::backend::ErrorResponseBody) -> Str
     format!("the database says: {msg} ({code})")
 }
 
-fn tls_config(root_cert: Option<&std::path::Path>, verify: bool) -> Result<rustls::ClientConfig, String> {
+/// Largest CA file read (AWS RDS's bundle for all regions is 165 KB).
+const MAX_CA: u64 = 2 << 20;
+
+/// The CA file an app's URL names. The URL comes from the app, and the node
+/// opens the file as itself, so only a file directly in `dir`, which the
+/// operator fills, will do: its name alone, or its full path.
+fn read_ca(dir: &std::path::Path, path: &std::path::Path) -> Result<Vec<u8>, String> {
+    use std::io::Read;
+    use std::path::{Component, Path};
+    let name = if path.is_absolute() { path.strip_prefix(dir).unwrap_or(Path::new("")) } else { path };
+    let mut parts = name.components();
+    let (Some(Component::Normal(name)), None) = (parts.next(), parts.next()) else {
+        return Err(format!("sslrootcert must be the name of a file in {} on the node", dir.display()));
+    };
+    let err = |e: std::io::Error| format!("sslrootcert {}: {e}", name.display());
+    let file = dir.join(name);
+    let meta = std::fs::metadata(&file).map_err(err)?;
+    if !meta.is_file() || meta.len() > MAX_CA {
+        return Err(format!("sslrootcert {}: not a file of at most {} MB", name.display(), MAX_CA >> 20));
+    }
+    let mut pem = Vec::new();
+    std::fs::File::open(&file).map_err(err)?.take(MAX_CA).read_to_end(&mut pem).map_err(err)?;
+    Ok(pem)
+}
+
+/// `root_cert`: PEM, trusted besides the public CAs.
+fn tls_config(root_cert: Option<&[u8]>, verify: bool) -> Result<rustls::ClientConfig, String> {
     let builder = rustls::ClientConfig::builder_with_provider(Arc::new(rustls::crypto::ring::default_provider()))
         .with_safe_default_protocol_versions()
         .map_err(|e| e.to_string())?;
@@ -396,12 +425,10 @@ fn tls_config(root_cert: Option<&std::path::Path>, verify: bool) -> Result<rustl
         return Ok(builder.dangerous().with_custom_certificate_verifier(Arc::new(NoVerify)).with_no_client_auth());
     }
     let mut roots = rustls::RootCertStore { roots: webpki_roots::TLS_SERVER_ROOTS.to_vec() };
-    if let Some(path) = root_cert {
+    if let Some(pem) = root_cert {
         use rustls::pki_types::pem::PemObject;
-        let certs = rustls::pki_types::CertificateDer::pem_file_iter(path)
-            .map_err(|e| format!("sslrootcert {}: {e}", path.display()))?;
-        for c in certs {
-            roots.add(c.map_err(|e| format!("sslrootcert {}: {e}", path.display()))?).map_err(|e| e.to_string())?;
+        for c in rustls::pki_types::CertificateDer::pem_slice_iter(pem) {
+            roots.add(c.map_err(|e| format!("sslrootcert: {e}"))?).map_err(|e| format!("sslrootcert: {e}"))?;
         }
     }
     Ok(builder.with_root_certificates(roots).with_no_client_auth())
@@ -454,6 +481,24 @@ mod binding_tests {
 
     fn hex(b: &[u8]) -> String {
         b.iter().map(|x| format!("{x:02x}")).collect()
+    }
+
+    #[test]
+    fn a_ca_file_only_from_the_nodes_folder() {
+        let base = std::env::temp_dir().join(format!("pgpool-ca-{}", std::process::id()));
+        let dir = base.join("ca");
+        std::fs::create_dir_all(dir.join("sub")).unwrap();
+        std::fs::write(dir.join("rds.pem"), "pem").unwrap();
+        std::fs::write(base.join("secret"), "x").unwrap();
+        let read = |p: &str| super::read_ca(&dir, std::path::Path::new(p));
+        assert_eq!(read("rds.pem").unwrap(), b"pem");
+        assert_eq!(read(dir.join("rds.pem").to_str().unwrap()).unwrap(), b"pem");
+        for bad in ["/dev/zero", "/etc/passwd", "../secret", "sub/../rds.pem", "sub", "", ".."] {
+            assert!(read(bad).is_err(), "{bad}");
+        }
+        // Outside the folder, it doesn't say whether the file exists.
+        assert_eq!(read("/etc/passwd"), read("/etc/no-such-file"));
+        std::fs::remove_dir_all(&base).unwrap();
     }
 
     /// Self-signed test certificates (tests/certs), and the hash openssl

@@ -5,7 +5,8 @@
 //! see [`crate::bucket::Bucket::put_env`]). A node that has the key starts the
 //! app from the bucket alone, the way it gets the code: the deploy service
 //! can be down, and the node can restart. The key comes from the deploy
-//! service once (`GET /v1/node/env-key`) and the node keeps it on disk.
+//! service (`GET /v1/node/env-key`) and the node keeps it on disk; removing a
+//! node replaces the key, and the others fetch the new one.
 //!
 //! AES-256-GCM with a random 12-byte nonce, over the JSON of the values. The
 //! associated data binds a sealed file to its app and revision, so one can't
@@ -49,6 +50,16 @@ impl EnvKey {
 
     pub fn to_hex(&self) -> String {
         self.raw.iter().map(|b| format!("{b:02x}")).collect()
+    }
+
+    /// Names the key without giving it away: nodes compare it with the
+    /// deploy service's to know when theirs was replaced.
+    pub fn id(&self) -> String {
+        use sha2::{Digest, Sha256};
+        let mut h = Sha256::new();
+        h.update(b"dod env key id\0");
+        h.update(self.raw);
+        h.finalize()[..8].iter().map(|b| format!("{b:02x}")).collect()
     }
 
     fn cipher(&self) -> Aes256Gcm {

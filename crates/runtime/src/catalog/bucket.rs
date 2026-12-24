@@ -113,6 +113,11 @@ impl BucketCatalog {
         *self.env_key.write().unwrap() = Some(key);
     }
 
+    /// The key it opens them with now ([`EnvKey::id`]).
+    pub fn env_key_id(&self) -> Option<String> {
+        self.env_key.read().unwrap().as_ref().map(EnvKey::id)
+    }
+
     /// The app's secrets at `revision`: from the bucket, sealed, when this
     /// node has the env key and the bucket has them; else from the deploy
     /// service.

@@ -73,11 +73,14 @@ async fn create_node(
     Ok((StatusCode::CREATED, Json(s.nodes.create(Some(&me), req).await?)))
 }
 
-/// Remove a node; its token stops working at once (admins only).
+/// Remove a node (admins only). Its token stops working at once, and the
+/// key that opens app secrets in the bucket is replaced. The machine still
+/// has the bucket's S3 keys: change those if it isn't yours any more.
 #[utoipa::path(delete, path = "/nodes/{name}", tag = "nodes", security(("token" = [])),
     params(("name" = String, Path)),
     responses((status = 204, description = "Done, no content"), (status = 404, description = "Not found", body = ErrorBody)))]
 async fn remove_node(me: AuthUser, State(s): State<AppState>, Path(name): Path<String>) -> ApiResult<StatusCode> {
     s.nodes.remove(&me, &name).await?;
+    s.secrets.seal_soon();
     Ok(StatusCode::NO_CONTENT)
 }

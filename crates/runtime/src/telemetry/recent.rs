@@ -60,9 +60,35 @@ pub struct Request {
     pub response_headers: Vec<[String; 2]>,
 }
 
+impl Request {
+    /// At most how big it is in a report: JSON may escape a character with a
+    /// second one. (Other control characters can't be in these.)
+    pub fn size(&self) -> usize {
+        let texts = [&self.id, &self.app, &self.method, &self.path, &self.note];
+        let maybe =
+            [&self.client_ip, &self.http_version, &self.host, &self.user_agent, &self.referer, &self.country, &self.content_type];
+        let headers = self.request_headers.iter().chain(&self.response_headers).map(|[k, v]| k.len() + v.len() + 8);
+        let len = texts.iter().map(|t| t.len()).sum::<usize>() + maybe.iter().filter_map(|t| t.as_ref()).map(|t| t.len()).sum::<usize>();
+        512 + 2 * (len + headers.sum::<usize>())
+    }
+}
+
+/// Cuts `s` to at most `max` bytes, marked with `…`.
+pub fn cut(s: &mut String, max: usize) {
+    if s.len() > max {
+        let mut at = max;
+        while !s.is_char_boundary(at) {
+            at -= 1;
+        }
+        s.truncate(at);
+        s.push('…');
+    }
+}
+
 /// Headers kept per request, and the longest value kept.
 const MAX_HEADERS: usize = 64;
 const MAX_VALUE: usize = 512;
+const MAX_NAME: usize = 128;
 
 /// Header names whose values are never sent: credentials and sessions.
 fn secret(name: &str) -> bool {
@@ -76,21 +102,15 @@ pub fn headers(map: &hyper::HeaderMap) -> Vec<[String; 2]> {
     map.iter()
         .take(MAX_HEADERS)
         .map(|(k, v)| {
-            let name = k.as_str().to_string();
+            let mut name = k.as_str().to_string();
             let value = if secret(&name) {
                 format!("[hidden, {} characters]", v.len())
             } else {
                 let mut s = String::from_utf8_lossy(v.as_bytes()).into_owned();
-                if s.len() > MAX_VALUE {
-                    let mut cut = MAX_VALUE;
-                    while !s.is_char_boundary(cut) {
-                        cut -= 1;
-                    }
-                    s.truncate(cut);
-                    s.push('…');
-                }
+                cut(&mut s, MAX_VALUE);
                 s
             };
+            cut(&mut name, MAX_NAME);
             [name, value]
         })
         .collect()
@@ -138,14 +158,7 @@ pub fn record(app: &str, mut r: Request) {
         return;
     }
     r.seq = SEQ.fetch_add(1, Ordering::Relaxed) + 1;
-    if r.path.len() > MAX_PATH {
-        let mut cut = MAX_PATH;
-        while !r.path.is_char_boundary(cut) {
-            cut -= 1;
-        }
-        r.path.truncate(cut);
-        r.path.push('…');
-    }
+    cut(&mut r.path, MAX_PATH);
     let mut s = store().lock().unwrap();
     let q = s.entry(app.to_string()).or_default();
     if q.len() == KEEP {
@@ -154,11 +167,26 @@ pub fn record(app: &str, mut r: Request) {
     q.push_back(r);
 }
 
-/// Each app's requests after `seq` (oldest first, at most `KEEP` each).
-pub fn since(seq: u64) -> HashMap<String, Vec<Request>> {
+/// Each app's requests after `seq` (oldest first, at most `KEEP` each). Over
+/// `max_bytes` in all, only each app's newest that fit in its share.
+pub fn since(seq: u64, max_bytes: usize) -> HashMap<String, Vec<Request>> {
     let s = store().lock().unwrap();
+    let share = max_bytes / s.len().max(1);
     s.iter()
-        .map(|(app, q)| (app.clone(), q.iter().filter(|r| r.seq > seq).cloned().collect::<Vec<_>>()))
+        .map(|(app, q)| {
+            let mut left = share;
+            let mut v: Vec<Request> = q
+                .iter()
+                .rev()
+                .take_while(|r| r.seq > seq)
+                .map_while(|r| {
+                    left = left.checked_sub(r.size())?;
+                    Some(r.clone())
+                })
+                .collect();
+            v.reverse();
+            (app.clone(), v)
+        })
         .filter(|(_, v)| !v.is_empty())
         .collect()
 }
@@ -202,15 +230,15 @@ mod tests {
             record("a", req(&format!("/{i}")));
         }
         record("b", req(&"x".repeat(300)));
-        let all = since(0);
+        let all = since(0, usize::MAX);
         assert!(!all.contains_key("off"));
         let a = &all["a"];
         assert_eq!((a.len(), a[0].path.as_str()), (KEEP, "/5"), "the oldest fell off");
         assert!(all["b"][0].path.ends_with('…') && all["b"][0].path.len() < 210);
         let last = all.values().flatten().map(|r| r.seq).max().unwrap();
-        assert!(since(last).is_empty(), "nothing new after the last sent");
+        assert!(since(last, usize::MAX).is_empty(), "nothing new after the last sent");
         set_watched(vec!["b".into()]);
-        assert!(!since(0).contains_key("a"), "a closed its page: its lines are dropped");
+        assert!(!since(0, usize::MAX).contains_key("a"), "a closed its page: its lines are dropped");
     }
 
     #[test]

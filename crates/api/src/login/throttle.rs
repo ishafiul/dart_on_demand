@@ -3,8 +3,8 @@
 //!
 //! - per account: `PER_ACCOUNT` failures in `WINDOW`, then that account's
 //!   sign-ins are refused until the window ends;
-//! - per client address: `PER_CLIENT` failures in `WINDOW` (password spraying
-//!   across many accounts);
+//! - per client address (IPv6: per /64 network): `PER_CLIENT` failures in
+//!   `WINDOW` (password spraying across many accounts);
 //! - at most `cores / 2` (at least 2) password checks at once; a sign-in that
 //!   can't get a turn within `WAIT_TURN` is refused.
 //!
@@ -43,21 +43,48 @@ impl Default for Throttle {
     }
 }
 
-fn keys(email: &str, client: Option<IpAddr>) -> [(Option<String>, u32); 2] {
-    [(Some(format!("account:{email}")), PER_ACCOUNT), (client.map(|ip| format!("client:{ip}")), PER_CLIENT)]
+/// The address a client is counted by: an IPv6 network of 64 bits is one
+/// client, since it can use any address in it.
+pub fn client_key(ip: IpAddr) -> IpAddr {
+    match ip.to_canonical() {
+        IpAddr::V6(v6) => IpAddr::V6((u128::from(v6) >> 64 << 64).into()),
+        v4 => v4,
+    }
+}
+
+fn keys(email: &str, client: Option<IpAddr>) -> Vec<(String, u32)> {
+    let client = client.map(|ip| (format!("client:{}", client_key(ip)), PER_CLIENT));
+    [Some((format!("account:{email}"), PER_ACCOUNT)), client].into_iter().flatten().collect()
 }
 
 impl Throttle {
-    /// Err(seconds until it's allowed again) if `email` or `client` failed
-    /// too often lately.
-    pub fn check(&self, email: &str, client: Option<IpAddr>) -> Result<(), u64> {
-        let counts = self.counts.lock().unwrap();
-        for (key, limit) in keys(email, client) {
-            let Some(c) = key.and_then(|k| counts.get(&k)) else { continue };
+    /// Counts a sign-in as failed before its password is checked, so many at
+    /// once can't all pass. Err(seconds until it's allowed again), counting
+    /// nothing, if `email` or `client` failed too often lately. Then call
+    /// [`Throttle::succeeded`] or [`Throttle::unchecked`], or neither if the
+    /// password was wrong.
+    pub fn start(&self, email: &str, client: Option<IpAddr>) -> Result<(), u64> {
+        let mut counts = self.counts.lock().unwrap();
+        let keys = keys(email, client);
+        for (key, limit) in &keys {
+            let Some(c) = counts.get(key) else { continue };
             let age = c.since.elapsed();
-            if age < WINDOW && c.failures >= limit {
+            if age < WINDOW && c.failures >= *limit {
                 return Err((WINDOW - age).as_secs().max(1));
             }
+        }
+        if counts.len() >= MAX_KEYS {
+            counts.retain(|_, c| c.since.elapsed() < WINDOW);
+            if counts.len() >= MAX_KEYS {
+                counts.clear();
+            }
+        }
+        for (key, _) in keys {
+            let c = counts.entry(key).or_insert(Count { failures: 0, since: Instant::now() });
+            if c.since.elapsed() >= WINDOW {
+                *c = Count { failures: 0, since: Instant::now() };
+            }
+            c.failures += 1;
         }
         Ok(())
     }
@@ -67,24 +94,19 @@ impl Throttle {
         tokio::time::timeout(WAIT_TURN, self.checks.clone().acquire_owned()).await.ok()?.ok()
     }
 
-    pub fn failed(&self, email: &str, client: Option<IpAddr>) {
+    /// The password was never checked: it doesn't count.
+    pub fn unchecked(&self, email: &str, client: Option<IpAddr>) {
         let mut counts = self.counts.lock().unwrap();
-        if counts.len() >= MAX_KEYS {
-            counts.retain(|_, c| c.since.elapsed() < WINDOW);
-            if counts.len() >= MAX_KEYS {
-                counts.clear();
+        for (key, _) in keys(email, client) {
+            if let Some(c) = counts.get_mut(&key) {
+                c.failures = c.failures.saturating_sub(1);
             }
-        }
-        for key in keys(email, client).into_iter().filter_map(|(k, _)| k) {
-            let c = counts.entry(key).or_insert(Count { failures: 0, since: Instant::now() });
-            if c.since.elapsed() >= WINDOW {
-                *c = Count { failures: 0, since: Instant::now() };
-            }
-            c.failures += 1;
         }
     }
 
-    pub fn succeeded(&self, email: &str) {
+    /// The password was right: the account starts again from none.
+    pub fn succeeded(&self, email: &str, client: Option<IpAddr>) {
+        self.unchecked(email, client);
         self.counts.lock().unwrap().remove(&format!("account:{email}"));
     }
 }
@@ -119,18 +141,32 @@ mod tests {
         let t = Throttle::default();
         let ip: Option<IpAddr> = Some("203.0.113.9".parse().unwrap());
         for _ in 0..PER_ACCOUNT {
-            assert!(t.check("a@x", ip).is_ok());
-            t.failed("a@x", ip);
+            assert!(t.start("a@x", ip).is_ok());
         }
-        assert!(t.check("a@x", None).is_err(), "the account is locked from anywhere");
-        assert!(t.check("b@x", None).is_ok());
+        assert!(t.start("a@x", None).is_err(), "the account is locked from anywhere");
         // Spraying other accounts from the same address.
         for i in 0..(PER_CLIENT - PER_ACCOUNT) {
-            t.failed(&format!("u{i}@x"), ip);
+            assert!(t.start(&format!("u{i}@x"), ip).is_ok());
         }
-        assert!(t.check("c@x", ip).is_err(), "the client is locked");
-        assert!(t.check("c@x", Some("198.51.100.1".parse().unwrap())).is_ok());
-        t.succeeded("a@x");
-        assert!(t.check("a@x", None).is_ok());
+        assert!(t.start("c@x", ip).is_err(), "the client is locked");
+        assert!(t.start("c@x", Some("198.51.100.1".parse().unwrap())).is_ok());
+        t.succeeded("a@x", ip);
+        assert!(t.start("a@x", None).is_ok());
+        assert!(t.start("d@x", ip).is_ok(), "a success doesn't count against the client");
+    }
+
+    #[test]
+    fn unchecked_sign_ins_dont_count_and_a_v6_network_is_one_client() {
+        let t = Throttle::default();
+        for _ in 0..100 {
+            assert!(t.start("a@x", None).is_ok());
+            t.unchecked("a@x", None);
+        }
+        for i in 0..PER_CLIENT {
+            assert!(t.start(&format!("u{i}@x"), Some(format!("2001:db8:1:2::{i:x}").parse().unwrap())).is_ok());
+        }
+        assert!(t.start("b@x", Some("2001:db8:1:2:ffff::1".parse().unwrap())).is_err());
+        assert!(t.start("b@x", Some("2001:db8:1:3::1".parse().unwrap())).is_ok());
+        assert_eq!(client_key("::ffff:203.0.113.9".parse().unwrap()), "203.0.113.9".parse::<IpAddr>().unwrap());
     }
 }

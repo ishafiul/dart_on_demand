@@ -9,6 +9,7 @@ use utoipa_axum::routes;
 use super::model::{Account, ChangePassword, CreateUser, CreatedUser, Invite, InviteRequest, Me, UpdateUser};
 use crate::auth::AuthUser;
 use crate::error::{ApiResult, ErrorBody};
+use crate::login::session::MaybeSession;
 use crate::login::throttle::ClientIp;
 use crate::state::AppState;
 
@@ -68,18 +69,19 @@ async fn me(me: AuthUser, State(s): State<AppState>) -> ApiResult<Json<Me>> {
     Ok(Json(s.users.me(&me).await?))
 }
 
-/// Change your own password. A wrong current password counts as a failed
+/// Change your own password. Your other sessions end. A wrong current password counts as a failed
 /// sign-in.
 #[utoipa::path(put, path = "/me/password", tag = "users", security(("token" = [])), request_body = ChangePassword,
     responses((status = 204, description = "Changed"), (status = 400, description = "The current password is wrong, or the new one too weak", body = ErrorBody),
         (status = 429, description = "Too many failed attempts; see Retry-After", body = ErrorBody)))]
 async fn change_password(
     me: AuthUser,
+    session: MaybeSession,
     State(s): State<AppState>,
     ClientIp(ip): ClientIp,
     Json(req): Json<ChangePassword>,
 ) -> ApiResult<StatusCode> {
-    s.users.change_password(&me, req, ip).await?;
+    s.users.change_password(&me, req, session.raw.as_deref(), ip).await?;
     Ok(StatusCode::NO_CONTENT)
 }
 

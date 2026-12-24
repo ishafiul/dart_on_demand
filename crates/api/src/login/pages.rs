@@ -110,14 +110,18 @@ pub fn login(error: Option<&str>, email: &str, next: &str) -> Response {
     page(status, "Sign in", &body)
 }
 
-pub fn setup(error: Option<&str>, code: &str, email: &str) -> Response {
+pub fn setup(error: Option<&str>, code: &str, email: &str, tokens: u64) -> Response {
+    let revoked = match tokens {
+        0 => "",
+        _ => " This also revokes the account's API tokens.",
+    };
     let body = format!(
         "<h1>Set your password</h1><p class=muted>for <b>{}</b></p>{}\
          <form method=post action=/setup><input type=hidden name=code value=\"{}\">\
          <label for=password>Password</label><input id=password type=password name=password required minlength={min} autocomplete=new-password autofocus>\
          <label for=confirm>Again</label><input id=confirm type=password name=confirm required minlength={min} autocomplete=new-password>\
          <div class=row><button class=primary type=submit>Set password</button></div></form>\
-         <p class=muted>At least {min} characters.</p>",
+         <p class=muted>At least {min} characters.{revoked}</p>",
         esc(email),
         notice(error),
         esc(code),

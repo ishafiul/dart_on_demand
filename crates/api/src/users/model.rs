@@ -44,6 +44,9 @@ pub struct ChangePassword {
     pub current: String,
     /// At least 10 characters.
     pub new: String,
+    /// Also revoke your API tokens (except the one this request uses).
+    #[serde(default)]
+    pub revoke_tokens: bool,
 }
 
 #[derive(Serialize, ToSchema)]
@@ -70,9 +73,6 @@ pub struct CreatedUser {
     /// A link to set their password (good for 7 days); then they run
     /// `dod login`. Shown only now.
     pub setup_url: String,
-    /// A token, for a machine without a browser (`dod login --token`).
-    /// Shown only now.
-    pub token: String,
     /// Whether the link was emailed to them (the server sends email when
     /// `API_SMTP_HOST` is set).
     pub emailed: bool,

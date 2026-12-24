@@ -74,6 +74,7 @@ function ChangePassword({ email }: { email: string }) {
         data: {
           current: String(form.get("current") ?? ""),
           new: String(form.get("new") ?? ""),
+          revoke_tokens: form.get("revoke") === "on",
         },
       },
       { onSuccess: () => formEl.reset() }
@@ -86,7 +87,7 @@ function ChangePassword({ email }: { email: string }) {
         <CardTitle>Change your password</CardTitle>
         <CardDescription>
           For the console and <code className="font-mono">dod login</code>.
-          Tokens you already have keep working.
+          Changing it signs you out everywhere else.
         </CardDescription>
       </CardHeader>
       <CardContent>
@@ -133,6 +134,15 @@ function ChangePassword({ email }: { email: string }) {
               <Checkbox id="show" checked={show} onCheckedChange={(on) => setShow(on === true)} />
               <FieldLabel htmlFor="show">Show passwords</FieldLabel>
             </Field>
+            <Field orientation="horizontal">
+              <Checkbox id="revoke" name="revoke" aria-describedby="revoke-hint" />
+              <FieldLabel htmlFor="revoke">Also revoke my API tokens</FieldLabel>
+            </Field>
+            <FieldDescription id="revoke-hint">
+              Do this if someone else may know your password. You&apos;ll need to
+              run <code className="font-mono">dod login</code> again, and give CI
+              a new token.
+            </FieldDescription>
             <Button type="submit" className="w-fit" disabled={change.isPending}>
               {change.isPending ? "Changing…" : "Change password"}
             </Button>

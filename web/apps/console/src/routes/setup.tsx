@@ -117,7 +117,11 @@ function Setup() {
               required
               minLength={MIN_PASSWORD}
             />
-            <FieldDescription>At least {MIN_PASSWORD} characters.</FieldDescription>
+            <FieldDescription>
+              At least {MIN_PASSWORD} characters.
+              {invite.data && invite.data.tokens > 0 &&
+                " Setting it also revokes the account's API tokens, so dod and CI need to sign in again."}
+            </FieldDescription>
           </Field>
           <Field>
             <FieldLabel htmlFor="confirm">Password again</FieldLabel>

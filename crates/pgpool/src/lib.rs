@@ -21,7 +21,7 @@ pub mod url;
 
 use std::collections::{BTreeMap, HashMap};
 use std::net::SocketAddr;
-use std::path::Path;
+use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex, OnceLock};
 use std::time::Duration;
 
@@ -61,6 +61,8 @@ pub struct PgConfig {
     pub idle: Duration,
     /// How long a session waits for a free connection.
     pub wait: Duration,
+    /// The folder of CA files an app's URL may name (`sslrootcert`).
+    pub ca_dir: PathBuf,
 }
 
 /// A connection's (process id, secret key), for cancelling its query.
@@ -150,13 +152,17 @@ impl Postgres {
     fn pool_for(&self, app: &str, binding: &str, max: Option<usize>, raw: &str) -> Result<(Arc<Pool>, String), String> {
         let url = DbUrl::parse(binding, raw)?;
         let key = (app.to_string(), binding.to_string());
-        let mut pools = self.pools.lock().unwrap();
-        if let Some(e) = pools.get(&key) {
-            if e.url == url {
-                return Ok((e.pool.clone(), e.token.clone()));
-            }
+        let same = |e: &&Entry| e.url == url;
+        if let Some(e) = self.pools.lock().unwrap().get(&key).filter(same) {
+            return Ok((e.pool.clone(), e.token.clone()));
         }
-        let target = server::Target::new(url.clone(), app, self.cfg.allow_private).map_err(|e| format!("postgres {binding}: {e}"))?;
+        // Reads a file: not while holding the lock.
+        let target = server::Target::new(url.clone(), app, self.cfg.allow_private, &self.cfg.ca_dir)
+            .map_err(|e| format!("postgres {binding}: {e}"))?;
+        let mut pools = self.pools.lock().unwrap();
+        if let Some(e) = pools.get(&key).filter(same) {
+            return Ok((e.pool.clone(), e.token.clone())); // made meanwhile
+        }
         let pool = Arc::new(Pool::new(binding, target, max.unwrap_or(self.cfg.max_connections), self.cfg.wait, self.cfg.idle));
         let token = random_hex(16);
         let mut tokens = self.tokens.lock().unwrap();

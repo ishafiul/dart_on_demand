@@ -11,7 +11,7 @@ export const createTokenExpiresInDaysMin = 0;
 
 
 export const CreateToken = zod.object({
-  "expires_in_days": zod.int().min(createTokenExpiresInDaysMin).nullish().describe('Days until it stops working; never, if left out.'),
+  "expires_in_days": zod.int().min(createTokenExpiresInDaysMin).nullish().describe('Days until it stops working. If left out: never, or when the calling\ntoken does. It can\'t outlive the calling token.'),
   "name": zod.string().describe('What it\'s for: `laptop`, `ci`.'),
   "scopes": zod.string().nullish().describe('Space-separated scopes (`apps:read apps:deploy`); default: the\ncalling token\'s. Never more than the calling token has.')
 })

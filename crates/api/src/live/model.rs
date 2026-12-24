@@ -42,6 +42,9 @@ pub struct NodeReport {
     /// Whether it's paused now.
     #[serde(default)]
     pub paused: bool,
+    /// It calls this service over plain HTTP from another machine.
+    #[serde(default)]
+    pub plain_http: bool,
     /// It can update itself (installed with the update unit).
     #[serde(default)]
     pub can_update: bool,
@@ -133,6 +136,12 @@ pub struct ReportAnswer {
     /// Where apps are reached now (`https://{app}.example.com`), for their
     /// `APP_URL`: changes when an admin sets the apps' domain.
     pub apps_url: Option<String>,
+    /// This service's address, once it has HTTPS: a node that joined over
+    /// plain HTTP moves to it.
+    pub api_url: Option<String>,
+    /// Which env key opens the sealed secrets now: a node with another one
+    /// asks for it (`GET /v1/node/env-key`).
+    pub env_key: String,
     /// Update to this release (an admin started it in the console).
     pub update_to: Option<String>,
     /// That request's id: a new one for each start, so a failed update is

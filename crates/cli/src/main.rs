@@ -152,7 +152,13 @@ enum NodeCmd {
     /// List nodes.
     List,
     /// Add a node; prints the token for its RUNTIME_NODE_TOKEN.
-    Add { name: String },
+    Add {
+        name: String,
+        /// Join over plain HTTP, on a server without HTTPS: the bucket's keys
+        /// and app secrets travel unencrypted, so only on a private network.
+        #[arg(long)]
+        allow_http: bool,
+    },
     /// Pause a node: it stops its apps and answers 503 until resumed.
     Pause { name: String },
     /// Resume a paused node.
@@ -198,14 +204,14 @@ enum TeamCmd {
 
 /// The deploy service, as the signed-in user.
 fn client() -> Result<Client, String> {
-    let l = login::load().ok_or("not signed in: run `dod login` (deploys need an account)")?;
+    let l = login::load()?.ok_or("not signed in: run `dod login` (deploys need an account)")?;
     Ok(Client::new(&l.api, &l.token))
 }
 
 fn main() {
-    // .env in this directory or a parent; variables already set win. Its
+    // Where the SDKs are, from .env in this directory or a parent. Its
     // folder is also where the repo's Dart SDK is (.cache/dart-sdk).
-    let env_dir = dotenvy::dotenv().ok().and_then(|p| p.parent().map(Path::to_path_buf));
+    let env_dir = login::read_env_file();
     let args = Cli::parse();
     if let Err(e) = run(args.cmd, env_dir.as_deref()) {
         eprintln!("dod: {e}");
@@ -228,9 +234,11 @@ fn run(cmd: Cmd, env_dir: Option<&Path>) -> Result<(), String> {
         }
         Cmd::Login { api, token, paste } => sign_in(api, token, paste),
         Cmd::Logout => {
-            let revoked = match login::load() {
-                Some(l) => Client::new(&l.api, &l.token).revoke_current(),
-                None => Ok(()),
+            // The saved login, whatever DOD_API and DOD_TOKEN say.
+            let saved = login::saved();
+            let revoked = match saved.token.is_empty() || saved.api.is_empty() {
+                false => Client::new(&saved.api, &saved.token).revoke_current(),
+                true => Ok(()),
             };
             let had = login::forget()?;
             match (had, revoked) {
@@ -657,8 +665,8 @@ fn nodes(c: &Client, cmd: NodeCmd) -> Result<(), String> {
                 println!("{:<24} {:<14} {seen}{paused}", n.name, since(n.created_at));
             }
         }
-        NodeCmd::Add { name } => {
-            let n = c.create_node(&name)?;
+        NodeCmd::Add { name, allow_http } => {
+            let n = c.create_node(&name, allow_http)?;
             println!("added node {}", n.name);
             println!("token: {}", n.token);
             match &n.join_command {
@@ -676,7 +684,9 @@ fn nodes(c: &Client, cmd: NodeCmd) -> Result<(), String> {
         }
         NodeCmd::Remove { name } => {
             c.remove_node(&name)?;
-            println!("node {name} removed; its token no longer works");
+            println!("node {name} removed: its token no longer works, and the key for app secrets was replaced");
+            println!("The machine still has the bucket's S3 keys. If it isn't yours any more, change them:");
+            println!("on the main server, sudo dod-server bucket keys");
         }
     }
     Ok(())

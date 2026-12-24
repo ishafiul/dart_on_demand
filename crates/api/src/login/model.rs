@@ -57,6 +57,8 @@ pub struct SignIn {
 #[derive(Serialize, ToSchema)]
 pub struct InviteInfo {
     pub email: String,
+    /// The account's API tokens, which stop working when the password is set.
+    pub tokens: u64,
 }
 
 /// `POST /v1/invites/{code}`: the password to set.

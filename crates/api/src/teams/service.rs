@@ -19,8 +19,9 @@ impl TeamService {
         TeamService { db }
     }
 
-    /// The team, if `me` is in it (admins: any team). `need` is the least
-    /// role required.
+    /// The team, if `me` is in it. Admins reach every team, with a token
+    /// that has the `admin` scope: without it, a token of theirs reaches
+    /// only the teams they're in. `need` is the least role required.
     pub async fn access(&self, me: &AuthUser, team: &str, need: Role) -> ApiResult<team::Model> {
         let t = repo::by_name(&self.db, team).await?;
         let role = match &t {
@@ -28,9 +29,12 @@ impl TeamService {
             None => None,
         };
         match (t, role) {
-            (Some(t), _) if me.user.admin => Ok(t),
+            (Some(t), _) if me.is_admin() => Ok(t),
             (Some(t), Some(r)) if r >= need => Ok(t),
             (Some(_), Some(_)) => Err(ApiError::Forbidden(format!("only an owner of {team} can do this"))),
+            (Some(_), None) if me.user.admin => {
+                Err(ApiError::Forbidden(format!("you're not in {team}: reaching other teams needs a token with the admin scope")))
+            }
             _ => Err(ApiError::NotFound(format!("you're not in a team named {team}"))),
         }
     }

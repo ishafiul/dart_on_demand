@@ -15,6 +15,7 @@ use axum::extract::FromRequestParts;
 use axum::http::header::AUTHORIZATION;
 use axum::http::request::Parts;
 use axum::http::Method;
+use chrono::{DateTime, Utc};
 
 use self::scope::{Scope, Scopes};
 use crate::entity::{node, user};
@@ -28,6 +29,8 @@ pub struct AuthUser {
     /// The token's id; 0 for a console session.
     pub token_id: i64,
     pub scopes: Scopes,
+    /// When the token stops working; None for never, and for a session.
+    pub expires_at: Option<DateTime<Utc>>,
 }
 
 /// Header a console request that changes something must carry.
@@ -55,6 +58,11 @@ impl AuthUser {
     }
 
     /// An admin, with a token allowed to act as one.
+    pub fn is_admin(&self) -> bool {
+        self.user.admin && self.scopes.has(Scope::Admin)
+    }
+
+    /// Like [`AuthUser::is_admin`]; the error says what's missing.
     pub fn require_admin(&self) -> Result<(), ApiError> {
         if !self.user.admin {
             return Err(ApiError::Forbidden("only an admin can do this".into()));
@@ -77,15 +85,13 @@ impl FromRequestParts<AppState> for AuthUser {
         if let Some(raw) = bearer {
             return state.tokens.authenticate(raw).await;
         }
-        let raw = crate::login::session::cookie(parts, crate::login::session::COOKIE)
-            .filter(|v| !v.is_empty() && v.len() <= 128)
-            .ok_or(ApiError::Unauthorized)?;
+        let raw = crate::login::session::sent(parts, state.login.secure_cookies()).ok_or(ApiError::Unauthorized)?;
         let (_, user) = state.login.session(&raw).await?.ok_or(ApiError::Unauthorized)?;
         if !matches!(parts.method, Method::GET | Method::HEAD) && !parts.headers.contains_key(CONSOLE_HEADER) {
             return Err(ApiError::Forbidden(format!("a request from the console needs the {CONSOLE_HEADER} header")));
         }
         let scopes = crate::login::LoginService::grantable(&user, Scopes::all());
-        Ok(AuthUser { user, token_id: 0, scopes })
+        Ok(AuthUser { user, token_id: 0, scopes, expires_at: None })
     }
 }
 
