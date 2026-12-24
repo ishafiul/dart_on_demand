@@ -1,0 +1,15 @@
+# A plain shelf server on PORT: no runtime SDK.
+listen = "port"
+
+[[kv]]
+binding = "ORDERS"
+
+# Handled by Queues.on('orders', ...).
+[[queue]]
+name = "orders"
+max_retries = 2
+retry_delay = 5         # seconds
+dead_letter = "failed"  # where an order goes after 3 failed attempts
+
+[[queue]]
+name = "failed"
