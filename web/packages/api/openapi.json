@@ -1382,7 +1382,7 @@
         "tags": [
           "session"
         ],
-        "summary": "Accept an invite: set the password, then sign in to the console.",
+        "summary": "Accept an invite: set the password, then sign in to the console. The\naccount's other sessions, links and API tokens stop working.",
         "operationId": "accept_invite",
         "parameters": [
           {
@@ -1472,7 +1472,7 @@
         "tags": [
           "users"
         ],
-        "summary": "Change your own password. A wrong current password counts as a failed\nsign-in.",
+        "summary": "Change your own password. Your other sessions end. A wrong current password counts as a failed\nsign-in.",
         "operationId": "change_password",
         "requestBody": {
           "content": {
@@ -1876,7 +1876,7 @@
         "tags": [
           "nodes"
         ],
-        "summary": "Remove a node; its token stops working at once (admins only).",
+        "summary": "Remove a node (admins only). Its token stops working at once, and the\nkey that opens app secrets in the bucket is replaced. The machine still\nhas the bucket's S3 keys: change those if it isn't yours any more.",
         "operationId": "remove_node",
         "parameters": [
           {
@@ -4072,6 +4072,10 @@
           "new": {
             "type": "string",
             "description": "At least 10 characters."
+          },
+          "revoke_tokens": {
+            "type": "boolean",
+            "description": "Also revoke your API tokens (except the one this request uses)."
           }
         }
       },
@@ -4114,6 +4118,10 @@
           "name"
         ],
         "properties": {
+          "allow_http": {
+            "type": "boolean",
+            "description": "Join over plain HTTP while the console has no HTTPS address. The\nbucket's keys, the node's token and app secrets then travel\nunencrypted: only for machines on a private network."
+          },
           "name": {
             "type": "string",
             "description": "`eu-1`, `mac-mini`."
@@ -4144,7 +4152,7 @@
               "null"
             ],
             "format": "int32",
-            "description": "Days until it stops working; never, if left out.",
+            "description": "Days until it stops working. If left out: never, or when the calling\ntoken does. It can't outlive the calling token.",
             "minimum": 0
           },
           "name": {
@@ -4223,7 +4231,6 @@
           "user",
           "team",
           "setup_url",
-          "token",
           "emailed"
         ],
         "properties": {
@@ -4238,10 +4245,6 @@
           "team": {
             "type": "string",
             "description": "Their personal team."
-          },
-          "token": {
-            "type": "string",
-            "description": "A token, for a machine without a browser (`dod login --token`).\nShown only now."
           },
           "user": {
             "$ref": "#/components/schemas/UserDto"
@@ -4660,11 +4663,18 @@
         "type": "object",
         "description": "An invite link's account, for the console's setup page.",
         "required": [
-          "email"
+          "email",
+          "tokens"
         ],
         "properties": {
           "email": {
             "type": "string"
+          },
+          "tokens": {
+            "type": "integer",
+            "format": "int64",
+            "description": "The account's API tokens, which stop working when the password is set.",
+            "minimum": 0
           }
         }
       },
@@ -5360,6 +5370,7 @@
           "cpu_percent",
           "mem_bytes",
           "paused",
+          "plain_http",
           "can_update"
         ],
         "properties": {
@@ -5403,6 +5414,10 @@
           "paused": {
             "type": "boolean",
             "description": "Whether the node itself says it's paused (it follows within seconds)."
+          },
+          "plain_http": {
+            "type": "boolean",
+            "description": "It calls this service over plain HTTP from another machine: its\ntoken and the bucket's keys can be read on the way."
           },
           "reported_at": {
             "type": "string",
@@ -5508,6 +5523,10 @@
           "paused": {
             "type": "boolean",
             "description": "Whether it's paused now."
+          },
+          "plain_http": {
+            "type": "boolean",
+            "description": "It calls this service over plain HTTP from another machine."
           },
           "queues": {
             "oneOf": [
@@ -5765,15 +5784,27 @@
         "description": "The answer to a node's report.",
         "required": [
           "watch",
-          "paused"
+          "paused",
+          "env_key"
         ],
         "properties": {
+          "api_url": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "This service's address, once it has HTTPS: a node that joined over\nplain HTTP moves to it."
+          },
           "apps_url": {
             "type": [
               "string",
               "null"
             ],
             "description": "Where apps are reached now (`https://{app}.example.com`), for their\n`APP_URL`: changes when an admin sets the apps' domain."
+          },
+          "env_key": {
+            "type": "string",
+            "description": "Which env key opens the sealed secrets now: a node with another one\nasks for it (`GET /v1/node/env-key`)."
           },
           "paused": {
             "type": "boolean",

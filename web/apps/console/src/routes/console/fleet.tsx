@@ -9,6 +9,7 @@ import {
   useStorage,
   useUpdateNode,
 } from "@workspace/api/endpoints/nodes"
+import { useGetDomains } from "@workspace/api/endpoints/domains"
 import {
   getGetUpdatesQueryKey,
   useGetUpdates,
@@ -51,6 +52,7 @@ import {
   DialogTitle,
   DialogTrigger,
 } from "@workspace/ui/components/dialog"
+import { Checkbox } from "@workspace/ui/components/checkbox"
 import {
   Field,
   FieldDescription,
@@ -127,6 +129,8 @@ function Fleet() {
           <CardContent>
             <Table>
               <TableCaption>
+                {nodes.data.some((n) => n.live?.online && n.live.plain_http) &&
+                  "Nodes marked Plain HTTP send their token, and get app secrets, unencrypted: give the console a domain (under Domains) and they move to HTTPS by themselves. "}
                 Paused nodes stop their apps and answer 503, so a load balancer
                 sends traffic to the others.
               </TableCaption>
@@ -479,6 +483,9 @@ function NodeRow({ node, target }: { node: NodeDto; target?: string }) {
       <TableCell>
         <span className="flex flex-col items-start gap-1">
           <NodeStatus node={node} />
+          {live?.online && live.plain_http && (
+            <Badge variant="destructive">Plain HTTP</Badge>
+          )}
           <UpdateState node={node} target={target} />
         </span>
       </TableCell>
@@ -582,12 +589,23 @@ function RemoveNode({ name }: { name: string }) {
         <AlertDialogHeader>
           <AlertDialogTitle>Remove {name}?</AlertDialogTitle>
           <AlertDialogDescription>
-            Its token stops working at once: it can no longer report, hear about
-            deploys or read app secrets. Apps with secrets stop working on it.
-            The machine keeps running until you uninstall it there (install.sh
-            --uninstall).
+            Its token stops working at once, and the key that opens app secrets
+            in the bucket is replaced, so it can&apos;t read new ones. The machine
+            keeps running until you uninstall it there (install.sh --uninstall).
           </AlertDialogDescription>
         </AlertDialogHeader>
+        <Alert>
+          <CircleAlert />
+          <AlertTitle>If the machine isn&apos;t yours any more</AlertTitle>
+          <AlertDescription>
+            <p>
+              It still has the bucket&apos;s S3 keys, and the secrets of apps it
+              ran. Make new S3 keys at your provider and run{" "}
+              <code className="font-mono">sudo dod-server bucket keys</code> on
+              the main server, then change those apps&apos; secrets.
+            </p>
+          </AlertDescription>
+        </Alert>
         {remove.isError && <ApiErrorAlert error={remove.error} />}
         <AlertDialogFooter>
           <AlertDialogCancel>Cancel</AlertDialogCancel>
@@ -619,12 +637,16 @@ function AddNode({ shared }: { shared: boolean }) {
   const [open, setOpen] = useState(false)
   const create = useCreateNode()
   const queryClient = useQueryClient()
+  const domains = useGetDomains({ query: { enabled: open } })
+  // The new machine would get the bucket's keys unencrypted.
+  const plain = domains.data?.public_url.startsWith("http://") === true
+  const [allowHttp, setAllowHttp] = useState(false)
 
   const submit = (e: React.FormEvent<HTMLFormElement>) => {
     e.preventDefault()
     const name = String(new FormData(e.currentTarget).get("name") ?? "").trim()
     create.mutate(
-      { data: { name } },
+      { data: { name, allow_http: plain && allowHttp } },
       {
         onSuccess: () =>
           void queryClient.invalidateQueries({
@@ -639,7 +661,10 @@ function AddNode({ shared }: { shared: boolean }) {
       open={open}
       onOpenChange={(o) => {
         setOpen(o)
-        if (o) create.reset()
+        if (o) {
+          create.reset()
+          setAllowHttp(false)
+        }
       }}
     >
       <DialogTrigger asChild>
@@ -709,6 +734,32 @@ function AddNode({ shared }: { shared: boolean }) {
                 spellCheck={false}
               />
             </Field>
+            {shared && plain && (
+              <>
+                <Alert>
+                  <CircleAlert />
+                  <AlertTitle>This server has no HTTPS yet</AlertTitle>
+                  <AlertDescription>
+                    <p>
+                      The new machine gets the bucket&apos;s keys and app
+                      secrets from {domains.data?.public_url}, which anyone on
+                      the way could read. Set the console&apos;s domain first,
+                      under Domains.
+                    </p>
+                  </AlertDescription>
+                </Alert>
+                <Field orientation="horizontal">
+                  <Checkbox
+                    id="allow-http"
+                    checked={allowHttp}
+                    onCheckedChange={(on) => setAllowHttp(on === true)}
+                  />
+                  <FieldLabel htmlFor="allow-http">
+                    Join anyway: both machines are on a private network
+                  </FieldLabel>
+                </Field>
+              </>
+            )}
             <DialogFooter>
               <Button
                 type="button"
@@ -717,7 +768,14 @@ function AddNode({ shared }: { shared: boolean }) {
               >
                 Cancel
               </Button>
-              <Button type="submit" disabled={create.isPending || !shared}>
+              <Button type="submit" 
+                disabled={
+                  create.isPending ||
+                  !shared ||
+                  !domains.data ||
+                  (plain && !allowHttp)
+                }
+              >
                 {create.isPending ? "Adding…" : "Get the join command"}
               </Button>
             </DialogFooter>

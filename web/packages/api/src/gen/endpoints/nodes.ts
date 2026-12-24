@@ -1143,7 +1143,9 @@ export const useCreateNode = <TError = ErrorType<ErrorBody>,
 }
 
 /**
- * @summary Remove a node; its token stops working at once (admins only).
+ * @summary Remove a node (admins only). Its token stops working at once, and the
+key that opens app secrets in the bucket is replaced. The machine still
+has the bucket's S3 keys: change those if it isn't yours any more.
  */
 export const removeNode = async (name: string, options?: Parameters<typeof apiFetch>[1]): Promise<void> => {
 
@@ -1194,7 +1196,11 @@ const {mutation: mutationOptions, request: requestOptions} = options ?
     export type RemoveNodeMutationError = ErrorType<ErrorBody>
     export type RemoveNodeMutationVariables = {name: string}
 
-    /** @summary Remove a node; its token stops working at once (admins only). */
+    /**
+ * @summary Remove a node (admins only). Its token stops working at once, and the
+key that opens app secrets in the bucket is replaced. The machine still
+has the bucket's S3 keys: change those if it isn't yours any more.
+ */
 export const useRemoveNode = <TError = ErrorType<ErrorBody>,
     TContext = unknown>(options?: { mutation?:UseMutationOptions<Awaited<ReturnType<typeof removeNode>>, TError,RemoveNodeMutationVariables, TContext>, request?: SecondParameter<typeof apiFetch>}
  , queryClient?: QueryClient): UseMutationResult<

@@ -246,7 +246,8 @@ export const getAcceptInviteUrl = (code: string,) => {
 }
 
 /**
- * @summary Accept an invite: set the password, then sign in to the console.
+ * @summary Accept an invite: set the password, then sign in to the console. The
+account's other sessions, links and API tokens stop working.
  */
 export const acceptInvite = async (code: string,
     acceptInviteBody: AcceptInvite, options?: Parameters<typeof apiFetch>[1]): Promise<void> => {
@@ -298,7 +299,10 @@ const {mutation: mutationOptions, request: requestOptions} = options ?
     export type AcceptInviteMutationError = ErrorType<ErrorBody>
     export type AcceptInviteMutationVariables = {code: string;data: AcceptInvite}
 
-    /** @summary Accept an invite: set the password, then sign in to the console. */
+    /**
+ * @summary Accept an invite: set the password, then sign in to the console. The
+account's other sessions, links and API tokens stop working.
+ */
 export const useAcceptInvite = <TError = ErrorType<ErrorBody>,
     TContext = unknown>(options?: { mutation?:UseMutationOptions<Awaited<ReturnType<typeof acceptInvite>>, TError,AcceptInviteMutationVariables, TContext>, request?: SecondParameter<typeof apiFetch>}
  , queryClient?: QueryClient): UseMutationResult<

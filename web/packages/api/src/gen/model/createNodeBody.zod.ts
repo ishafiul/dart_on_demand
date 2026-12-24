@@ -8,6 +8,7 @@
 import * as zod from 'zod';
 
 export const CreateNodeBody = zod.object({
+  "allow_http": zod.boolean().optional().describe('Join over plain HTTP while the console has no HTTPS address. The\nbucket\'s keys, the node\'s token and app secrets then travel\nunencrypted: only for machines on a private network.'),
   "name": zod.string().describe('`eu-1`, `mac-mini`.')
 })
 

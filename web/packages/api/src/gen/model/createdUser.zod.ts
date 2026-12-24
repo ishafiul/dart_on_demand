@@ -11,7 +11,6 @@ export const CreatedUser = zod.object({
   "emailed": zod.boolean().describe('Whether the link was emailed to them (the server sends email when\n`API_SMTP_HOST` is set).'),
   "setup_url": zod.string().describe('A link to set their password (good for 7 days); then they run\n`dod login`. Shown only now.'),
   "team": zod.string().describe('Their personal team.'),
-  "token": zod.string().describe('A token, for a machine without a browser (`dod login --token`).\nShown only now.'),
   "user": zod.object({
   "admin": zod.boolean(),
   "created_at": zod.iso.datetime({"offset":true}),

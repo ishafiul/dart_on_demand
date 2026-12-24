@@ -7,8 +7,12 @@
  */
 import * as zod from 'zod';
 
+export const inviteInfoTokensMin = 0;
+
+
 export const InviteInfo = zod.object({
-  "email": zod.string()
+  "email": zod.string(),
+  "tokens": zod.int().min(inviteInfoTokensMin).describe('The account\'s API tokens, which stop working when the password is set.')
 }).describe('An invite link\'s account, for the console\'s setup page.')
 
 export type InviteInfo = zod.input<typeof InviteInfo>;
