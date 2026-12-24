@@ -95,6 +95,8 @@ impl Objects {
                     tokio::spawn(async move {
                         if binding == store::kv::CRON {
                             me.fire_cron(&app, &id).await
+                        } else if binding == store::kv::QUEUE {
+                            me.fire_queue(&app, &id, at).await
                         } else {
                             me.fire(&app, &binding, &id, at).await
                         }

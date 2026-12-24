@@ -394,6 +394,22 @@ impl Cell {
         Ok(out)
     }
 
+    /// Live keys under `prefix`, in order, until `each` says false.
+    pub fn scan(&self, prefix: &[u8], mut each: impl FnMut(&[u8], &[u8]) -> bool) -> Result<(), KvError> {
+        self.touch()?;
+        let r = self.shared.db.begin_read().map_err(err)?;
+        let t = r.open_table(DATA).map_err(err)?;
+        let now = now_ms();
+        for item in t.range(prefix..).map_err(err)? {
+            let (k, v) = item.map_err(err)?;
+            let (k, v) = (k.value(), v.value());
+            if !k.starts_with(prefix) || (live(v, now) && !each(k, &v[8..])) {
+                break;
+            }
+        }
+        Ok(())
+    }
+
     pub fn get(&self, key: &[u8]) -> Result<Option<Entry>, KvError> {
         self.touch()?;
         let r = self.shared.db.begin_read().map_err(err)?;

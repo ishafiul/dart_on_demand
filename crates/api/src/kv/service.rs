@@ -140,7 +140,7 @@ impl KvService {
         // Pending alarms: one wake entry each, named with the due time.
         let (st, a) = (self.store(), app.to_string());
         let wakes: Vec<(String, u64)> = blocking(move || {
-            Ok(st.children(kv::ALARMS)?.iter().filter_map(|n| kv::parse_wake(n)).filter(|w| w.0 == a && w.1 != kv::CRON).map(|w| (w.1, w.3)).collect())
+            Ok(st.children(kv::ALARMS)?.iter().filter_map(|n| kv::parse_wake(n)).filter(|w| w.0 == a && !kv::reserved(&w.1)).map(|w| (w.1, w.3)).collect())
         })
         .await?;
 
@@ -150,7 +150,7 @@ impl KvService {
         let mut names = Vec::new();
         for c in cells {
             match c.split_once('.') {
-                Some((kv::CRON, _)) => {} // `[[cron]]` jobs, not the app's own objects
+                Some((b, _)) if kv::reserved(b) => {} // `[[cron]]` jobs and `[[queue]]`s, not the app's own objects
                 Some((ns, _)) => *per_namespace.entry(ns.to_string()).or_default() += 1,
                 None => names.push(c),
             }

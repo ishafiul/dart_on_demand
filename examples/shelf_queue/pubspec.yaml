@@ -1,0 +1,10 @@
+name: shelf_queue
+description: A shelf server that handles orders later, through a queue with retries and a dead-letter queue.
+publish_to: none
+environment:
+  sdk: ^3.6.0
+dependencies:
+  dod_platform:
+    path: ../../dod_platform
+  shelf: ^1.4.2
+  shelf_router: ^1.1.4

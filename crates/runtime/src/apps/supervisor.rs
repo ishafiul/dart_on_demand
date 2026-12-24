@@ -253,7 +253,7 @@ impl Supervisor {
         let _ = std::fs::remove_dir_all(&dir);
         std::fs::create_dir_all(&dir).map_err(|e| format!("create {}: {e}", dir.display()))?;
         let dir_guard = DirGuard(dir.clone());
-        let platform = self.platform.serve(app.name(), &spec.kv, &spec.objects, &dir.join(crate::launcher::PLATFORM_SOCKET))?;
+        let platform = self.platform.serve(app.name(), &spec.kv, &spec.objects, &spec.queues, &dir.join(crate::launcher::PLATFORM_SOCKET))?;
         // Its databases: local sockets, and variables in place of the real URLs.
         let dbs = crate::pg::AppDbs { app: &spec.name, bindings: &spec.postgres, env: &spec.env, network: spec.limits.network };
         let (pg, pg_env) = self.pg.serve(&dbs, &dir)?;
@@ -397,7 +397,7 @@ impl Supervisor {
                 continue;
             }
             let r = procs.copies[k].take().unwrap();
-            log(Event::Info, app.name(), format!("version {version} takes over; pid {} first finishes {runs} cron job(s)", r.instance.pid));
+            log(Event::Info, app.name(), format!("version {version} takes over; pid {} first finishes {runs} cron job(s) or queue batch(es)", r.instance.pid));
             r.instance.pool.clear();
             app.left.fetch_add(1, Ordering::Relaxed);
             self.finishing.lock().unwrap().push((app.clone(), r));
@@ -410,7 +410,7 @@ impl Supervisor {
     async fn stop_finished(&self, all: bool) {
         let done: Vec<_> = self.finishing.lock().unwrap().extract_if(.., |(_, r)| all || r.instance.crons() == 0).collect();
         futures_util::future::join_all(done.into_iter().map(|(app, r)| async move {
-            self.stop(&app, r, "replaced, its cron jobs are done").await;
+            self.stop(&app, r, "replaced, its cron jobs and queue batches are done").await;
         }))
         .await;
     }

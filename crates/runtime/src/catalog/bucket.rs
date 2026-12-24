@@ -678,6 +678,7 @@ impl Catalog for BucketCatalog {
             max_in_flight: s.max_in_flight,
             kv: s.kv,
             objects: s.objects,
+            queues: s.queue.into_iter().map(|q| q.name).collect(),
             postgres: s.postgres,
             version,
         }))
