@@ -29,13 +29,14 @@ myapp/
 - Everything else goes to the app: other methods, paths no file has, and the app's own routes. So `/api/...` stays the app's, and so does `/` when there's no `index.html`.
 - Files are found by their exact path; there's no `/about` for `about.html`.
 
-Each response has a `Content-Type` from the file's extension and an `ETag`, so a browser that has the file gets a quick `304 Not Modified`. `Cache-Control: public, max-age=0, must-revalidate` makes browsers check every time, which the ETag keeps cheap; a deploy shows up at once.
+Each response has a `Content-Type` from the file's extension and an `ETag`, so a browser that has the file gets a quick `304 Not Modified`. `Cache-Control: public, max-age=0, must-revalidate` makes browsers check every time, which the ETag keeps cheap; a deploy shows up at once. A [`_headers`](#headers) file changes any of these.
 
 ## What goes in
 
 - Regular files only. A link (symlink) stops the deploy: copy the file in.
 - Hidden files and folders (`.git`, `.DS_Store`) are left out, all but `.well-known`.
 - At most 10,000 files, 25 MB per file and 100 MB in all.
+- `_headers` and `_redirects` at the top of the folder are [rules](#headers), not files to serve.
 - `assets` must be a folder inside the project. `"."` isn't allowed: it would publish the source.
 
 The same folder always packs to the same bundle, so deploying again without changing a file uploads nothing.
@@ -67,6 +68,57 @@ spa = true
 Only pages: the request's `Accept` header has `text/html`, which browsers send when they load a page. A script, an image or an API call to a path with no file still gets 404 on a static site, or goes to the app when there is one. So a Dart server can ship its own single-page front end: files and pages from `public/`, and `fetch('/api/...')` to the app.
 
 Flutter apps get `spa = true` unless their `app.toml` says `spa = false`.
+
+## Headers
+
+A file called `_headers` at the top of the folder sets headers on the files the node serves. The format is the one Cloudflare and Netlify use: a path, then its headers, indented.
+
+```text
+# Every file
+/*
+  X-Frame-Options: DENY
+  Referrer-Policy: no-referrer
+
+# Files with a hash in their name never change: keep them for a year
+/static/*
+  Cache-Control: public, max-age=31536000, immutable
+```
+
+- **In a path,** one `*` matches anything, and `:name` matches one part. A value can use what they matched: `:splat` is the `*`.
+- **A rule for one host** starts with `https://`: `https://shop.example.com/*`. It has no port, and also matches plain HTTP.
+- **A header you set** replaces the node's own. `! Name` on a line removes one.
+- **When several rules match,** all of them count, and a header that two of them set gets both values, joined with a comma. For `Cache-Control` that is rarely what you want: put `! Cache-Control` above the new value. Rules apply in the order of their paths, sorted, not in the order of the file, so `/*` comes before `/static/*`.
+- **They cover** files and a static site's 404 page (which doesn't take a `Cache-Control`, so a missing file isn't remembered). They don't cover redirects, or what your Dart app answers: set those headers in the app.
+
+A Flutter web app built with `--wasm` needs these two to use more than one thread. Put the file in `web/`, and Flutter copies it into the build:
+
+```text
+/*
+  Cross-Origin-Opener-Policy: same-origin
+  Cross-Origin-Embedder-Policy: credentialless
+```
+
+Safari doesn't know `credentialless` and stays on one thread. `require-corp` works there too, but then every file from another site has to allow it.
+
+## Redirects
+
+A file called `_redirects`, also at the top of the folder, moves addresses. Each line has the old path, the new address and, if it isn't 302, a status:
+
+```text
+/home            /                               301
+/blog/*          https://blog.example.com/:splat 301
+/products/:id    /shop?item=:id
+/news/*          /archive/:splat                 200
+```
+
+- **Status:** 301, 302, 303, 307 or 308. With 200 the address stays and the visitor sees the file at the new path, which must be on the same site.
+- **The first line that matches counts,** before any file is looked for. With a Dart server, it also counts before the app, for every method, and the app isn't woken: keep the paths narrow enough to leave its routes alone.
+- **The query is kept** (`/home?a=1` goes to `/?a=1`), unless the new address has its own.
+- A line that leads back to the page asked for is passed over, so `/* /closed.html` sends everyone to `/closed.html` and still shows it.
+- For a single-page app, use [`spa = true`](#single-page-apps), not `/* /index.html 200`, which would answer scripts and images with the page too.
+- Matching by query, country, language or cookie isn't supported.
+
+A mistake in either file stops the deploy and names the line. At most 100 header rules, 2,000 redirects, and 100 more with a `*` or `:name`.
 
 ## Swagger and Scalar
 
