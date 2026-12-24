@@ -404,8 +404,8 @@ impl Client {
         self.get("/nodes")
     }
 
-    pub fn create_node(&self, name: &str) -> Result<CreatedNode, String> {
-        self.send("POST", "/nodes", json!({ "name": name }))
+    pub fn create_node(&self, name: &str, allow_http: bool) -> Result<CreatedNode, String> {
+        self.send("POST", "/nodes", json!({ "name": name, "allow_http": allow_http }))
     }
 
     pub fn pause_node(&self, name: &str, paused: bool) -> Result<Node, String> {
