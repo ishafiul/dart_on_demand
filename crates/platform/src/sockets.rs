@@ -15,13 +15,14 @@
 //! a cell has sockets it is pinned: never let go for being idle.
 
 use std::collections::HashMap;
+use std::sync::atomic::{AtomicUsize, Ordering};
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
 
 use base64::Engine;
 use futures_util::{SinkExt, StreamExt};
 use tokio::io::{AsyncRead, AsyncWrite};
-use tokio::sync::mpsc;
+use tokio::sync::{mpsc, Notify};
 use tokio_tungstenite::tungstenite::protocol::frame::coding::CloseCode;
 use tokio_tungstenite::tungstenite::protocol::{CloseFrame, Role, WebSocketConfig};
 use tokio_tungstenite::tungstenite::Message;
@@ -41,6 +42,12 @@ pub const MAX_ATTACHMENT: usize = 2048;
 /// An accepted socket must connect within this long.
 const ATTACH_WITHIN: Duration = Duration::from_secs(30);
 
+/// Most bytes waiting to be sent to one socket. Its client reads slower than
+/// the object sends: over this, the connection is dropped.
+const MAX_WAITING: usize = 4 << 20;
+/// And to all sockets of one app.
+const MAX_WAITING_APP: usize = 64 << 20;
+
 /// Small buffers: a hibernating socket should cost little. tungstenite's
 /// default read buffer alone is 128 KiB.
 fn ws_config() -> WebSocketConfig {
@@ -52,9 +59,33 @@ fn ws_config() -> WebSocketConfig {
 }
 
 /// What the object asks of a socket.
-pub enum Out {
-    Send(Message),
+enum Out {
+    Send(Message, #[allow(dead_code)] Held), // counted until it's sent
     Close(u16, String),
+}
+
+/// A message's bytes, counted as waiting while this lives.
+struct Held {
+    bytes: usize,
+    socket: Arc<AtomicUsize>,
+    app: Arc<AtomicUsize>,
+}
+
+impl Held {
+    /// None if that is more than may wait.
+    fn new(bytes: usize, socket: &Arc<AtomicUsize>, app: &Arc<AtomicUsize>) -> Option<Held> {
+        let of_socket = socket.fetch_add(bytes, Ordering::Relaxed) + bytes;
+        let of_app = app.fetch_add(bytes, Ordering::Relaxed) + bytes;
+        let held = Held { bytes, socket: socket.clone(), app: app.clone() };
+        (of_socket <= MAX_WAITING && of_app <= MAX_WAITING_APP).then_some(held)
+    }
+}
+
+impl Drop for Held {
+    fn drop(&mut self) {
+        self.socket.fetch_sub(self.bytes, Ordering::Relaxed);
+        self.app.fetch_sub(self.bytes, Ordering::Relaxed);
+    }
 }
 
 /// One socket, as the object sees it.
@@ -77,12 +108,18 @@ struct Sock {
     out: Option<mpsc::UnboundedSender<Out>>,
     /// What the object sent before the connection arrived.
     queued: Vec<Out>,
+    /// Bytes waiting to be sent, here and in `queued`.
+    waiting: Arc<AtomicUsize>,
+    /// Ends the connection at once, even while a send waits for the client.
+    drop_now: Arc<Notify>,
     accepted: Instant,
 }
 
 #[derive(Default)]
 pub struct Registry {
     socks: Mutex<HashMap<String, Sock>>,
+    /// Bytes waiting to be sent, per app.
+    waiting: Mutex<HashMap<String, Arc<AtomicUsize>>>,
 }
 
 pub fn valid_socket_id(id: &str) -> bool {
@@ -113,7 +150,8 @@ impl Registry {
     /// Holds a socket an object just accepted, until its connection arrives,
     /// with what the object already sent it.
     pub fn register(&self, app: &str, t: &Target, epoch: u64, cell: Arc<Cell>, info: Info, queued: Vec<Command>) -> Result<(), String> {
-        let queued = queued.into_iter().filter_map(|c| to_out(c).transpose()).collect::<Result<Vec<_>, _>>()?;
+        let (waiting, of_app) = (Arc::new(AtomicUsize::new(0)), self.waiting_of(app));
+        let queued = queued.into_iter().filter_map(|c| to_out(c, &waiting, &of_app).transpose()).collect::<Result<Vec<_>, _>>()?;
         cell.pin();
         let sock = Sock {
             app: app.into(),
@@ -124,12 +162,25 @@ impl Registry {
             cell,
             out: None,
             queued,
+            waiting,
+            drop_now: Arc::default(),
             accepted: Instant::now(),
         };
         if let Some(old) = self.socks.lock().unwrap().insert(info.id.clone(), sock) {
             old.cell.unpin();
         }
         Ok(())
+    }
+
+    /// The count of bytes waiting for `app`'s clients.
+    fn waiting_of(&self, app: &str) -> Arc<AtomicUsize> {
+        let mut all = self.waiting.lock().unwrap();
+        if let Some(n) = all.get(app) {
+            return n.clone();
+        }
+        // Forget apps with nothing waiting and no socket.
+        all.retain(|_, n| Arc::strong_count(n) > 1);
+        all.entry(app.to_string()).or_default().clone()
     }
 
     /// The object's sockets (for its activation).
@@ -175,18 +226,26 @@ impl Registry {
         if s.epoch != epoch {
             return Err("the object moved".into());
         }
+        let cmd_id = cmd.id.clone();
         if let Some(a) = cmd.attachment.take() {
             if a.len() > MAX_ATTACHMENT {
                 return Err(format!("the attachment is over {MAX_ATTACHMENT} bytes"));
             }
             s.info.attachment = a;
         }
-        if let Some(m) = to_out(cmd)? {
-            match &s.out {
-                Some(out) => {
-                    let _ = out.send(m);
+        match (to_out(cmd, &s.waiting, &self.waiting_of(app)), &s.out) {
+            (Ok(None), _) => {}
+            (Ok(Some(m)), Some(out)) => {
+                let _ = out.send(m);
+            }
+            (Ok(Some(m)), None) => s.queued.push(m),
+            (Err(Refused::Bad(e)), _) => return Err(e),
+            // The object goes on: to it, this client just went away.
+            (Err(Refused::TooMuch), Some(_)) => s.drop_now.notify_one(),
+            (Err(Refused::TooMuch), None) => {
+                if let Some(s) = socks.remove(&cmd_id) {
+                    s.cell.unpin();
                 }
-                None => s.queued.push(m),
             }
         }
         Ok(())
@@ -227,13 +286,31 @@ impl Registry {
     }
 }
 
+/// Why a command isn't done.
+enum Refused {
+    Bad(String),
+    /// Too many bytes wait for the client already.
+    TooMuch,
+}
+
+impl From<Refused> for String {
+    fn from(r: Refused) -> String {
+        match r {
+            Refused::Bad(e) => e,
+            Refused::TooMuch => "too much sent to the socket before it connected".into(),
+        }
+    }
+}
+
 /// What a command asks the connection to do (nothing for an attachment).
-fn to_out(cmd: Command) -> Result<Option<Out>, String> {
+fn to_out(cmd: Command, socket: &Arc<AtomicUsize>, app: &Arc<AtomicUsize>) -> Result<Option<Out>, Refused> {
+    let send = |m: Message| Held::new(m.len(), socket, app).map(|held| Some(Out::Send(m, held))).ok_or(Refused::TooMuch);
     Ok(match (cmd.text, cmd.binary, cmd.close) {
-        (Some(t), _, _) => Some(Out::Send(Message::Text(t.into()))),
-        (_, Some(b), _) => Some(Out::Send(Message::Binary(
-            base64::engine::general_purpose::STANDARD.decode(b).map_err(|e| e.to_string())?.into(),
-        ))),
+        (Some(t), _, _) => send(Message::Text(t.into()))?,
+        (_, Some(b), _) => {
+            let b = base64::engine::general_purpose::STANDARD.decode(b).map_err(|e| Refused::Bad(e.to_string()))?;
+            send(Message::Binary(b.into()))?
+        }
         (_, _, Some(code)) => Some(Out::Close(code, cmd.reason.unwrap_or_default())),
         _ => None,
     })
@@ -260,7 +337,7 @@ impl Objects {
         S: AsyncRead + AsyncWrite + Unpin + Send + 'static,
     {
         let (tx, rx) = mpsc::unbounded_channel();
-        let (app, t) = {
+        let (app, t, drop_now) = {
             let mut socks = self.sockets.socks.lock().unwrap();
             let Some(s) = socks.get_mut(id) else { return false };
             if s.out.is_some() {
@@ -270,13 +347,20 @@ impl Objects {
                 let _ = tx.send(m);
             }
             s.out = Some(tx);
-            (s.app.clone(), Target { binding: s.binding.clone(), id: s.object.clone(), name: None })
+            (s.app.clone(), Target { binding: s.binding.clone(), id: s.object.clone(), name: None }, s.drop_now.clone())
         };
         let me = self.clone();
         let id = id.to_string();
         tokio::spawn(async move {
             let ws = WebSocketStream::from_raw_socket(io, Role::Server, Some(ws_config())).await;
-            me.run_socket(&app, &t, &id, ws, rx).await;
+            let slow = tokio::select! {
+                _ = me.run_socket(&app, &t, &id, ws, rx) => false,
+                _ = drop_now.notified() => true,
+            };
+            if slow {
+                log(Event::Warn, &app, format!("{} {}: a WebSocket was closed: its client reads too slowly", t.binding, short(&t.id)));
+                me.socket_closed(&app, &t, &id, 1006, "the client reads too slowly".into()).await;
+            }
             me.sockets.remove(&id);
         });
         true
@@ -321,7 +405,7 @@ impl Objects {
                     }
                 },
                 out = rx.recv() => match out {
-                    Some(Out::Send(m)) => {
+                    Some(Out::Send(m, _held)) => {
                         if ws.send(m).await.is_err() {
                             self.socket_closed(app, t, id, 1006, "the connection was lost".into()).await;
                             return;
