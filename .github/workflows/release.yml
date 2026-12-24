@@ -13,6 +13,7 @@ name: Release
 #
 # Each file also gets a build attestation: `gh attestation verify <file>
 # --repo ishafiul/dart_on_demand` shows it was built here, from that tag.
+# The Mac files are added when they're built, which can be after the rest.
 # It runs only for tags. "Run workflow" on the Actions page builds the same
 # files from a branch without publishing them, to try a change to this file.
 #
@@ -154,7 +155,7 @@ jobs:
 
   publish:
     if: github.ref_type == 'tag'
-    needs: [server, cli-macos]
+    needs: server # not cli-macos: a wait for a Mac runner shouldn't hold back servers
     runs-on: ubuntu-latest
     permissions:
       contents: write # the release
@@ -164,6 +165,7 @@ jobs:
       - uses: actions/download-artifact@v4
         with:
           path: dist
+          pattern: server-linux-*
           merge-multiple: true
 
       - name: Checksums
@@ -191,3 +193,33 @@ jobs:
           else
             gh release create "$tag" "${args[@]}" --repo "$GITHUB_REPOSITORY" "${files[@]}"
           fi
+
+  # Adds dod for Macs to the release. If GitHub had no Mac runner, "Re-run
+  # failed jobs" does it later.
+  publish-macos:
+    if: github.ref_type == 'tag'
+    needs: [publish, cli-macos]
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+      id-token: write
+      attestations: write
+    steps:
+      - uses: actions/download-artifact@v4
+        with:
+          name: cli-macos
+          path: dist
+
+      - uses: actions/attest-build-provenance@v2
+        with:
+          subject-path: dist/*.tar.gz
+
+      - name: Add the files and their checksums
+        working-directory: dist
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+        run: |
+          gh release download "$GITHUB_REF_NAME" --pattern SHA256SUMS --output old
+          { grep -v ' dod-cli-macos-' old; sha256sum *.tar.gz; } | tee SHA256SUMS
+          gh release upload "$GITHUB_REF_NAME" --clobber *.tar.gz SHA256SUMS
