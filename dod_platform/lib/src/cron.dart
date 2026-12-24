@@ -2,11 +2,23 @@ import 'dart:async';
 import 'dart:convert';
 import 'dart:io';
 
-import 'objects.dart' show serveNodeEvents;
+import 'objects.dart' show askNode, onNode, serveNodeEvents;
 
 /// Does one run's work. The run lasts until the returned future completes; if
 /// it throws, the run failed and is tried again.
 typedef CronHandler = FutureOr<void> Function(CronRun run);
+
+/// The node refused [CronJobs.runAt]: 404 if the app's live settings have no
+/// such job.
+class CronException implements Exception {
+  CronException(this.status, this.message);
+
+  final int status;
+  final String message;
+
+  @override
+  String toString() => 'CronException($status): $message';
+}
 
 /// One run of a `[[cron]]` job.
 class CronRun {
@@ -78,6 +90,36 @@ abstract final class CronJobs {
     if (!serveNodeEvents() && !_noted) {
       _noted = true;
       stderr.writeln('dod_platform: not run by DOD, so cron jobs run only when CronJobs.trigger is called');
+    }
+  }
+
+  /// Whether DOD runs this app: if not, nothing is scheduled.
+  static bool get scheduled => onNode;
+
+  /// Asks for a run of the job at [time] too, besides its schedule: for work
+  /// that is due at times only the app knows, such as rows in its database.
+  /// The app can sleep until then. If [time] has passed, the job runs now.
+  ///
+  /// There is one such time per job: asking again replaces it, and null takes
+  /// it back. A run that starts later than it, for whatever reason, covers it.
+  /// Does nothing when DOD doesn't run the app.
+  static Future<void> runAt(String name, DateTime? time) async {
+    if (!onNode) return;
+    final path = '/cron/${Uri.encodeComponent(name)}';
+    for (var left = 3;; left--) {
+      final (status, body) =
+          time == null ? await askNode('DELETE', path) : await askNode('PUT', '$path?at=${time.millisecondsSinceEpoch}');
+      if (status == 204) return;
+      // One change a second; or the job is moving between servers.
+      if ((status == 429 || status == 503) && left > 0) {
+        await Future<void>.delayed(const Duration(milliseconds: 1100));
+        continue;
+      }
+      var message = body;
+      try {
+        message = (jsonDecode(body) as Map)['error'] as String;
+      } catch (_) {}
+      throw CronException(status, message);
     }
   }
 

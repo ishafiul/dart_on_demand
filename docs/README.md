@@ -15,7 +15,7 @@
 - [Env and secrets](secrets.md): `dod env`, encrypted and write-only
 - [Storing data (KV)](kv.md): key-value stores for your app
 - [Durable objects and WebSockets](durable-objects.md): exact state, alarms, sleeping sockets
-- [Cron jobs](cron.md): work on a schedule, run once however many servers you have
+- [Cron jobs](cron.md): work on a schedule, run once however many servers you have; Serverpod future calls
 - [Postgres](postgres.md): the node's connection pool, so waking up doesn't mean reconnecting
 
 **Working on Dart on Demand**

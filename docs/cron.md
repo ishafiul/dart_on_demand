@@ -93,7 +93,56 @@ CronJobs.on('cleanup', (run) => pod.withSession((session) async {
     }));
 ```
 
-Serverpod's own future calls, `callRecurring().cron(...)` included, still run only while the app is awake. Use `[[cron]]` for work that must happen on time.
+Serverpod's own future calls, `callRecurring().cron(...)` included, can wake the app too: see below.
+
+## Runs at a time you choose
+
+Work that is due at times only the app knows, such as reminders in its database, can ask for a run besides the schedule:
+
+```dart
+await CronJobs.runAt('reminders', nextReminder.dueAt);
+```
+
+The app can sleep until then. Each job has one such time: asking again replaces it, and `null` takes it back. So ask for the earliest one, and at the end of each run for the next. A run that starts later than that time covers it, and a time in the past means now. It works for jobs in the live version's settings, and does nothing when DOD doesn't run the app. A job can change its time about once a second.
+
+Keep a schedule as a safety net, such as once an hour: it finds work that was added without asking.
+
+## Serverpod future calls
+
+Serverpod keeps future calls in its database and looks for due ones while it runs, so a sleeping app would miss them. The `dod_serverpod` package has the node wake the app when the next one is due, and keep it up until it's done. Your future calls stay as they are.
+
+Add the package to the server's `pubspec.yaml`:
+
+```yaml
+dependencies:
+  dod_serverpod:
+    git: { url: https://github.com/ishafiul/dart_on_demand.git, path: dod_serverpod }
+```
+
+one line to `lib/server.dart`:
+
+```dart
+import 'package:dod_serverpod/dod_serverpod.dart';
+
+  await pod.start();
+  pod.wakeForFutureCalls();
+```
+
+and the job it uses to `app.toml`:
+
+```toml
+[[cron]]
+name = "future-calls"
+schedule = "0 * * * *"   # a safety net: calls wake the app at their own time
+timeout = 900            # longer than your longest call
+```
+
+- **Calls start within about 5 seconds** of their time, plus the app's start: that's how often Serverpod looks. For less, set `SERVERPOD_FUTURE_CALL_SCAN_INTERVAL = "1000"` (milliseconds) under `[env]`.
+- **Each call runs on one server.** Serverpod claims it in the database first.
+- **The app tells the node about a new call within 2 seconds.** If it stops before that, or a row is put in the table by something else, the schedule finds it.
+- **If a server dies during a call**, another one wakes the app within about a minute and keeps it up, and Serverpod starts the call again 3 minutes after the first one's last sign of life.
+- **A call that throws** isn't run again, unless you use Serverpod's own retries (4.2 and later).
+- Calls whose method the app no longer has stay in the table. Each run waits about 15 seconds for them and says so in the log: delete the rows, or set `SERVERPOD_FUTURE_CALL_DELETE_BROKEN_CALLS = "true"`.
 
 ## Notes
 

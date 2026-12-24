@@ -1,0 +1,12 @@
+name: dod_serverpod
+description: Runs a Serverpod app's future calls on time on DOD, also while the app sleeps.
+version: 0.0.1
+publish_to: none
+environment:
+  sdk: ^3.12.2
+dependencies:
+  dod_platform:
+    path: ../dod_platform
+  serverpod: ^4.0.4
+dev_dependencies:
+  test: ^1.25.0

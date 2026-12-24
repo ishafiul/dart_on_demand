@@ -543,6 +543,17 @@ bool serveNodeEvents() {
   return true;
 }
 
+/// Asks the node something on the app's platform socket: its status and
+/// body. Only when a node runs this app.
+Future<(int, String)> askNode(String method, String path) async {
+  final (status, _, body) =
+      await (_Runtime.current as _NodeRuntime)._send(method, Uri.parse('http://localhost$path'), const {}, const [], idempotent: true);
+  return (status, utf8.decode(body, allowMalformed: true));
+}
+
+/// Whether a node runs this app.
+bool get onNode => _onNode;
+
 bool get _onNode =>
     (Platform.environment['DOD_PLATFORM_SOCKET'] ?? '').isNotEmpty && (Platform.environment['DOD_OBJECT_SOCKET'] ?? '').isNotEmpty;
 

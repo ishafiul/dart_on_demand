@@ -12,7 +12,7 @@
 /// ```
 library;
 
-export 'src/cron.dart' show CronHandler, CronJobs, CronRun;
+export 'src/cron.dart' show CronException, CronHandler, CronJobs, CronRun;
 export 'src/kv.dart' show Kv, KvException, KvKey, KvPage;
 export 'src/objects.dart'
     show

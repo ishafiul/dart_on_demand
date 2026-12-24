@@ -216,7 +216,7 @@ impl Objects {
                     let r = req.take().unwrap();
                     let event = r.trusted.iter().find(|(k, _)| k == "x-dod-event").map(|(_, v)| v.as_str());
                     if t.binding == store::kv::CRON {
-                        return self.cron_here(app, t, event.unwrap_or_default()).await;
+                        return self.cron_here(app, t, event.unwrap_or_default(), &r.body).await;
                     }
                     if event == Some("alarm") {
                         return self.fire_here(app, t, c.epoch(), r).await;
