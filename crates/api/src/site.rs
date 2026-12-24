@@ -36,6 +36,13 @@ impl Site {
         self.public_url().starts_with("https://")
     }
 
+    /// Reached only from this machine.
+    pub fn loopback(&self) -> bool {
+        let url = self.public_url();
+        let host = url.split("://").last().unwrap_or_default().split('/').next().unwrap_or_default();
+        host.starts_with("[::1]") || matches!(host.split(':').next(), Some("localhost" | "127.0.0.1"))
+    }
+
     pub fn set_public_url(&self, url: &str) {
         self.0.write().unwrap().public_url = url.trim_end_matches('/').to_string();
     }

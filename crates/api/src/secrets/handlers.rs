@@ -50,6 +50,6 @@ async fn node_env(node: AuthNode, State(s): State<AppState>, Path(name): Path<St
 /// secrets while this service is down.
 #[utoipa::path(get, path = "/node/env-key", tag = "nodes", security(("node_token" = [])),
     responses((status = 200, description = "OK", body = EnvKey), (status = 401, description = "Not signed in, or the token is invalid", body = ErrorBody)))]
-async fn node_env_key(node: AuthNode, State(s): State<AppState>) -> Json<EnvKey> {
-    Json(EnvKey { key: s.secrets.env_key(&node) })
+async fn node_env_key(_node: AuthNode, State(s): State<AppState>) -> ApiResult<Json<EnvKey>> {
+    Ok(Json(EnvKey { key: s.secrets.env_key().await?.to_hex() }))
 }

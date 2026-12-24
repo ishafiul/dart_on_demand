@@ -120,12 +120,14 @@ pub fn caddyfile(p: &Plan) -> String {
         );
     }
     // Any other name on port 80, such as the server's IP: the console over
-    // plain HTTP until HTTPS works, then a redirect there. Domain checks and
-    // nodes that joined over the IP still reach the service.
+    // plain HTTP until HTTPS works, then a redirect there. Domain checks
+    // still reach the service, and so do the reports of nodes that joined
+    // over the IP: the answer moves them to HTTPS. Nothing else they fetch
+    // (the bucket's keys, app secrets) goes over plain HTTP any more.
     c += &format!("\n:{http} {{\n\thandle /.well-known/dod-check/* {{\n\t\treverse_proxy {}\n\t}}\n", p.api);
     match (&p.console, p.console_ready) {
         (Some(d), true) => {
-            c += &format!("\thandle /v1/node/* {{\n\t\treverse_proxy {}\n\t}}\n", p.api);
+            c += &format!("\thandle /v1/node/report {{\n\t\treverse_proxy {}\n\t}}\n", p.api);
             c += &format!("\thandle {{\n\t\tredir https://{d}{{uri}}\n\t}}\n");
         }
         _ => c += &format!("\thandle {{\n\t\treverse_proxy {}\n\t}}\n", p.api),
@@ -175,6 +177,7 @@ mod tests {
 
         let c = caddyfile(&Plan { console_ready: true, ..p });
         assert!(c.contains("redir https://deploy.example.com{uri}"));
-        assert!(c.contains("handle /v1/node/*"), "nodes that joined over the IP keep working");
+        assert!(c.contains("handle /v1/node/report {"), "nodes that joined over the IP hear about HTTPS");
+        assert!(!c.contains("/v1/node/*"));
     }
 }

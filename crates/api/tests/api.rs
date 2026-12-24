@@ -19,7 +19,14 @@ use store::bucket::Bucket;
 struct Api {
     router: Router,
     bucket: Bucket,
+    tokens: api::tokens::TokenService,
     _dir: tempfile::TempDir,
+}
+
+/// The first admin, and a token of theirs with every scope.
+async fn first_admin(state: &AppState) -> String {
+    let admin = state.users.create(None, CreateUser { email: "admin@example.com".into(), admin: true }).await.unwrap();
+    state.tokens.issue(admin.user.id, "test").await.unwrap()
 }
 
 async fn setup(max_build: u64) -> (Api, String) {
@@ -29,8 +36,8 @@ async fn setup(max_build: u64) -> (Api, String) {
     let db = api::db::open("sqlite::memory:").await.unwrap();
     let master = api::secrets::crypto::MasterKey::from_hex(&"5e".repeat(32)).unwrap();
     let state = AppState::new(db, bucket.clone(), master, dir.path().to_path_buf(), max_build, "http://deploy.test", store::url::AppUrls::parse("https://{app}.apps.test").ok());
-    let admin = state.users.create(None, CreateUser { email: "admin@example.com".into(), admin: true }).await.unwrap();
-    (Api { router: api::app::router(state), bucket, _dir: dir }, admin.token)
+    let admin = first_admin(&state).await;
+    (Api { tokens: state.tokens.clone(), router: api::app::router(state), bucket, _dir: dir }, admin)
 }
 
 impl Api {
@@ -85,7 +92,8 @@ impl Api {
     async fn user(&self, admin: &str, email: &str) -> String {
         let (s, v) = self.send(Method::POST, "/v1/users", admin, json!({ "email": email })).await;
         assert_eq!(s, StatusCode::CREATED, "{v}");
-        v["token"].as_str().unwrap().to_string()
+        assert!(v["token"].is_null(), "an account comes without a token");
+        self.tokens.issue(v["user"]["id"].as_i64().unwrap(), "test").await.unwrap()
     }
 }
 
@@ -417,7 +425,7 @@ async fn env_is_write_only() {
     let (api, admin) = setup(1 << 20).await;
     let bob = api.user(&admin, "bob@example.com").await;
     let carol = api.user(&admin, "carol@example.com").await;
-    let (s, n) = api.send(Method::POST, "/v1/nodes", &admin, json!({ "name": "eu-1" })).await;
+    let (s, n) = api.send(Method::POST, "/v1/nodes", &admin, json!({ "name": "eu-1", "allow_http": true })).await;
     assert_eq!(s, StatusCode::CREATED);
     let node = n["token"].as_str().unwrap().to_string();
     assert!(node.starts_with("dodn_"));
@@ -733,7 +741,7 @@ async fn adopt_apps_deployed_straight_to_the_bucket() {
     let db = api::db::open("sqlite::memory:").await.unwrap();
     let master = api::secrets::crypto::MasterKey::from_hex(&"5e".repeat(32)).unwrap();
     let state = AppState::new(db, bucket, master, dir.path().to_path_buf(), 1 << 20, "http://deploy.test", None);
-    let admin = state.users.create(None, CreateUser { email: "admin@example.com".into(), admin: true }).await.unwrap();
+    let admin = first_admin(&state).await;
     state.users.create(None, CreateUser { email: "bob@example.com".into(), admin: false }).await.unwrap();
 
     assert!(state.apps.adopt("admin", vec!["nope".into()]).await.is_err(), "not in the bucket");
@@ -743,7 +751,7 @@ async fn adopt_apps_deployed_straight_to_the_bucket() {
     assert!(state.apps.adopt("admin", vec![]).await.unwrap().is_empty());
 
     let router = api::app::router(state);
-    let req = Request::get("/v1/apps").header("authorization", format!("Bearer {}", admin.token)).body(Body::empty()).unwrap();
+    let req = Request::get("/v1/apps").header("authorization", format!("Bearer {}", admin)).body(Body::empty()).unwrap();
     let resp = router.oneshot(req).await.unwrap();
     let v: Value = serde_json::from_slice(&resp.into_body().collect().await.unwrap().to_bytes()).unwrap();
     let names: Vec<_> = v.as_array().unwrap().iter().map(|a| a["name"].as_str().unwrap()).collect();
@@ -760,7 +768,7 @@ async fn nodes_report_what_runs_and_teams_see_it() {
     assert_eq!(s, StatusCode::CREATED);
     // Nodes know apps by their ids.
     let shop = app_id(&d);
-    let (s, n) = api.send(Method::POST, "/v1/nodes", &admin, json!({ "name": "node-1" })).await;
+    let (s, n) = api.send(Method::POST, "/v1/nodes", &admin, json!({ "name": "node-1", "allow_http": true })).await;
     assert_eq!(s, StatusCode::CREATED, "{n}");
     let node = n["token"].as_str().unwrap().to_string();
     assert_eq!(api.get("/v1/apps/shop/live", &bob).await.1["state"], "unknown");
@@ -838,7 +846,7 @@ async fn nodes_report_what_runs_and_teams_see_it() {
 #[tokio::test]
 async fn nodes_hear_about_deploys_rollbacks_and_removals() {
     let (api, admin) = setup(1 << 20).await;
-    let (_, n) = api.send(Method::POST, "/v1/nodes", &admin, json!({ "name": "node-1" })).await;
+    let (_, n) = api.send(Method::POST, "/v1/nodes", &admin, json!({ "name": "node-1", "allow_http": true })).await;
     let node = n["token"].as_str().unwrap().to_string();
     let (s, first) = api.get("/v1/node/changes?wait=0", &node).await;
     assert_eq!((s, first["full"].as_bool()), (StatusCode::OK, Some(true)), "{first}");
@@ -876,7 +884,7 @@ async fn every_request_is_logged_and_searchable() {
     api.upload("bob", &bob, &sha1, &v1).await;
     let (_, d) = api.send(Method::POST, "/v1/apps/shop/deploys", &bob, json!({ "build": sha1 })).await;
     let shop = app_id(&d);
-    let (_, n) = api.send(Method::POST, "/v1/nodes", &admin, json!({ "name": "node-1" })).await;
+    let (_, n) = api.send(Method::POST, "/v1/nodes", &admin, json!({ "name": "node-1", "allow_http": true })).await;
     let node = n["token"].as_str().unwrap().to_string();
 
     let now = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).unwrap().as_millis() as u64;
@@ -976,7 +984,7 @@ async fn kv_stores_usage_and_keys() {
     assert_eq!(api.get("/v1/apps/shop/kv/CACHE/value?key=user%3A1", &carol).await.0, StatusCode::NOT_FOUND);
 
     // The limit is the one nodes report.
-    let (_, n) = api.send(Method::POST, "/v1/nodes", &admin, json!({ "name": "node-1" })).await;
+    let (_, n) = api.send(Method::POST, "/v1/nodes", &admin, json!({ "name": "node-1", "allow_http": true })).await;
     let node = n["token"].as_str().unwrap().to_string();
     let report = |limit: Value| json!({ "cores": 1, "idle_timeout_secs": 20, "apps": [], "kv": { "write_limit": limit } });
     api.send(Method::POST, "/v1/node/report", &node, report(json!(100))).await;
@@ -1086,7 +1094,7 @@ async fn queues_usage_and_messages() {
     assert_eq!(api.get("/v1/apps/shop/queues/nope/messages", &bob).await.0, StatusCode::NOT_FOUND);
 
     // The limit is the one nodes report; older nodes say nothing about it.
-    let (_, n) = api.send(Method::POST, "/v1/nodes", &admin, json!({ "name": "node-1" })).await;
+    let (_, n) = api.send(Method::POST, "/v1/nodes", &admin, json!({ "name": "node-1", "allow_http": true })).await;
     let node = n["token"].as_str().unwrap().to_string();
     for (queues, limit) in [(json!({ "limit": 100 }), json!(100)), (Value::Null, json!(100)), (json!({ "limit": null }), Value::Null)] {
         let r = json!({ "cores": 1, "idle_timeout_secs": 20, "apps": [], "queues": queues });
@@ -1195,9 +1203,9 @@ async fn setup_mail_sites(notify: Vec<String>, sites: Vec<String>) -> (Api, Stri
     let master = api::secrets::crypto::MasterKey::from_hex(&"5e".repeat(32)).unwrap();
     let (mailer, sent) = api::mail::Mailer::memory(notify);
     let state = AppState::new(db, bucket.clone(), master, dir.path().to_path_buf(), 1 << 20, "http://deploy.test", None).with_mailer(mailer).with_site_origins(sites);
-    let admin = state.users.create(None, CreateUser { email: "admin@example.com".into(), admin: true }).await.unwrap();
+    let admin = first_admin(&state).await;
     sent.lock().unwrap().clear();
-    (Api { router: api::app::router(state), bucket, _dir: dir }, admin.token, sent)
+    (Api { tokens: state.tokens.clone(), router: api::app::router(state), bucket, _dir: dir }, admin, sent)
 }
 
 async fn request_invite(api: &Api, body: Value) -> (StatusCode, Value) {
@@ -1333,7 +1341,7 @@ async fn fresh() -> (Api, AppState) {
     let db = api::db::open("sqlite::memory:").await.unwrap();
     let master = api::secrets::crypto::MasterKey::from_hex(&"5e".repeat(32)).unwrap();
     let state = AppState::new(db, bucket.clone(), master, dir.path().to_path_buf(), 1 << 20, "http://deploy.test", None);
-    (Api { router: api::app::router(state.clone()), bucket, _dir: dir }, state)
+    (Api { tokens: state.tokens.clone(), router: api::app::router(state.clone()), bucket, _dir: dir }, state)
 }
 
 #[tokio::test]
@@ -1433,7 +1441,7 @@ async fn admins_manage_accounts() {
 async fn admins_pause_and_resume_nodes() {
     let (api, admin) = setup(1 << 20).await;
     let bob = api.user(&admin, "bob@example.com").await;
-    let (s, n) = api.send(Method::POST, "/v1/nodes", &admin, json!({ "name": "eu-1" })).await;
+    let (s, n) = api.send(Method::POST, "/v1/nodes", &admin, json!({ "name": "eu-1", "allow_http": true })).await;
     assert_eq!(s, StatusCode::CREATED, "{n}");
     let node = n["token"].as_str().unwrap().to_string();
     assert!(n["join_command"].as_str().unwrap().contains(&format!("--join http://deploy.test --token {node}")), "{n}");
@@ -1474,10 +1482,10 @@ async fn the_main_node_is_never_paused_or_removed() {
     let db = api::db::open("sqlite::memory:").await.unwrap();
     let master = api::secrets::crypto::MasterKey::from_hex(&"5e".repeat(32)).unwrap();
     let state = AppState::new(db, bucket.clone(), master, dir.path().to_path_buf(), 1 << 20, "http://deploy.test", None);
-    let admin = state.users.create(None, CreateUser { email: "admin@example.com".into(), admin: true }).await.unwrap().token;
-    let main = state.nodes.create(None, api::nodes::model::CreateNode { name: "home".into() }).await.unwrap();
-    let api = Api { router: api::app::router(state.clone()), bucket, _dir: dir };
-    assert_eq!(api.send(Method::POST, "/v1/nodes", &admin, json!({ "name": "eu-1" })).await.0, StatusCode::CREATED);
+    let admin = first_admin(&state).await;
+    let main = state.nodes.create(None, api::nodes::model::CreateNode { name: "home".into(), allow_http: true }).await.unwrap();
+    let api = Api { tokens: state.tokens.clone(), router: api::app::router(state.clone()), bucket, _dir: dir };
+    assert_eq!(api.send(Method::POST, "/v1/nodes", &admin, json!({ "name": "eu-1", "allow_http": true })).await.0, StatusCode::CREATED);
 
     // Paused before it was marked: marking it main resumes it.
     api.patch("/v1/nodes/home", &admin, json!({ "paused": true })).await;
@@ -1501,8 +1509,8 @@ async fn the_main_node_is_never_paused_or_removed() {
 #[tokio::test]
 async fn secrets_are_sealed_into_the_bucket() {
     let (api, state) = fresh().await;
-    let admin = state.users.create(None, CreateUser { email: "admin@example.com".into(), admin: true }).await.unwrap().token;
-    let (_, n) = api.send(Method::POST, "/v1/nodes", &admin, json!({ "name": "eu-1" })).await;
+    let admin = first_admin(&state).await;
+    let (_, n) = api.send(Method::POST, "/v1/nodes", &admin, json!({ "name": "eu-1", "allow_http": true })).await;
     let node = n["token"].as_str().unwrap().to_string();
 
     // Only nodes get the env key.
@@ -1528,6 +1536,101 @@ async fn secrets_are_sealed_into_the_bucket() {
     assert_eq!(state.secrets.seal_missing().await.unwrap(), 1);
     assert_eq!(key.open(&shop, 2, &api.bucket.get_env(&shop, 2).unwrap().unwrap()).unwrap()["DB_PASSWORD"], "new");
     assert_eq!(state.secrets.seal_missing().await.unwrap(), 0);
+
+    // A removed node keeps the key it had, so the others get a new one and
+    // everything is sealed again with it.
+    api.send(Method::POST, "/v1/nodes", &admin, json!({ "name": "gone", "allow_http": true })).await;
+    assert_eq!(api.send(Method::DELETE, "/v1/nodes/gone", &admin, json!({})).await.0, StatusCode::NO_CONTENT);
+    let (_, k) = api.get("/v1/node/env-key", &node).await;
+    let new = store::envseal::EnvKey::from_hex(k["key"].as_str().unwrap()).unwrap();
+    assert_ne!(new.id(), key.id());
+    let sealed = || api.bucket.get_env(&shop, 2).unwrap().unwrap();
+    for _ in 0..200 {
+        if new.open(&shop, 2, &sealed()).is_ok() {
+            break;
+        }
+        tokio::time::sleep(std::time::Duration::from_millis(10)).await;
+    }
+    assert_eq!(new.open(&shop, 2, &sealed()).unwrap()["DB_PASSWORD"], "new");
+    assert!(key.open(&shop, 2, &sealed()).is_err());
+    // Nodes hear about it in the answer to their report.
+    let report = json!({ "cores": 1, "idle_timeout_secs": 1, "apps": [] });
+    let (_, a) = api.send(Method::POST, "/v1/node/report", &node, report).await;
+    assert_eq!((&a["env_key"], &a["api_url"]), (&json!(new.id()), &Value::Null));
+    // Removing a node that isn't there changes nothing.
+    assert_eq!(api.send(Method::DELETE, "/v1/nodes/gone", &admin, json!({})).await.0, StatusCode::NOT_FOUND);
+    assert_eq!(api.get("/v1/node/env-key", &node).await.1, k);
+}
+
+#[tokio::test]
+async fn machines_join_over_plain_http_only_when_allowed() {
+    let (api, state) = fresh().await;
+    let admin = first_admin(&state).await;
+    let add = |name: &str, http: bool| {
+        let (api, admin, body) = (&api, &admin, json!({ "name": name, "allow_http": http }));
+        async move { api.send(Method::POST, "/v1/nodes", admin, body).await }
+    };
+    let (s, e) = add("eu-1", false).await;
+    assert_eq!(s, StatusCode::CONFLICT);
+    assert!(e["error"].as_str().unwrap().contains("HTTPS"), "{e}");
+    let (_, n) = add("eu-1", true).await;
+    assert!(n["join_command"].as_str().unwrap().ends_with(" --allow-http"), "{n}");
+
+    // With a domain: HTTPS, and nodes that joined before hear about it.
+    state.site.set_public_url("https://deploy.test");
+    let (s, m) = add("eu-2", false).await;
+    assert_eq!(s, StatusCode::CREATED);
+    assert!(m["join_command"].as_str().unwrap().contains("--join https://deploy.test --token dodn_"));
+    assert!(!m["join_command"].as_str().unwrap().contains("--allow-http"));
+    let report = json!({ "cores": 1, "idle_timeout_secs": 1, "apps": [], "plain_http": true });
+    let (_, a) = api.send(Method::POST, "/v1/node/report", n["token"].as_str().unwrap(), report).await;
+    assert_eq!(a["api_url"], "https://deploy.test");
+    let (_, nodes) = api.get("/v1/nodes", &admin).await;
+    assert_eq!(nodes[0]["live"]["plain_http"], true);
+}
+
+#[tokio::test]
+async fn pages_are_kept_from_other_sites() {
+    let (api, state) = fresh().await;
+    first_admin(&state).await;
+    for path in ["/", "/login", "/docs", "/health", "/v1/me"] {
+        let (_, h, body) = api.web(Method::GET, path, None, None).await;
+        assert_eq!((header(&h, "x-frame-options"), header(&h, "x-content-type-options")), ("DENY".into(), "nosniff".into()), "{path}");
+        assert!(header(&h, "content-security-policy").contains("frame-ancestors 'none'"), "{path}");
+        if path == "/docs" {
+            assert!(body.contains("integrity=\"sha384-") && !body.contains("$spec"));
+        }
+    }
+
+    // A form from another site, even a sibling domain, isn't taken.
+    let post = |site: Option<&'static str>| {
+        let mut r = Request::post("/login").header("content-type", "application/x-www-form-urlencoded");
+        if let Some(s) = site {
+            r = r.header("sec-fetch-site", s);
+        }
+        let req = r.body(Body::from("email=a%40example.com&password=x&next=%2F")).unwrap();
+        let router = api.router.clone();
+        async move { router.oneshot(req).await.unwrap().status() }
+    };
+    for site in ["cross-site", "same-site"] {
+        assert_eq!(post(Some(site)).await, StatusCode::FORBIDDEN, "{site}");
+    }
+    assert_eq!(post(Some("same-origin")).await, StatusCode::UNAUTHORIZED);
+    assert_eq!(post(None).await, StatusCode::UNAUTHORIZED);
+
+    // Over HTTPS the cookie is one no other host can set.
+    state.site.set_public_url("https://deploy.test");
+    let me = state.tokens.authenticate(&state.tokens.issue(1, "t").await.unwrap()).await.unwrap();
+    let (raw, _) = state.login.new_session(me.id()).await.unwrap();
+    let get = |cookie: String| {
+        let api = &api;
+        async move { api.web(Method::GET, "/v1/me", Some(&cookie), None).await.0 }
+    };
+    assert_eq!(get(format!("__Host-dod_session={raw}")).await, StatusCode::OK);
+    assert_eq!(get(format!("dod_session={raw}")).await, StatusCode::UNAUTHORIZED);
+    let (_, h, _) = api.web(Method::POST, "/logout", None, Some("csrf=x")).await;
+    let set = header(&h, "set-cookie");
+    assert!(set.starts_with("__Host-dod_session=") && set.ends_with("; Secure") && set.contains("Path=/;") && !set.contains("Domain"));
 }
 
 /// A Caddy admin socket that keeps every configuration it's given.
@@ -1570,7 +1673,7 @@ fn fake_caddy(dir: &std::path::Path) -> (std::path::PathBuf, Arc<std::sync::Mute
 #[tokio::test]
 async fn domains_are_set_by_admins_through_caddy() {
     let (api, state) = fresh().await;
-    let admin = state.users.create(None, CreateUser { email: "admin@example.com".into(), admin: true }).await.unwrap().token;
+    let admin = first_admin(&state).await;
     let bob = api.user(&admin, "bob@example.com").await;
 
     // Without Caddy: shown, not changed.
@@ -1623,12 +1726,12 @@ async fn every_machine_updates_with_the_main_one_last() {
     let (_, state) = fresh().await;
     let state = state.with_updates(api::updates::UpdateConfig { repo: None, current: "v0.3.0".into() });
     let dir = tempfile::tempdir().unwrap();
-    let api = Api { router: api::app::router(state.clone()), bucket: Bucket::new(Arc::new(FsStore::open(dir.path()).unwrap())), _dir: dir };
-    let admin = state.users.create(None, CreateUser { email: "admin@example.com".into(), admin: true }).await.unwrap().token;
+    let api = Api { tokens: state.tokens.clone(), router: api::app::router(state.clone()), bucket: Bucket::new(Arc::new(FsStore::open(dir.path()).unwrap())), _dir: dir };
+    let admin = first_admin(&state).await;
     let bob = api.user(&admin, "bob@example.com").await;
     let mut tokens = Vec::new();
     for name in ["main", "eu-1", "eu-2"] {
-        let (_, n) = api.send(Method::POST, "/v1/nodes", &admin, json!({ "name": name })).await;
+        let (_, n) = api.send(Method::POST, "/v1/nodes", &admin, json!({ "name": name, "allow_http": true })).await;
         tokens.push(n["token"].as_str().unwrap().to_string());
     }
     state.nodes.mark_main(&tokens[0]).await.unwrap();
@@ -1671,4 +1774,115 @@ async fn every_machine_updates_with_the_main_one_last() {
     // Stopped: nobody is told any more.
     assert_eq!(api.send(Method::DELETE, "/v1/updates", &admin, json!(null)).await.1["target"], Value::Null);
     assert_eq!(told(&api.send(Method::POST, "/v1/node/report", &tokens[0], report("v0.3.0")).await.1), None);
+}
+
+/// Bob sets his password from the link the admin made; his session cookie.
+async fn accept(api: &Api, link: &Value, pw: &str) -> (StatusCode, Option<String>) {
+    let code = link["setup_url"].as_str().unwrap().split("code=").nth(1).unwrap();
+    let (s, cookie, _) = console(api, Method::POST, &format!("/v1/invites/{code}"), None, false, Some(json!({ "password": pw }))).await;
+    (s, cookie)
+}
+
+#[tokio::test]
+async fn a_new_password_ends_what_the_old_one_opened() {
+    let (api, admin) = setup(1 << 20).await;
+    let (_, created) = api.send(Method::POST, "/v1/users", &admin, json!({ "email": "bob@example.com" })).await;
+    let (old, new) = ("correct horse battery", "another long password");
+    let (_, here) = accept(&api, &created, old).await;
+    let here = here.unwrap();
+    let sign_in = |pw: &str| Some(json!({ "email": "bob@example.com", "password": pw }));
+    let there = console(&api, Method::POST, "/v1/session", None, false, sign_in(old)).await.1.unwrap();
+    let id = created["user"]["id"].as_i64().unwrap();
+    let ci = api.tokens.issue(id, "ci").await.unwrap();
+    let (_, link) = api.send(Method::POST, "/v1/users/bob@example.com/invite", &admin, json!({})).await;
+
+    // Changing it: this session stays, others and unused links end; tokens
+    // stay unless asked.
+    let me = |cookie: String| {
+        let api = &api;
+        async move { console(api, Method::GET, "/v1/me", Some(&cookie), false, None).await.0 }
+    };
+    let change = |a: &str, b: &str, revoke: bool| Some(json!({ "current": a, "new": b, "revoke_tokens": revoke }));
+    let (s, _, _) = console(&api, Method::PUT, "/v1/me/password", Some(&here), true, change(old, new, false)).await;
+    assert_eq!(s, StatusCode::NO_CONTENT);
+    assert_eq!((me(here.clone()).await, me(there).await), (StatusCode::OK, StatusCode::UNAUTHORIZED));
+    assert_eq!(accept(&api, &link, "a thief's password").await.0, StatusCode::NOT_FOUND);
+    assert_eq!(api.get("/v1/me", &ci).await.0, StatusCode::OK);
+    let (s, _, _) = console(&api, Method::PUT, "/v1/me/password", Some(&here), true, change(new, old, true)).await;
+    assert_eq!(s, StatusCode::NO_CONTENT);
+    assert_eq!(api.get("/v1/me", &ci).await.0, StatusCode::UNAUTHORIZED);
+
+    // From a link: everything ends, tokens too, and the page says so.
+    let ci = api.tokens.issue(id, "ci").await.unwrap();
+    let (_, link) = api.send(Method::POST, "/v1/users/bob@example.com/invite", &admin, json!({})).await;
+    let (_, other) = api.send(Method::POST, "/v1/users/bob@example.com/invite", &admin, json!({})).await;
+    let code = link["setup_url"].as_str().unwrap().split("code=").nth(1).unwrap();
+    let (_, _, info) = console(&api, Method::GET, &format!("/v1/invites/{code}"), None, false, None).await;
+    assert_eq!(info["tokens"], json!(1));
+    let (s, fresh) = accept(&api, &link, new).await;
+    assert_eq!(s, StatusCode::NO_CONTENT);
+    assert_eq!((me(here).await, me(fresh.unwrap()).await), (StatusCode::UNAUTHORIZED, StatusCode::OK));
+    assert_eq!(api.get("/v1/me", &ci).await.0, StatusCode::UNAUTHORIZED);
+    assert_eq!(accept(&api, &other, old).await.0, StatusCode::NOT_FOUND);
+}
+
+#[tokio::test]
+async fn an_admins_limited_token_stays_in_their_teams() {
+    let (api, admin) = setup(1 << 20).await;
+    let bob = api.user(&admin, "bob@example.com").await;
+    let (data, sha) = snapshot("bobs");
+    api.upload("bob", &bob, &sha, &data).await;
+    assert_eq!(api.send(Method::POST, "/v1/apps/shop/deploys", &bob, json!({ "build": sha })).await.0, StatusCode::CREATED);
+    let id = api.get("/v1/apps/shop", &bob).await.1["name"].as_str().unwrap().to_string();
+
+    let (_, t) = api.send(Method::POST, "/v1/tokens", &admin, json!({ "name": "ci", "scopes": "apps:read apps:deploy env:write teams:write" })).await;
+    let ci = t["token"].as_str().unwrap();
+    let env = json!({ "set": { "A": "b" } });
+    assert_eq!(api.upload("bob", ci, &sha, &data).await.0, StatusCode::FORBIDDEN);
+    assert_eq!(api.get(&format!("/v1/apps/{id}"), ci).await.0, StatusCode::NOT_FOUND);
+    let theirs = json!({ "team": "bob", "set": { "A": "b" } });
+    assert_eq!(api.patch("/v1/apps/shop/env", ci, theirs).await.0, StatusCode::FORBIDDEN);
+    assert_eq!(api.get("/v1/teams/bob/members", ci).await.0, StatusCode::FORBIDDEN);
+    assert_eq!(api.upload("admin", ci, &sha, &data).await.0, StatusCode::OK, "their own team");
+    // With the admin scope, every team.
+    assert_eq!(api.patch(&format!("/v1/apps/{id}/env"), &admin, env).await.0, StatusCode::OK);
+}
+
+#[tokio::test]
+async fn a_token_cant_outlive_its_maker() {
+    let (api, admin) = setup(1 << 20).await;
+    let (_, day) = api.send(Method::POST, "/v1/tokens", &admin, json!({ "name": "day", "expires_in_days": 1 })).await;
+    let t = day["token"].as_str().unwrap();
+    let (s, v) = api.send(Method::POST, "/v1/tokens", t, json!({ "name": "same" })).await;
+    assert_eq!((s, &v["expires_at"]), (StatusCode::CREATED, &day["expires_at"]));
+    let long = json!({ "name": "long", "expires_in_days": 2 });
+    assert_eq!(api.send(Method::POST, "/v1/tokens", t, long.clone()).await.0, StatusCode::FORBIDDEN);
+    assert_eq!(api.send(Method::POST, "/v1/tokens", &admin, long).await.0, StatusCode::CREATED);
+    let huge = json!({ "name": "huge", "expires_in_days": u32::MAX });
+    assert_eq!(api.send(Method::POST, "/v1/tokens", &admin, huge).await.0, StatusCode::BAD_REQUEST);
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn guesses_at_once_are_limited_too() {
+    let (api, admin) = setup(1 << 20).await;
+    api.user(&admin, "bob@example.com").await;
+    let mut all = tokio::task::JoinSet::new();
+    for _ in 0..40 {
+        let router = api.router.clone();
+        let body = json!({ "email": "bob@example.com", "password": "a wrong guess" }).to_string();
+        let req = Request::post("/v1/session").header("content-type", "application/json").body(Body::from(body)).unwrap();
+        all.spawn(async move { router.oneshot(req).await.unwrap().status() });
+    }
+    let checked = all.join_all().await.into_iter().filter(|s| *s == StatusCode::UNAUTHORIZED).count();
+    assert!(checked <= 10, "{checked} guesses were checked");
+}
+
+#[tokio::test]
+async fn a_big_report_is_taken() {
+    let (api, admin) = setup(1 << 20).await;
+    let (_, n) = api.send(Method::POST, "/v1/nodes", &admin, json!({ "name": "node-1", "allow_http": true })).await;
+    let log = json!({ "id": "1", "app": "x", "at": 1, "method": "GET", "path": format!("/{}", "a".repeat(2000)), "status": 200, "micros": 1, "note": "" });
+    let report = json!({ "cores": 8, "idle_timeout_secs": 60, "apps": [], "logs": vec![log; 2000] });
+    let (s, v) = api.send(Method::POST, "/v1/node/report", n["token"].as_str().unwrap(), report).await;
+    assert_eq!(s, StatusCode::OK, "{v}");
 }

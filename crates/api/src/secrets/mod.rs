@@ -9,7 +9,7 @@
 //! [`store::envseal`]), then writes the revision into the bucket's
 //! `current.json`; nodes see it on their next poll and restart the app with
 //! the new values (same build, no redeploy). A node opens the sealed values
-//! with the env key it fetched once (`GET /v1/node/env-key`), so it starts
+//! with the env key it fetched (`GET /v1/node/env-key`), so it starts
 //! apps without this service; it asks this service for the values
 //! (`GET /v1/node/apps/<name>/env`) only when it has no key yet.
 
@@ -20,4 +20,4 @@ pub mod repo;
 mod service;
 
 pub use handlers::router;
-pub use service::SecretService;
+pub use service::{replace_env_key, SecretService};

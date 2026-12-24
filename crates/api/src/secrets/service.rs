@@ -1,7 +1,7 @@
 use std::collections::{BTreeMap, HashMap};
 use std::sync::Arc;
 
-use sea_orm::{DatabaseConnection, TransactionTrait};
+use sea_orm::{ConnectionTrait, DatabaseConnection, DbErr, TransactionTrait};
 use store::settings::RESERVED_ENV;
 
 use super::crypto::{DataKey, MasterKey};
@@ -14,6 +14,9 @@ use crate::entity::app;
 use crate::error::{blocking, ApiError, ApiResult};
 use crate::users;
 
+/// The setting that counts how often the env key was replaced.
+const GENERATION: &str = "env_key_generation";
+
 /// Per app.
 const MAX_VARS: u64 = 200;
 const MAX_VALUE: usize = 32 << 10;
@@ -23,6 +26,19 @@ pub struct SecretService {
     db: DatabaseConnection,
     master: Arc<MasterKey>,
     apps: AppService,
+}
+
+async fn generation<C: ConnectionTrait>(db: &C) -> Result<u64, DbErr> {
+    Ok(crate::settings::get(db, GENERATION).await?.and_then(|g| g.parse().ok()).unwrap_or(0))
+}
+
+/// Replaces the key that opens secrets sealed in the bucket. Called in the
+/// transaction that removes a node, which keeps the old key: from then on
+/// the others get the new one, and [`SecretService::seal_missing`] seals
+/// everything again with it.
+pub async fn replace_env_key<C: ConnectionTrait>(db: &C) -> Result<(), DbErr> {
+    let next = generation(db).await? + 1;
+    crate::settings::set(db, GENERATION, Some(&next.to_string())).await
 }
 
 /// `DATABASE_URL`, `api_key`: what a shell accepts, and not one the
@@ -145,7 +161,7 @@ impl SecretService {
         // ([`SecretService::seal_missing`]), and the next deploy or env
         // change carries the revision.
         let env = self.values(&a).await?;
-        let sealed = self.master.env_key().seal(name, revision as u64, &env);
+        let sealed = self.env_key().await?.seal(name, revision as u64, &env);
         let (b, n) = (self.apps.bucket(), name.to_string());
         let restarting = blocking(move || {
             b.put_env(&n, revision as u64, &sealed)?;
@@ -181,26 +197,48 @@ impl SecretService {
     }
 
     /// The key nodes open sealed secrets in the bucket with.
-    pub fn env_key(&self, _node: &AuthNode) -> String {
-        self.master.env_key().to_hex()
+    pub async fn env_key(&self) -> ApiResult<store::envseal::EnvKey> {
+        Ok(self.master.env_key(generation(&self.db).await?))
+    }
+
+    /// [`SecretService::seal_missing`] in the background, tried again for a
+    /// while if the bucket is down; the service's next start tries too.
+    pub fn seal_soon(&self) {
+        let me = self.clone();
+        tokio::spawn(async move {
+            for wait in [5, 30, 120, 600] {
+                match me.seal_missing().await {
+                    Ok(0) => return,
+                    Ok(n) => return tracing::info!("sealed the secrets of {n} app(s) into the bucket"),
+                    Err(e) => tracing::warn!("couldn't seal secrets into the bucket ({e}); trying again in {wait}s"),
+                }
+                tokio::time::sleep(std::time::Duration::from_secs(wait)).await;
+            }
+        });
     }
 
     /// Seals into the bucket the secrets of every app that has some and
-    /// whose current revision isn't there yet: secrets set before nodes
-    /// read them from the bucket, or while the bucket was down. Returns how
-    /// many apps it sealed.
+    /// whose current revision isn't there yet, sealed with the current env
+    /// key: secrets set before nodes read them from the bucket or while it
+    /// was down, and all of them after a node was removed. Returns how many
+    /// apps it sealed.
     pub async fn seal_missing(&self) -> ApiResult<usize> {
         let mut n = 0;
         for a in repo::with_secrets(&self.db).await? {
+            // As `change` does, so an older revision never lands on a newer.
+            let _guard = self.apps.lock(&a.name).await;
+            let Some(a) = apps::repo::by_name(&self.db, &a.name).await? else { continue };
             if a.secrets_rev <= 0 {
                 continue;
             }
             let rev = a.secrets_rev as u64;
+            let key = self.env_key().await?;
             let (b, name) = (self.apps.bucket(), a.name.clone());
-            if blocking(move || b.get_env(&name, rev)).await?.is_some() {
+            let have = blocking(move || b.get_env(&name, rev)).await?;
+            if have.is_some_and(|sealed| key.open(&a.name, rev, &sealed).is_ok()) {
                 continue;
             }
-            let sealed = self.master.env_key().seal(&a.name, rev, &self.values(&a).await?);
+            let sealed = self.env_key().await?.seal(&a.name, rev, &self.values(&a).await?);
             let (b, name) = (self.apps.bucket(), a.name.clone());
             blocking(move || b.put_env(&name, rev, &sealed)).await?;
             n += 1;

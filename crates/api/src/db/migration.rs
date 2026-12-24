@@ -7,7 +7,7 @@ pub struct Migrator;
 #[async_trait::async_trait]
 impl MigratorTrait for Migrator {
     fn migrations() -> Vec<Box<dyn MigrationTrait>> {
-        vec![Box::new(M0001Accounts), Box::new(M0002Secrets), Box::new(M0003BrowserLogin), Box::new(M0004AppMinutes), Box::new(M0005RequestLogs), Box::new(M0006AppUsage), Box::new(M0007AssetBundles), Box::new(M0008LibBundles), Box::new(M0009NodePause), Box::new(M0010NodeMain), Box::new(M0011Settings), Box::new(M0012AppLabels)]
+        vec![Box::new(M0001Accounts), Box::new(M0002Secrets), Box::new(M0003BrowserLogin), Box::new(M0004AppMinutes), Box::new(M0005RequestLogs), Box::new(M0006AppUsage), Box::new(M0007AssetBundles), Box::new(M0008LibBundles), Box::new(M0009NodePause), Box::new(M0010NodeMain), Box::new(M0011Settings), Box::new(M0012AppLabels), Box::new(M0013FirstTokens)]
     }
 }
 
@@ -546,5 +546,27 @@ impl MigrationTrait for M0012AppLabels {
     async fn down(&self, m: &SchemaManager) -> Result<(), DbErr> {
         m.drop_index(Index::drop().name("apps_team_label").table("apps").to_owned()).await?;
         m.alter_table(Table::alter().table("apps").drop_column("label").to_owned()).await
+    }
+}
+
+/// Accounts used to come with a token that never expires and that the admin
+/// who made the account saw. The ones nobody used go.
+pub struct M0013FirstTokens;
+
+impl MigrationName for M0013FirstTokens {
+    fn name(&self) -> &str {
+        "m0013_first_tokens"
+    }
+}
+
+#[async_trait::async_trait]
+impl MigrationTrait for M0013FirstTokens {
+    async fn up(&self, m: &SchemaManager) -> Result<(), DbErr> {
+        let unused = "DELETE FROM tokens WHERE name = 'first token' AND last_used_at IS NULL";
+        m.get_connection().execute_unprepared(unused).await.map(|_| ())
+    }
+
+    async fn down(&self, _: &SchemaManager) -> Result<(), DbErr> {
+        Ok(())
     }
 }

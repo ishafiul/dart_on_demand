@@ -1,7 +1,7 @@
 use std::convert::Infallible;
 use std::time::Duration;
 
-use axum::extract::{Path, Query, State};
+use axum::extract::{DefaultBodyLimit, Path, Query, State};
 use axum::response::sse::{Event, KeepAlive, Sse};
 use axum::Json;
 use futures_util::stream::{self, Stream};
@@ -19,9 +19,14 @@ use crate::changes::Changes;
 use crate::error::{ApiResult, ErrorBody};
 use crate::state::AppState;
 
+/// Largest report taken. Nodes send at most about 2 MB; older ones put
+/// everything that waits in one.
+const MAX_REPORT: usize = 32 << 20;
+
 pub fn router() -> OpenApiRouter<AppState> {
     OpenApiRouter::new()
         .routes(routes!(report))
+        .layer(DefaultBodyLimit::max(MAX_REPORT))
         .routes(routes!(platform))
         .routes(routes!(changes))
         .routes(routes!(app_live))
@@ -41,6 +46,8 @@ async fn report(node: AuthNode, State(s): State<AppState>, Json(r): Json<NodeRep
         watch: s.live.ingest(&node.node.name, r).await?,
         paused: node.node.paused,
         apps_url,
+        api_url: s.site.secure().then(|| s.site.public_url()),
+        env_key: s.secrets.env_key().await?.id(),
         update_id: update.as_ref().map(|(_, id)| id.clone()),
         update_to: update.map(|(v, _)| v),
     }))

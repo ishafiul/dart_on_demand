@@ -155,10 +155,10 @@ async fn run(cmd: Cmd) -> Result<(), String> {
             Ok(())
         }
         Cmd::Node { cmd: NodeCmd::Add { name } } => {
-            let n = state.nodes.create(None, CreateNode { name }).await.map_err(|e| e.to_string())?;
+            let n = state.nodes.create(None, CreateNode { name, allow_http: true }).await.map_err(|e| e.to_string())?;
             println!("added node {}", n.node.name);
             println!("token: {}", n.token);
-            println!("it's shown only now. On the node, set RUNTIME_API=http://<this server> and RUNTIME_NODE_TOKEN=<token>");
+            println!("it's shown only now. On the node, set RUNTIME_API to this service's address (https://, or anyone on the way can read the bucket's keys) and RUNTIME_NODE_TOKEN=<token>");
             Ok(())
         }
         Cmd::Serve => {
@@ -199,15 +199,9 @@ async fn run(cmd: Cmd) -> Result<(), String> {
                 println!();
             }
             // Secrets set before nodes read them from the bucket, or while
-            // the bucket was down: sealed into it now.
-            let secrets = state.secrets.clone();
-            tokio::spawn(async move {
-                match secrets.seal_missing().await {
-                    Ok(0) => {}
-                    Ok(n) => println!("  sealed the secrets of {n} app(s) into the bucket"),
-                    Err(e) => eprintln!("  couldn't seal secrets into the bucket ({e}); retried at the next start"),
-                }
-            });
+            // the bucket was down, or with an env key replaced since: sealed
+            // into it now.
+            state.secrets.seal_soon();
             let app = api::app::with_console(state, cfg.console_dir.as_deref());
             // Connect info: the client's address, for throttling sign-ins.
             axum::serve(listener, app.into_make_service_with_connect_info::<std::net::SocketAddr>())

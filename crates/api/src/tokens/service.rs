@@ -33,13 +33,13 @@ impl TokenService {
             return Err(ApiError::Unauthorized);
         }
         let user = users::repo::by_id(&self.db, t.user_id).await?.ok_or(ApiError::Unauthorized)?;
-        let token_id = t.id;
+        let (token_id, expires_at) = (t.id, t.expires_at);
         // Unknown names (from a newer version) are dropped, not granted.
         let scopes = Scopes::parse(&t.scopes).unwrap_or_else(|_| Scopes::parse("").unwrap());
         if t.last_used_at.is_none_or(|at| now - at > TOUCH_EVERY) {
             repo::touch(&self.db, t).await?;
         }
-        Ok(AuthUser { user, token_id, scopes })
+        Ok(AuthUser { user, token_id, scopes, expires_at })
     }
 
     pub async fn list(&self, me: &AuthUser) -> ApiResult<Vec<TokenDto>> {
@@ -54,9 +54,17 @@ impl TokenService {
         }
         let expires = match req.expires_in_days {
             Some(0) => return Err(ApiError::BadRequest("expires_in_days: at least 1".into())),
-            Some(d) => Some(Utc::now() + Duration::days(d.into())),
-            None => None,
+            Some(d) => Some(
+                Duration::try_days(d.into())
+                    .and_then(|d| Utc::now().checked_add_signed(d))
+                    .ok_or_else(|| ApiError::BadRequest("expires_in_days: too many".into()))?,
+            ),
+            // Never later than the calling token.
+            None => me.expires_at,
         };
+        if me.expires_at.is_some_and(|mine| expires.is_none_or(|e| e > mine)) {
+            return Err(ApiError::Forbidden("a token can't outlive the token that makes it: ask for fewer days".into()));
+        }
         let scopes = match &req.scopes {
             Some(s) => {
                 let asked = Scopes::parse(s).map_err(ApiError::BadRequest)?;
@@ -74,6 +82,14 @@ impl TokenService {
         audit::record(&self.db, Event { user_id: Some(me.id()), team_id: None, app: None, action: "token.create", detail })
             .await?;
         Ok(CreatedToken { token: new.raw, info: TokenDto::from(t, me.token_id) })
+    }
+
+    /// A token for an account, with every scope: only for code on the server
+    /// itself (tests).
+    pub async fn issue(&self, user_id: i64, name: &str) -> ApiResult<String> {
+        let new = token::generate();
+        repo::insert(&self.db, user_id, name, &new, None, "*").await?;
+        Ok(new.raw)
     }
 
     pub async fn revoke(&self, me: &AuthUser, id: i64) -> ApiResult<()> {

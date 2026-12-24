@@ -47,9 +47,13 @@ fn cipher(key: &[u8]) -> Aes256Gcm {
     Aes256Gcm::new_from_slice(key).expect("keys are 32 bytes")
 }
 
-/// The service's master key, and the fleet's env key made from it.
+/// The service's master key.
 #[derive(Clone)]
-pub struct MasterKey(Aes256Gcm, store::envseal::EnvKey);
+pub struct MasterKey {
+    cipher: Aes256Gcm,
+    /// Env keys are made from it.
+    raw: [u8; 32],
+}
 
 impl MasterKey {
     /// 64 hex digits.
@@ -59,14 +63,22 @@ impl MasterKey {
             .then(|| (0..32).map(|i| u8::from_str_radix(&hex[i * 2..i * 2 + 2], 16).ok()).collect())
             .flatten();
         let bytes = bytes.ok_or("want 64 hex digits (make one with: openssl rand -hex 32)")?;
-        Ok(MasterKey(cipher(&bytes), env_key(&bytes)))
+        Ok(MasterKey { cipher: cipher(&bytes), raw: bytes.try_into().expect("64 hex digits are 32 bytes") })
     }
 
     /// The key that seals app secrets in the bucket, for nodes. Made from
     /// the master key, so it needs no storage of its own, and a node that
-    /// has it can't work back to the master key.
-    pub fn env_key(&self) -> &store::envseal::EnvKey {
-        &self.1
+    /// has it can't work back to the master key, or on to the key of the
+    /// next `generation`: each node removed starts one.
+    pub fn env_key(&self, generation: u64) -> store::envseal::EnvKey {
+        use sha2::{Digest, Sha256};
+        let mut h = Sha256::new();
+        h.update(b"dod fleet env key v1\0");
+        h.update(self.raw);
+        if generation > 0 {
+            h.update(generation.to_be_bytes());
+        }
+        store::envseal::EnvKey::from_bytes(h.finalize().into())
     }
 
     /// The key in `path`, created (readable only by this user) if missing.
@@ -89,25 +101,17 @@ impl MasterKey {
     /// A new data key for `app_id`, and its wrapped form to store.
     pub fn new_data_key(&self, app_id: i64) -> (DataKey, Vec<u8>) {
         let raw = random::<32>();
-        let wrapped = seal(&self.0, &app_aad(app_id), &raw);
+        let wrapped = seal(&self.cipher, &app_aad(app_id), &raw);
         (DataKey { cipher: cipher(&raw), app_id }, wrapped)
     }
 
     pub fn unwrap_data_key(&self, app_id: i64, wrapped: &[u8]) -> Result<DataKey, String> {
-        let raw = open(&self.0, &app_aad(app_id), wrapped)?;
+        let raw = open(&self.cipher, &app_aad(app_id), wrapped)?;
         if raw.len() != 32 {
             return Err("bad data key".into());
         }
         Ok(DataKey { cipher: cipher(&raw), app_id })
     }
-}
-
-fn env_key(master: &[u8]) -> store::envseal::EnvKey {
-    use sha2::{Digest, Sha256};
-    let mut h = Sha256::new();
-    h.update(b"dod fleet env key v1\0");
-    h.update(master);
-    store::envseal::EnvKey::from_bytes(h.finalize().into())
 }
 
 fn app_aad(app_id: i64) -> Vec<u8> {
@@ -174,9 +178,11 @@ mod tests {
         assert!(MasterKey::from_hex("short").is_err());
 
         // The env key is the master key's, and not the master key.
-        assert_eq!(master.env_key().to_hex(), MasterKey::from_hex(&"ab".repeat(32)).unwrap().env_key().to_hex());
-        assert_ne!(master.env_key().to_hex(), "ab".repeat(32));
-        assert_ne!(master.env_key().to_hex(), other.env_key().to_hex());
+        assert_eq!(master.env_key(0).to_hex(), MasterKey::from_hex(&"ab".repeat(32)).unwrap().env_key(0).to_hex());
+        assert_ne!(master.env_key(0).to_hex(), "ab".repeat(32));
+        assert_ne!(master.env_key(1).to_hex(), master.env_key(0).to_hex());
+        assert_ne!(master.env_key(1).to_hex(), master.env_key(2).to_hex());
+        assert_ne!(master.env_key(0).to_hex(), other.env_key(0).to_hex());
     }
 
     #[test]

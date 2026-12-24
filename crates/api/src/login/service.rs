@@ -29,6 +29,21 @@ pub struct LoginService {
     pub site: crate::site::Site,
 }
 
+/// What still works after a password change.
+#[derive(Clone, Copy)]
+pub struct Keep<'a> {
+    /// The session it was made from (its cookie).
+    pub session: Option<&'a str>,
+    pub tokens: Tokens,
+}
+
+#[derive(Clone, Copy)]
+pub enum Tokens {
+    All,
+    /// This one, or none for 0 (no token has that id).
+    Only(i64),
+}
+
 fn random_hex(n: usize) -> String {
     let mut b = vec![0u8; n];
     getrandom::fill(&mut b).expect("the OS random number generator failed");
@@ -71,8 +86,11 @@ impl LoginService {
     pub async fn password_login(&self, email: &str, pw: &str, client: Option<std::net::IpAddr>) -> ApiResult<user::Model> {
         let email = email.trim().to_lowercase();
         let wait = |secs: u64| ApiError::TooMany(format!("too many failed sign-ins; try again in {} minutes", secs.div_ceil(60)), secs);
-        self.throttle.check(&email, client).map_err(wait)?;
-        let _turn = self.throttle.turn().await.ok_or(ApiError::TooMany("too many sign-ins at once; try again".into(), 5))?;
+        self.throttle.start(&email, client).map_err(wait)?;
+        let Some(_turn) = self.throttle.turn().await else {
+            self.throttle.unchecked(&email, client);
+            return Err(ApiError::TooMany("too many sign-ins at once; try again".into(), 5));
+        };
         let u = users::repo::by_email(&self.db, &email).await?;
         let (stored, pw2) = (u.as_ref().and_then(|u| u.password_hash.clone()), pw.to_string());
         let ok = tokio::task::spawn_blocking(move || match stored {
@@ -87,11 +105,10 @@ impl LoginService {
         drop(_turn);
         match u {
             Some(u) if ok => {
-                self.throttle.succeeded(&email);
+                self.throttle.succeeded(&email, client);
                 Ok(u)
             }
             _ => {
-                self.throttle.failed(&email, client);
                 tokio::time::sleep(std::time::Duration::from_millis(300)).await;
                 Err(ApiError::Unauthorized)
             }
@@ -136,20 +153,33 @@ impl LoginService {
         users::repo::by_id(&self.db, i.user_id).await?.ok_or_else(bad)
     }
 
-    /// Sets `u`'s password directly (first run, or a password change).
-    pub async fn set_password(&self, u: user::Model, pw: &str) -> ApiResult<()> {
+    /// Sets `u`'s password directly (first run, or a password change), and
+    /// ends what the old one gave access to, except `keep`.
+    pub async fn set_password(&self, u: user::Model, pw: &str, keep: Keep<'_>) -> ApiResult<()> {
         password::check(pw).map_err(ApiError::BadRequest)?;
         let pw = pw.to_string();
         let h = tokio::task::spawn_blocking(move || password::hash(&pw)).await.map_err(|e| ApiError::Internal(e.to_string()))?;
         let tx = self.db.begin().await?;
         let e = Event { user_id: Some(u.id), team_id: None, app: None, action: "user.password", detail: u.email.clone() };
+        repo::end_access(&tx, u.id, keep.session.map(token::hash).as_deref()).await?;
+        if let Tokens::Only(id) = keep.tokens {
+            tokens::repo::delete_others(&tx, u.id, id).await?;
+        }
         repo::set_password(&tx, u, h).await?;
         audit::record(&tx, e).await?;
         tx.commit().await?;
         Ok(())
     }
 
+    /// How many API tokens an account has: a new password from a link
+    /// revokes them.
+    pub async fn token_count(&self, user_id: i64) -> ApiResult<u64> {
+        Ok(tokens::repo::count(&self.db, user_id).await?)
+    }
+
     /// Sets the password from an invite; the invite can't be used again.
+    /// Whoever asks for a new link may have lost the account to someone, so
+    /// every session, other link and API token of it stops working.
     pub async fn accept_invite(&self, raw: &str, pw: &str) -> ApiResult<user::Model> {
         password::check(pw).map_err(ApiError::BadRequest)?;
         let u = self.invite_user(raw).await?;
@@ -157,7 +187,11 @@ impl LoginService {
         let h = tokio::task::spawn_blocking(move || password::hash(&pw)).await.map_err(|e| ApiError::Internal(e.to_string()))?;
         let tx = self.db.begin().await?;
         let i = repo::invite(&tx, &token::hash(raw)).await?.ok_or(ApiError::Unauthorized)?;
-        repo::use_invite(&tx, i).await?;
+        if !repo::use_invite(&tx, i.id).await? {
+            return Err(ApiError::NotFound("this link was used already: ask your admin for a new one".into()));
+        }
+        repo::end_access(&tx, u.id, None).await?;
+        tokens::repo::delete_others(&tx, u.id, 0).await?;
         repo::set_password(&tx, u.clone(), h).await?;
         let e = Event { user_id: Some(u.id), team_id: None, app: None, action: "user.password", detail: u.email.clone() };
         audit::record(&tx, e).await?;

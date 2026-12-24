@@ -39,7 +39,8 @@ impl TokenDto {
 pub struct CreateToken {
     /// What it's for: `laptop`, `ci`.
     pub name: String,
-    /// Days until it stops working; never, if left out.
+    /// Days until it stops working. If left out: never, or when the calling
+    /// token does. It can't outlive the calling token.
     pub expires_in_days: Option<u32>,
     /// Space-separated scopes (`apps:read apps:deploy`); default: the
     /// calling token's. Never more than the calling token has.
