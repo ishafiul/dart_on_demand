@@ -28,6 +28,7 @@ import { Search } from "lucide-react"
 import { ApiErrorAlert } from "@/components/api-error"
 import { PageHeader } from "@/components/page-header"
 import { docsUrl } from "@/lib/docs"
+import { useTeam } from "@/lib/team"
 
 /** One resource of an app, as a row. */
 export type ResourceRow = {
@@ -66,7 +67,9 @@ export function ResourceList<T>({
 }) {
   const [filter, setFilter] = useState("")
   const all = useListAppsSuspense({ query: { refetchInterval: 30_000 } }).data
-  const apps = all.filter((a) => (a.live?.settings[kind].length ?? 0) > 0)
+  const { team, mixed } = useTeam()
+  const mine = team ? all.filter((a) => a.team === team) : all
+  const apps = mine.filter((a) => (a.live?.settings[kind].length ?? 0) > 0)
   const results = useQueries({
     queries: apps.map((a) => ({ ...options(a.name), refetchInterval: 10_000 })),
   })
@@ -77,7 +80,7 @@ export function ResourceList<T>({
       const data = results[i].data
       return data === undefined ? [] : rows(data, app.name).map((row) => ({ app, row }))
     })
-    .filter(({ app, row }) => `${app.label} ${app.name} ${row.name}`.toLowerCase().includes(wanted))
+    .filter(({ app, row }) => `${app.label} ${app.name} ${row.name} ${mixed ? app.team : ""}`.toLowerCase().includes(wanted))
     .sort((a, b) => Number(b.row.urgent ?? false) - Number(a.row.urgent ?? false))
   const pending = results.some((r) => r.isPending)
 
@@ -87,7 +90,7 @@ export function ResourceList<T>({
       {apps.length === 0 ? (
         <Card>
           <CardHeader>
-            <CardTitle>{empty.title}</CardTitle>
+            <CardTitle>{team ? `${empty.title} in ${team}` : empty.title}</CardTitle>
             <CardDescription>{empty.text}</CardDescription>
           </CardHeader>
           <CardContent>
@@ -138,6 +141,9 @@ export function ResourceList<T>({
                           >
                             {app.label || app.name}
                           </Link>
+                          {mixed && (
+                            <span className="text-muted-foreground"> · {app.team}</span>
+                          )}
                         </TableCell>
                         {row.cells.map((cell, i) => (
                           <TableCell key={columns[i]}>{cell}</TableCell>

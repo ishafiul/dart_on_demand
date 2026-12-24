@@ -23,6 +23,7 @@ import { CircleCheck } from "lucide-react"
 import { ApiErrorAlert } from "@/components/api-error"
 import { AppState } from "@/components/console/app-state"
 import { ago, cpu, megabytes } from "@/lib/format"
+import { useTeam } from "@/lib/team"
 
 export const Route = createFileRoute("/console/")({
   validateSearch: (s: Record<string, unknown>): { welcome?: boolean } =>
@@ -34,6 +35,8 @@ function Apps() {
   const { welcome } = Route.useSearch()
   // Live state changes by the second; nodes report every 2 s.
   const apps = useListApps({ query: { refetchInterval: 3000 } })
+  const { team, mixed } = useTeam()
+  const shown = (apps.data ?? []).filter((a) => !team || a.team === team)
 
   return (
     <div className="flex flex-col gap-6">
@@ -48,7 +51,7 @@ function Apps() {
       )}
       <div>
         <h1 className="font-heading text-2xl font-semibold">Apps</h1>
-        <p className="text-muted-foreground">Your teams' apps and what's live.</p>
+        <p className="text-muted-foreground">{team ? `The apps of ${team}` : "Your teams' apps"} and what's live.</p>
       </div>
       {apps.isPending ? (
         <div className="flex flex-col gap-2">
@@ -58,10 +61,10 @@ function Apps() {
         </div>
       ) : apps.isError ? (
         <ApiErrorAlert error={apps.error} />
-      ) : apps.data.length === 0 ? (
+      ) : shown.length === 0 ? (
         <Card>
           <CardHeader>
-            <CardTitle>No apps yet</CardTitle>
+            <CardTitle>{team ? `No apps in ${team} yet` : "No apps yet"}</CardTitle>
             <CardDescription>
               Deploy your first Dart server from its project folder. It shows
               up here as soon as it's live.
@@ -70,7 +73,9 @@ function Apps() {
           <CardContent>
             <Terminal size="auto">
               <TerminalLine tone="muted">$ dod login</TerminalLine>
-              <TerminalLine tone="muted">$ cd my_server && dod deploy</TerminalLine>
+              <TerminalLine tone="muted">
+                $ cd my_server && dod deploy{team ? ` --team ${team}` : ""}
+              </TerminalLine>
             </Terminal>
           </CardContent>
         </Card>
@@ -82,6 +87,7 @@ function Apps() {
                 <TableHeader>
                   <TableRow>
                     <TableHead>App</TableHead>
+                    {mixed && <TableHead>Team</TableHead>}
                     <TableHead>Status</TableHead>
                     <TableHead>CPU</TableHead>
                     <TableHead>Memory</TableHead>
@@ -90,7 +96,7 @@ function Apps() {
                   </TableRow>
                 </TableHeader>
                 <TableBody>
-                  {apps.data.map((a) => (
+                  {shown.map((a) => (
                     <TableRow key={a.name}>
                       <TableCell>
                         <Link
@@ -104,6 +110,7 @@ function Apps() {
                           <p className="text-xs text-muted-foreground">{a.url}</p>
                         )}
                       </TableCell>
+                      {mixed && <TableCell>{a.team}</TableCell>}
                       <TableCell>
                         <AppState live={Boolean(a.live)} runtime={a.runtime} size="sm" />
                       </TableCell>
@@ -124,8 +131,8 @@ function Apps() {
             </CardContent>
           </Card>
           <p className="text-xs text-muted-foreground">
-            {apps.data.length} app{apps.data.length === 1 ? "" : "s"} ·{" "}
-            {apps.data.filter((a) => a.runtime?.state === "serving" || a.runtime?.state === "idle").length}{" "}
+            {shown.length} app{shown.length === 1 ? "" : "s"} ·{" "}
+            {shown.filter((a) => a.runtime?.state === "serving" || a.runtime?.state === "idle").length}{" "}
             running now
           </p>
         </>
