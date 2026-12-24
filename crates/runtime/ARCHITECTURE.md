@@ -83,6 +83,8 @@ runtime/src/
   node/
     mod.rs           Node: config + registry + supervisor; run until a signal
     stats.rs         the periodic `stats` lines
+    cron.rs          tells the platform each app's `[[cron]]` jobs, from its live settings
+    objects.rs       delivers durable-object requests and cron runs to copy 0
 ```
 
 ## A request
@@ -112,6 +114,9 @@ runtime/src/
 - **Copies share the machine.** The reaper adds none past `RUNTIME_EXTRA_COPIES` (all apps together), none while the machine's CPU is 90% in use, and none for an app serving its own WebSockets unless its settings set `max_copies` (`Supervisor::may_grow`).
 - **Postgres connections outlive the app.** `pgpool` keeps one pool per app and `[[postgres]]` binding (never shared between apps), and serves it on a Unix socket in each copy's folder (and a loopback port with a per-app password). A session holds one server connection; the relay follows message frames both ways (`proto::Framer`) to know when every query has its ReadyForQuery, and only then resets the connection (`ROLLBACK`, `DISCARD ALL`) for reuse; otherwise it closes it. Hosts are resolved and checked once (`pg::addr`), and TLS checks certificates unless the URL says `sslmode=require` or `disable`.
 - **Durable objects run in copy 0 only,** so each object still lives in one process. Object requests enter copy 0 (`App::try_enter_copy(0)`), and `ensure_running` always starts copy 0. Each copy has its own private folder (`a<id>c<k>/`), cgroup and connection pool.
+- **A cron job is a reserved cell** (`cron.<id>`, one per job) whose alarm is its next run, so ownership, takeover and fencing are the ones durable objects have. Every node arms each live version's jobs, which changes nothing when the alarm is right (`platform::cron`).
+- **A cron run outlives a deploy.** Runs are counted on the `Instance`, not at the gate: they keep a copy from stopping when idle, but draining for a new version doesn't wait for them. The old process moves to `Supervisor::finishing` until its runs end, and the next one gets a folder of its own (`a<id>n<n>/`).
+- **Only the node sets `x-dod-*` headers.** `handler::handle` drops them from requests that come in.
 - **A version change never cuts a request.** When the catalog's version differs from the running one (or the app was removed), the reaper takes the app's lock, closes every copy's gate, waits for requests in flight (up to the request timeout), then stops the processes. New requests wait on the lock and start the new version.
 - **An app process starts with nothing it wasn't given.** Its environment is cleared (only `APP_*`, `HOME`, `TMPDIR`, `PATH`, `RUST_HTTP_LIB` and its `[env]`). It joins its cgroup before `exec`, and every start gets a fresh private folder `a<id>/`. Inside bubblewrap, the supervisor tracks the app's own pid, not the wrapper's, for signals and stats.
 

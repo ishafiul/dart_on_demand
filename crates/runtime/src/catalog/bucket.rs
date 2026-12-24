@@ -573,6 +573,11 @@ impl BucketCatalog {
 }
 
 impl Catalog for BucketCatalog {
+    fn all_settings(&self) -> std::collections::BTreeMap<String, String> {
+        let index = self.index.read().unwrap();
+        index.iter().filter(|(_, m)| !m.is_static()).map(|(a, m)| (a.clone(), m.settings.clone())).collect()
+    }
+
     fn site(&self, name: &str) -> Option<Site> {
         let index = self.index.read().unwrap();
         let m = index.get(name).filter(|m| !m.assets.is_empty())?;

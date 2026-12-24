@@ -26,6 +26,21 @@ pub struct Instance {
     pub spec: Arc<AppSpec>,
     /// Which copy of the app it is: 0, or more when one copy was too busy.
     pub copy: usize,
+    /// Its private directory: its sockets, home and tmp.
+    pub dir: PathBuf,
+    /// `[[cron]]` runs it works on. Counted here and not at the gate, so a
+    /// deploy doesn't wait for a long one: see `Supervisor::finishing`.
+    crons: AtomicUsize,
+}
+
+impl Instance {
+    pub fn new(pid: u32, pool: Arc<Pool>, spec: Arc<AppSpec>, copy: usize, dir: PathBuf) -> Instance {
+        Instance { pid, started: Instant::now(), pool, spec, copy, dir, crons: AtomicUsize::new(0) }
+    }
+
+    pub fn crons(&self) -> usize {
+        self.crons.load(Ordering::SeqCst)
+    }
 }
 
 /// The process handle, owned by the supervisor under the app's lock. Dropping
@@ -113,13 +128,17 @@ impl Procs {
 
 pub struct App {
     name: String,
-    /// Unique per node; names the app's private directories (`a<id>`, and
+    /// Unique per node; names the app's private directories (`a<id>`, or
+    /// `a<id>n<n>` after a process was left to finish cron runs, and
     /// `a<id>c<copy>` for more copies), so paths stay short (Unix socket
     /// paths are limited to ~104 bytes).
     pub id: u64,
     /// Held across startup and shutdown, so concurrent cold requests share
     /// one start, and requests during shutdown wait for a fresh process.
     pub(crate) proc: Mutex<Procs>,
+    /// How many processes were left to finish their cron runs when a new
+    /// version took over: the next one needs a directory of its own.
+    pub(crate) left: AtomicU64,
     slots: Box<[Slot]>,
     /// One past the highest copy that may be open, so one copy costs one slot
     /// to check. Changed under the lock.
@@ -147,6 +166,7 @@ impl App {
             name,
             id,
             proc: Mutex::new(Procs::new()),
+            left: AtomicU64::new(0),
             slots: (0..MAX_COPIES)
                 .map(|_| Slot {
                     gate: Gate::new(),
@@ -222,6 +242,24 @@ impl App {
         self.slots[k].gate.leave();
     }
 
+    /// Turns a request that entered copy 0 (`i`) into a cron run.
+    pub fn cron_started(&self, i: &Instance) {
+        i.crons.fetch_add(1, Ordering::SeqCst); // before leaving: never seen idle
+        self.leave(i.copy);
+    }
+
+    pub fn cron_done(&self, i: &Instance) {
+        let now = now_ms();
+        self.last_done_ms.store(now, Ordering::Relaxed);
+        self.slots[i.copy].last_done_ms.store(now, Ordering::Relaxed);
+        i.crons.fetch_sub(1, Ordering::SeqCst);
+    }
+
+    /// Cron runs in copy `k`, if it's open.
+    fn crons_in(&self, k: usize) -> usize {
+        self.slots[k].instance.load().as_ref().map_or(0, |i| i.crons())
+    }
+
     /// After a start, under the app's lock.
     pub(crate) fn open(&self, procs: &Procs, i: Arc<Instance>) {
         let k = i.copy;
@@ -240,11 +278,16 @@ impl App {
 
     /// Idle stop, under the app's lock: closes only if nothing is in flight.
     pub(crate) fn close_if_idle(&self, k: usize) -> bool {
-        let ok = self.slots[k].gate.close_if_idle();
-        if ok {
-            self.slots[k].instance.store(None);
+        if !self.slots[k].gate.close_if_idle() {
+            return false;
         }
-        ok
+        // Closed, so no run can start: any there is counted by now.
+        if self.crons_in(k) > 0 {
+            self.slots[k].gate.open();
+            return false;
+        }
+        self.slots[k].instance.store(None);
+        true
     }
 
     /// Closes every copy if none has a request in flight; else leaves them all
@@ -289,14 +332,14 @@ impl App {
         self.slots[..width].iter().find_map(|s| s.instance.load_full())
     }
 
-    /// Requests in flight in all copies.
+    /// Requests in flight in all copies, and cron runs in open ones.
     pub fn in_flight(&self) -> usize {
         let width = self.width.load(Ordering::Acquire);
-        self.slots[..width].iter().map(|s| s.gate.in_flight()).sum()
+        self.slots[..width].iter().enumerate().map(|(k, s)| s.gate.in_flight() + self.crons_in(k)).sum()
     }
 
     pub fn copy_in_flight(&self, k: usize) -> usize {
-        self.slots[k].gate.in_flight()
+        self.slots[k].gate.in_flight() + self.crons_in(k)
     }
 
     /// A WebSocket the app serves itself opened (`true`) or closed in copy `k`.
@@ -332,5 +375,45 @@ impl App {
 
     pub fn is_removed(&self) -> bool {
         self.removed.load(Ordering::Relaxed)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::upstream::Target;
+
+    #[test]
+    fn a_cron_run_keeps_the_app_up_but_holds_no_deploy() {
+        let app = App::new("shop".into(), 1);
+        let spec = AppSpec {
+            name: "shop".into(),
+            artifact: PathBuf::new(),
+            root: None,
+            limits: Default::default(),
+            env: Default::default(),
+            listen: store::settings::Listen::Socket,
+            args: vec![],
+            version: None,
+            idle_timeout: None,
+            max_copies: None,
+            max_in_flight: None,
+            kv: vec![],
+            objects: vec![],
+            postgres: vec![],
+        };
+        let pool = Arc::new(Pool::new(Target::Unix("s".into()), 1));
+        let i = Arc::new(Instance::new(1, pool, Arc::new(spec), 0, PathBuf::new()));
+        app.open(&Procs::new(), i);
+        let (i, _) = app.try_enter_copy(0).unwrap();
+        app.cron_started(&i);
+        assert_eq!(app.in_flight(), 1);
+        assert!(!app.close_if_idle(0));
+        assert!(app.is_open(0), "still takes requests");
+        // A deploy: closed, with no request to wait for.
+        app.close(0);
+        assert_eq!((app.in_flight(), i.crons()), (0, 1));
+        app.cron_done(&i);
+        assert_eq!(i.crons(), 0);
     }
 }

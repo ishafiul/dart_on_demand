@@ -5,6 +5,7 @@
 //! load (the numbers in [`stats`]) to a control plane; a router in front would
 //! send each app's traffic to a node that runs it, or ask one to start it.
 
+pub mod cron;
 pub mod objects;
 pub mod report;
 pub mod stats;
@@ -82,6 +83,7 @@ impl Node {
             pool_max_idle: cfg.pool_max_idle,
             apps_firewall: cfg.apps_firewall.clone(),
             firewall_ready: Default::default(),
+            finishing: Default::default(),
             max_copies: cfg.max_copies,
             pg: Arc::new(crate::pg::Postgres::new(cfg.pg.clone())),
             extra_copies: cfg.extra_copies,
@@ -230,6 +232,7 @@ pub async fn run(mut cfg: Config) -> Result<(), String> {
         let node = node.clone();
         async move { node.supervisor.reap(&node.apps).await }
     });
+    tokio::spawn(cron::follow(node.clone()));
     tokio::spawn(stats::report(node.clone()));
     if let (Some(api), Some(token)) = (node.cfg.api.clone(), node.cfg.node_token.clone()) {
         tokio::spawn(report::run(node.clone(), api, token));
