@@ -1,0 +1,540 @@
+//! `[[cron]]` jobs: each run happens once for the whole fleet.
+//!
+//! A job is a reserved cell (`cron.<id>`, the id from its name) whose alarm
+//! is its next run. The cell has one owner, so one node runs it; the alarm
+//! survives nodes, app sleep and moves as any object's does (see `alarms`).
+//! The app never sees the cell: the node decides when, and delivers each run
+//! to the app's `CronJobs.on` handler, or to a path on its web server.
+//!
+//! - **Schedules aren't stored.** They come from the live version's settings,
+//!   so a deploy or a rollback changes them. Every node *arms* an app's jobs
+//!   when it learns of a version: a call to the owner that sets the alarm to
+//!   the next run, and changes nothing when it is right already.
+//! - **One run of a job at a time.** The alarm stays due while it runs and
+//!   moves on after, so runs that came due meanwhile are skipped, and a node
+//!   that dies half way leaves the run to the next owner. A run can so
+//!   happen twice, never silently not at all.
+//! - **After downtime** the missed run happens once, late, whatever number
+//!   were missed.
+//! - **A failed run** is tried again after 4 s, then 8 s and so on, up to
+//!   [`MAX_ATTEMPTS`] times, but never past the next run. What is owed is in
+//!   the cell, so a retry moves with it.
+
+use std::collections::HashMap;
+use std::sync::{Arc, RwLock};
+use std::time::Duration;
+
+use store::kv::CRON;
+use store::settings::CronJob;
+
+use super::kv::cell::Cell;
+use super::kv::log::Op;
+use super::kv::{now_ms, MOVED};
+use super::objects::{id_from_name, node_error, ObjReq, ObjResp, Objects, Target};
+use nodelog::log::{log, Event};
+
+/// Times one run is tried.
+pub const MAX_ATTEMPTS: u32 = 6;
+/// Wait after the first failure; doubles after each.
+const BACKOFF_MS: u64 = 4_000;
+/// Where a cell keeps its [`Owed`].
+const OWED: &[u8] = b"owed";
+
+/// Events for a job's cell, as `x-dod-event`.
+pub(crate) const RUN: &str = "cron";
+pub(crate) const ARM: &str = "cron-arm";
+
+/// Set on the app's answer: don't try this run again.
+pub const NO_RETRY: &str = "x-dod-cron-no-retry";
+
+/// Each app's jobs, from its live version.
+#[derive(Default)]
+pub struct Jobs(RwLock<HashMap<String, Arc<[CronJob]>>>);
+
+impl Jobs {
+    fn of(&self, app: &str) -> Option<Arc<[CronJob]>> {
+        self.0.read().unwrap().get(app).cloned()
+    }
+}
+
+/// A failed run to try again.
+#[derive(serde::Serialize, serde::Deserialize)]
+struct Owed {
+    /// The run's own time.
+    at: u64,
+    /// The alarm set for the retry: any other alarm is not this retry.
+    due: u64,
+    /// Times it was tried.
+    tried: u32,
+}
+
+fn owed(cell: &Cell) -> Option<Owed> {
+    serde_json::from_slice(&cell.get(OWED).ok()??.value).ok()
+}
+
+enum Outcome {
+    Ran,
+    Failed { why: String, retry: bool },
+    /// This node is stopping or paused: another one runs it.
+    LeftOver,
+}
+
+/// Held while a job runs here: no second run, and the cell isn't let go.
+struct Running {
+    objects: Arc<Objects>,
+    cell: Arc<Cell>,
+    key: (String, String, String),
+}
+
+impl Drop for Running {
+    fn drop(&mut self) {
+        self.cell.unpin();
+        self.objects.alarms.finished(&self.key);
+    }
+}
+
+fn target(id: &str) -> Target {
+    Target { binding: CRON.into(), id: id.into(), name: None }
+}
+
+fn event(name: &str) -> ObjReq {
+    let trusted = vec![("x-dod-event".to_string(), name.to_string())];
+    ObjReq { method: "POST".into(), path: "/".into(), headers: vec![], body: Default::default(), trusted }
+}
+
+async fn blocking<T: Send + 'static>(f: impl FnOnce() -> Result<T, String> + Send + 'static) -> Result<T, String> {
+    tokio::task::spawn_blocking(f).await.unwrap_or_else(|e| Err(e.to_string()))
+}
+
+impl Objects {
+    /// `app`'s live version has these jobs: from now on they are due here.
+    /// An error means some may not be scheduled: call it again.
+    pub async fn set_crons(self: &Arc<Self>, app: &str, jobs: Vec<CronJob>) -> Result<(), String> {
+        let ids: Vec<(String, String)> = jobs.iter().map(|j| (j.name.clone(), id_from_name(CRON, &j.name))).collect();
+        // Kept when empty: a run left from before must find that its job is gone.
+        self.crons.0.write().unwrap().insert(app.to_string(), jobs.into());
+        for (name, id) in ids {
+            let r = self.call(app, &target(&id), event(ARM), false).await;
+            if !(200..300).contains(&r.status) {
+                return Err(format!("cron {name}: not scheduled yet: {}", String::from_utf8_lossy(&r.body)));
+            }
+        }
+        Ok(())
+    }
+
+    /// `app` was removed.
+    pub fn forget_crons(&self, app: &str) {
+        self.crons.0.write().unwrap().remove(app);
+    }
+
+    /// A job's alarm is due, as far as this node knows: asks the owner to
+    /// run it (maybe this node).
+    pub(crate) async fn fire_cron(self: &Arc<Self>, app: &str, id: &str) {
+        // Not an app this node has, or it starts none now: other nodes list
+        // the wake entry too, and so does this one again in a minute.
+        if self.crons.of(app).is_none() || !self.ready() {
+            return;
+        }
+        let r = self.call(app, &target(id), event(RUN), false).await;
+        if !(200..300).contains(&r.status) {
+            log(Event::Warn, app, format!("cron: a run is due but not started yet: {} {}", r.status, String::from_utf8_lossy(&r.body)));
+            self.alarms.add(app, CRON, id, now_ms() + 30_000);
+        }
+    }
+
+    /// On the owner. Answers at once: a run goes on after it.
+    pub(crate) async fn cron_here(self: &Arc<Self>, app: &str, t: &Target, event: &str) -> ObjResp {
+        if !self.ready() {
+            // Paused: let a node that starts apps have it.
+            let (kv, a, c) = (self.kv.clone(), app.to_string(), t.cell());
+            let _ = tokio::task::spawn_blocking(move || kv.let_go(&a, &c)).await;
+            return node_error(MOVED, "this node starts no apps now");
+        }
+        let Some(jobs) = self.crons.of(app) else { return ObjResp::empty(204) };
+        let Some(cell) = self.kv.open_cell(app, &t.cell()) else { return node_error(503, "the job moved; try again") };
+        let job = jobs.iter().find(|j| id_from_name(CRON, &j.name) == t.id).cloned();
+        if event == ARM {
+            let Some(job) = job else { return ObjResp::empty(204) };
+            let (me, a, id) = (self.clone(), app.to_string(), t.id.clone());
+            return match blocking(move || me.arm(&a, &id, &cell, &job)).await {
+                Ok(()) => ObjResp::empty(204),
+                Err(e) => node_error(503, e),
+            };
+        }
+        let due = match cell.alarm() {
+            Some(at) if at <= now_ms() + 50 => at,
+            Some(later) => {
+                self.alarms.add(app, CRON, &t.id, later);
+                return ObjResp::empty(204);
+            }
+            None => return ObjResp::empty(204),
+        };
+        let key = (app.to_string(), CRON.to_string(), t.id.clone());
+        if !self.alarms.started(&key) {
+            return ObjResp::empty(204); // running already
+        }
+        cell.pin();
+        let running = Running { objects: self.clone(), cell, key };
+        let (me, app, id) = (self.clone(), app.to_string(), t.id.clone());
+        tokio::spawn(async move { me.run_cron(&app, &id, job, due, running).await });
+        ObjResp::empty(202)
+    }
+
+    /// Sets the job's alarm to its next run. One that is due already, or a
+    /// retry, stays: it is late, not wrong.
+    fn arm(&self, app: &str, id: &str, cell: &Cell, job: &CronJob) -> Result<(), String> {
+        let now = now_ms();
+        let before = cell.alarm();
+        let keep = before.filter(|at| *at <= now || owed(cell).is_some_and(|o| o.due == *at));
+        let at = match keep.or_else(|| job.schedule.next_after(now)) {
+            Some(at) => at,
+            None => return Ok(()),
+        };
+        if before != Some(at) {
+            cell.write_all(vec![Op::Alarm(at)]).map_err(|e| e.msg)?;
+        }
+        self.alarm_moved(app, &target(id), before, at)
+    }
+
+    async fn run_cron(self: Arc<Self>, app: &str, id: &str, job: Option<CronJob>, due: u64, running: Running) {
+        let cell = running.cell.clone();
+        let owed = owed(&cell).filter(|o| o.due == due);
+        let (at, tried) = owed.as_ref().map_or((due, 0), |o| (o.at, o.tried));
+        let mut retry = None;
+        // A version since may have dropped the job, or moved its times.
+        if let Some(job) = job.as_ref().filter(|j| owed.is_some() || j.schedule.matches(due)) {
+            let started = now_ms();
+            let label = format!("cron {}", job.name);
+            match self.deliver_cron(app, job, at, tried).await {
+                Outcome::Ran => {
+                    let late = started.saturating_sub(at) / 1000;
+                    let late = if tried == 0 && late >= 5 { format!(", {late}s late") } else { String::new() };
+                    log(Event::Info, app, format!("{label}: ran in {:.1}s{late}", (now_ms() - started) as f64 / 1000.0));
+                }
+                Outcome::LeftOver => {
+                    log(Event::Info, app, format!("{label}: left for another node, this one is stopping or paused"));
+                    let (kv, a, c) = (self.kv.clone(), app.to_string(), target(id).cell());
+                    drop(running);
+                    let _ = tokio::task::spawn_blocking(move || kv.let_go(&a, &c)).await;
+                    return;
+                }
+                Outcome::Failed { why, retry: again } => {
+                    let wait = BACKOFF_MS << tried.min(16);
+                    let next = job.schedule.next_after(now_ms().max(due));
+                    let at_retry = now_ms() + wait;
+                    let then = if !again {
+                        "not tried again".to_string()
+                    } else if tried + 1 >= MAX_ATTEMPTS {
+                        format!("failed {MAX_ATTEMPTS} times, given up")
+                    } else if next.is_some_and(|n| n <= at_retry) {
+                        "its next run comes first".to_string()
+                    } else {
+                        retry = Some(Owed { at, due: at_retry, tried: tried + 1 });
+                        format!("trying again in {}s", wait / 1000)
+                    };
+                    log(Event::Warn, app, format!("{label}: failed: {why}; {then}"));
+                }
+            }
+        }
+        // `due` too: this clock may be a moment behind the one it was set by.
+        let next = job.and_then(|j| j.schedule.next_after(now_ms().max(due)));
+        let alarm = retry.as_ref().map(|r| r.due).or(next).unwrap_or(0);
+        let mut ops = vec![Op::Alarm(alarm)];
+        match retry {
+            Some(r) => ops.push(Op::Put(OWED.to_vec(), 0, serde_json::to_vec(&r).unwrap_or_default())),
+            None if owed.is_some() => ops.push(Op::Delete(OWED.to_vec())),
+            None => {}
+        }
+        let (me, a, i) = (self.clone(), app.to_string(), id.to_string());
+        let saved = blocking(move || {
+            cell.write_all(ops).map_err(|e| e.msg)?;
+            me.alarm_moved(&a, &target(&i), Some(due), alarm)
+        })
+        .await;
+        drop(running);
+        if let Err(e) = saved {
+            log(Event::Warn, app, format!("cron: the next run wasn't saved, so this one may happen again: {e}"));
+            self.alarms.add(app, CRON, id, now_ms() + 30_000);
+        }
+    }
+
+    async fn deliver_cron(&self, app: &str, job: &CronJob, at: u64, tried: u32) -> Outcome {
+        let failed = |why: String, retry| if self.ready() { Outcome::Failed { why, retry } } else { Outcome::LeftOver };
+        let Some(d) = self.deliverer() else { return Outcome::LeftOver };
+        let body = serde_json::json!({ "name": job.name, "schedule": job.schedule.text(), "scheduledTime": at, "attempt": tried + 1 });
+        let req = ObjReq {
+            method: "POST".into(),
+            path: job.path.clone().unwrap_or_else(|| "/".into()),
+            headers: vec![
+                ("content-type".into(), "application/json".into()),
+                ("x-dod-event".into(), RUN.into()),
+                ("x-dod-cron".into(), job.name.clone()),
+                ("x-dod-cron-schedule".into(), job.schedule.text().into()),
+                ("x-dod-cron-time".into(), at.to_string()),
+                ("x-dod-cron-attempt".into(), (tried + 1).to_string()),
+            ],
+            body: body.to_string().into(),
+            trusted: vec![],
+        };
+        let run = if job.path.is_some() { d.web(app.to_string(), req) } else { d.deliver(app.to_string(), req) };
+        match tokio::time::timeout(job.timeout, run).await {
+            // Not again: the app may still be at it.
+            Err(_) => failed(format!("still running after its timeout of {}s", Duration::as_secs(&job.timeout)), false),
+            Ok(Err(e)) => failed(e, true),
+            Ok(Ok(r)) if (200..300).contains(&r.status) => Outcome::Ran,
+            Ok(Ok(r)) => {
+                let text = String::from_utf8_lossy(&r.body);
+                let said = serde_json::from_str::<serde_json::Value>(&text).ok().and_then(|v| v["error"].as_str().map(str::to_string));
+                let why: String = said.unwrap_or_else(|| text.into_owned()).chars().take(300).collect();
+                failed(format!("{} {}", r.status, why.trim()), r.header(NO_RETRY).is_none())
+            }
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use std::sync::atomic::{AtomicBool, AtomicU16, Ordering};
+    use std::sync::Mutex;
+
+    use store::blob::{BlobStore, FsStore};
+    use store::settings::{parse_settings, Limits};
+
+    use super::super::alarms::{wake_key, PREFIX};
+    use super::super::kv::{Durability, Kv, KvConfig};
+    use super::super::objects::{Deliver, Delivered};
+    use super::*;
+
+    /// A fake app: answers `status`, notes each run's time and attempt.
+    struct App {
+        status: AtomicU16,
+        ready: AtomicBool,
+        runs: Mutex<Vec<(u64, u32)>>,
+        slow: Duration,
+    }
+
+    impl App {
+        fn new(slow: u64) -> Arc<App> {
+            Arc::new(App { status: AtomicU16::new(200), ready: AtomicBool::new(true), runs: Mutex::default(), slow: Duration::from_millis(slow) })
+        }
+
+        fn runs(&self) -> Vec<(u64, u32)> {
+            self.runs.lock().unwrap().clone()
+        }
+    }
+
+    struct To(Arc<App>);
+
+    impl Deliver for To {
+        fn deliver(&self, _app: String, req: ObjReq) -> Delivered {
+            let n = |k: &str| req.headers.iter().find(|(h, _)| h == k).unwrap().1.parse::<u64>().unwrap();
+            self.0.runs.lock().unwrap().push((n("x-dod-cron-time"), n("x-dod-cron-attempt") as u32));
+            let app = self.0.clone();
+            Box::pin(async move {
+                tokio::time::sleep(app.slow).await;
+                Ok(ObjResp::empty(app.status.load(Ordering::SeqCst)))
+            })
+        }
+
+        fn ready(&self) -> bool {
+            self.0.ready.load(Ordering::SeqCst)
+        }
+    }
+
+    struct Bed {
+        dir: std::path::PathBuf,
+        store: Arc<dyn BlobStore>,
+    }
+
+    impl Bed {
+        fn new(tag: &str) -> Bed {
+            let dir = std::env::temp_dir().join(format!("cron-test-{tag}-{}", std::process::id()));
+            let _ = std::fs::remove_dir_all(&dir);
+            std::fs::create_dir_all(&dir).unwrap();
+            let store = Arc::new(FsStore::open(&dir.join("bucket")).unwrap());
+            Bed { dir, store }
+        }
+
+        /// A node that other nodes reach.
+        async fn node(&self, id: &'static str, app: &Arc<App>) -> Arc<Objects> {
+            let l = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+            let cfg = KvConfig {
+                dir: self.dir.join(id),
+                node: id.into(),
+                addr: Some(format!("http://{}", l.local_addr().unwrap())),
+                peer_token: Some("t".into()),
+                durability: Durability::Bucket,
+                release_after: Duration::from_secs(3600),
+                write_limit: Some(2),
+            };
+            let store = self.store.clone();
+            let kv = tokio::task::spawn_blocking(move || Kv::open(cfg, store)).await.unwrap().unwrap();
+            let o = Arc::new(Objects::new(kv.clone(), Some("t".into())));
+            o.set_deliver(Arc::new(To(app.clone())));
+            tokio::spawn(super::super::kv::peer::serve(l, kv, Some(o.clone()), "t".into()));
+            o
+        }
+
+        fn wakes(&self) -> usize {
+            self.store.children(PREFIX).unwrap().len()
+        }
+    }
+
+    impl Drop for Bed {
+        fn drop(&mut self) {
+            let _ = std::fs::remove_dir_all(&self.dir);
+        }
+    }
+
+    fn jobs(schedule: &str) -> Vec<CronJob> {
+        parse_settings(&format!("[[cron]]\nname = \"job\"\nschedule = \"{schedule}\"\n"), &Limits::default()).unwrap().cron
+    }
+
+    fn id() -> String {
+        id_from_name(CRON, "job")
+    }
+
+    fn cell(o: &Objects) -> Arc<Cell> {
+        o.kv.open_cell("shop", &target(&id()).cell()).unwrap()
+    }
+
+    /// Makes the job due at `at`, as if that time had come.
+    async fn due(o: &Arc<Objects>, at: u64) {
+        let (o, c) = (o.clone(), cell(o));
+        blocking(move || {
+            let before = c.alarm();
+            c.write_all(vec![Op::Alarm(at)]).map_err(|e| e.msg)?;
+            o.alarm_moved("shop", &target(&id()), before, at)
+        })
+        .await
+        .unwrap();
+    }
+
+    async fn idle(o: &Objects) {
+        for _ in 0..500 {
+            if o.alarms.started(&("shop".into(), CRON.into(), id())) {
+                o.alarms.finished(&("shop".into(), CRON.into(), id()));
+                return;
+            }
+            tokio::time::sleep(Duration::from_millis(10)).await;
+        }
+        panic!("still running");
+    }
+
+    const MIN: u64 = 60_000;
+
+    fn this_minute() -> u64 {
+        now_ms() / MIN * MIN
+    }
+
+    #[tokio::test(flavor = "multi_thread")]
+    async fn one_run_for_every_node() {
+        let (bed, app) = (Bed::new("fleet"), App::new(200));
+        let (a, b) = (bed.node("a", &app).await, bed.node("b", &app).await);
+        a.set_crons("shop", jobs("* * * * *")).await.unwrap();
+        b.set_crons("shop", jobs("* * * * *")).await.unwrap();
+        assert_eq!(bed.wakes(), 1, "both nodes armed the same alarm");
+        assert!(cell(&a).alarm().unwrap() > now_ms());
+
+        let at = this_minute() - 3 * MIN;
+        due(&a, at).await;
+        let i = id();
+        // Both nodes' timers go off, more than once.
+        tokio::join!(a.fire_cron("shop", &i), b.fire_cron("shop", &i), b.fire_cron("shop", &i));
+        // A deploy while it runs doesn't skip or repeat it.
+        b.set_crons("shop", jobs("* * * * *")).await.unwrap();
+        idle(&a).await;
+        b.fire_cron("shop", &i).await;
+        assert_eq!(app.runs(), [(at, 1)], "three were missed: one late run");
+        assert!(cell(&a).alarm().unwrap() > now_ms());
+        assert_eq!(bed.wakes(), 1);
+        assert_eq!(a.kv.known_writes("shop", &super::super::kv::month(now_ms()), true), 0, "not the app's writes");
+    }
+
+    #[tokio::test(flavor = "multi_thread")]
+    async fn retries_until_it_works_or_gives_up() {
+        let (bed, app) = (Bed::new("retry"), App::new(0));
+        let a = bed.node("a", &app).await;
+        // Yearly, so the next run is never sooner than a retry. (Its own
+        // minute is matched by asking for the run it last had.)
+        let yearly = jobs("0 0 1 1 *");
+        a.set_crons("shop", yearly.clone()).await.unwrap();
+        let next = cell(&a).alarm().unwrap();
+        let mut at = 0;
+        while yearly[0].schedule.next_after(at).unwrap() < now_ms() {
+            at = yearly[0].schedule.next_after(at).unwrap();
+        }
+        app.status.store(500, Ordering::SeqCst);
+        due(&a, at).await;
+        for n in 1..=MAX_ATTEMPTS {
+            a.fire_cron("shop", &id()).await;
+            idle(&a).await;
+            assert_eq!(app.runs().last(), Some(&(at, n)));
+            if n == MAX_ATTEMPTS {
+                break;
+            }
+            // Owed in the cell, and a deploy leaves it alone.
+            let o = owed(&cell(&a)).unwrap();
+            assert_eq!((o.at, o.tried, Some(o.due)), (at, n, cell(&a).alarm()));
+            a.set_crons("shop", yearly.clone()).await.unwrap();
+            assert_eq!(cell(&a).alarm(), Some(o.due));
+            // Bring the retry forward.
+            let (c, soon) = (cell(&a), Owed { due: now_ms() - 1, ..o });
+            let put = Op::Put(OWED.to_vec(), 0, serde_json::to_vec(&soon).unwrap());
+            blocking(move || c.write_all(vec![put]).map_err(|e| e.msg)).await.unwrap();
+            due(&a, soon.due).await;
+        }
+        assert_eq!(app.runs().len(), MAX_ATTEMPTS as usize);
+        assert!(owed(&cell(&a)).is_none());
+        assert_eq!(cell(&a).alarm(), Some(next), "given up: back to the schedule");
+
+        // A new run starts counting again.
+        app.status.store(200, Ordering::SeqCst);
+        due(&a, at).await;
+        a.fire_cron("shop", &id()).await;
+        idle(&a).await;
+        assert_eq!(app.runs().last(), Some(&(at, 1)));
+    }
+
+    #[tokio::test(flavor = "multi_thread")]
+    async fn follows_the_deployed_schedule() {
+        let (bed, app) = (Bed::new("deploys"), App::new(0));
+        let a = bed.node("a", &app).await;
+        a.set_crons("shop", jobs("0 0 1 1 *")).await.unwrap();
+        let before = cell(&a).alarm().unwrap();
+        a.set_crons("shop", jobs("0 0 2 1 *")).await.unwrap();
+        assert_eq!(cell(&a).alarm(), Some(before + 24 * 60 * MIN));
+        assert_eq!(bed.wakes(), 1, "the old wake entry is gone");
+
+        // Due by a schedule it no longer has: nothing runs.
+        due(&a, this_minute() - MIN).await;
+        a.fire_cron("shop", &id()).await;
+        idle(&a).await;
+        assert_eq!(cell(&a).alarm(), Some(before + 24 * 60 * MIN));
+        // The job is gone from the settings: its alarm goes when it's due.
+        a.set_crons("shop", vec![]).await.unwrap();
+        due(&a, this_minute() - MIN).await;
+        a.fire_cron("shop", &id()).await;
+        idle(&a).await;
+        assert_eq!((app.runs().len(), cell(&a).alarm(), bed.wakes()), (0, None, 0));
+        // An app this node doesn't know is left to those that do.
+        a.fire_cron("other", &id()).await;
+        assert!(a.kv.open_cell("other", &target(&id()).cell()).is_none());
+    }
+
+    #[tokio::test(flavor = "multi_thread")]
+    async fn a_paused_node_hands_its_jobs_over() {
+        let (bed, on_a, on_b) = (Bed::new("paused"), App::new(0), App::new(0));
+        let (a, b) = (bed.node("a", &on_a).await, bed.node("b", &on_b).await);
+        a.set_crons("shop", jobs("* * * * *")).await.unwrap();
+        b.set_crons("shop", jobs("* * * * *")).await.unwrap();
+        let at = this_minute();
+        due(&a, at).await;
+        on_a.ready.store(false, Ordering::SeqCst);
+        a.fire_cron("shop", &id()).await;
+        b.fire_cron("shop", &id()).await;
+        idle(&b).await;
+        assert_eq!((on_a.runs().len(), on_b.runs()), (0, vec![(at, 1)]));
+        assert!(bed.store.exists(&wake_key("shop", CRON, &id(), cell(&b).alarm().unwrap())).unwrap());
+    }
+}

@@ -85,12 +85,23 @@ impl ObjResp {
 /// Most WebSockets this node holds for durable objects.
 pub const MAX_SOCKETS: usize = 100_000;
 
-type Delivered = Pin<Box<dyn Future<Output = Result<ObjResp, String>> + Send>>;
+pub type Delivered = Pin<Box<dyn Future<Output = Result<ObjResp, String>> + Send>>;
 
 /// Delivers a request to an app's objects on this node, starting the app if
 /// needed. The node provides it once it is up.
 pub trait Deliver: Send + Sync {
     fn deliver(&self, app: String, req: ObjReq) -> Delivered;
+
+    /// Sends a request to the app's own web server instead, for `[[cron]]`
+    /// jobs with a `path`.
+    fn web(&self, _app: String, _req: ObjReq) -> Delivered {
+        Box::pin(async { Err("this node delivers no web requests".to_string()) })
+    }
+
+    /// Whether this node starts apps now: not while it stops or is paused.
+    fn ready(&self) -> bool {
+        true
+    }
 }
 
 /// Who an object is: in the `COUNTERS` namespace, this id.
@@ -128,9 +139,10 @@ pub struct Objects {
     pub(crate) token: Option<String>,
     pub sockets: super::sockets::Registry,
     pub(crate) alarms: super::alarms::Schedule,
+    pub(crate) crons: super::cron::Jobs,
 }
 
-fn node_error(status: u16, msg: impl Into<String>) -> ObjResp {
+pub(crate) fn node_error(status: u16, msg: impl Into<String>) -> ObjResp {
     let body = serde_json::to_vec(&serde_json::json!({ "error": msg.into() })).unwrap_or_default();
     ObjResp {
         status,
@@ -159,7 +171,7 @@ impl Objects {
             .timeout_global(Some(Duration::from_secs(60)))
             .build()
             .into();
-        Objects { kv, deliver: OnceLock::new(), agent, token, sockets: Default::default(), alarms: Default::default() }
+        Objects { kv, deliver: OnceLock::new(), agent, token, sockets: Default::default(), alarms: Default::default(), crons: Default::default() }
     }
 
     /// Starts the background work: firing alarms, and closing sockets that
@@ -173,6 +185,14 @@ impl Objects {
                 me.sockets.sweep(!me.kv.lease.valid());
             }
         });
+    }
+
+    pub(crate) fn deliverer(&self) -> Option<&Arc<dyn Deliver>> {
+        self.deliver.get()
+    }
+
+    pub(crate) fn ready(&self) -> bool {
+        self.deliver.get().is_some_and(|d| d.ready())
     }
 
     pub fn set_deliver(&self, d: Arc<dyn Deliver>) {
@@ -194,7 +214,11 @@ impl Objects {
             match place {
                 Place::Here(c) => {
                     let r = req.take().unwrap();
-                    if r.trusted.iter().any(|(k, v)| k == "x-dod-event" && v == "alarm") {
+                    let event = r.trusted.iter().find(|(k, _)| k == "x-dod-event").map(|(_, v)| v.as_str());
+                    if t.binding == store::kv::CRON {
+                        return self.cron_here(app, t, event.unwrap_or_default()).await;
+                    }
+                    if event == Some("alarm") {
                         return self.fire_here(app, t, c.epoch(), r).await;
                     }
                     return self.deliver_here(app, t, c.epoch(), r).await;
@@ -359,15 +383,7 @@ fn save(o: &Objects, app: &str, t: &Target, epoch: u64, ops: Vec<Op>) -> Result<
     let before = cell.alarm();
     cell.write_all(ops)?;
     if let Some(at) = alarm {
-        let store = o.kv.store();
-        let unavailable = |e: String| KvError::unavailable(format!("the alarm is saved but its wake entry isn't: {e}"));
-        if at != 0 {
-            store.put(&super::alarms::wake_key(app, &t.binding, &t.id, at), b"").map_err(unavailable)?;
-            o.alarms.add(app, &t.binding, &t.id, at);
-        }
-        if let Some(old) = before.filter(|old| *old != at) {
-            let _ = store.delete(&super::alarms::wake_key(app, &t.binding, &t.id, old));
-        }
+        o.alarm_moved(app, t, before, at).map_err(KvError::unavailable)?;
     }
     Ok(())
 }
@@ -559,7 +575,8 @@ pub(crate) async fn peer_http(objects: &Arc<Objects>, path: &str, req: Request<I
         _ => return respond(node_error(404, "no such endpoint")),
     };
     let header = |n: &str| req.headers().get(n).and_then(|v| v.to_str().ok()).map(str::to_string);
-    if !store::valid_name(app) || !store::settings::valid_binding(binding) || !valid_id(id) {
+    let known = binding == store::kv::CRON || store::settings::valid_binding(binding);
+    if !store::valid_name(app) || !known || !valid_id(id) {
         return respond(node_error(400, "bad app, binding or id"));
     }
     let name = header("x-dod-object-name").and_then(|n| percent_decode_str(&n).decode_utf8().ok().map(|s| s.into_owned()));

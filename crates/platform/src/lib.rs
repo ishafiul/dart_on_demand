@@ -18,6 +18,7 @@
 
 pub mod kv;
 pub mod alarms;
+pub mod cron;
 pub mod objects;
 pub mod sockets;
 
