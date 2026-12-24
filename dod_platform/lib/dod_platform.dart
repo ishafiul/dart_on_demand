@@ -1,4 +1,4 @@
-/// Storage, durable objects and cron jobs for apps run on DOD, reached on the app's private platform
+/// Storage, durable objects, cron jobs and queues for apps run on DOD, reached on the app's private platform
 /// socket (`DOD_PLATFORM_SOCKET`). Plain `dart:io`: works with shelf, Relic,
 /// Dart Frog, Serverpod or no framework at all.
 ///
@@ -28,3 +28,4 @@ export 'src/objects.dart'
         HibernatableWebSocket,
         ObjectRequest,
         ObjectResponse;
+export 'src/queue.dart' show BatchHandler, DeadLetter, MessageHandler, Queue, QueueBatch, QueueException, QueueMessage, Queues;

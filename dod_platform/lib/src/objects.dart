@@ -6,6 +6,7 @@ import 'dart:math';
 import 'dart:typed_data';
 
 import 'cron.dart' show handleCron;
+import 'queue.dart' show handleQueue;
 
 /// Makes a durable object. Its constructor runs at each activation: the
 /// first request after the app started, or after the object moved.
@@ -535,7 +536,7 @@ abstract final class DurableObjects {
   }
 }
 
-/// Starts listening for what the node sends (cron runs), if a node runs this
+/// Starts listening for what the node sends (cron runs, queue messages), if a node runs this
 /// app; false if none does.
 bool serveNodeEvents() {
   if (!_onNode) return false;
@@ -545,10 +546,10 @@ bool serveNodeEvents() {
 
 /// Asks the node something on the app's platform socket: its status and
 /// body. Only when a node runs this app.
-Future<(int, String)> askNode(String method, String path) async {
-  final (status, _, body) =
-      await (_Runtime.current as _NodeRuntime)._send(method, Uri.parse('http://localhost$path'), const {}, const [], idempotent: true);
-  return (status, utf8.decode(body, allowMalformed: true));
+Future<(int, String)> askNode(String method, String path, {List<int> body = const [], bool idempotent = true}) async {
+  final (status, _, answer) =
+      await (_Runtime.current as _NodeRuntime)._send(method, Uri.parse('http://localhost$path'), const {}, body, idempotent: idempotent);
+  return (status, utf8.decode(answer, allowMalformed: true));
 }
 
 /// Whether a node runs this app.
@@ -799,6 +800,7 @@ class _NodeRuntime extends _Runtime {
 
     try {
       if (r.headers.value('x-dod-event') == 'cron') return await handleCron(r);
+      if (r.headers.value('x-dod-event') == 'queue') return await handleQueue(r);
       final binding = r.headers.value('x-dod-object-binding') ?? '';
       final id = r.headers.value('x-dod-object-id') ?? '';
       final epoch = r.headers.value('x-dod-object-epoch') ?? '';
