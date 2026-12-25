@@ -1820,7 +1820,7 @@
         "tags": [
           "nodes"
         ],
-        "summary": "Add a node (admins only). The response has its token, for the node's\nRUNTIME_NODE_TOKEN.",
+        "summary": "Add a node (admins only, and not with a token that expires or has fewer\nscopes than `dod login`'s). The response has its token, for the node's\nRUNTIME_NODE_TOKEN.",
         "operationId": "create_node",
         "requestBody": {
           "content": {
@@ -1979,7 +1979,7 @@
         "tags": [
           "nodes"
         ],
-        "summary": "Give a node a new token (admins only), such as when who added it isn't an\nadmin any more. The old one stops working at once, and the key that opens\napp secrets in the bucket is replaced. Run the join command on the\nmachine: until then its apps run on, but it hears of no changes.",
+        "summary": "Give a node a new token (as for adding one), such as when who added it\nisn't an admin any more. The old one stops working at once, and the key that opens\napp secrets in the bucket is replaced. Run the join command on the\nmachine: until then its apps run on, but it hears of no changes.",
         "operationId": "replace_node_token",
         "parameters": [
           {
@@ -2008,6 +2008,16 @@
               "application/json": {
                 "schema": {
                   "$ref": "#/components/schemas/CreatedNode"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Not allowed",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
                 }
               }
             }

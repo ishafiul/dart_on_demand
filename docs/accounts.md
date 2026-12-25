@@ -93,7 +93,7 @@ This is OAuth 2 with PKCE and a loopback redirect, which is what `gh`, `gcloud` 
 | `env:write` | `dod env set` / `unset` |
 | `teams:write` | create teams, manage members |
 | `tokens:write` | create and revoke tokens |
-| `admin` | accounts, nodes, and other people's teams and apps (only offered to admins) |
+| `admin` | accounts, nodes, and other people's teams and apps (only offered to admins). Adding a node, or giving one a new token, also takes every other scope except `data:read`, and no expiry: a node's token never expires and opens every app |
 
 **Inviting people** (invite-only): an admin's token with the `admin` scope creates the account, and the response has the link to send them. Making someone an admin, or a password link for an admin, takes the console or a token with every scope and no expiry:
 

@@ -122,7 +122,7 @@ impl NodeService {
     /// `by`: the admin doing it; None for the server's `api node add`.
     pub async fn create(&self, by: Option<&AuthUser>, req: CreateNode) -> ApiResult<CreatedNode> {
         if let Some(by) = by {
-            by.require_admin()?;
+            by.require_node_tokens()?;
         }
         let name = req.name.trim();
         if !store::valid_name(name) {
@@ -145,7 +145,7 @@ impl NodeService {
     /// key it opened is replaced: the node gets no changes until it joins
     /// again. Follow with [`crate::secrets::SecretService::seal_soon`].
     pub async fn replace_token(&self, me: &AuthUser, name: &str, req: ReplaceToken) -> ApiResult<CreatedNode> {
-        me.require_admin()?;
+        me.require_node_tokens()?;
         self.check_plain(req.allow_http)?;
         let missing = || ApiError::NotFound(format!("no node named {name}"));
         let tx = self.db.begin().await?;

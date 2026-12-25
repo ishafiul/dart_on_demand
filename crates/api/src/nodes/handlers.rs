@@ -62,7 +62,8 @@ async fn list_nodes(me: AuthUser, State(s): State<AppState>) -> ApiResult<Json<V
     Ok(Json(all))
 }
 
-/// Add a node (admins only). The response has its token, for the node's
+/// Add a node (admins only, and not with a token that expires or has fewer
+/// scopes than `dod login`'s). The response has its token, for the node's
 /// RUNTIME_NODE_TOKEN.
 #[utoipa::path(post, path = "/nodes", tag = "nodes", security(("token" = [])), request_body = CreateNode,
     responses((status = 201, description = "Created", body = CreatedNode), (status = 403, description = "Not allowed", body = ErrorBody), (status = 409, description = "Conflicts with the current state", body = ErrorBody)))]
@@ -74,13 +75,13 @@ async fn create_node(
     Ok((StatusCode::CREATED, Json(s.nodes.create(Some(&me), req).await?)))
 }
 
-/// Give a node a new token (admins only), such as when who added it isn't an
-/// admin any more. The old one stops working at once, and the key that opens
+/// Give a node a new token (as for adding one), such as when who added it
+/// isn't an admin any more. The old one stops working at once, and the key that opens
 /// app secrets in the bucket is replaced. Run the join command on the
 /// machine: until then its apps run on, but it hears of no changes.
 #[utoipa::path(post, path = "/nodes/{name}/token", tag = "nodes", security(("token" = [])),
     params(("name" = String, Path)), request_body = ReplaceToken,
-    responses((status = 200, description = "OK", body = CreatedNode), (status = 404, description = "Not found", body = ErrorBody), (status = 409, description = "Conflicts with the current state", body = ErrorBody)))]
+    responses((status = 200, description = "OK", body = CreatedNode), (status = 403, description = "Not allowed", body = ErrorBody), (status = 404, description = "Not found", body = ErrorBody), (status = 409, description = "Conflicts with the current state", body = ErrorBody)))]
 async fn replace_node_token(
     me: AuthUser,
     State(s): State<AppState>,

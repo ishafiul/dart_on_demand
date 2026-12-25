@@ -1068,7 +1068,8 @@ export const getCreateNodeUrl = () => {
 }
 
 /**
- * @summary Add a node (admins only). The response has its token, for the node's
+ * @summary Add a node (admins only, and not with a token that expires or has fewer
+scopes than `dod login`'s). The response has its token, for the node's
 RUNTIME_NODE_TOKEN.
  */
 export const createNode = async (createNodeBody: CreateNode, options?: Parameters<typeof apiFetch>[1]): Promise<CreatedNode> => {
@@ -1122,7 +1123,8 @@ const {mutation: mutationOptions, request: requestOptions} = options ?
     export type CreateNodeMutationVariables = {data: CreateNode}
 
     /**
- * @summary Add a node (admins only). The response has its token, for the node's
+ * @summary Add a node (admins only, and not with a token that expires or has fewer
+scopes than `dod login`'s). The response has its token, for the node's
 RUNTIME_NODE_TOKEN.
  */
 export const useCreateNode = <TError = ErrorType<ErrorBody>,
@@ -1298,8 +1300,8 @@ export const useUpdateNode = <TError = ErrorType<ErrorBody>,
 }
 
 /**
- * @summary Give a node a new token (admins only), such as when who added it isn't an
-admin any more. The old one stops working at once, and the key that opens
+ * @summary Give a node a new token (as for adding one), such as when who added it
+isn't an admin any more. The old one stops working at once, and the key that opens
 app secrets in the bucket is replaced. Run the join command on the
 machine: until then its apps run on, but it hears of no changes.
  */
@@ -1355,8 +1357,8 @@ const {mutation: mutationOptions, request: requestOptions} = options ?
     export type ReplaceNodeTokenMutationVariables = {name: string;data: ReplaceToken}
 
     /**
- * @summary Give a node a new token (admins only), such as when who added it isn't an
-admin any more. The old one stops working at once, and the key that opens
+ * @summary Give a node a new token (as for adding one), such as when who added it
+isn't an admin any more. The old one stops working at once, and the key that opens
 app secrets in the bucket is replaced. Run the join command on the
 machine: until then its apps run on, but it hears of no changes.
  */

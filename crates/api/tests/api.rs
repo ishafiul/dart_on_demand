@@ -1957,6 +1957,37 @@ async fn a_limited_admin_token_cant_become_a_full_session() {
 }
 
 #[tokio::test]
+async fn a_limited_admin_token_cant_get_a_node_token() {
+    let (api, admin) = setup(1 << 20).await;
+    let add = |name: &str| json!({ "name": name, "allow_http": true });
+    assert_eq!(api.send(Method::POST, "/v1/nodes", &admin, add("eu-1")).await.0, StatusCode::CREATED);
+    // Given admin tokens with fewer scopes, or an end
+    let login = "apps:read apps:deploy env:write teams:write tokens:write admin";
+    for t in [
+        json!({ "name": "narrow", "scopes": "admin" }),
+        json!({ "name": "no env", "scopes": "apps:read apps:deploy teams:write tokens:write admin" }),
+        json!({ "name": "short", "expires_in_days": 1 }),
+        json!({ "name": "short login", "scopes": login, "expires_in_days": 1 }),
+    ] {
+        let (t, _) = token(&api, &admin, t).await;
+        // When they ask for a node's token, then it's refused
+        for (path, body) in [("/v1/nodes", add("evil")), ("/v1/nodes/eu-1/token", json!({ "allow_http": true }))] {
+            let (s, e) = api.send(Method::POST, path, &t, body).await;
+            assert_eq!(s, StatusCode::FORBIDDEN, "{path}");
+            assert!(e["error"].as_str().unwrap().contains("Fleet page"), "{e}");
+        }
+        // And the rest of the fleet is still theirs to manage
+        assert_eq!(api.patch("/v1/nodes/eu-1", &t, json!({ "paused": false })).await.0, StatusCode::OK);
+    }
+    // And no node was added
+    assert_eq!(api.get("/v1/nodes", &admin).await.1.as_array().unwrap().len(), 1);
+    // And what `dod login` gives an admin still works
+    let (t, _) = token(&api, &admin, json!({ "name": "login", "scopes": login })).await;
+    assert_eq!(api.send(Method::POST, "/v1/nodes", &t, add("eu-2")).await.0, StatusCode::CREATED);
+    assert_eq!(api.send(Method::POST, "/v1/nodes/eu-1/token", &t, json!({ "allow_http": true })).await.0, StatusCode::OK);
+}
+
+#[tokio::test]
 async fn a_team_is_yours_once_you_accept() {
     // Given an app of eve's, in a team she added bob to
     let (api, admin) = setup(1 << 20).await;
