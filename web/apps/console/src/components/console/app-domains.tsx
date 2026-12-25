@@ -105,6 +105,7 @@ export function AppDomains({ app }: { app: string }) {
 function Domain({ app, d }: { app: string; d: AppDomainDto }) {
   const check = useCheckAppDomain()
   const main = useSetMainDomain()
+  const remove = useRemoveAppDomain()
   const queryClient = useQueryClient()
   const refresh = { onSuccess: () => void queryClient.invalidateQueries() }
   return (
@@ -141,7 +142,10 @@ function Domain({ app, d }: { app: string; d: AppDomainDto }) {
               {check.isPending ? "Checking…" : "Check"}
             </Button>
           )}
-          <RemoveDomain app={app} domain={d.domain} />
+          <RemoveDomain
+            domain={d.domain}
+            onRemove={() => remove.mutate({ name: app, domain: d.domain }, refresh)}
+          />
         </div>
       </div>
       {!d.checked && (
@@ -174,14 +178,13 @@ function Domain({ app, d }: { app: string; d: AppDomainDto }) {
       <div aria-live="polite">
         {check.isError && <ApiErrorAlert error={check.error} />}
         {main.isError && <ApiErrorAlert error={main.error} />}
+        {remove.isError && <ApiErrorAlert error={remove.error} />}
       </div>
     </div>
   )
 }
 
-function RemoveDomain({ app, domain }: { app: string; domain: string }) {
-  const remove = useRemoveAppDomain()
-  const queryClient = useQueryClient()
+function RemoveDomain({ domain, onRemove }: { domain: string; onRemove: () => void }) {
   return (
     <AlertDialog>
       <AlertDialogTrigger asChild>
@@ -198,13 +201,7 @@ function RemoveDomain({ app, domain }: { app: string; domain: string }) {
         </AlertDialogHeader>
         <AlertDialogFooter>
           <AlertDialogCancel>Cancel</AlertDialogCancel>
-          <AlertDialogAction
-            onClick={() =>
-              remove.mutate({ name: app, domain }, { onSettled: () => void queryClient.invalidateQueries() })
-            }
-          >
-            Remove
-          </AlertDialogAction>
+          <AlertDialogAction onClick={onRemove}>Remove</AlertDialogAction>
         </AlertDialogFooter>
       </AlertDialogContent>
     </AlertDialog>
