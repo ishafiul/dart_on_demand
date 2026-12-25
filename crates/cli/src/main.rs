@@ -251,9 +251,8 @@ enum TokenCmd {
     /// Create a token; it's shown once.
     Create {
         name: String,
-        /// Stop working after this many days.
-        #[arg(long, value_name = "DAYS")]
-        expires: Option<u32>,
+        #[command(flatten)]
+        new: remote::NewToken,
     },
     /// Revoke a token by its id (see `dod token list`).
     Revoke { id: i64 },
@@ -951,6 +950,15 @@ fn made_with(c: &Client, id: Option<i64>) -> Vec<String> {
     names
 }
 
+/// `, only for the app shop-k3f9x2`; empty for a token that reaches all.
+fn reach(t: &remote::Token) -> String {
+    match (&t.app, &t.team) {
+        (Some(app), _) => format!(", only for the app {app}"),
+        (None, Some(team)) => format!(", only for the team {team}"),
+        _ => String::new(),
+    }
+}
+
 fn also(names: &[String]) -> String {
     match names {
         [] => String::new(),
@@ -968,13 +976,19 @@ fn tokens(c: &Client, cmd: TokenCmd) -> Result<(), String> {
                 let used = t.last_used_at.map(since).unwrap_or_else(|| "never".into());
                 let expires = t.expires_at.map(|e| e.format("%Y-%m-%d").to_string()).unwrap_or_else(|| "never".into());
                 let mark = if t.current { " (this one)" } else { "" };
+                let mark = format!("{}{mark}", reach(&t));
                 let name: String = t.name.chars().take(w).collect();
                 println!("{:>4}  {:<w$} {:<13} {:<14} {:<14} {expires}{mark}", t.id, name, format!("{}…", t.prefix), since(t.created_at), used);
             }
         }
-        TokenCmd::Create { name, expires } => {
-            let t = c.create_token(&name, expires)?;
+        TokenCmd::Create { name, new } => {
+            let t = c.create_token(&name, &new)?;
+            if t.info.team.is_none() && (new.team.is_some() || new.app.is_some()) {
+                c.revoke_token(t.info.id)?;
+                return Err("this deploy service is too old for tokens for one team or app: update it".into());
+            }
             println!("token {} ({}): {}", t.info.id, t.info.name, t.token);
+            println!("it may: {}{}", t.info.scopes.join(", "), reach(&t.info));
             println!("it's shown only now. Use it as DOD_TOKEN (with DOD_API={}), e.g. in CI", c.describe());
             println!("It ends with the token that made it: `dod logout` here revokes it too. For one that stays, use Tokens in the console.");
         }

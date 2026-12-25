@@ -20,6 +20,10 @@ pub struct Model {
     /// The token that made it, which it ends with; None if it was made in
     /// the console or by `dod login`.
     pub parent_id: Option<i64>,
+    /// The only team it reaches; None: all of the user's.
+    pub team_id: Option<i64>,
+    /// The only app of that team it reaches, by its id (`shop-k3f9x2`).
+    pub app: Option<String>,
 }
 
 impl ActiveModelBehavior for ActiveModel {}

@@ -8,6 +8,7 @@
 import * as zod from 'zod';
 
 export const CreatedToken = zod.object({
+  "app": zod.string().nullish().describe('The only app it reaches, by its id.'),
   "created_at": zod.iso.datetime({"offset":true}),
   "current": zod.boolean().describe('True for the token this request was made with.'),
   "expires_at": zod.iso.datetime({"offset":true}).nullish(),
@@ -16,7 +17,8 @@ export const CreatedToken = zod.object({
   "name": zod.string(),
   "parent_id": zod.int().nullish().describe('The token it was made with: revoking that one revokes this one too.'),
   "prefix": zod.string().describe('The start of the token, to tell them apart.'),
-  "scopes": zod.array(zod.string()).describe('What it may do.')
+  "scopes": zod.array(zod.string()).describe('What it may do.'),
+  "team": zod.string().nullish().describe('The only team it reaches.')
 }).and(zod.object({
   "token": zod.string().describe('The token itself. It\'s shown only now: store it.')
 }))

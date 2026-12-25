@@ -11,9 +11,11 @@ export const createTokenExpiresInDaysMin = 0;
 
 
 export const CreateToken = zod.object({
+  "app": zod.string().nullish().describe('Only this app, by its id or its name in one of your teams. It can\'t\nmake new apps.'),
   "expires_in_days": zod.int().min(createTokenExpiresInDaysMin).nullish().describe('Days until it stops working. If left out: never, or when the calling\ntoken does. It can\'t outlive the calling token.'),
   "name": zod.string().describe('What it\'s for: `laptop`, `ci`.'),
-  "scopes": zod.string().nullish().describe('Space-separated scopes (`apps:read apps:deploy`); default: the\ncalling token\'s. Never more than the calling token has.')
+  "scopes": zod.string().nullish().describe('Space-separated scopes (`apps:read apps:deploy`); default: the\ncalling token\'s. Never more than the calling token has.'),
+  "team": zod.string().nullish().describe('Only this team\'s apps. Such a token can\'t have `teams:write`,\n`tokens:write` or `admin`.')
 })
 
 export type CreateToken = zod.input<typeof CreateToken>;

@@ -66,6 +66,7 @@ dod deploy --team acme                 # a new app goes to this team
       <H2 id="tokens">Tokens for CI</H2>
       <Code>{`
 dod token create github-actions --expires 90   # shown once
+dod token create shop-ci --app shop --scope "apps:read apps:deploy"   # for one app only (--team for one team)
 DOD_API=https://deploy.craftiq.studio DOD_TOKEN=<token> dod deploy
 dod token list
 dod token revoke 3

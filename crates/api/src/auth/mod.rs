@@ -31,6 +31,21 @@ pub struct AuthUser {
     pub scopes: Scopes,
     /// When the token stops working; None for never, and for a session.
     pub expires_at: Option<DateTime<Utc>>,
+    /// The one team or app the token is for; None: all the user reaches.
+    pub only: Option<Only>,
+}
+
+/// What a token for one team or one app reaches.
+#[derive(Clone, Debug, PartialEq)]
+pub struct Only {
+    pub team_id: i64,
+    /// One app of the team, by its id.
+    pub app: Option<String>,
+}
+
+impl Only {
+    /// Scopes such a token can't have: they reach past a team's apps.
+    pub const NEVER: [Scope; 3] = [Scope::TeamsWrite, Scope::TokensWrite, Scope::Admin];
 }
 
 /// Header a console request that changes something must carry.
@@ -44,6 +59,11 @@ impl AuthUser {
     /// Signed in with the console's session cookie, not a token.
     pub fn is_session(&self) -> bool {
         self.token_id == 0
+    }
+
+    /// The token reaches this app of a team it reaches.
+    pub fn reaches_app(&self, app: &str) -> bool {
+        self.only.as_ref().and_then(|o| o.app.as_deref()).is_none_or(|a| a == app)
     }
 
     /// The token must have `scope`.
@@ -60,7 +80,7 @@ impl AuthUser {
     /// Nothing here is narrower than signing in: a console session, or a
     /// token with every scope and no end.
     pub fn is_full(&self) -> bool {
-        self.is_session() || (self.expires_at.is_none() && self.scopes == Scopes::all())
+        self.is_session() || (self.only.is_none() && self.expires_at.is_none() && self.scopes == Scopes::all())
     }
 
     /// An admin who may hold a node's token: it never expires, and opens the
@@ -82,13 +102,16 @@ impl AuthUser {
 
     /// An admin, with a token allowed to act as one.
     pub fn is_admin(&self) -> bool {
-        self.user.admin && self.scopes.has(Scope::Admin)
+        self.user.admin && self.only.is_none() && self.scopes.has(Scope::Admin)
     }
 
     /// Like [`AuthUser::is_admin`]; the error says what's missing.
     pub fn require_admin(&self) -> Result<(), ApiError> {
         if !self.user.admin {
             return Err(ApiError::Forbidden("only an admin can do this".into()));
+        }
+        if self.only.is_some() {
+            return Err(ApiError::Forbidden("this token is for one team's apps only".into()));
         }
         self.require(Scope::Admin)
     }
@@ -114,7 +137,7 @@ impl FromRequestParts<AppState> for AuthUser {
             return Err(ApiError::Forbidden(format!("a request from the console needs the {CONSOLE_HEADER} header")));
         }
         let scopes = crate::login::LoginService::grantable(&user, Scopes::all());
-        Ok(AuthUser { user, token_id: 0, scopes, expires_at: None })
+        Ok(AuthUser { user, token_id: 0, scopes, expires_at: None, only: None })
     }
 }
 

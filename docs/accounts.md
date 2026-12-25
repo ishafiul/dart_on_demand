@@ -23,7 +23,7 @@ dod team add acme bob@example.com       # add a member (--owner to let them mana
 dod team accept acme                    # join a team that added you (dod team list shows them)
 dod deploy --team acme                  # a new app goes to a team (default: your only team)
 dod history hello                       # who deployed, rolled back or removed it
-dod token create ci --expires 90        # a token for CI: DOD_API=... DOD_TOKEN=... dod deploy
+dod token create ci --expires 90 --app shop --scope "apps:read apps:deploy"   # a token for CI: DOD_API=... DOD_TOKEN=... dod deploy
 dod token list / dod token revoke 3
 dod logout
 ```
@@ -50,7 +50,7 @@ Everything about accounts and teams is in the console. There are no CLI commands
   - **Remove:** signs them out everywhere and revokes their tokens. It's refused for yourself, for the only owner of a team others are in (make someone else an owner first), and for the only member of a team that still has apps. Their personal team goes too when nothing is left in it.
 - **Teams:** your teams and their members. Owners (and admins) add people who have an account, switch them between member and owner, and remove them; anyone can leave. Someone an owner adds is in the team once they accept, on their Teams page or with `dod team accept`; until then nothing they deploy can go to it. Someone an admin adds is in at once. A team always keeps one owner. The switcher at the top of the sidebar picks whose apps, stores, queues and jobs the console shows: one team's, or all of yours.
 - **Account:** change your password. That signs you out everywhere else and cancels unused password links; tick **Also revoke my API tokens** if someone else may know the old one.
-- **Tokens:** tokens for CI and other machines.
+- **Tokens:** tokens for CI and other machines, for all your teams' apps, one team's or one app.
 
 ## Team quotas
 
@@ -128,7 +128,7 @@ curl -X POST https://deploy.example.com/v1/users \
 
 **Other ways to sign in:**
 - **No browser on the machine** (SSH, CI): `dod login --token dod_…`, `--paste`, or `DOD_API` and `DOD_TOKEN`. Set both in the environment, not in a `.env` file: `dod` ignores them there, and sends a saved token only to the server it was saved for.
-- **A narrower token**, for example for CI: `POST /v1/tokens` with `"scopes": "apps:read apps:deploy"`. A token can never have more scopes than the token that made it, or outlive it: one made with a token that expires expires with it, unless you ask for sooner, and one made with a token that is revoked (also by `dod logout`) is revoked with it. For CI, make the token in the console, so it doesn't depend on your machine's.
+- **A narrower token**, for example for CI: `dod token create ci --scope "apps:read apps:deploy"`, or `POST /v1/tokens` with `"scopes"`. With `--team acme` or `--app shop` (`"team"`, `"app"`) it reaches only that team's apps or that one app, whatever you can reach: other apps are "not found" to it, and one for an app can't make new ones. It can't have `teams:write`, `tokens:write` or `admin`, and it ends when the app or team is deleted. Once you leave the team, it reaches nothing. A token can never have more scopes than the token that made it, or outlive it: one made with a token that expires expires with it, unless you ask for sooner, and one made with a token that is revoked (also by `dod logout`) is revoked with it. For CI, make the token in the console, so it doesn't depend on your machine's.
 
 How it works:
 - **Accounts:** an admin adds each account in the console. It gets a personal team and an invite link (good for 7 days) to set a password. The first admin is made in the browser with the setup link (see [The first admin](#the-first-admin)).

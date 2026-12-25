@@ -191,7 +191,8 @@ impl UserService {
     }
 
     pub async fn me(&self, me: &AuthUser) -> ApiResult<Me> {
-        let teams = teams::repo::for_user(&self.db, me.id()).await?;
+        let mut teams = teams::repo::for_user(&self.db, me.id()).await?;
+        teams.retain(|(t, _)| me.only.as_ref().is_none_or(|o| o.team_id == t.id));
         let scopes = me.scopes.names().into_iter().map(String::from).collect();
         Ok(Me { user: me.user.clone().into(), teams: teams.into_iter().map(Into::into).collect(), scopes })
     }

@@ -1,6 +1,8 @@
 import { useState } from "react"
 import { useQueryClient } from "@tanstack/react-query"
 import { createFileRoute } from "@tanstack/react-router"
+import { useListApps } from "@workspace/api/endpoints/apps"
+import { useListTeams } from "@workspace/api/endpoints/teams"
 import {
   useCreateToken,
   useListTokens,
@@ -43,7 +45,9 @@ import { Input } from "@workspace/ui/components/input"
 import {
   Select,
   SelectContent,
+  SelectGroup,
   SelectItem,
+  SelectLabel,
   SelectTrigger,
   SelectValue,
 } from "@workspace/ui/components/select"
@@ -139,6 +143,11 @@ function Tokens() {
                           </Badge>
                         ))}
                       </div>
+                      {(t.app ?? t.team) && (
+                        <p className="mt-1 text-xs text-muted-foreground">
+                          Only {t.app ? `the app ${t.app}` : `the team ${t.team}`}
+                        </p>
+                      )}
                     </TableCell>
                     <TableCell>
                       <span className="text-muted-foreground">
@@ -169,6 +178,10 @@ function NewToken() {
   const [name, setName] = useState("")
   const [scopes, setScopes] = useState<Array<string>>(["apps:read", "apps:deploy"])
   const [days, setDays] = useState("90")
+  // "all", "team:<name>" or "app:<id>".
+  const [reach, setReach] = useState("all")
+  const teams = useListTeams({ query: { enabled: open } })
+  const apps = useListApps({ query: { enabled: open } })
   const create = useCreateToken()
   const queryClient = useQueryClient()
 
@@ -179,6 +192,8 @@ function NewToken() {
         data: {
           name: name.trim(),
           scopes: scopes.join(" "),
+          team: reach.startsWith("team:") ? reach.slice(5) : null,
+          app: reach.startsWith("app:") ? reach.slice(4) : null,
           expires_in_days: days === "never" ? null : Number(days),
         },
       },
@@ -193,6 +208,7 @@ function NewToken() {
         setOpen(o)
         if (o) {
           setName("")
+          setReach("all")
           create.reset()
         }
       }}
@@ -248,6 +264,40 @@ function NewToken() {
                   value={name}
                   onChange={(e) => setName(e.target.value)}
                 />
+              </Field>
+              <Field>
+                <FieldLabel htmlFor="token-reach">For</FieldLabel>
+                <Select value={reach} onValueChange={setReach}>
+                  <SelectTrigger id="token-reach">
+                    <SelectValue />
+                  </SelectTrigger>
+                  <SelectContent>
+                    <SelectItem value="all">All your teams' apps</SelectItem>
+                    {teams.data && teams.data.length > 0 && (
+                      <SelectGroup>
+                        <SelectLabel>One team's apps</SelectLabel>
+                        {teams.data.map((t) => (
+                          <SelectItem key={t.name} value={`team:${t.name}`}>
+                            {t.name}
+                          </SelectItem>
+                        ))}
+                      </SelectGroup>
+                    )}
+                    {apps.data && apps.data.length > 0 && (
+                      <SelectGroup>
+                        <SelectLabel>One app</SelectLabel>
+                        {apps.data.map((a) => (
+                          <SelectItem key={a.name} value={`app:${a.name}`}>
+                            {a.name}
+                          </SelectItem>
+                        ))}
+                      </SelectGroup>
+                    )}
+                  </SelectContent>
+                </Select>
+                {reach.startsWith("app:") && (
+                  <FieldDescription>It can't make new apps.</FieldDescription>
+                )}
               </Field>
               <FieldSet>
                 <FieldLegend variant="label">Permissions</FieldLegend>
