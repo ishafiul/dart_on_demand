@@ -5,6 +5,7 @@
 
 pub mod history;
 pub mod minutes;
+pub mod output;
 pub mod procstat;
 pub mod recent;
 

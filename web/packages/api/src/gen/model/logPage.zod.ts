@@ -26,7 +26,7 @@ export const LogPage = zod.object({
   "logs": zod.array(zod.object({
   "app": zod.string().optional(),
   "at": zod.int().min(logPageLogsItemOneAtMin).describe('Unix time in milliseconds.'),
-  "client_ip": zod.string().nullish().describe('The client\'s address as the node saw it (a proxy in front shows up as\nitself; see `x-forwarded-for`).'),
+  "client_ip": zod.string().nullish().describe('The client\'s address: the connection\'s, or what a proxy the node\ntrusts said in `X-Forwarded-For`.'),
   "content_type": zod.string().nullish(),
   "country": zod.string().nullish().describe('Two letters, when Cloudflare is in front (`cf-ipcountry`).'),
   "cpu_micros": zod.int().min(logPageLogsItemOneCpuMicrosMin).nullish().describe('CPU time, when the request ran alone in its process.'),

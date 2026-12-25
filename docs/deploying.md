@@ -23,6 +23,7 @@ dod build                             # build only: .dart_tool/dod/<name>/ (bin/
 dod apps                              # live version of each app
 dod versions hello                    # every version, * = live
 dod rollback hello [VERSION]          # the previous version, or a given one (a prefix is enough)
+dod logs hello --follow               # what it prints, and its starts and crashes (see Logs)
 dod remove hello                      # take it offline; versions and stored data stay for rollback
 dod erase hello                       # delete what an offline app stored (it asks for the name)
 ```

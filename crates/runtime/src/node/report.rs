@@ -16,7 +16,7 @@ use sysinfo::{Pid, ProcessRefreshKind, ProcessesToUpdate, System};
 use super::Node;
 use crate::catalog::secrets::Service;
 use crate::telemetry::log::{log, Event};
-use crate::telemetry::{history, minutes, recent};
+use crate::telemetry::{history, minutes, output, recent};
 
 const EVERY: Duration = Duration::from_secs(2);
 /// While someone watches live logs.
@@ -24,7 +24,7 @@ const WATCHED_EVERY: Duration = Duration::from_secs(1);
 /// While more waits than fits in one report.
 const BEHIND_EVERY: Duration = Duration::from_millis(100);
 /// Most bytes of request log in one report (a quarter as many of minutes,
-/// half as many of live logs), so the deploy service never refuses a report
+/// half as many of live logs and of apps' output), so the deploy service never refuses a report
 /// for its size. Halved after each failure, down to none: the apps' states
 /// get through whatever is wrong with the rest.
 const MAX_LOGS: usize = 1 << 20;
@@ -49,6 +49,9 @@ struct Report {
     logs: Vec<recent::Request>,
     /// Requests left out of `logs` (more than the node keeps between reports).
     logs_dropped: u64,
+    /// What apps printed since the last report, and their starts, stops and
+    /// crashes, oldest first.
+    output: Vec<output::Line>,
     kv: KvInfo,
     queues: QueueInfo,
     /// This node's release (`v0.4.0`).
@@ -136,6 +139,7 @@ struct AppReport {
 }
 
 pub async fn run(node: Arc<Node>, api: Service, token: String) {
+    output::keep();
     let auth = format!("Bearer {token}");
     let agent: ureq::Agent = ureq::Agent::config_builder()
         .http_status_as_error(false)
@@ -227,6 +231,7 @@ pub async fn run(node: Arc<Node>, api: Service, token: String) {
             minutes: minutes::take_finished(max_logs / 4),
             logs: Vec::new(),
             logs_dropped: 0,
+            output: output::take(max_logs / 2),
             kv: KvInfo { write_limit: node.cfg.kv_write_limit },
             queues: QueueInfo { limit: node.cfg.queue_limit },
             version: store::VERSION,
@@ -243,12 +248,12 @@ pub async fn run(node: Arc<Node>, api: Service, token: String) {
             let resp = agent.post(&url).header("authorization", &auth).send_json(&report);
             match resp {
                 Ok(mut r) if r.status().is_success() => Ok(r.body_mut().read_json::<Answer>().unwrap_or_default()),
-                Ok(r) => Err((format!("{url} answered {}", r.status()), report.minutes, report.logs)),
-                Err(e) => Err((format!("cannot reach {url}: {e}"), report.minutes, report.logs)),
+                Ok(r) => Err((format!("{url} answered {}", r.status()), report.minutes, report.logs, report.output)),
+                Err(e) => Err((format!("cannot reach {url}: {e}"), report.minutes, report.logs, report.output)),
             }
         })
         .await
-        .unwrap_or_else(|e| Err((e.to_string(), Vec::new(), Vec::new())));
+        .unwrap_or_else(|e| Err((e.to_string(), Vec::new(), Vec::new(), Vec::new())));
         let sent = match sent {
             Ok(answer) => {
                 recent::set_watched(answer.watch);
@@ -279,9 +284,10 @@ pub async fn run(node: Arc<Node>, api: Service, token: String) {
                 Ok(())
             }
             // The minutes wait for the next report; live logs are just lost.
-            Err((e, unsent, logs)) => {
+            Err((e, unsent, logs, printed)) => {
                 minutes::put_back(unsent);
                 history::put_back(logs);
+                output::put_back(printed);
                 Err(e)
             }
         };
@@ -295,7 +301,7 @@ pub async fn run(node: Arc<Node>, api: Service, token: String) {
                 }
                 failing = false;
                 max_logs = (max_logs * 2).clamp(MIN_LOGS, MAX_LOGS);
-                behind = history::any();
+                behind = history::any() || output::any();
             }
             // Logged once per outage, not every two seconds; the requests wait.
             Err(e) => {

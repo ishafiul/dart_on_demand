@@ -850,8 +850,25 @@ async fn nodes_report_what_runs_and_teams_see_it() {
     assert!(text.starts_with("event: request") && text.contains("\"path\":\"/orders\""), "{text}");
     assert!(text.contains("\"client_ip\":\"203.0.113.9\"") && text.contains("[\"user-agent\",\"curl/8\"]"), "{text}");
     drop(body);
-    let quiet = json!({ "cores": 8, "idle_timeout_secs": 60, "apps": [] });
-    assert_eq!(api.send(Method::POST, "/v1/node/report", &node, quiet).await.1["watch"], json!([]), "closed: stopped");
+    let quiet_report = || json!({ "cores": 8, "idle_timeout_secs": 60, "apps": [] });
+    assert_eq!(api.send(Method::POST, "/v1/node/report", &node, quiet_report()).await.1["watch"], json!([]), "closed: stopped");
+
+    // What the app printed, and what the node said about it.
+    let line = |id: &str, kind: &str, text: &str| json!({ "id": id, "app": shop, "at": 5, "kind": kind, "text": text });
+    let mut said = quiet_report();
+    said["output"] = json!([line("o1", "start", "pid 7"), line("o2", "err", "Unhandled exception"), line("o3", "out", "bye")]);
+    for _ in 0..2 {
+        assert_eq!(api.send(Method::POST, "/v1/node/report", &node, said.clone()).await.0, StatusCode::OK);
+    }
+    let (s, page) = api.send(Method::GET, "/v1/apps/shop/output?limit=2", &bob, Value::Null).await;
+    assert_eq!((s, &page["more"]), (StatusCode::OK, &json!(true)));
+    assert_eq!((&page["lines"][0]["text"], &page["lines"][1]["text"]), (&json!("Unhandled exception"), &json!("bye")), "kept once");
+    let after = format!("/v1/apps/shop/output?kind=problems&after={}", page["lines"][0]["seq"].as_i64().unwrap() - 1);
+    let (_, page) = api.send(Method::GET, &after, &bob, Value::Null).await;
+    assert_eq!((page["lines"].as_array().unwrap().len(), &page["lines"][0]["kind"]), (1, &json!("err")));
+    let (reads, _) = token(&api, &bob, json!({ "name": "no data", "scopes": "apps:read" })).await;
+    let (s, e) = api.send(Method::GET, "/v1/apps/shop/output", &reads, Value::Null).await;
+    assert!(s == StatusCode::FORBIDDEN && e["error"].as_str().unwrap().contains("data:read"), "{e}");
 
     // Another team sees none of it.
     let carol = api.user(&admin, "carol@example.com").await;

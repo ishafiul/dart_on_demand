@@ -28,6 +28,7 @@ import { ToggleGroup, ToggleGroupItem } from "@workspace/ui/components/toggle-gr
 import { RefreshCw, Trash2 } from "lucide-react"
 
 import { ApiErrorAlert } from "@/components/api-error"
+import { AppOutput } from "@/components/console/app-output"
 import { RequestDetails, type Shown } from "@/components/console/request-details"
 import { clock, megabytes, micros } from "@/lib/format"
 
@@ -35,9 +36,17 @@ export const Route = createFileRoute("/console/apps/$name/logs")({
   component: Logs,
 })
 
+type Mode = "history" | "live" | "output"
+
+const ABOUT: Record<Mode, string> = {
+  history: "Every request, kept for some days. Headers aren't stored.",
+  live: "Requests as they happen, with headers. Leaving this view stops it.",
+  output: "What the app prints, with its starts, stops and crashes.",
+}
+
 function Logs() {
   const { name } = Route.useParams()
-  const [mode, setMode] = useState<"history" | "live">("history")
+  const [mode, setMode] = useState<Mode>("history")
   const [open, setOpen] = useState<Shown>()
   return (
     <div className="flex flex-col gap-4">
@@ -46,19 +55,18 @@ function Logs() {
           type="single"
           variant="outline"
           value={mode}
-          onValueChange={(v) => v && setMode(v as "history" | "live")}
+          onValueChange={(v) => v && setMode(v as Mode)}
         >
           <ToggleGroupItem value="history">Request log</ToggleGroupItem>
           <ToggleGroupItem value="live">Live</ToggleGroupItem>
+          <ToggleGroupItem value="output">Output</ToggleGroupItem>
         </ToggleGroup>
-        <p className="text-sm text-muted-foreground">
-          {mode === "history"
-            ? "Every request, kept 7 days. Headers aren't stored, as with Cloudflare."
-            : "Requests as they happen, with headers. Leaving this view stops it."}
-        </p>
+        <p className="text-sm text-muted-foreground">{ABOUT[mode]}</p>
       </div>
-      {mode === "history" ? <History name={name} onOpen={setOpen} /> : <Live name={name} onOpen={setOpen} />}
-      <RequestDetails shown={open} onClose={() => setOpen(undefined)} />
+      {mode === "history" && <History name={name} onOpen={setOpen} />}
+      {mode === "live" && <Live name={name} onOpen={setOpen} />}
+      {mode === "output" && <AppOutput name={name} />}
+      <RequestDetails app={name} shown={open} onClose={() => setOpen(undefined)} />
     </div>
   )
 }
@@ -136,7 +144,7 @@ function History({ name, onOpen }: { name: string; onOpen: (s: Shown) => void })
           <CardContent>
             {rows.length === 0 ? (
               <p className="text-sm text-muted-foreground">
-                No requests{filters.status || filters.method || filters.search ? " match these filters" : " in the last 7 days"}.
+                No requests{filters.status || filters.method || filters.search ? " match these filters" : " yet"}.
               </p>
             ) : (
               <RequestTable

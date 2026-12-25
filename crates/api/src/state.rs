@@ -89,6 +89,13 @@ impl AppState {
         }
     }
 
+    /// How many days the request log and apps' output are kept
+    /// (`API_KEEP_LOGS`).
+    pub fn with_kept_logs(mut self, days: u32) -> AppState {
+        self.live = self.live.keep_logs(days);
+        self
+    }
+
     /// Lets pages on these origins (`https://example.com`) send invite
     /// requests from the browser (`API_SITE_ORIGINS`).
     pub fn with_site_origins(mut self, origins: Vec<String>) -> AppState {

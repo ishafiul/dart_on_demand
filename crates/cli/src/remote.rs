@@ -164,6 +164,27 @@ pub struct CreatedNode {
     pub join_command: Option<String>,
 }
 
+/// Which lines `dod logs` wants.
+pub struct OutputFilter {
+    pub search: Option<String>,
+    pub errors: bool,
+}
+
+#[derive(Deserialize)]
+pub struct OutputLine {
+    pub seq: i64,
+    /// Unix time in milliseconds.
+    pub at: u64,
+    pub kind: String,
+    pub text: String,
+}
+
+#[derive(Deserialize)]
+pub struct OutputPage {
+    pub lines: Vec<OutputLine>,
+    pub more: bool,
+}
+
 #[derive(Deserialize)]
 pub struct Event {
     pub at: DateTime<Utc>,
@@ -329,6 +350,19 @@ impl Client {
 
     pub fn events(&self, app: &str) -> Result<Vec<Event>, String> {
         self.get(&format!("/apps/{}/events", seg(app)))
+    }
+
+    /// A page of what `app` printed; `range` is `limit` with `after`.
+    pub fn output(&self, app: &str, q: &OutputFilter, range: &str) -> Result<OutputPage, String> {
+        let mut path = format!("/apps/{}/output?{range}", seg(app));
+        if let Some(s) = &q.search {
+            path.push_str("&search=");
+            path.push_str(&crate::browser::enc(s));
+        }
+        if q.errors {
+            path.push_str("&kind=problems");
+        }
+        self.get(&path)
     }
 
     /// Uploads the build unless the team has it. Returns true if it uploaded.

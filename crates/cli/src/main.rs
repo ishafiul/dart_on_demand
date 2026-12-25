@@ -44,6 +44,9 @@ enum Cmd {
         /// Paste a token instead of using the browser.
         #[arg(long, conflicts_with = "token")]
         paste: bool,
+        /// Also ask to read your apps' output and data, for `dod logs`.
+        #[arg(long, conflicts_with_all = ["token", "paste"])]
+        data: bool,
     },
     /// Sign out: revoke this machine's token and forget it.
     Logout,
@@ -112,6 +115,24 @@ enum Cmd {
     },
     /// Who deployed, rolled back or removed an app, newest first.
     History { app: String },
+    /// What an app printed, and its starts, stops and crashes. Needs a login
+    /// with --data.
+    Logs {
+        /// Default: the Dart project in this folder.
+        app: Option<String>,
+        /// Keep printing new lines until Ctrl-C.
+        #[arg(long, short)]
+        follow: bool,
+        /// How many of the newest lines to start with (at most 1000).
+        #[arg(long, short = 'n', default_value_t = 100, value_name = "N")]
+        lines: u32,
+        /// Only lines with this text.
+        #[arg(long, short, value_name = "TEXT")]
+        search: Option<String>,
+        /// Only what it wrote to stderr, crashes, limits and warnings.
+        #[arg(long, short)]
+        errors: bool,
+    },
     /// An app's env variables and secrets. Values are encrypted and can't be
     /// read back; the app restarts with them.
     #[command(subcommand)]
@@ -244,7 +265,7 @@ fn run(cmd: Cmd, env_dir: Option<&Path>) -> Result<(), String> {
             }
             Ok(())
         }
-        Cmd::Login { api, token, paste } => sign_in(api, token, paste),
+        Cmd::Login { api, token, paste, data } => sign_in(api, token, paste, data),
         Cmd::Logout => {
             // The saved login, whatever DOD_API and DOD_TOKEN say.
             let saved = login::saved();
@@ -336,6 +357,10 @@ fn run(cmd: Cmd, env_dir: Option<&Path>) -> Result<(), String> {
             Ok(())
         }
         Cmd::History { app } => history(&client()?, &app),
+        Cmd::Logs { app, follow, lines, search, errors } => {
+            let q = remote::OutputFilter { search, errors };
+            logs(&client()?, &app_name(app)?, &q, lines.clamp(1, 1000), follow)
+        }
         Cmd::Whoami => {
             let c = client()?;
             let me = c.me()?;
@@ -352,14 +377,14 @@ fn run(cmd: Cmd, env_dir: Option<&Path>) -> Result<(), String> {
     }
 }
 
-fn sign_in(api: Option<String>, token: Option<String>, paste: bool) -> Result<(), String> {
+fn sign_in(api: Option<String>, token: Option<String>, paste: bool, data: bool) -> Result<(), String> {
     let saved = login::saved();
     let api = api.or((!saved.api.is_empty()).then_some(saved.api)).unwrap_or_else(|| "http://127.0.0.1:8100".into());
     let api = api.trim_end_matches('/').to_string();
     let token = match (token, paste) {
         (Some(t), _) => t,
         (None, true) => rpassword::prompt_password(format!("token for {api}: ")).map_err(|e| format!("reading the token: {e}"))?,
-        (None, false) => browser::login(&api)?,
+        (None, false) => browser::login(&api, data)?,
     };
     let token = token.trim().to_string();
     if token.is_empty() {
@@ -621,6 +646,63 @@ fn history(c: &Client, app: &str) -> Result<(), String> {
         println!("{:<14} {:<10} {:<24} {}", since(e.at), e.action, e.by.unwrap_or_else(|| "-".into()), e.detail);
     }
     Ok(())
+}
+
+fn logs(c: &Client, app: &str, q: &remote::OutputFilter, lines: u32, follow: bool) -> Result<(), String> {
+    use std::io::Write;
+    let print = |page: &remote::OutputPage| -> std::io::Result<()> {
+        let mut out = std::io::stdout().lock();
+        for l in &page.lines {
+            writeln!(out, "{}", output_line(l))?;
+        }
+        out.flush()
+    };
+    let page = c.output(app, q, &format!("limit={lines}")).map_err(|e| match e.contains(browser::DATA_SCOPE) {
+        true => format!("this login may not read what apps print: run `dod login --data` (or use a token with {})", browser::DATA_SCOPE),
+        false => e,
+    })?;
+    if page.lines.is_empty() && !follow {
+        eprintln!("{app} printed nothing{} that is still kept", if q.search.is_some() || q.errors { " like that" } else { "" });
+    }
+    let mut last = page.lines.last().map_or(0, |l| l.seq);
+    // A closed pipe (`dod logs shop | head`) ends it quietly.
+    if print(&page).is_err() || !follow {
+        return Ok(());
+    }
+    let mut failing = false;
+    loop {
+        std::thread::sleep(std::time::Duration::from_secs(1));
+        // Everything since the last line, however much that is.
+        loop {
+            match c.output(app, q, &format!("limit=1000&after={last}")) {
+                Ok(page) => {
+                    failing = false;
+                    last = page.lines.last().map_or(last, |l| l.seq);
+                    if print(&page).is_err() {
+                        return Ok(());
+                    }
+                    if !page.more {
+                        break;
+                    }
+                }
+                // The service restarts for an update, or the network is away.
+                Err(e) => {
+                    if !std::mem::replace(&mut failing, true) {
+                        eprintln!("{e}; trying again");
+                    }
+                    break;
+                }
+            }
+        }
+    }
+}
+
+/// `2026-12-25 14:03:11.042  err  text`, in local time. Control characters
+/// are left out: they could change the terminal.
+fn output_line(l: &remote::OutputLine) -> String {
+    let at = chrono::DateTime::from_timestamp_millis(l.at as i64).unwrap_or_default().with_timezone(&chrono::Local);
+    let text: String = l.text.chars().filter(|c| *c == '\t' || !c.is_control()).collect();
+    format!("{}  {:<7}  {text}", at.format("%Y-%m-%d %H:%M:%S%.3f"), l.kind)
 }
 
 /// `--app`, or the Dart project in this folder.

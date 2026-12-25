@@ -23,7 +23,7 @@ Stats print only while an app is running, plus one line when the last one stops.
 
 ## The request log
 
-Besides these lines, the node sends every request to the deploy service, which keeps it for 7 days. The console shows them under an app's **Logs**, to everyone in its team.
+Besides these lines, the node sends every request to the deploy service, which keeps it for 7 days (`API_KEEP_LOGS`, see [Accounts](accounts.md)). The console shows them under an app's **Logs**, to everyone in its team.
 
 What is kept of each request: the time, method, path with its query string, status, how long it took, CPU and memory if measured, the host name, the visitor's address and country, HTTP version, user agent, referrer, sizes, content type, and the node's own note (like `cold start`). Bodies, cookies and other headers aren't. While someone watches an app's live logs, headers are shown too, but not kept; those that hold credentials (`authorization`, `cookie`, names with `token` or `secret`) show only their length.
 
@@ -36,6 +36,29 @@ query = false               # or leave out query strings altogether
 requests = false            # or keep no requests at all
 ```
 
-With `requests = false`, the app's requests are in no log, on the node either: only totals are counted (requests, statuses, times), without paths. Use it for an app with secrets in its paths. The settings apply from the deploy that has them; what was logged before stays until its 7 days are over.
+With `requests = false`, the app's requests are in no log, on the node either: only totals are counted (requests, statuses, times), without paths. Use it for an app with secrets in its paths. The settings apply from the deploy that has them; what was logged before stays until its days are over.
 
-What an app prints itself isn't changed. Versions from before these settings don't know the `[log]` section: update the deploy service, every node and `dod` before you use it, or the app won't deploy or start.
+What an app prints itself isn't changed or left out: see below. Versions from before these settings don't know the `[log]` section: update the deploy service, every node and `dod` before you use it, or the app won't deploy or start.
+
+## What an app prints
+
+The node also sends what each app writes to stdout and stderr, and its starts, stops and crashes. A line arrives about two seconds after it's printed, and stays when the app sleeps, crashes or gets a new version. In the console it's under **Logs**, **Output**, and a request's details show what the app printed while it was served (by time: lines don't say which request they belong to). In the terminal:
+
+```sh
+dod login --data           # once: also ask to read your apps' output and data
+dod logs                   # in the app's folder; or: dod logs shop
+dod logs --follow          # and new lines as they come
+dod logs --errors          # stderr, crashes and warnings only
+dod logs --search timeout --lines 500
+```
+
+`dod login` alone doesn't ask for this, because an app's output can hold private data. A token for a script needs the `data:read` scope.
+
+**Limits**, so one noisy app can't fill the disk or crowd out the others:
+
+- An app can print 16 KB a second for as long as it likes, and up to 512 KB at once. What's over that is left out, and a `skipped` line says how many lines.
+- A line is cut at 4 KB. Colors and other control codes are removed.
+- The newest 20 MB of each app are kept, for at most `API_KEEP_LOGS` days.
+- While the deploy service can't be reached, a node holds up to 16 MB of output for it.
+
+**Don't print secrets.** Unlike addresses in the request log, output is stored as it is, readable by everyone in the app's team.

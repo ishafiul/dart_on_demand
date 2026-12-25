@@ -28,6 +28,9 @@ use ureq::Agent;
 /// Everything dod can use; the user approves (and the service trims what
 /// they can't grant, like `admin` for non-admins).
 pub const SCOPES: &str = "apps:read apps:deploy env:write teams:write tokens:write admin";
+/// Also asked for with `dod login --data`: what `dod logs` needs. Not by
+/// default, since it can hold visitors' data.
+pub const DATA_SCOPE: &str = "data:read";
 const WAIT: Duration = Duration::from_secs(300);
 
 #[derive(Deserialize)]
@@ -46,7 +49,7 @@ fn random(n: usize) -> Vec<u8> {
     b
 }
 
-fn enc(s: &str) -> String {
+pub fn enc(s: &str) -> String {
     s.bytes()
         .map(|b| match b {
             b'A'..=b'Z' | b'a'..=b'z' | b'0'..=b'9' | b'-' | b'_' | b'.' | b'~' => (b as char).to_string(),
@@ -183,7 +186,7 @@ fn param(query: &str, key: &str) -> Option<String> {
 }
 
 /// The new token.
-pub fn login(api: &str) -> Result<String, String> {
+pub fn login(api: &str, data: bool) -> Result<String, String> {
     let listener = TcpListener::bind("127.0.0.1:0").map_err(|e| format!("can't listen for the browser: {e}"))?;
     listener.set_nonblocking(true).map_err(|e| e.to_string())?;
     let port = listener.local_addr().map_err(|e| e.to_string())?.port();
@@ -195,7 +198,7 @@ pub fn login(api: &str) -> Result<String, String> {
         "{api}/oauth/authorize?response_type=code&client_id=dod&redirect_uri={}&state={state}\
          &code_challenge={challenge}&code_challenge_method=S256&scope={}&device={}",
         enc(&redirect),
-        enc(SCOPES),
+        enc(&if data { format!("{SCOPES} {DATA_SCOPE}") } else { SCOPES.to_string() }),
         enc(&hostname())
     );
 

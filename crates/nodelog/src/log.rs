@@ -83,10 +83,22 @@ fn now_hms() -> String {
     })
 }
 
+type Tap = fn(Event, &str, &str);
+static TAP: OnceLock<Tap> = OnceLock::new();
+
+/// `f` gets every line too: its event, the app (`-`: none) and the message.
+/// Only the first call counts. It must be quick, and not log.
+pub fn set_tap(f: Tap) {
+    let _ = TAP.set(f);
+}
+
 /// Logs one line.
 pub fn log(event: Event, app: &str, msg: impl AsRef<str>) {
     use std::fmt::Write;
     let (label, code, msg) = (event.label(), event.color(), msg.as_ref());
+    if let Some(f) = TAP.get() {
+        f(event, app, msg);
+    }
     let mut line = String::with_capacity(56 + msg.len());
     let t = now_hms();
     if color_on() {
