@@ -169,7 +169,7 @@ impl BackupService {
         self.run().await.map(Some)
     }
 
-    async fn last_at(&self) -> ApiResult<Option<DateTime<Utc>>> {
+    pub(crate) async fn last_at(&self) -> ApiResult<Option<DateTime<Utc>>> {
         let at = settings::get(&self.db, LAST_AT).await?;
         Ok(at.and_then(|v| DateTime::parse_from_rfc3339(&v).ok()).map(|d| d.to_utc()))
     }

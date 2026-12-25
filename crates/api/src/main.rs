@@ -209,7 +209,8 @@ async fn run(cmd: Cmd) -> Result<(), String> {
         })
         .with_mailer(api::mail::Mailer::new(&mail)?)
         .with_sso(sso.clone())
-        .with_site_origins(cfg.site_origins.clone());
+        .with_site_origins(cfg.site_origins.clone())
+        .with_metrics(cfg.metrics_token.clone());
 
     match cmd {
         Cmd::Openapi | Cmd::Bucket { .. } | Cmd::Restore { .. } | Cmd::Backup { cmd: Some(BackupCmd::List), .. } => unreachable!(),

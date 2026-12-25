@@ -105,6 +105,7 @@ pub fn with_console(state: AppState, console: Option<&Path>) -> Router {
     let spec = api.clone();
     let router = router
         .route("/health", get(|| async { "ok" }))
+        .route("/metrics", get(crate::metrics::metrics))
         .route("/openapi.json", get(move || async move { Json(spec) }))
         .merge(Scalar::with_url("/docs", api).title("Deploy API").custom_html(browser::docs_html()))
         .merge(crate::domains::web_router())
@@ -131,7 +132,9 @@ pub fn with_console(state: AppState, console: Option<&Path>) -> Router {
     };
     let headers = browser::Headers::new(console.map(|dir| dir.join(SHELL)).as_deref());
     let headers = from_fn(move |req: Request, next: Next| headers.clone().add(req, next));
-    router.layer(headers).layer(TraceLayer::new_for_http()).with_state(state)
+    let answers = state.answers.clone();
+    let count = from_fn(move |req: Request, next: Next| answers.clone().count(req, next));
+    router.layer(headers).layer(count).layer(TraceLayer::new_for_http()).with_state(state)
 }
 
 /// The console's page for every route it has, from its SPA build.

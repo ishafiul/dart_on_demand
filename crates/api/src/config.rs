@@ -19,6 +19,7 @@
 //! | `API_BACKUP_KEY` | from `API_BACKUP_KEY_FILE` | 64 hex digits: the recovery key that opens backups |
 //! | `API_BACKUP_KEY_FILE` | `backup.key` beside the master key | made on first start if `API_BACKUP_KEY` isn't set |
 //! | `API_CONSOLE_DIR` | none | the console's built files (`web/apps/console/dist/client`), served at this origin |
+//! | `API_METRICS_TOKEN` | none | opens `/metrics` for Prometheus; unset, there is none |
 //! | `API_SITE_ORIGINS` | none | other sites whose pages may send invite requests, comma-separated (`https://example.com`) |
 
 use std::net::SocketAddr;
@@ -58,6 +59,8 @@ pub struct Config {
     /// `API_SITE_ORIGINS`: other sites (a landing page) whose pages may
     /// send invite requests from the browser.
     pub site_origins: Vec<String>,
+    /// `API_METRICS_TOKEN`: what Prometheus must send to read `/metrics`.
+    pub metrics_token: Option<String>,
     /// `API_CADDY_ADMIN`: Caddy's admin socket, when Caddy serves ports 80
     /// and 443 for this server (domains and HTTPS from the console).
     pub caddy_admin: Option<PathBuf>,
@@ -126,6 +129,13 @@ impl Config {
                 _ => Some(var("API_RELEASES_REPO").unwrap_or_else(|| "ishafiul/dart_on_demand".into())),
             },
             site_origins,
+            metrics_token: match var("API_METRICS_TOKEN") {
+                Some(t) if t.len() < store::metrics::MIN_TOKEN => {
+                    let min = store::metrics::MIN_TOKEN;
+                    return Err(format!("API_METRICS_TOKEN is too short: make one of at least {min} characters with `openssl rand -hex 32`"));
+                }
+                t => t,
+            },
             app_url: var("API_APP_URL")
                 .map(|v| store::url::AppUrls::parse(&v).map_err(|e| format!("API_APP_URL={e}")))
                 .transpose()?,

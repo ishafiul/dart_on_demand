@@ -6,6 +6,7 @@
 //! send each app's traffic to a node that runs it, or ask one to start it.
 
 pub mod cron;
+pub mod metrics;
 pub mod objects;
 pub mod report;
 pub mod stats;
@@ -314,6 +315,10 @@ pub async fn run(mut cfg: Config) -> Result<(), String> {
     // Real path: sandbox profiles match /private/tmp, not /tmp (macOS).
     cfg.socket_dir = std::fs::canonicalize(&cfg.socket_dir).map_err(|e| format!("{}: {e}", cfg.socket_dir.display()))?;
     let listeners = proxy::bind(&cfg).await?;
+    let metrics = match cfg.metrics_listen {
+        Some(addr) => Some(tokio::net::TcpListener::bind(addr).await.map_err(|e| format!("RUNTIME_METRICS_LISTEN={addr}: {e}"))?),
+        None => None,
+    };
     let node = Arc::new(Node::new(cfg)?);
     node.supervisor.pg.listen().await?;
     tokio::spawn(node.supervisor.pg.clone().close_idle());
@@ -337,6 +342,9 @@ pub async fn run(mut cfg: Config) -> Result<(), String> {
     if let (Some(api), Some(token)) = (node.service.clone(), node.cfg.node_token.clone()) {
         tokio::spawn(work::run(node.clone(), api.clone(), token.clone()));
         tokio::spawn(report::run(node.clone(), api, token));
+    }
+    if let Some(l) = metrics {
+        tokio::spawn(metrics::serve(node.clone(), l));
     }
     proxy::serve(node.clone(), listeners);
 

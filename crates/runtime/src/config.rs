@@ -1,5 +1,6 @@
 //! Settings, read once from `RUNTIME_*` environment variables.
 
+use std::net::SocketAddr;
 use std::path::PathBuf;
 
 use crate::catalog::limits::{parse_size, Limits};
@@ -25,6 +26,10 @@ pub struct Config {
     pub cache_dir: PathBuf,
     /// RUNTIME_DATA: what apps store (kv).
     pub data_dir: PathBuf,
+    /// RUNTIME_METRICS_LISTEN: where `/metrics` is, for Prometheus. None: off.
+    pub metrics_listen: Option<SocketAddr>,
+    /// RUNTIME_METRICS_TOKEN: what a scrape must send.
+    pub metrics_token: Option<String>,
     /// Where other nodes send kv requests for cells this node owns.
     pub peer_listen: Option<String>,
     /// How other nodes reach `peer_listen`: `http://10.0.0.2:8091`.
@@ -104,6 +109,21 @@ pub struct Config {
     pub default_limits: Limits,
     /// `RUNTIME_MAX_*`: the most any app gets, whatever its settings say.
     pub maximums: store::settings::Maximums,
+}
+
+/// Others can reach an address that isn't this machine's own, and apps' names
+/// and traffic are nobody else's business.
+fn check_metrics(listen: Option<SocketAddr>, token: Option<&str>) -> Result<(), String> {
+    use store::metrics::MIN_TOKEN;
+    match (listen, token) {
+        (_, Some(t)) if t.len() < MIN_TOKEN => {
+            Err(format!("RUNTIME_METRICS_TOKEN is too short: make one of at least {MIN_TOKEN} characters with `openssl rand -hex 32`"))
+        }
+        (Some(l), None) if !l.ip().is_loopback() => {
+            Err(format!("RUNTIME_METRICS_LISTEN={l} can be reached from outside: set RUNTIME_METRICS_TOKEN too"))
+        }
+        _ => Ok(()),
+    }
 }
 
 /// The apps named in `10.0.0.5,shop=10.0.0.6:5432`, once each. The firewall
@@ -284,6 +304,11 @@ impl Config {
             Some(v) => AppUrls::parse(&v).map_err(|e| format!("RUNTIME_PUBLIC_URL={e}"))?,
             None => AppUrls::parse(&format!("http://{{app}}.localhost:{port}"))?,
         };
+        let metrics_listen: Option<SocketAddr> = nonempty("RUNTIME_METRICS_LISTEN")
+            .map(|v| v.parse().map_err(|_| format!("RUNTIME_METRICS_LISTEN={v:?}: want an address and a port, like 127.0.0.1:9464")))
+            .transpose()?;
+        let metrics_token = nonempty("RUNTIME_METRICS_TOKEN");
+        check_metrics(metrics_listen, metrics_token.as_deref())?;
         let x_app = match nonempty("RUNTIME_X_APP").as_deref() {
             None => None,
             Some("on") => Some(true),
@@ -299,6 +324,8 @@ impl Config {
             bucket: std::env::var("RUNTIME_BUCKET").ok().filter(|b| !b.is_empty()),
             cache_dir: std::env::var("RUNTIME_CACHE").map(PathBuf::from).unwrap_or_else(|_| PathBuf::from("./.cache/builds")),
             data_dir: std::env::var("RUNTIME_DATA").map(PathBuf::from).unwrap_or_else(|_| PathBuf::from("./.data/node")),
+            metrics_listen,
+            metrics_token,
             peer_listen,
             peer_url,
             peer_token,
@@ -392,6 +419,23 @@ impl Config {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn metrics_outside_need_a_token() {
+        let at = |a: &str| Some(a.parse().unwrap());
+        let long = Some("0123456789abcdef");
+        for (listen, token, ok) in [
+            (None, None, true),
+            (at("127.0.0.1:9464"), None, true),
+            (at("[::1]:9464"), None, true),
+            (at("0.0.0.0:9464"), None, false),
+            (at("10.0.0.2:9464"), None, false),
+            (at("10.0.0.2:9464"), long, true),
+            (at("127.0.0.1:9464"), Some("short"), false),
+        ] {
+            assert_eq!(check_metrics(listen, token).is_ok(), ok, "{listen:?} {token:?}");
+        }
+    }
 
     #[test]
     fn apps_with_addresses_of_their_own() {
