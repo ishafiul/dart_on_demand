@@ -62,8 +62,10 @@ fn header<B>(req: &hyper::Request<B>, name: &str, max: usize) -> Option<String> 
     Some(v[..cut].to_string())
 }
 
-/// A request ID, unique on this node and unlikely to repeat across nodes.
-fn request_id() -> String {
+/// An ID for a request (or a minute of them), unique on this node and unlikely
+/// to repeat across nodes. The deploy service keeps each only once, however
+/// often a node sends it.
+pub fn unique_id() -> String {
     static SALT: std::sync::OnceLock<u32> = std::sync::OnceLock::new();
     static SEQ: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
     let salt = SALT.get_or_init(|| {
@@ -145,7 +147,7 @@ impl ReqLog {
         let watched = crate::telemetry::recent::watched(app);
         if self.known {
             let r = crate::telemetry::recent::Request {
-                id: request_id(),
+                id: unique_id(),
                 app: app.to_string(),
                 seq: 0,
                 at: crate::telemetry::recent::now_ms(),

@@ -5434,6 +5434,10 @@
             "type": "integer",
             "format": "int64"
           },
+          "id": {
+            "type": "string",
+            "description": "Unique per app and minute. A node sends it again if it missed the\nanswer; empty from older nodes."
+          },
           "latency": {
             "type": "array",
             "items": {

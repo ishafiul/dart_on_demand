@@ -139,6 +139,7 @@ export const NodeReport = zod.object({
   "cpu_centi_sum": zod.int().optional(),
   "cpu_micros": zod.int(),
   "cpu_samples": zod.int(),
+  "id": zod.string().optional().describe('Unique per app and minute. A node sends it again if it missed the\nanswer; empty from older nodes.'),
   "latency": zod.array(zod.int()).describe('Requests per latency bucket (`LATENCY_BUCKETS_MS`, plus one slower).'),
   "mem_max": zod.int().optional(),
   "mem_sum": zod.int().optional(),

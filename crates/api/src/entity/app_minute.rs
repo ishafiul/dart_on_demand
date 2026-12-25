@@ -7,6 +7,8 @@ use sea_orm::entity::prelude::*;
 pub struct Model {
     #[sea_orm(primary_key)]
     pub id: i64,
+    /// The node's id for it, unique; empty from older nodes.
+    pub report_id: String,
     pub app: String,
     pub node: String,
     /// Unix time of the minute's start, in seconds.
