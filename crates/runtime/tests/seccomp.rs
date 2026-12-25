@@ -63,7 +63,9 @@ fn the_app_gets_only_its_own_variables() {
         let o = Command::new(env!("CARGO_BIN_EXE_runtime"))
             .args(["__dod-confine", "--subprocess"])
             .args(extra)
-            .args(["--", "/usr/bin/env"])
+            // Not `env`: on some systems it's one program under many names,
+            // which can't tell its own when it's run from a file descriptor.
+            .args(["--", "/bin/sh", "-c", r"tr '\0' '\n' < /proc/$$/environ"])
             .env_clear()
             .envs([("DOD_APP_ENV_LD_PRELOAD", "/none.so"), ("DOD_APP_ENV_A", "1=2"), ("NODE", "x"), ("PWD", "/")])
             .output()
