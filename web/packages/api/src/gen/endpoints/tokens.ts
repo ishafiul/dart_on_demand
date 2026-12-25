@@ -320,7 +320,8 @@ export const useCreateToken = <TError = ErrorType<ErrorBody>,
 }
 
 /**
- * @summary Revoke the token this request is made with (`dod logout`). Needs no scope.
+ * @summary Revoke the token this request is made with (`dod logout`), and the tokens
+made with it. Needs no scope.
  */
 export const revokeCurrent = async ( options?: Parameters<typeof apiFetch>[1]): Promise<void> => {
 
@@ -371,7 +372,10 @@ const {mutation: mutationOptions, request: requestOptions} = options ?
     export type RevokeCurrentMutationError = ErrorType<ErrorBody>
 
 
-    /** @summary Revoke the token this request is made with (`dod logout`). Needs no scope. */
+    /**
+ * @summary Revoke the token this request is made with (`dod logout`), and the tokens
+made with it. Needs no scope.
+ */
 export const useRevokeCurrent = <TError = ErrorType<ErrorBody>,
     TContext = unknown>(options?: { mutation?:UseMutationOptions<Awaited<ReturnType<typeof revokeCurrent>>, TError,void, TContext>, request?: SecondParameter<typeof apiFetch>}
  , queryClient?: QueryClient): UseMutationResult<
@@ -391,7 +395,8 @@ export const useRevokeCurrent = <TError = ErrorType<ErrorBody>,
 }
 
 /**
- * @summary Revoke one of your tokens. It stops working at once.
+ * @summary Revoke one of your tokens, and the tokens made with it. They stop working
+at once.
  */
 export const revokeToken = async (id: number, options?: Parameters<typeof apiFetch>[1]): Promise<void> => {
 
@@ -442,7 +447,10 @@ const {mutation: mutationOptions, request: requestOptions} = options ?
     export type RevokeTokenMutationError = ErrorType<ErrorBody>
     export type RevokeTokenMutationVariables = {id: number}
 
-    /** @summary Revoke one of your tokens. It stops working at once. */
+    /**
+ * @summary Revoke one of your tokens, and the tokens made with it. They stop working
+at once.
+ */
 export const useRevokeToken = <TError = ErrorType<ErrorBody>,
     TContext = unknown>(options?: { mutation?:UseMutationOptions<Awaited<ReturnType<typeof revokeToken>>, TError,RevokeTokenMutationVariables, TContext>, request?: SecondParameter<typeof apiFetch>}
  , queryClient?: QueryClient): UseMutationResult<

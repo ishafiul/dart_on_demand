@@ -44,6 +44,7 @@ import type {
   CreateNode,
   ErrorBody,
   NodeReport,
+  ReplaceToken,
   UpdateNode
 } from '../model';
 
@@ -1287,6 +1288,87 @@ export const useUpdateNode = <TError = ErrorType<ErrorBody>,
         TContext
       > => {
       return useMutation(getUpdateNodeMutationOptions(options), queryClient);
+    }
+    export const getReplaceNodeTokenUrl = (name: string,) => {
+
+
+
+
+  return `/v1/nodes/${name}/token`
+}
+
+/**
+ * @summary Give a node a new token (admins only), such as when who added it isn't an
+admin any more. The old one stops working at once, and the key that opens
+app secrets in the bucket is replaced. Run the join command on the
+machine: until then its apps run on, but it hears of no changes.
+ */
+export const replaceNodeToken = async (name: string,
+    replaceToken: ReplaceToken, options?: Parameters<typeof apiFetch>[1]): Promise<CreatedNode> => {
+
+  return apiFetch<CreatedNode>(getReplaceNodeTokenUrl(name),
+  {
+    ...options,
+    method: 'POST',
+    headers: getHeaders({ 'Content-Type': 'application/json' }, options?.headers),
+    body: JSON.stringify(replaceToken),
+    schema: CreatedNode
+  }
+);}
+
+
+
+
+
+export const getReplaceNodeTokenMutationKey = () => ['replaceNodeToken'] as const;
+
+export const getReplaceNodeTokenMutationOptions = <TError = ErrorType<ErrorBody>,
+    TContext = unknown>(options?: { mutation?:UseMutationOptions<Awaited<ReturnType<typeof replaceNodeToken>>, TError,ReplaceNodeTokenMutationVariables, TContext>, request?: SecondParameter<typeof apiFetch>}
+): UseMutationOptions<Awaited<ReturnType<typeof replaceNodeToken>>, TError,ReplaceNodeTokenMutationVariables, TContext> => {
+
+const mutationKey = getReplaceNodeTokenMutationKey();
+const {mutation: mutationOptions, request: requestOptions} = options ?
+      options.mutation && 'mutationKey' in options.mutation && options.mutation.mutationKey ?
+      options
+      : {...options, mutation: {...options.mutation, mutationKey}}
+      : {mutation: { mutationKey, }, request: undefined};
+
+
+
+
+      const mutationFn: MutationFunction<Awaited<ReturnType<typeof replaceNodeToken>>, ReplaceNodeTokenMutationVariables> = (props) => {
+          const {name,data} = props ?? {};
+
+          return  replaceNodeToken(name,data,requestOptions)
+        }
+
+
+
+
+
+
+  return  { mutationFn, ...mutationOptions }}
+
+    export type ReplaceNodeTokenMutationResult = NonNullable<Awaited<ReturnType<typeof replaceNodeToken>>>
+    export type ReplaceNodeTokenMutationBody = ReplaceToken
+    export type ReplaceNodeTokenMutationError = ErrorType<ErrorBody>
+    export type ReplaceNodeTokenMutationVariables = {name: string;data: ReplaceToken}
+
+    /**
+ * @summary Give a node a new token (admins only), such as when who added it isn't an
+admin any more. The old one stops working at once, and the key that opens
+app secrets in the bucket is replaced. Run the join command on the
+machine: until then its apps run on, but it hears of no changes.
+ */
+export const useReplaceNodeToken = <TError = ErrorType<ErrorBody>,
+    TContext = unknown>(options?: { mutation?:UseMutationOptions<Awaited<ReturnType<typeof replaceNodeToken>>, TError,ReplaceNodeTokenMutationVariables, TContext>, request?: SecondParameter<typeof apiFetch>}
+ , queryClient?: QueryClient): UseMutationResult<
+        Awaited<ReturnType<typeof replaceNodeToken>>,
+        TError,
+        ReplaceNodeTokenMutationVariables,
+        TContext
+      > => {
+      return useMutation(getReplaceNodeTokenMutationOptions(options), queryClient);
     }
     export const getPlatformUrl = () => {
 

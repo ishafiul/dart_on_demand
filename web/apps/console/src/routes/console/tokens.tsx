@@ -68,6 +68,10 @@ export const Route = createFileRoute("/console/tokens")({
 
 const SCOPES = [
   { scope: "apps:read", label: "See apps, versions and history" },
+  {
+    scope: "data:read",
+    label: "Read what apps store (keys, queue messages) and their request logs",
+  },
   { scope: "apps:deploy", label: "Deploy, roll back and take apps offline" },
   { scope: "env:write", label: "Set and remove env variables" },
 ] as const
@@ -120,6 +124,12 @@ function Tokens() {
                       <code className="font-mono text-xs text-muted-foreground">
                         {t.prefix}…
                       </code>
+                      {t.parent_id != null && (
+                        <p className="text-xs text-muted-foreground">
+                          Made with{" "}
+                          {tokens.data.find((p) => p.id === t.parent_id)?.name ?? "another token"}
+                        </p>
+                      )}
                     </TableCell>
                     <TableCell>
                       <div className="flex flex-wrap gap-1">
@@ -306,7 +316,8 @@ function Revoke({ id, name }: { id: number; name: string }) {
         <AlertDialogHeader>
           <AlertDialogTitle>Revoke {name}?</AlertDialogTitle>
           <AlertDialogDescription>
-            It stops working at once. Anything using it has to sign in again.
+            It stops working at once, and so do the tokens made with it.
+            Anything using them has to sign in again.
           </AlertDialogDescription>
         </AlertDialogHeader>
         <AlertDialogFooter>

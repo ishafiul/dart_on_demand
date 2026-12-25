@@ -1974,6 +1974,72 @@
         ]
       }
     },
+    "/v1/nodes/{name}/token": {
+      "post": {
+        "tags": [
+          "nodes"
+        ],
+        "summary": "Give a node a new token (admins only), such as when who added it isn't an\nadmin any more. The old one stops working at once, and the key that opens\napp secrets in the bucket is replaced. Run the join command on the\nmachine: until then its apps run on, but it hears of no changes.",
+        "operationId": "replace_node_token",
+        "parameters": [
+          {
+            "name": "name",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/ReplaceToken"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "description": "OK",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/CreatedNode"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "Not found",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "Conflicts with the current state",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "token": []
+          }
+        ]
+      }
+    },
     "/v1/platform": {
       "get": {
         "tags": [
@@ -2169,6 +2235,128 @@
           },
           "403": {
             "description": "Not allowed",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "token": []
+          }
+        ]
+      }
+    },
+    "/v1/team-invitations": {
+      "get": {
+        "tags": [
+          "teams"
+        ],
+        "summary": "Teams that added you and wait for you to accept.",
+        "operationId": "list_invitations",
+        "responses": {
+          "200": {
+            "description": "OK",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "array",
+                  "items": {
+                    "$ref": "#/components/schemas/InvitationDto"
+                  }
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Not signed in, or the token is invalid",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "token": []
+          }
+        ]
+      }
+    },
+    "/v1/team-invitations/{team}": {
+      "post": {
+        "tags": [
+          "teams"
+        ],
+        "summary": "Join a team that added you.",
+        "operationId": "accept_invitation",
+        "parameters": [
+          {
+            "name": "team",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "OK",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/TeamDto"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "Not found",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "token": []
+          }
+        ]
+      },
+      "delete": {
+        "tags": [
+          "teams"
+        ],
+        "summary": "Don't join a team that added you.",
+        "operationId": "decline_invitation",
+        "parameters": [
+          {
+            "name": "team",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "204": {
+            "description": "Done, no content"
+          },
+          "404": {
+            "description": "Not found",
             "content": {
               "application/json": {
                 "schema": {
@@ -2741,7 +2929,7 @@
         "tags": [
           "teams"
         ],
-        "summary": "Add someone with an account to a team, or change their role (owners only).",
+        "summary": "Add someone with an account to a team, or change their role (owners only).\nThey are in it once they accept, or at once if an admin adds them.",
         "operationId": "add_member",
         "parameters": [
           {
@@ -2957,7 +3145,7 @@
         "tags": [
           "tokens"
         ],
-        "summary": "Revoke the token this request is made with (`dod logout`). Needs no scope.",
+        "summary": "Revoke the token this request is made with (`dod logout`), and the tokens\nmade with it. Needs no scope.",
         "operationId": "revoke_current",
         "responses": {
           "204": {
@@ -2986,7 +3174,7 @@
         "tags": [
           "tokens"
         ],
-        "summary": "Revoke one of your tokens. It stops working at once.",
+        "summary": "Revoke one of your tokens, and the tokens made with it. They stop working\nat once.",
         "operationId": "revoke_token",
         "parameters": [
           {
@@ -3461,12 +3649,20 @@
             "type": "object",
             "required": [
               "has_password",
-              "teams"
+              "teams",
+              "nodes"
             ],
             "properties": {
               "has_password": {
                 "type": "boolean",
                 "description": "False until they set a password from their invite link."
+              },
+              "nodes": {
+                "type": "array",
+                "items": {
+                  "type": "string"
+                },
+                "description": "The nodes they added, whose tokens they saw: replace those when they\nstop being an admin."
               },
               "teams": {
                 "type": "array",
@@ -4642,6 +4838,35 @@
           }
         }
       },
+      "InvitationDto": {
+        "type": "object",
+        "description": "A team that added you: you're in it once you accept.",
+        "required": [
+          "team",
+          "role",
+          "invited_at",
+          "owners"
+        ],
+        "properties": {
+          "invited_at": {
+            "type": "string",
+            "format": "date-time"
+          },
+          "owners": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            },
+            "description": "Who runs the team."
+          },
+          "role": {
+            "$ref": "#/components/schemas/Role"
+          },
+          "team": {
+            "type": "string"
+          }
+        }
+      },
       "Invite": {
         "type": "object",
         "required": [
@@ -5090,7 +5315,8 @@
         "required": [
           "email",
           "role",
-          "added_at"
+          "added_at",
+          "pending"
         ],
         "properties": {
           "added_at": {
@@ -5099,6 +5325,10 @@
           },
           "email": {
             "type": "string"
+          },
+          "pending": {
+            "type": "boolean",
+            "description": "Added, but not in the team until they accept."
           },
           "role": {
             "$ref": "#/components/schemas/Role"
@@ -5274,7 +5504,8 @@
           "name",
           "created_at",
           "paused",
-          "main"
+          "main",
+          "replace_token"
         ],
         "properties": {
           "created_at": {
@@ -5310,6 +5541,10 @@
           "paused": {
             "type": "boolean",
             "description": "Paused by an admin: it stops its apps and serves none until resumed."
+          },
+          "replace_token": {
+            "type": "boolean",
+            "description": "Whoever added it has seen its token and isn't an admin any more: give\nit a new one."
           }
         }
       },
@@ -5776,6 +6011,16 @@
             "format": "int64",
             "description": "Messages sent this month, over all its queues. Retries and dead\nletters don't count.",
             "minimum": 0
+          }
+        }
+      },
+      "ReplaceToken": {
+        "type": "object",
+        "description": "`POST /v1/nodes/{name}/token`.",
+        "properties": {
+          "allow_http": {
+            "type": "boolean",
+            "description": "As in `CreateNode`."
           }
         }
       },
@@ -6366,6 +6611,14 @@
           },
           "name": {
             "type": "string"
+          },
+          "parent_id": {
+            "type": [
+              "integer",
+              "null"
+            ],
+            "format": "int64",
+            "description": "The token it was made with: revoking that one revokes this one too."
           },
           "prefix": {
             "type": "string",

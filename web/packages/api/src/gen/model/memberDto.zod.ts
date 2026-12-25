@@ -10,6 +10,7 @@ import * as zod from 'zod';
 export const MemberDto = zod.object({
   "added_at": zod.iso.datetime({"offset":true}),
   "email": zod.string(),
+  "pending": zod.boolean().describe('Added, but not in the team until they accept.'),
   "role": zod.enum(['member', 'owner'])
 })
 

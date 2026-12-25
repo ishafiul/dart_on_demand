@@ -6,6 +6,7 @@ import {
   useCreateNode,
   useListNodes,
   useRemoveNode,
+  useReplaceNodeToken,
   useStorage,
   useUpdateNode,
 } from "@workspace/api/endpoints/nodes"
@@ -486,6 +487,7 @@ function NodeRow({ node, target }: { node: NodeDto; target?: string }) {
           {live?.online && live.plain_http && (
             <Badge variant="destructive">Plain HTTP</Badge>
           )}
+          {node.replace_token && <Badge variant="destructive">Replace its token</Badge>}
           <UpdateState node={node} target={target} />
         </span>
       </TableCell>
@@ -504,6 +506,7 @@ function NodeRow({ node, target }: { node: NodeDto; target?: string }) {
           ) : (
             <>
               <PauseNode node={node} />
+              <ReplaceToken node={node} />
               <RemoveNode name={node.name} />
             </>
           )}
@@ -572,6 +575,98 @@ function PauseNode({ node }: { node: NodeDto }) {
         </AlertDialogFooter>
       </AlertDialogContent>
     </AlertDialog>
+  )
+}
+
+/** A new token, and the command that puts it on the machine. */
+function ReplaceToken({ node }: { node: NodeDto }) {
+  const [open, setOpen] = useState(false)
+  const [allowHttp, setAllowHttp] = useState(false)
+  const replace = useReplaceNodeToken()
+  const queryClient = useQueryClient()
+  const domains = useGetDomains({ query: { enabled: open } })
+  const plain = domains.data?.public_url.startsWith("http://") === true
+  return (
+    <Dialog
+      open={open}
+      onOpenChange={(o) => {
+        setOpen(o)
+        if (o) {
+          replace.reset()
+          setAllowHttp(false)
+        }
+      }}
+    >
+      <DialogTrigger asChild>
+        <Button variant="ghost" size="sm">
+          New token
+        </Button>
+      </DialogTrigger>
+      <DialogContent>
+        <DialogHeader>
+          <DialogTitle>
+            {replace.isSuccess ? `Run this on ${node.name}` : `A new token for ${node.name}`}
+          </DialogTitle>
+          <DialogDescription>
+            {replace.isSuccess
+              ? "As root. The old token no longer works, and this one is shown only now."
+              : "The old one stops working at once. Until you run the new command on the machine, its apps keep running but it hears of no deploys or changed secrets."}
+          </DialogDescription>
+        </DialogHeader>
+        {node.replace_token && !replace.isSuccess && (
+          <Alert>
+            <CircleAlert />
+            <AlertDescription>
+              Whoever added this machine has seen its token and isn&apos;t an
+              admin any more.
+            </AlertDescription>
+          </Alert>
+        )}
+        {replace.isError && <ApiErrorAlert error={replace.error} />}
+        {replace.isSuccess ? (
+          <>
+            <CopyField label="join command" value={replace.data.join_command} />
+            <DialogFooter>
+              <Button onClick={() => setOpen(false)}>Done</Button>
+            </DialogFooter>
+          </>
+        ) : (
+          <>
+            {plain && (
+              <Field orientation="horizontal">
+                <Checkbox
+                  id={`replace-http-${node.name}`}
+                  checked={allowHttp}
+                  onCheckedChange={(on) => setAllowHttp(on === true)}
+                />
+                <FieldLabel htmlFor={`replace-http-${node.name}`}>
+                  This server has no HTTPS: both machines are on a private network
+                </FieldLabel>
+              </Field>
+            )}
+            <DialogFooter>
+              <Button variant="outline" onClick={() => setOpen(false)}>
+                Cancel
+              </Button>
+              <Button
+                disabled={replace.isPending || !domains.data || (plain && !allowHttp)}
+                onClick={() =>
+                  replace.mutate(
+                    { name: node.name, data: { allow_http: plain && allowHttp } },
+                    {
+                      onSuccess: () =>
+                        void queryClient.invalidateQueries({ queryKey: getListNodesQueryKey() }),
+                    }
+                  )
+                }
+              >
+                {replace.isPending ? "Replacing…" : "Replace the token"}
+              </Button>
+            </DialogFooter>
+          </>
+        )}
+      </DialogContent>
+    </Dialog>
   )
 }
 

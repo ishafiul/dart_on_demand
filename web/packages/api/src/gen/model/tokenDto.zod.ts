@@ -14,6 +14,7 @@ export const TokenDto = zod.object({
   "id": zod.int(),
   "last_used_at": zod.iso.datetime({"offset":true}).nullish(),
   "name": zod.string(),
+  "parent_id": zod.int().nullish().describe('The token it was made with: revoking that one revokes this one too.'),
   "prefix": zod.string().describe('The start of the token, to tell them apart.'),
   "scopes": zod.array(zod.string()).describe('What it may do.')
 })

@@ -37,7 +37,8 @@ export const NodeDto = zod.object({
 }).describe('What it said in its last report, if it reported since the deploy\nservice started.'),zod.null()]).optional(),
   "main": zod.boolean().describe('The node on the deploy service\'s own machine: it can\'t be paused or\nremoved.'),
   "name": zod.string(),
-  "paused": zod.boolean().describe('Paused by an admin: it stops its apps and serves none until resumed.')
+  "paused": zod.boolean().describe('Paused by an admin: it stops its apps and serves none until resumed.'),
+  "replace_token": zod.boolean().describe('Whoever added it has seen its token and isn\'t an admin any more: give\nit a new one.')
 })
 
 export type NodeDto = zod.input<typeof NodeDto>;

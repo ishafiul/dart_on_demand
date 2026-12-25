@@ -157,7 +157,7 @@ function UserRow({ user, isMe }: { user: Account; isMe: boolean }) {
         <div className="flex justify-end gap-1">
           <NewLink email={user.email} invited={!user.has_password} />
           {!isMe && <ToggleAdmin user={user} />}
-          {!isMe && <RemoveUser email={user.email} />}
+          {!isMe && <RemoveUser user={user} />}
         </div>
       </TableCell>
     </TableRow>
@@ -316,6 +316,19 @@ function NewLink({ email, invited }: { email: string; invited: boolean }) {
   )
 }
 
+/** They saw these nodes' tokens, which keep working without them. */
+function TheirNodes({ user }: { user: Account }) {
+  if (!user.admin || user.nodes.length === 0) return null
+  return (
+    <Alert>
+      <AlertDescription>
+        They added {user.nodes.join(", ")} and may still have {user.nodes.length === 1 ? "its token" : "their tokens"},
+        which can read app secrets. Replace {user.nodes.length === 1 ? "it" : "them"} afterwards, under Fleet.
+      </AlertDescription>
+    </Alert>
+  )
+}
+
 function ToggleAdmin({ user }: { user: Account }) {
   const update = useUpdateUser()
   const queryClient = useQueryClient()
@@ -335,9 +348,10 @@ function ToggleAdmin({ user }: { user: Account }) {
           <AlertDialogDescription>
             {make
               ? "Admins manage every account and act as owners of every team."
-              : "They keep their teams and apps, but can no longer manage accounts or other teams."}
+              : "They keep their teams and apps, but can no longer manage accounts or other teams. Password links they made for others stop working."}
           </AlertDialogDescription>
         </AlertDialogHeader>
+        <TheirNodes user={user} />
         {update.isError && <ApiErrorAlert error={update.error} />}
         <AlertDialogFooter>
           <AlertDialogCancel>Cancel</AlertDialogCancel>
@@ -364,7 +378,8 @@ function ToggleAdmin({ user }: { user: Account }) {
   )
 }
 
-function RemoveUser({ email }: { email: string }) {
+function RemoveUser({ user }: { user: Account }) {
+  const { email } = user
   const remove = useDeleteUser()
   const queryClient = useQueryClient()
   return (
@@ -383,6 +398,7 @@ function RemoveUser({ email }: { email: string }) {
             in it. This can't be undone, but you can invite them again.
           </AlertDialogDescription>
         </AlertDialogHeader>
+        <TheirNodes user={user} />
         {remove.isError && <ApiErrorAlert error={remove.error} />}
         <AlertDialogFooter>
           <AlertDialogCancel>Cancel</AlertDialogCancel>

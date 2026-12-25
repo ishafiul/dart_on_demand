@@ -2,16 +2,20 @@ import { useState } from "react"
 import { useQueryClient } from "@tanstack/react-query"
 import { Link, createFileRoute } from "@tanstack/react-router"
 import {
+  getListInvitationsQueryKey,
   getListMembersQueryKey,
   getListTeamsQueryKey,
+  useAcceptInvitation,
   useAddMember,
   useCreateTeam,
+  useDeclineInvitation,
+  useListInvitations,
   useListMembers,
   useListTeams,
   useRemoveMember,
 } from "@workspace/api/endpoints/teams"
 import { getMeQueryKey, useMe } from "@workspace/api/endpoints/users"
-import type { MemberDto, TeamDto } from "@workspace/api/model"
+import type { InvitationDto, MemberDto, TeamDto } from "@workspace/api/model"
 import { Alert, AlertDescription } from "@workspace/ui/components/alert"
 import {
   AlertDialog,
@@ -89,6 +93,7 @@ function Teams() {
         description="Teams own apps. Members deploy, roll back and set secrets; owners also manage who's in."
         action={<NewTeam />}
       />
+      <Invitations />
       {teams.isPending ? (
         <Skeleton className="h-40 w-full" />
       ) : teams.isError ? (
@@ -105,6 +110,64 @@ function Teams() {
         teams.data.map((t) => <TeamCard key={t.name} team={t} />)
       )}
     </div>
+  )
+}
+
+/** Teams that added you: nothing of theirs is yours until you accept. */
+function Invitations() {
+  const invitations = useListInvitations()
+  if (invitations.isError) return <ApiErrorAlert error={invitations.error} />
+  return invitations.data?.map((i) => <InvitationCard key={i.team} invitation={i} />)
+}
+
+function InvitationCard({ invitation }: { invitation: InvitationDto }) {
+  const { team, role, owners, invited_at } = invitation
+  const refreshTeam = useRefresh(team)
+  const queryClient = useQueryClient()
+  const onSuccess = () => {
+    refreshTeam()
+    void queryClient.invalidateQueries({ queryKey: getListInvitationsQueryKey() })
+  }
+  const accept = useAcceptInvitation()
+  const decline = useDeclineInvitation()
+  const error = accept.error ?? decline.error
+  const busy = accept.isPending || decline.isPending
+  return (
+    <Card>
+      <CardHeader>
+        <CardTitle>
+          Join {team}? <Badge variant="outline">{role === "owner" ? "Owner" : "Member"}</Badge>
+        </CardTitle>
+        <CardDescription>
+          {owners.join(", ") || "Its owner"} added you {ago(invited_at)}. Only join a team you
+          know: its members can see and change the apps you deploy to it.
+        </CardDescription>
+        <CardAction>
+          <div className="flex flex-wrap justify-end gap-2">
+            <Button
+              variant="outline"
+              size="sm"
+              disabled={busy}
+              onClick={() => decline.mutate({ team }, { onSuccess })}
+            >
+              Decline
+            </Button>
+            <Button
+              size="sm"
+              disabled={busy}
+              onClick={() => accept.mutate({ team }, { onSuccess })}
+            >
+              Join team
+            </Button>
+          </div>
+        </CardAction>
+      </CardHeader>
+      {error && (
+        <CardContent>
+          <ApiErrorAlert error={error} />
+        </CardContent>
+      )}
+    </Card>
   )
 }
 
@@ -201,6 +264,11 @@ function MemberRow({
       <TableHead scope="row">
         <span className="font-medium">{member.email}</span>
         {isMe && <span className="text-muted-foreground"> (you)</span>}
+        {member.pending && (
+          <Badge variant="secondary" className="ml-2">
+            Hasn't accepted yet
+          </Badge>
+        )}
       </TableHead>
       <TableCell>
         {canManage ? (
@@ -328,7 +396,7 @@ function AddMember({ team }: { team: string }) {
             <DialogTitle>Add someone to {team}</DialogTitle>
             <DialogDescription>
               They need an account on this server. Admins invite new people
-              under Users.
+              under Users. They're in once they accept, on their Teams page.
             </DialogDescription>
           </DialogHeader>
           {add.isError && (
