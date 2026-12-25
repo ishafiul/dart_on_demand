@@ -21,6 +21,8 @@ dod logout                              # revokes this machine's token
 dod team create acme                    # a team; you're its owner (or in the console, under Teams)
 dod team add acme bob@example.com       # add a member (--owner to let them manage members)
 dod team accept acme                    # join a team that added you (dod team list shows them)
+dod team rename acme acme-inc           # its apps keep their addresses
+dod team delete acme-inc                # a team without apps (it asks for the name)
 dod deploy --team acme                  # a new app goes to a team (default: your only team)
 dod history hello                       # who deployed, rolled back or removed it
 dod token create ci --expires 90 --app shop --scope "apps:read apps:deploy"   # a token for CI: DOD_API=... DOD_TOKEN=... dod deploy
@@ -50,7 +52,8 @@ Everything about accounts and teams is in the console. There are no CLI commands
   - **Make admin / Remove admin:** there's always at least one admin. Password links a former admin made for others stop working. The nodes they added keep their tokens, which they have seen: the Fleet page marks those, and **New token** replaces one (run the command it shows on the machine).
   - **Require two-step sign-in:** for nobody, admins or everyone (see [Two-step sign-in](#two-step-sign-in)). **Reset two-step** turns it off for someone who lost their app and their recovery codes.
   - **Remove:** signs them out everywhere and revokes their tokens. It's refused for yourself, for the only owner of a team others are in (make someone else an owner first), and for the only member of a team that still has apps. Their personal team goes too when nothing is left in it.
-- **Teams:** your teams and their members. Owners (and admins) add people who have an account, switch them between member and owner, and remove them; anyone can leave. Someone an owner adds is in the team once they accept, on their Teams page or with `dod team accept`; until then nothing they deploy can go to it. Someone an admin adds is in at once. A team always keeps one owner. The switcher at the top of the sidebar picks whose apps, stores, queues and jobs the console shows: one team's, or all of yours.
+- **Teams:** your teams and their members. Owners (and admins) add people who have an account, switch them between member and owner, and remove them; anyone can leave. Someone an owner adds is in the team once they accept, on their Teams page or with `dod team accept`; until then nothing they deploy can go to it. Someone an admin adds is in at once. A team always keeps one owner. Owners also rename a team, and delete one that has no apps left: that ends the API tokens for it. Commands and CI jobs with `--team` need a renamed team's new name. The switcher at the top of the sidebar picks whose apps, stores, queues and jobs the console shows: one team's, or all of yours.
+- **All teams** (admins only): every team on the server, who owns it and its apps, also those you aren't in. Open an app from there, or manage the team as if you owned it.
 - **Account:** the browsers you're signed in with (which browser, from which address, when last used), and a button to sign out one or all the others. Do that if you see one you don't know, and change your password. API tokens are on the Tokens page.
 - **Account, two-step sign-in:** set it up, make new recovery codes, or turn it off.
 - **Account, email address:** change the address you sign in with. A link goes to the new one, and nothing changes until you open it (within a day). The old address is told, and unused password links stop working. It needs a server that [sends email](#email).
