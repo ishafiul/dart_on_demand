@@ -5,6 +5,7 @@ import {
   Outlet,
   createFileRoute,
   useNavigate,
+  useRouterState,
 } from "@tanstack/react-router"
 import { useSignOut } from "@workspace/api/endpoints/session"
 import { useMe } from "@workspace/api/endpoints/users"
@@ -21,6 +22,7 @@ import {
 import { Skeleton } from "@workspace/ui/components/skeleton"
 import {
   AppWindow,
+  Archive,
   Box,
   Clock,
   Database,
@@ -37,6 +39,7 @@ import {
 
 import { ApiErrorAlert } from "@/components/api-error"
 import { Logo } from "@/components/logo"
+import { BackupAlert } from "@/components/console/backup-alert"
 import { TeamSwitcher } from "@/components/console/team-switcher"
 import { ThemeToggle } from "@/components/theme-toggle"
 
@@ -69,6 +72,7 @@ const groups = [
     links: [
       { to: "/console/fleet", label: "Fleet", icon: Server, exact: false, admin: true },
       { to: "/console/domains", label: "Domains", icon: Globe, exact: false, admin: true },
+      { to: "/console/backups", label: "Backups", icon: Archive, exact: false, admin: true },
     ],
   },
   {
@@ -87,6 +91,9 @@ function ConsoleLayout() {
   const navigate = useNavigate()
   const signedOut = me.error instanceof ApiError && me.error.status === 401
   const redirected = useRef(false)
+  const onBackups = useRouterState({
+    select: (s) => s.location.pathname.startsWith("/console/backups"),
+  })
 
   // Signed out (or the session expired): sign in, then come back here.
   // Once: while the navigation runs this layout is still mounted, and the
@@ -142,6 +149,11 @@ function ConsoleLayout() {
           </div>
         </header>
         <main className="mx-auto w-full max-w-5xl flex-1 px-6 py-8">
+          {me.data.admin && !onBackups && (
+            <div className="mb-6 empty:hidden">
+              <BackupAlert />
+            </div>
+          )}
           <Outlet />
         </main>
       </div>

@@ -13,6 +13,11 @@
 //! | `API_TMP` | system temp dir | where uploads are staged |
 //! | `API_SECRET_KEY` | from `API_SECRET_KEY_FILE` | 64 hex digits: the master key for app secrets |
 //! | `API_SECRET_KEY_FILE` | `.data/secret.key` | made on first start if `API_SECRET_KEY` isn't set; back it up |
+//! | `API_BACKUP` | `daily` | a backup of the database and the master key every day; `off`: none |
+//! | `API_BACKUP_BUCKET` | `RUNTIME_BUCKET` | where backups go, in `backups/`: `s3://name` (with `BACKUP_S3_ENDPOINT`, `BACKUP_AWS_REGION` and keys, or the usual ones) or a directory |
+//! | `API_KEEP_BACKUPS` | `14` | how many backups stay |
+//! | `API_BACKUP_KEY` | from `API_BACKUP_KEY_FILE` | 64 hex digits: the recovery key that opens backups |
+//! | `API_BACKUP_KEY_FILE` | `backup.key` beside the master key | made on first start if `API_BACKUP_KEY` isn't set |
 //! | `API_CONSOLE_DIR` | none | the console's built files (`web/apps/console/dist/client`), served at this origin |
 //! | `API_SITE_ORIGINS` | none | other sites whose pages may send invite requests, comma-separated (`https://example.com`) |
 
@@ -41,6 +46,11 @@ pub struct Config {
     /// `API_SECRET_KEY`, if set.
     pub secret_key: Option<String>,
     pub secret_key_file: PathBuf,
+    pub backup_daily: bool,
+    pub backup_bucket: Option<String>,
+    pub keep_backups: usize,
+    pub backup_key: Option<String>,
+    pub backup_key_file: PathBuf,
     /// `API_CONSOLE_DIR`: the console's built files, if it's served here.
     pub console_dir: Option<PathBuf>,
     /// `API_SITE_ORIGINS`: other sites (a landing page) whose pages may
@@ -87,7 +97,22 @@ impl Config {
         let port = |name: &str| -> Result<u16, String> {
             var(name).map(|v| v.parse().map_err(|_| format!("{name}={v:?}: want a port number"))).transpose().map(|p| p.unwrap_or(0))
         };
+        let secret_key_file: PathBuf = var("API_SECRET_KEY_FILE").unwrap_or_else(|| ".data/secret.key".into()).into();
         Ok(Config {
+            backup_daily: match var("API_BACKUP").as_deref() {
+                None | Some("daily") => true,
+                Some("off") => false,
+                Some(v) => return Err(format!("API_BACKUP={v:?}: want daily or off")),
+            },
+            backup_bucket: var("API_BACKUP_BUCKET"),
+            keep_backups: match var("API_KEEP_BACKUPS") {
+                None => 14,
+                Some(v) => {
+                    v.parse().ok().filter(|n| *n > 0).ok_or_else(|| format!("API_KEEP_BACKUPS={v:?}: want a number of backups"))?
+                }
+            },
+            backup_key: var("API_BACKUP_KEY"),
+            backup_key_file: var("API_BACKUP_KEY_FILE").map_or_else(|| secret_key_file.with_file_name("backup.key"), Into::into),
             caddy_admin: var("API_CADDY_ADMIN").map(PathBuf::from),
             public_ip: var("API_PUBLIC_IP"),
             node_addr: var("API_NODE_ADDR").unwrap_or_else(|| "127.0.0.1:8080".into()),
@@ -129,7 +154,7 @@ impl Config {
             },
             tmp_dir: var("API_TMP").map(PathBuf::from).unwrap_or_else(std::env::temp_dir),
             secret_key: var("API_SECRET_KEY"),
-            secret_key_file: var("API_SECRET_KEY_FILE").unwrap_or_else(|| ".data/secret.key".into()).into(),
+            secret_key_file,
             console_dir: var("API_CONSOLE_DIR")
                 .map(|d| {
                     let d = PathBuf::from(d);
@@ -144,6 +169,31 @@ impl Config {
                 })
                 .transpose()?,
         })
+    }
+}
+
+impl Config {
+    /// The recovery key for backups.
+    pub fn recovery_key(&self) -> Result<crate::backup::BackupKey, String> {
+        use crate::backup::BackupKey;
+        match &self.backup_key {
+            Some(hex) => BackupKey::from_hex(hex).map_err(|e| format!("API_BACKUP_KEY: {e}")),
+            None => BackupKey::load_or_create(&self.backup_key_file).map(|(k, _)| k),
+        }
+    }
+
+    /// Where backups go, and whether that's a folder on this machine.
+    pub fn backup_store(&self) -> Result<(std::sync::Arc<dyn store::blob::BlobStore>, bool), String> {
+        use store::blob::{open, open_with, S3Config};
+        let store = match self.backup_bucket.as_deref() {
+            Some(b) if b.starts_with("s3://") => {
+                let s3 = S3Config::from_env_prefixed("BACKUP_").or_else(|e| S3Config::from_env_prefixed("").map_err(|_| e))?;
+                open_with(b, Some(&s3))?
+            }
+            Some(b) => open(b)?,
+            None => open(&self.bucket)?,
+        };
+        Ok((store, !self.backup_bucket.as_deref().unwrap_or(&self.bucket).starts_with("s3://")))
     }
 }
 

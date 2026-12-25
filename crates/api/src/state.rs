@@ -37,6 +37,8 @@ pub struct AppState {
     pub domains: crate::domains::DomainService,
     /// Updating every machine to the latest release.
     pub updates: crate::updates::UpdateService,
+    /// Backups of the database and the master key.
+    pub backups: crate::backup::BackupService,
 }
 
 impl AppState {
@@ -71,6 +73,7 @@ impl AppState {
         AppState {
             app_domains: crate::app_domains::AppDomainService::new(db.clone(), apps.clone(), domains.clone(), site.clone()),
             updates,
+            backups: crate::backup::BackupService::new(db.clone(), master.clone()),
             setup: crate::setup::SetupService::new(users.clone()),
             users,
             login,
@@ -119,6 +122,12 @@ impl AppState {
     /// Where the latest release is checked, and this service's own.
     pub fn with_updates(mut self, cfg: crate::updates::UpdateConfig) -> AppState {
         self.updates = self.updates.with_config(cfg);
+        self
+    }
+
+    /// Where backups go, and how often one is made.
+    pub fn with_backups(mut self, cfg: crate::backup::BackupConfig) -> AppState {
+        self.backups = self.backups.with_config(cfg);
         self
     }
 

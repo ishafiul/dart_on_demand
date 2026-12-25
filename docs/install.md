@@ -189,6 +189,46 @@ The unit only installs an official release (`vX.Y.Z`) newer than the one install
 
 Machines installed before this feature have no update unit, and show *Update by hand*: run the installer on them once, and from then on they update from the console. `API_UPDATE_CHECK=off` turns the check off, and `API_RELEASES_REPO=owner/name` checks a fork's releases instead.
 
+## Backups
+
+The deploy service has data that is nowhere else: accounts, teams, tokens, domains, the encrypted app secrets, and the key that opens those. It makes a backup of all that every day, in `backups/` in the bucket, and keeps the last 14. Apps and their stored data aren't part of it, as they are in the bucket itself. What apps logged isn't either.
+
+Each backup is encrypted with this server's **recovery key**. Print it once and keep it somewhere else, like a password manager:
+
+```sh
+sudo dod-server backup key
+```
+
+Without that key, no backup can be opened, by you or by anyone who gets into the bucket. The console's **Backups** page (admins) lists the backups, and every console page warns admins when the last one is over two days old or nobody has printed the key yet.
+
+If your apps are in a folder on the server and not on S3, the backups are in that folder too, and are lost with the machine. Send them to a bucket with `API_BACKUP_BUCKET` in `dod.env` (see [the settings](accounts.md)), or copy one off the server now and then:
+
+```sh
+ssh my-server sudo dod-server backup --to - > dod.backup
+```
+
+### Restore
+
+```sh
+sudo dod-server restore latest               # the newest one this recovery key opens
+sudo dod-server restore ./dod.backup         # a file
+sudo dod-server backup list                  # their names, to restore an older one
+```
+
+It asks for the recovery key and stops the services meanwhile. On a server that has accounts, add `--replace`. The files that were there stay beside the new ones, with `.before-` and the time in their names. A backup that can't be opened or is damaged changes nothing.
+
+Everything is as it was when the backup was made: a password changed, a token revoked or a person removed after that is back, so check **Users** and **Tokens**. Everyone has to sign in again. Apps deployed since keep running. If one of them was new, give it back to its team with `sudo dod-server app adopt <team>`.
+
+### Move to a new server
+
+1. Stop the old server if it still runs, so that the two don't work on the same apps: `sudo systemctl disable --now dod-api dod-node`. That also saves what apps stored last to the bucket.
+2. Install on the new server with the same `--bucket` and S3 settings, and with a release at least as new as the old one's. If the apps are in a folder, copy it over first: `/var/lib/dod/bucket`, owned by the `dod` user.
+3. Don't create an account there. Run `sudo dod-server restore latest`. The new machine takes the old one's place on the Fleet page.
+4. Point your domains' DNS records at the new server's address. Certificates come by themselves.
+5. Copy any changes you made in `/etc/dod/dod.env`, like the email settings. They aren't in the backup.
+
+Machines that joined find the new server through its domain. If they joined by IP address, run the join command from the Fleet page on them again.
+
 ## Your first deploy
 
 On your own computer, get `dod` from the latest release (`macos-arm64`, `macos-x64`, `linux-x64` or `linux-arm64`):
@@ -225,12 +265,12 @@ cd my_server && dod deploy                     # prints the app's address when i
 | `/etc/dod/dod.env` | settings for both services |
 | `/etc/dod/node.env` | this machine's node token |
 | `/etc/dod/Caddyfile` | Caddy's first configuration only; the deploy service gives it the real one |
-| `/var/lib/dod` | data: accounts and domains (`api.db`), the secrets key (`secret.key`), apps and their stored data, Caddy's certificates (`caddy/`), and `setup-code` until the first admin exists. Back up `api.db` and `secret.key` |
+| `/var/lib/dod` | data: accounts and domains (`api.db`), the secrets key (`secret.key`), apps and their stored data, Caddy's certificates (`caddy/`), the key for [backups](#backups) (`backup.key`), and `setup-code` until the first admin exists |
 | `/opt/dod/current` | the installed release: programs, console, the Dart SDK apps run on |
 | `/opt/dod/releases` | it and the two before it |
 | `/opt/dod/caddy` | Caddy, downloaded from its releases and checked against their SHA-512 |
 | `/opt/dod/src` | the source, with `--from-source` |
-| `/usr/local/bin/dod-server` | the deploy service's server commands: `bucket move`, `bucket keys`, `node add`, `app adopt` (`dod-server --help`) |
+| `/usr/local/bin/dod-server` | the deploy service's server commands: `bucket move`, `bucket keys`, `backup`, `restore`, `node add`, `app adopt` (`dod-server --help`) |
 | `/usr/local/bin/dod` | the CLI |
 | `/usr/local/lib/dod/update` | run by `dod-update.service` when the console asks this machine to update |
 

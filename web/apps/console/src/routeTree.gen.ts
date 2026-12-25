@@ -17,6 +17,7 @@ import { Route as SetupRouteImport } from './routes/setup'
 import { Route as WelcomeRouteImport } from './routes/welcome'
 import { Route as ConsoleIndexRouteImport } from './routes/console/index'
 import { Route as ConsoleAccountRouteImport } from './routes/console/account'
+import { Route as ConsoleBackupsRouteImport } from './routes/console/backups'
 import { Route as ConsoleCronRouteImport } from './routes/console/cron'
 import { Route as ConsoleDomainsRouteImport } from './routes/console/domains'
 import { Route as ConsoleFleetRouteImport } from './routes/console/fleet'
@@ -73,6 +74,11 @@ const ConsoleIndexRoute = ConsoleIndexRouteImport.update({
 const ConsoleAccountRoute = ConsoleAccountRouteImport.update({
   id: '/account',
   path: '/account',
+  getParentRoute: () => ConsoleRouteRoute,
+} as any)
+const ConsoleBackupsRoute = ConsoleBackupsRouteImport.update({
+  id: '/backups',
+  path: '/backups',
   getParentRoute: () => ConsoleRouteRoute,
 } as any)
 const ConsoleCronRoute = ConsoleCronRouteImport.update({
@@ -171,6 +177,7 @@ export interface FileRoutesByFullPath {
   '/setup': typeof SetupRoute
   '/welcome': typeof WelcomeRoute
   '/console/account': typeof ConsoleAccountRoute
+  '/console/backups': typeof ConsoleBackupsRoute
   '/console/cron': typeof ConsoleCronRoute
   '/console/domains': typeof ConsoleDomainsRoute
   '/console/fleet': typeof ConsoleFleetRoute
@@ -197,6 +204,7 @@ export interface FileRoutesByTo {
   '/setup': typeof SetupRoute
   '/welcome': typeof WelcomeRoute
   '/console/account': typeof ConsoleAccountRoute
+  '/console/backups': typeof ConsoleBackupsRoute
   '/console/cron': typeof ConsoleCronRoute
   '/console/domains': typeof ConsoleDomainsRoute
   '/console/fleet': typeof ConsoleFleetRoute
@@ -224,6 +232,7 @@ export interface FileRoutesById {
   '/setup': typeof SetupRoute
   '/welcome': typeof WelcomeRoute
   '/console/account': typeof ConsoleAccountRoute
+  '/console/backups': typeof ConsoleBackupsRoute
   '/console/cron': typeof ConsoleCronRoute
   '/console/domains': typeof ConsoleDomainsRoute
   '/console/fleet': typeof ConsoleFleetRoute
@@ -253,6 +262,7 @@ export interface FileRouteTypes {
     | '/setup'
     | '/welcome'
     | '/console/account'
+    | '/console/backups'
     | '/console/cron'
     | '/console/domains'
     | '/console/fleet'
@@ -279,6 +289,7 @@ export interface FileRouteTypes {
     | '/setup'
     | '/welcome'
     | '/console/account'
+    | '/console/backups'
     | '/console/cron'
     | '/console/domains'
     | '/console/fleet'
@@ -305,6 +316,7 @@ export interface FileRouteTypes {
     | '/setup'
     | '/welcome'
     | '/console/account'
+    | '/console/backups'
     | '/console/cron'
     | '/console/domains'
     | '/console/fleet'
@@ -390,6 +402,13 @@ declare module '@tanstack/react-router' {
       path: '/account'
       fullPath: '/console/account'
       preLoaderRoute: typeof ConsoleAccountRouteImport
+      parentRoute: typeof ConsoleRouteRoute
+    }
+    '/console/backups': {
+      id: '/console/backups'
+      path: '/backups'
+      fullPath: '/console/backups'
+      preLoaderRoute: typeof ConsoleBackupsRouteImport
       parentRoute: typeof ConsoleRouteRoute
     }
     '/console/cron': {
@@ -535,6 +554,7 @@ const ConsoleAppsNameRouteRouteWithChildren =
 
 interface ConsoleRouteRouteChildren {
   ConsoleAccountRoute: typeof ConsoleAccountRoute
+  ConsoleBackupsRoute: typeof ConsoleBackupsRoute
   ConsoleCronRoute: typeof ConsoleCronRoute
   ConsoleDomainsRoute: typeof ConsoleDomainsRoute
   ConsoleFleetRoute: typeof ConsoleFleetRoute
@@ -552,6 +572,7 @@ interface ConsoleRouteRouteChildren {
 
 const ConsoleRouteRouteChildren: ConsoleRouteRouteChildren = {
   ConsoleAccountRoute: ConsoleAccountRoute,
+  ConsoleBackupsRoute: ConsoleBackupsRoute,
   ConsoleCronRoute: ConsoleCronRoute,
   ConsoleDomainsRoute: ConsoleDomainsRoute,
   ConsoleFleetRoute: ConsoleFleetRoute,

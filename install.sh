@@ -654,6 +654,9 @@ cat > /usr/local/bin/dod-server <<EOF
 #   dod-server bucket move s3://<bucket>   move the apps to an S3 bucket (RustFS, R2, S3)
 #   dod-server bucket keys                 use new S3 keys for the bucket
 #   dod-server node add <name>             a node token (the console's Fleet page does it too)
+#   dod-server backup [--to <file>]        back up accounts, settings and the secrets key now
+#   dod-server backup key                  the key that opens backups: keep it off this server
+#   dod-server restore latest              put a backup back (or its name, or a file)
 #   dod-server --help
 set -euo pipefail
 ETC=$ETC DATA=$DATA PREFIX=$PREFIX SERVICE_USER=$SERVICE_USER
@@ -723,6 +726,35 @@ if [[ "${1:-}" == bucket && "${2:-}" == keys ]]; then
   echo "This server uses the new keys. On each machine that joined, as root:"
   echo "  curl -fsSL https://raw.githubusercontent.com/ishafiul/dart_on_demand/main/install.sh | sudo bash -s -- --join <this server's https:// address>"
   echo "Then delete the old keys at your storage provider: until you do, they still work."
+  exit 0
+fi
+# Files are opened here: the service's user can't reach every folder.
+here() { if [[ "$1" == /* ]]; then echo "$1"; else echo "$OLDPWD/$1"; fi; }
+if [[ "${1:-}" == backup && "${2:-}" == --to && "${3:--}" != - ]]; then
+  file="$(here "$3")"
+  [[ ! -e "$file" ]] || { echo "$file exists already" >&2; exit 1; }
+  umask 077
+  runuser -u "$SERVICE_USER" -- "$PREFIX/current/bin/api" backup --to - > "$file" || { rm -f "$file"; exit 1; }
+  echo "$file"
+  exit 0
+fi
+if [[ "${1:-}" == restore && "${2:-}" != "" && "$*" != *--help* ]]; then
+  if [[ -z "${API_BACKUP_KEY:-}" ]]; then
+    read -rsp "Recovery key (Enter: the one of this server): " API_BACKUP_KEY </dev/tty; echo >/dev/tty
+  fi
+  export API_BACKUP_KEY
+  # The backup's main node becomes this machine.
+  if [[ -f "$ETC/node.env" ]]; then set -a; . "$ETC/node.env"; set +a; fi
+  args=() file=""
+  for a in "${@:2}"; do
+    if [[ "$a" == */* ]]; then file="$(here "$a")"; args+=(-); else args+=("$a"); fi
+  done
+  [[ -z "$file" || -r "$file" ]] || { echo "$file: can't read it" >&2; exit 1; }
+  echo "Stopping dod-api and dod-node; they start again after."
+  systemctl stop dod-node dod-api
+  trap 'systemctl start dod-api dod-node' EXIT
+  if [[ -n "$file" ]]; then exec 0<"$file"; fi
+  runuser -p -u "$SERVICE_USER" -- "$PREFIX/current/bin/api" restore "${args[@]}"
   exit 0
 fi
 exec runuser -u "$SERVICE_USER" -- "$PREFIX/current/bin/api" "$@"
@@ -1097,7 +1129,8 @@ say "Dart on Demand is running (release $(basename "$RELEASE"))"
 echo "  console and API  $API_PUBLIC_URL"
 echo "  apps             $apps_at (node on port $NODE_PORT)"
 echo "  settings         $ETC/dod.env"
-echo "  data             $DATA (back up secret.key and api.db)"
+echo "  data             $DATA"
+echo "  backups          daily, encrypted. Save the key that opens them: sudo dod-server backup key"
 echo "  logs             journalctl -u dod-api -u dod-node -f"
 echo
 # The deploy service writes the setup code while it has no accounts.
