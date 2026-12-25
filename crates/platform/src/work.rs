@@ -9,16 +9,26 @@ use serde_json::json;
 use store::work::{Done, Put, Task, UNKNOWN};
 
 use super::kv::{Action, KvError, MIN_TTL};
+use super::objects::ObjResp;
 use super::Platform;
 
 /// Keys written side by side: they share trips to the bucket.
 const AT_ONCE: usize = 32;
+
+fn answered(r: ObjResp) -> Done {
+    Done { status: r.status, body: serde_json::from_slice(&r.body).unwrap_or_default() }
+}
 
 impl Platform {
     pub async fn work(&self, app: &str, task: serde_json::Value) -> Done {
         let done = match serde_json::from_value(task) {
             Ok(Task::KvPut { binding, entries }) => self.put_keys(app, &binding, entries).await,
             Ok(Task::KvDelete { binding, key }) => self.kv_change(app, &binding, Action::Delete(key)).await.map(|_| json!({})),
+            Ok(Task::QueueSend { queue, body, delay }) => {
+                let messages = json!({ "messages": [{ "body": body, "delay": delay }] });
+                return answered(self.objects.send_queue(app, &queue, messages.to_string().as_bytes()).await);
+            }
+            Ok(Task::QueueEdit { queue, edit }) => return answered(self.objects.change_queue(app, &queue, &edit).await),
             Err(_) => return Done::error(UNKNOWN, "this node doesn't know how to do that: update it"),
         };
         match done {

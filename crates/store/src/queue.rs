@@ -4,6 +4,7 @@
 //!
 //! ```text
 //! m/<when it may be handled, ms, 16 hex digits>/<message id>    a waiting Msg
+//! paused                                                        there while nothing is handed out
 //! sent                                                          ["2026-12", n]: messages sent that month
 //! ```
 //!
@@ -13,6 +14,8 @@
 use serde::{Deserialize, Serialize};
 
 pub const SENT: &[u8] = b"sent";
+/// Paused from the console or with `dod`: messages come in and wait.
+pub const PAUSED: &[u8] = b"paused";
 /// What waiting messages' keys start with.
 pub const MESSAGES: &[u8] = b"m/";
 
