@@ -100,8 +100,16 @@ enum Cmd {
     Versions { app: String },
     /// Make an earlier version live: VERSION (a prefix is enough), or the one before.
     Rollback { app: String, version: Option<String> },
-    /// Take an app offline. Its versions stay, so it can be rolled back.
+    /// Take an app offline. Its versions and stored data stay, so a rollback
+    /// brings it back.
     Remove { app: String },
+    /// Delete everything an offline app stored: KV, durable objects, queues.
+    Erase {
+        app: String,
+        /// Don't ask for the app's name first.
+        #[arg(long)]
+        yes: bool,
+    },
     /// Who deployed, rolled back or removed an app, newest first.
     History { app: String },
     /// An app's env variables and secrets. Values are encrypted and can't be
@@ -310,7 +318,21 @@ fn run(cmd: Cmd, env_dir: Option<&Path>) -> Result<(), String> {
         }
         Cmd::Remove { app } => {
             client()?.remove(&app)?;
-            println!("{app}: removed. Running nodes stop it within a poll; `dod rollback {app}` brings it back.");
+            println!("{app}: offline. Nodes stop it within seconds; `dod rollback {app}` brings it back, with its data.");
+            println!("To delete what it stored: dod erase {app}");
+            Ok(())
+        }
+        Cmd::Erase { app, yes } => {
+            if !yes {
+                print!("This deletes everything {app} stored (KV, durable objects, queues), for good.\nType {app} to go on: ");
+                let mut typed = String::new();
+                std::io::Write::flush(&mut std::io::stdout()).and_then(|_| std::io::stdin().read_line(&mut typed)).map_err(|e| e.to_string())?;
+                if typed.trim() != app {
+                    return Err("nothing was deleted: that isn't the app's name (in a script, use --yes)".into());
+                }
+            }
+            client()?.erase(&app)?;
+            println!("{app}: its stored data is deleted. Its versions stay.");
             Ok(())
         }
         Cmd::History { app } => history(&client()?, &app),

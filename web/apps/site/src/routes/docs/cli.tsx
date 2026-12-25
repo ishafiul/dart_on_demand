@@ -38,6 +38,7 @@ dod rollback demo           # make the version before live again
 dod rollback demo 3f2a      # or a version by its id (a prefix is enough)
 dod history demo            # who deployed, rolled back or removed it
 dod remove demo             # take it offline (it can be rolled back)
+dod erase demo              # delete what an offline app stored
 `}</Code>
 
       <H2 id="env">Settings and secrets</H2>

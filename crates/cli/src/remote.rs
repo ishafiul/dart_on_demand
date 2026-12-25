@@ -412,6 +412,10 @@ impl Client {
         self.delete(&format!("/apps/{}/live", seg(app)))
     }
 
+    pub fn erase(&self, app: &str) -> Result<(), String> {
+        self.delete(&format!("/apps/{}/data", seg(app)))
+    }
+
     pub fn env(&self, app: &str) -> Result<Vec<EnvVar>, String> {
         self.get(&format!("/apps/{}/env", seg(app)))
     }
