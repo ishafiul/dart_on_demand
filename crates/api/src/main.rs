@@ -123,6 +123,7 @@ async fn run(cmd: Cmd) -> Result<(), String> {
             false => None,
         },
     };
+    let database = db.clone();
     let state = AppState::new(db, bucket, master, cfg.tmp_dir.clone(), cfg.max_build, &cfg.public_url, cfg.app_url.clone())
         .with_fleet(fleet)
         .with_updates(api::updates::UpdateConfig { repo: cfg.releases_repo.clone(), current: store::VERSION.to_string() })
@@ -171,6 +172,7 @@ async fn run(cmd: Cmd) -> Result<(), String> {
             let setup_code = state.setup.prepare(code_file.as_deref()).await.map_err(|e| e.to_string())?;
             state.domains.load().await.map_err(|e| e.to_string())?;
             state.updates.watch();
+            api::cleanup::watch(database, state.kv.clone(), cfg.keep_events);
             let listener = tokio::net::TcpListener::bind(cfg.addr).await.map_err(|e| format!("{}: {e}", cfg.addr))?;
             // The saved domains: the addresses everyone uses now, and Caddy's
             // configuration once this service answers its questions.
