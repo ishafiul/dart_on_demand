@@ -834,13 +834,20 @@ mod tests {
 
     #[tokio::test(flavor = "multi_thread")]
     async fn a_paused_job_waits() {
-        let (bed, app) = (Bed::new("pause"), App::new(100));
+        let (bed, app) = (Bed::new("pause"), App::new(300));
         let a = bed.node("a", &app).await;
         a.set_crons("shop", jobs("* * * * *")).await.unwrap();
         // Paused while it runs and fails: that run ends, and isn't tried again.
         app.status.store(500, Ordering::SeqCst);
         due(&a, this_minute() - MIN).await;
         a.fire_cron("shop", &id()).await;
+        // A pause before the app has it stops the run.
+        for _ in 0..500 {
+            if !app.runs().is_empty() {
+                break;
+            }
+            tokio::time::sleep(Duration::from_millis(1)).await;
+        }
         assert_eq!(change(&a, CronEdit::Pause).await, 200);
         idle(&a).await;
         let quiet = |n: usize| assert_eq!((app.runs().len(), cell(&a).alarm(), owed(&cell(&a)), bed.wakes()), (n, None, None, 0));
