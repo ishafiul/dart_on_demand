@@ -11,7 +11,7 @@ use tokio::process::Child;
 use tokio::sync::Mutex;
 
 use super::gate::Gate;
-use super::rate::Rate;
+use super::rate::{Pace, Rate};
 use super::scale::Scale;
 use crate::catalog::AppSpec;
 use crate::launcher::cgroup;
@@ -43,6 +43,8 @@ pub struct Instance {
     /// WebSockets it serves itself, open now: counted in flight (so it stays
     /// up), but not against `max_in_flight`.
     sockets: AtomicUsize,
+    /// When its files were last counted (`now_ms`).
+    pub(crate) disk_at: AtomicU64,
 }
 
 impl Instance {
@@ -59,6 +61,7 @@ impl Instance {
             crons: AtomicUsize::new(0),
             last_done_ms: AtomicU64::new(now_ms()),
             sockets: AtomicUsize::new(0),
+            disk_at: AtomicU64::new(now_ms()),
         }
     }
 
@@ -222,6 +225,8 @@ pub struct App {
     pub counters: Counters,
     /// Its `[rate_limit]` counts.
     pub rate: Rate,
+    /// Its `bandwidth` count.
+    pub pace: Pace,
 }
 
 /// Milliseconds since the node started, cheap to keep in an atomic.
@@ -251,6 +256,7 @@ impl App {
             last_rss: AtomicU64::new(0),
             counters: Counters::default(),
             rate: Rate::default(),
+            pace: Pace::default(),
         }
     }
 

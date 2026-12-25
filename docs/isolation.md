@@ -7,6 +7,8 @@ memory = "256MB"     # or "none"
 cpu = 0.5            # cores
 open_files = 1024
 processes = 32
+disk = "200MB"       # files it keeps while it runs (default RUNTIME_DISK, 1 GB)
+bandwidth = "10MB"   # most it sends to visitors a second (default: no limit)
 network = true       # outbound connections (Postgres, APIs)
 subprocess = false   # running other programs
 idle_timeout = 120   # seconds without requests before it stops, 5 to 600
@@ -33,6 +35,8 @@ On every platform:
 - **Private directory.** Its working directory, `HOME` and `TMPDIR` are a fresh private folder, removed when the process stops.
 - **Limits** on open files (`RLIMIT_NOFILE`), and no core dumps.
 - **Memory limit.** An app over its memory limit is killed and restarts on the next request (`limit` in the log).
+- **Disk limit.** The files an app keeps in its private folder take at most `disk`. They're gone when it stops, so this is for temporary files: keep the rest in [KV](kv.md), a database or a bucket. In the Linux sandbox a write over it fails with "no space left on device", and the files are in memory, so they count towards the app's memory limit too. Elsewhere, and with bubblewrap before 0.7, the node looks every two seconds and kills an app that is over (`limit` in the log).
+- **Bandwidth limit.** With `bandwidth`, the node sends the app's answers, its static files too, at no more than that many bytes a second in all, after a second's worth at once: big downloads get slower, and nothing is refused. Each node counts its own. Not limited: what an app sends over connections it opens itself, and WebSockets.
 - **Shared memory budget.** When all apps together go over `RUNTIME_APPS_MEMORY`, or a cold start would take them over it, idle apps stop early, the least recently used first: `stop  hello  pid 79546, idle 3s, stopped early to make room for shop: apps would use 46.6MB of their 35.0MB memory`. An app idle for less than a second, or with requests in flight, is never stopped this way. A start isn't refused when nothing can stop; it is logged as a warning.
 
 The sandbox adds:
@@ -60,9 +64,11 @@ RUNTIME_MAX_MEMORY=2GB
 RUNTIME_MAX_CPU=2
 RUNTIME_MAX_OPEN_FILES=8192
 RUNTIME_MAX_PROCESSES=1024
+RUNTIME_MAX_DISK=500MB
+RUNTIME_MAX_BANDWIDTH=20MB
 ```
 
-A deploy that asks for more is refused, with the maximum in the message. Apps deployed before keep running, held to the maximum from their next start, and so are the node's own defaults. Memory and CPU are per copy: how many copies run is up to [`RUNTIME_MAX_COPIES` and `RUNTIME_EXTRA_COPIES`](settings.md). Each machine reads its own `dod.env`, so set them on machines that joined too. To limit all of a team's apps together, see [Team quotas](accounts.md#team-quotas).
+A deploy that asks for more is refused, with the maximum in the message. Apps deployed before keep running, held to the maximum from their next start, and so are the node's own defaults. Bandwidth is per app and applies at once, also to apps that set none. The others are per copy: how many copies run is up to [`RUNTIME_MAX_COPIES` and `RUNTIME_EXTRA_COPIES`](settings.md). Each machine reads its own `dod.env`, so set them on machines that joined too. To limit all of a team's apps together, see [Team quotas](accounts.md#team-quotas).
 
 ### The apps firewall (servers installed with `install.sh`)
 
@@ -96,7 +102,7 @@ Inside the sandbox, the node's own binary installs a seccomp filter and then sta
 
 The filter isn't a reason to deploy apps you don't trust: an app still runs its own native code through `dart:ffi`, under the limits above.
 
-Not yet: a separate user per app, and disk and bandwidth quotas. `examples/probe` is a test app that tries each blocked action.
+Not yet: a separate user per app. `examples/probe` is a test app that tries each blocked action.
 
 ## Busy apps: more copies
 

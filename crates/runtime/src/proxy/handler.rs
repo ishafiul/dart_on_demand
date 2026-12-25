@@ -6,11 +6,12 @@ use std::sync::atomic::Ordering;
 use std::sync::Arc;
 
 use bytes::Bytes;
-use http_body_util::{Either, Full};
+use http_body_util::{BodyExt, Either, Full};
 use hyper::body::Incoming;
 use hyper::{Request, Response, StatusCode};
+use store::settings::lower;
 
-use super::body::{text, AppBody, InFlight, RespBody};
+use super::body::{text, AppBody, Hold, InFlight, Paced, RespBody};
 use super::conn::ConnCtx;
 use super::forward::{forward, FwdErr};
 use super::reqlog::{Measured, ReqLog};
@@ -54,6 +55,7 @@ pub async fn handle(node: Arc<Node>, ctx: Arc<ConnCtx>, mut req: Request<Incomin
             if let Some(h) = rl.headers.as_mut() {
                 h.response = crate::telemetry::recent::headers(&ok.parts.headers);
             }
+            let hold = Hold::new(bandwidth(&node, &rl));
             let body = AppBody {
                 inner: ok.body,
                 ended: false,
@@ -61,8 +63,9 @@ pub async fn handle(node: Arc<Node>, ctx: Arc<ConnCtx>, mut req: Request<Incomin
                 ctx,
                 log: rl,
                 in_flight: ok.in_flight,
+                hold,
             };
-            Ok(Response::from_parts(ok.parts, Either::Right(body)))
+            Ok(Response::from_parts(ok.parts, Either::Right(Either::Left(body))))
         }
         Err((app, resp)) => {
             rl.status = resp.status().as_u16();
@@ -72,9 +75,23 @@ pub async fn handle(node: Arc<Node>, ctx: Arc<ConnCtx>, mut req: Request<Incomin
                 h.response = crate::telemetry::recent::headers(resp.headers());
             }
             rl.write(&app);
-            Ok(resp.map(Either::Left))
+            let rate = bandwidth(&node, &rl);
+            match rate.and_then(|_| ctx.app(&node.apps, &app)) {
+                Some(app) => {
+                    let (parts, body) = resp.into_parts();
+                    let bytes = body.collect().await.map(|b| b.to_bytes()).unwrap_or_default();
+                    Ok(Response::from_parts(parts, Either::Right(Either::Right(Paced { bytes, app, hold: Hold::new(rate) }))))
+                }
+                None => Ok(resp.map(Either::Left)),
+            }
         }
     }
+}
+
+/// The bytes a second the request's app may send, by its settings and the
+/// operator's maximum.
+fn bandwidth(node: &Node, rl: &ReqLog) -> Option<u64> {
+    lower(rl.rules.bandwidth, node.cfg.maximums.bandwidth)
 }
 
 /// The app's response head; its body still streams from the app.

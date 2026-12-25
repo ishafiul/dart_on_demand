@@ -92,7 +92,7 @@ async fn the_sandbox_program_never_sees_the_apps_variables() {
     let launcher = DartAot {
         aot_runtime: "/bin/true".into(),
         rust_http_lib: None,
-        sandbox: Sandbox::Bubblewrap { bwrap, node: env!("CARGO_BIN_EXE_runtime").into(), seccomp: true },
+        sandbox: Sandbox::Bubblewrap { bwrap, node: env!("CARGO_BIN_EXE_runtime").into(), seccomp: true, sized: false },
         cgroups: None,
         notes: vec![],
         public_url: std::sync::Arc::new(std::sync::RwLock::new(store::url::AppUrls::parse("http://{app}.localhost").unwrap())),
