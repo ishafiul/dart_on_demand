@@ -156,14 +156,19 @@ async fn app_logs(
     let watching = s.live.watch(&me, &name).await?;
     // The stream owns `watching`: when the client goes, it's dropped, and
     // the nodes stop sending this app's requests.
-    let events = stream::unfold(watching, |mut w| async move {
-        let e = match w.rx.recv().await {
+    let events = stream::unfold((watching, s.apps), |(mut w, apps)| async move {
+        let got = tokio::select! {
+            got = w.rx.recv() => got,
+            // The service is stopping: the client connects again.
+            _ = apps.changes().stopped() => return None,
+        };
+        let e = match got {
             Ok(r) => Event::default().event("request").json_data(&r).unwrap_or_default(),
             // The watcher fell behind and missed `n` requests.
             Err(RecvError::Lagged(n)) => Event::default().event("skipped").data(n.to_string()),
             Err(RecvError::Closed) => return None,
         };
-        Some((Ok(e), w))
+        Some((Ok(e), (w, apps)))
     });
     Ok(Sse::new(events).keep_alive(KeepAlive::new().interval(Duration::from_secs(15))))
 }

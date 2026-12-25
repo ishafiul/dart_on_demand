@@ -35,6 +35,8 @@ pub struct ChangeFeed {
     epoch: String,
     log: Mutex<VecDeque<(u64, String)>>,
     seq: watch::Sender<u64>,
+    /// The service is stopping: nobody waits any more.
+    stopping: watch::Sender<bool>,
 }
 
 impl Default for ChangeFeed {
@@ -42,7 +44,7 @@ impl Default for ChangeFeed {
         let mut b = [0u8; 8];
         getrandom::fill(&mut b).expect("the OS random number generator failed");
         let epoch = b.iter().map(|x| format!("{x:02x}")).collect();
-        ChangeFeed { epoch, log: Mutex::default(), seq: watch::Sender::new(0) }
+        ChangeFeed { epoch, log: Mutex::default(), seq: watch::Sender::new(0), stopping: watch::Sender::new(false) }
     }
 }
 
@@ -58,6 +60,17 @@ impl ChangeFeed {
         self.seq.send_replace(seq);
     }
 
+    /// Ends every wait, now and from now on, so open requests don't keep the
+    /// service from stopping.
+    pub fn stop(&self) {
+        self.stopping.send_replace(true);
+    }
+
+    /// Returns when the service is stopping.
+    pub async fn stopped(&self) {
+        let _ = self.stopping.subscribe().wait_for(|s| *s).await;
+    }
+
     /// The changes after `after`, waiting up to `wait` for one if there are
     /// none yet.
     pub async fn wait(&self, epoch: Option<&str>, after: Option<u64>, wait: Duration) -> Changes {
@@ -65,7 +78,10 @@ impl ChangeFeed {
         if let Some(c) = self.since(epoch, after) {
             return c;
         }
-        let _ = tokio::time::timeout(wait, rx.changed()).await;
+        tokio::select! {
+            _ = tokio::time::timeout(wait, rx.changed()) => {}
+            _ = self.stopped() => {}
+        }
         self.since(epoch, after).unwrap_or_else(|| self.answer(after.unwrap_or(0), Vec::new(), false))
     }
 
@@ -119,6 +135,22 @@ mod tests {
         assert_eq!(f.wait(Some(&e), Some(2), NO_WAIT).await.apps, ["shop"]);
         assert!(f.wait(Some("an-old-run"), Some(3), NO_WAIT).await.full, "the service restarted");
         assert!(f.wait(Some(&e), Some(9), NO_WAIT).await.full, "ahead of this run");
+    }
+
+    #[tokio::test]
+    async fn stopping_ends_every_wait() {
+        let f = std::sync::Arc::new(ChangeFeed::default());
+        let e = f.wait(None, None, NO_WAIT).await.epoch;
+        let long = Duration::from_secs(30);
+        let waiter = {
+            let (f, e) = (f.clone(), e.clone());
+            tokio::spawn(async move { f.wait(Some(&e), Some(0), long).await })
+        };
+        tokio::task::yield_now().await;
+        f.stop();
+        let soon = Duration::from_secs(2);
+        assert!(tokio::time::timeout(soon, waiter).await.unwrap().unwrap().apps.is_empty());
+        assert!(tokio::time::timeout(soon, f.wait(Some(&e), Some(0), long)).await.is_ok(), "also a wait that starts now");
     }
 
     #[tokio::test]
