@@ -75,6 +75,11 @@
 #                         secrets travel unencrypted, so only on a private
 #                         network [DOD_ALLOW_HTTP=1]
 #
+#   --take-over           make this machine, which joined, the main server: for
+#                         when the main server is lost. Puts back the newest
+#                         backup from the bucket, so it asks for the recovery
+#                         key [DOD_TAKE_OVER=1, DOD_BACKUP_KEY]
+#
 #   --version TAG         install this release, like v0.4.0 [DOD_VERSION],
 #                         default: the latest one
 #   --from-source         build from source instead of downloading a release
@@ -124,6 +129,8 @@ S3_KEY_ID="${DOD_S3_ACCESS_KEY_ID:-}"
 S3_SECRET="${DOD_S3_SECRET_ACCESS_KEY:-}"
 JOIN_TOKEN="${DOD_NODE_TOKEN:-}"
 ALLOW_HTTP="${DOD_ALLOW_HTTP:-0}"
+TAKE_OVER="${DOD_TAKE_OVER:-0}"
+BACKUP_KEY="${DOD_BACKUP_KEY:-}"
 SRC_DIR=""
 UNINSTALL=0
 PURGE=0
@@ -170,6 +177,7 @@ while [[ $# -gt 0 ]]; do
     --join) JOIN="${2:?}"; shift 2 ;;
     --token) JOIN_TOKEN="${2:?}"; shift 2 ;;
     --allow-http) ALLOW_HTTP=1; shift ;;
+    --take-over) TAKE_OVER=1; shift ;;
     --uninstall) UNINSTALL=1; shift ;;
     --purge) PURGE=1; shift ;;
     -h|--help)
@@ -224,8 +232,24 @@ if [[ -n "$JOIN" ]]; then
   [[ "$JOIN_TOKEN" == dodn_* ]] || die "--join needs --token dodn_...: add the node on the console's Fleet page to get both"
 fi
 
+if [[ "$TAKE_OVER" == 1 && "$UNINSTALL" == 0 ]]; then
+  [[ -z "$JOIN$BUCKET" ]] || die "--take-over uses the bucket this machine has: leave out --join and --bucket"
+  [[ -f "$ETC/dod.env" ]] || die "--take-over is for a machine that joined. On a new one: install with --bucket, then sudo dod-server restore latest"
+  ! grep -q '^API_ADDR=' "$ETC/dod.env" || die "this machine is a main server already"
+  if [[ -z "$BACKUP_KEY" ]]; then
+    (: </dev/tty) 2>/dev/null || die "no terminal to ask for the recovery key: set DOD_BACKUP_KEY"
+    read -rsp "Recovery key of the main server (from: dod-server backup key): " BACKUP_KEY </dev/tty; echo >/dev/tty
+  fi
+  [[ -n "$BACKUP_KEY" ]] || die "the recovery key is needed: no backup opens without it"
+  # As on a first install.
+  if [[ "$CADDY" == auto ]]; then [[ -n "$PUBLIC_URL$APPS_URL" ]] && CADDY=0 || CADDY=1; fi
+  [[ "$CADDY" == 1 || -n "$PUBLIC_URL" ]] || die "without Caddy, say where people reach the console: --public-url https://deploy.example.com"
+fi
+
 # Caddy in front (ports 80 and 443, certificates), or a proxy of your own.
-if [[ -n "$JOIN" ]] || { [[ -f "$ETC/dod.env" ]] && ! grep -q '^API_ADDR=' "$ETC/dod.env"; }; then
+if [[ "$TAKE_OVER" == 1 ]]; then
+  :
+elif [[ -n "$JOIN" ]] || { [[ -f "$ETC/dod.env" ]] && ! grep -q '^API_ADDR=' "$ETC/dod.env"; }; then
   [[ "$CADDY" != 1 || "$UNINSTALL" == 1 ]] || die "--caddy is for the server with the console; a machine that joined runs apps only"
   CADDY=0
 elif [[ "$CADDY" == auto ]]; then
@@ -243,7 +267,8 @@ if [[ "$CADDY" == 1 && "$UNINSTALL" == 0 ]]; then
     die "with Caddy, set your domains in the console after installing (under Domains); or install with --no-caddy and your own proxy"
   fi
   if ! systemctl is-active -q dod-caddy.service 2>/dev/null; then
-    busy="$(ss -Hltn '( sport = :80 or sport = :443 )' 2>/dev/null | awk '{ print $4 }' | tr '\n' ' ')"
+    # Without ss (a minimal system), Caddy itself says so when it starts.
+    busy="$(ss -Hltn '( sport = :80 or sport = :443 )' 2>/dev/null | awk '{ print $4 }' | tr '\n' ' ')" || busy=""
     [[ -z "$busy" ]] ||
       die "Caddy needs ports 80 and 443, and something listens there already ($busy). Stop it (nginx, apache?), or install with --no-caddy and keep your own proxy"
   fi
@@ -520,7 +545,42 @@ if [[ -n "$JOIN" ]]; then
   }
 fi
 
-if [[ -n "$JOIN" && -f "$ETC/dod.env" ]]; then
+if [[ "$TAKE_OVER" == 1 ]]; then
+  if [[ "$CADDY" == 1 ]]; then
+    [[ -n "$PUBLIC_IP" ]] || PUBLIC_IP="$(public_ip || true)"
+    [[ -n "$PUBLIC_IP" ]] || die "couldn't find this server's public IP: pass --public-ip"
+    # The domains set in the console are in the backup, and win over these.
+    PUBLIC_URL="http://$PUBLIC_IP"
+    APPS_URL="http://{app}.$PUBLIC_IP.sslip.io"
+  fi
+  [[ -n "$APPS_URL" ]] || APPS_URL="$(sed -n 's/^RUNTIME_PUBLIC_URL=//p' "$ETC/dod.env" | tr -d "'\"" | tail -1)"
+  deploy_service() {
+    echo
+    echo "# The deploy service and console, since this machine took over."
+    echo "API_ADDR=127.0.0.1:$API_PORT"
+    echo "API_PUBLIC_URL=$PUBLIC_URL"
+    [[ -z "$APPS_URL" ]] || echo "API_APP_URL=$APPS_URL"
+    echo "API_CONSOLE_DIR=$PREFIX/current/console"
+    echo "API_SECRET_KEY_FILE=$DATA/secret.key"
+    echo "API_TMP=$DATA/tmp"
+    echo "DATABASE_URL=sqlite://$DATA/api.db?mode=rwc"
+  }
+  say "Putting back the newest backup"
+  deploy_service > "$TMP/deploy-service.env"
+  # Before any setting changes, so that this can be run again if it fails.
+  # Its own node keeps its token: the backup knows this machine.
+  ( set -a; . "$ETC/dod.env"; . "$ETC/node.env"; . "$TMP/deploy-service.env"; API_BACKUP_KEY="$BACKUP_KEY"; set +a
+    cd "$DATA" && runuser -p -u "$SERVICE_USER" -- "$PREFIX/current/bin/api" restore latest --replace ) ||
+    die "nothing was changed: this machine still runs apps as before"
+  say "Adding the deploy service to $ETC/dod.env"
+  tmp="$(mktemp "$ETC/.dod.env.XXXXXX")"
+  # An address made of the old server's IP leads nowhere now.
+  old_url="$(sed -n '/^RUNTIME_PUBLIC_URL=.*sslip\.io/p' "$ETC/dod.env" | tail -1)"
+  { grep -v '^RUNTIME_API=' "$ETC/dod.env" | { if [[ -n "$old_url" ]]; then sed "s|^RUNTIME_PUBLIC_URL=.*|RUNTIME_PUBLIC_URL=$APPS_URL|"; else cat; fi; }; cat "$TMP/deploy-service.env"; echo "RUNTIME_API=http://127.0.0.1:$API_PORT"; } > "$tmp"
+  chown root:"$SERVICE_USER" "$tmp"
+  chmod 640 "$tmp"
+  mv "$tmp" "$ETC/dod.env"
+elif [[ -n "$JOIN" && -f "$ETC/dod.env" ]]; then
   say "Updating the shared bucket's settings in $ETC/dod.env"
   settings="$(shared_settings)" || exit 1
   tmp="$(mktemp "$ETC/.dod.env.XXXXXX")"
@@ -670,6 +730,7 @@ cat > /usr/local/bin/dod-server <<EOF
 #   dod-server backup [--to <file>]        back up accounts, settings and the secrets key now
 #   dod-server backup key                  the key that opens backups: keep it off this server
 #   dod-server restore latest              put a backup back (or its name, or a file)
+#   dod-server take-over                   use the bucket again after another server replaced this one
 #   dod-server --help
 set -euo pipefail
 ETC=$ETC DATA=$DATA PREFIX=$PREFIX SERVICE_USER=$SERVICE_USER
@@ -1097,6 +1158,8 @@ EnvironmentFile=$ETC/dod.env
 WorkingDirectory=$DATA
 ExecStart=$PREFIX/current/bin/api serve
 Restart=on-failure
+# Another server took over (docs/install.md): starting again changes nothing.
+RestartPreventExitStatus=78
 RestartSec=2
 NoNewPrivileges=yes
 ProtectSystem=full
@@ -1198,6 +1261,12 @@ echo "  data             $DATA"
 echo "  backups          daily, encrypted. Save the key that opens them: sudo dod-server backup key"
 echo "  logs             journalctl -u dod-api -u dod-node -f"
 echo
+if [[ "$TAKE_OVER" == 1 ]]; then
+  echo "  This is the main server now. Point the console's domain, and the apps' if they"
+  echo "  led to the old one, at this machine. The old server stops its deploy service"
+  echo "  by itself if it comes back."
+  echo
+fi
 # The deploy service writes the setup code while it has no accounts.
 if [[ -f "$DATA/setup-code" ]]; then
   printf '\033[1m  Create your admin account (this link works once):\033[0m\n'
