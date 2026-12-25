@@ -8,7 +8,7 @@ use sea_orm::{ColumnTrait, DatabaseConnection, EntityTrait, QueryFilter, Transac
 use sha2::{Digest, Sha256};
 use store::bucket::{assets_key, build_key, is_sha256, libs_key, Assets, Bucket, Built, Manifest};
 use store::valid_name;
-use store::settings::{parse_settings, Limits};
+use store::settings::{parse_settings, Limits, Maximums};
 
 use crate::changes::ChangeFeed;
 use tokio::io::AsyncWriteExt;
@@ -39,6 +39,8 @@ pub struct AppService {
     /// Held for reading while a file in the bucket is looked for and used,
     /// for writing while one is deleted (`tidy`).
     pub(super) files: Arc<tokio::sync::RwLock<()>>,
+    /// What a deploy can't ask more of.
+    maximums: Maximums,
     /// Tells nodes about every change to what's live.
     changes: Arc<ChangeFeed>,
 }
@@ -97,7 +99,13 @@ impl AppService {
         max_build: u64,
         site: crate::site::Site,
     ) -> AppService {
-        AppService { db, bucket, teams, tmp_dir, max_build, site, locks: Default::default(), files: Default::default(), changes: Default::default() }
+        AppService { db, bucket, teams, tmp_dir, max_build, site, locks: Default::default(), files: Default::default(), maximums: Maximums::default(), changes: Default::default() }
+    }
+
+    /// The most any app may use (`RUNTIME_MAX_*`).
+    pub fn with_maximums(mut self, maximums: Maximums) -> AppService {
+        self.maximums = maximums;
+        self
     }
 
     /// What nodes wait on (`GET /v1/node/changes`).
@@ -430,6 +438,7 @@ impl AppService {
     pub async fn deploy(&self, me: &AuthUser, name: &str, req: DeployRequest) -> ApiResult<DeployResult> {
         check_name(name)?;
         parse_settings(&req.settings, &Limits::default()).map_err(|e| ApiError::BadRequest(format!("settings: {e}")))?;
+        self.maximums.check(&req.settings).map_err(ApiError::BadRequest)?;
         // Two first deploys of one label wait for each other, as do any two
         // changes to one app.
         let _label = self.lock(&format!("label:{name}")).await;

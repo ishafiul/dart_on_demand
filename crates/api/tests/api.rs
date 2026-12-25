@@ -297,6 +297,28 @@ async fn tokens_sign_in() {
 }
 
 #[tokio::test]
+async fn a_deploy_cannot_ask_for_more_than_the_server_allows() {
+    let dir = tempfile::tempdir().unwrap();
+    let bucket = Bucket::new(Arc::new(FsStore::open(&dir.path().join("bucket")).unwrap()));
+    let db = api::db::open("sqlite::memory:").await.unwrap();
+    let master = api::secrets::crypto::MasterKey::from_hex(&"5e".repeat(32)).unwrap();
+    let state = AppState::new(db, bucket.clone(), master, dir.path().to_path_buf(), 1 << 20, "http://deploy.test", None)
+        .with_maximums(store::settings::Maximums { memory: Some(256 << 20), ..Default::default() });
+    let admin = first_admin(&state).await;
+    let api = Api { tokens: state.tokens.clone(), apps: state.apps.clone(), router: api::app::router(state), bucket, _dir: dir };
+    let (build, sha) = snapshot("one");
+    assert_eq!(api.upload("admin", &admin, &sha, &build).await.0, StatusCode::OK);
+    let deploy = |memory: &str| json!({ "build": sha, "settings": format!("memory = \"{memory}\"\n") });
+    for more in ["none", "257MB"] {
+        let (s, v) = api.send(Method::POST, "/v1/apps/hello/deploys", &admin, deploy(more)).await;
+        assert_eq!(s, StatusCode::BAD_REQUEST);
+        assert!(v["error"].as_str().unwrap().contains("at most \"256MB\""), "{v}");
+    }
+    let (s, v) = api.send(Method::POST, "/v1/apps/hello/deploys", &admin, deploy("256MB")).await;
+    assert_eq!(s, StatusCode::CREATED, "{v}");
+}
+
+#[tokio::test]
 async fn deploy_through_the_api() {
     let (api, admin) = setup(1 << 20).await;
     let bob = api.user(&admin, "bob@example.com").await;

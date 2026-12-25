@@ -95,6 +95,13 @@ impl AppState {
         self
     }
 
+    /// The most any app may use (`RUNTIME_MAX_*`): deploys that ask for more
+    /// are refused.
+    pub fn with_maximums(mut self, maximums: store::settings::Maximums) -> AppState {
+        self.apps = self.apps.with_maximums(maximums);
+        self
+    }
+
     /// Lets pages on these origins (`https://example.com`) send invite
     /// requests from the browser (`API_SITE_ORIGINS`).
     pub fn with_site_origins(mut self, origins: Vec<String>) -> AppState {

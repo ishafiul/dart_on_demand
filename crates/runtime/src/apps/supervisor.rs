@@ -37,6 +37,8 @@ pub struct Supervisor {
     pub startup_timeout: Duration,
     pub stop_grace: Duration,
     /// For apps whose settings don't set their own.
+    /// What no app gets more of, whatever its settings say.
+    pub maximums: store::settings::Maximums,
     pub idle_timeout: Duration,
     /// All app processes together; over it, idle apps stop early.
     pub apps_memory: Option<u64>,
@@ -138,12 +140,7 @@ impl Supervisor {
         }
         let cold = procs.copies[0].is_none();
         if cold {
-            // May download a build: keep it off the async worker threads.
-            let (catalog, name) = (self.catalog.clone(), app.name().to_string());
-            let loaded = tokio::task::spawn_blocking(move || catalog.load(&name))
-                .await
-                .unwrap_or_else(|e| Err(format!("catalog: {e}")));
-            let spec = match loaded {
+            let spec = match self.load(app).await {
                 Ok(Some(s)) => s,
                 Ok(None) => return Ensured::Gone,
                 Err(e) => {
@@ -186,6 +183,19 @@ impl Supervisor {
             0 => format!("a{}", app.id),
             n => format!("a{}n{n}", app.id),
         })
+    }
+
+    /// The live version's spec, its limits held to the operator's maximums;
+    /// None if the app is gone.
+    async fn load(&self, app: &App) -> Result<Option<AppSpec>, String> {
+        // May download a build: keep it off the async worker threads.
+        let (catalog, name) = (self.catalog.clone(), app.name().to_string());
+        let loaded = tokio::task::spawn_blocking(move || catalog.load(&name)).await;
+        let mut spec = loaded.unwrap_or_else(|e| Err(format!("catalog: {e}")))?;
+        if let Some(spec) = &mut spec {
+            self.maximums.hold(&mut spec.limits);
+        }
+        Ok(spec)
     }
 
     /// Most copies of `spec`'s app.
@@ -505,10 +515,7 @@ impl Supervisor {
     /// Starts the live version beside the running one, with as many copies as
     /// that has open. None if the app is gone.
     async fn start_beside(&self, app: &App, procs: &Procs, registry: &Registry) -> Result<Option<Vec<Running>>, String> {
-        // May download a build: keep it off the async worker threads.
-        let (catalog, name) = (self.catalog.clone(), app.name().to_string());
-        let loaded = tokio::task::spawn_blocking(move || catalog.load(&name)).await;
-        let Some(spec) = loaded.unwrap_or_else(|e| Err(format!("catalog: {e}")))? else { return Ok(None) };
+        let Some(spec) = self.load(app).await? else { return Ok(None) };
         let open = procs.running().filter(|r| r.instance.is_open()).count();
         let copies = open.clamp(1, self.max_copies_for(&spec).max(1));
         let need = app.last_rss.load(Ordering::Relaxed) * copies as u64;

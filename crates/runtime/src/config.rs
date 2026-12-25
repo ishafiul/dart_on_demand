@@ -99,6 +99,8 @@ pub struct Config {
     pub cgroup_root: Option<PathBuf>,
     /// Limits for apps whose `<name>.toml` doesn't set them.
     pub default_limits: Limits,
+    /// `RUNTIME_MAX_*`: the most any app gets, whatever its settings say.
+    pub maximums: store::settings::Maximums,
 }
 
 impl Config {
@@ -361,6 +363,7 @@ impl Config {
             seccomp: env_bool("RUNTIME_SECCOMP", true)?,
             cgroup_root: std::env::var_os("RUNTIME_CGROUP").map(PathBuf::from),
             default_limits,
+            maximums: store::settings::Maximums::from_env()?,
         })
     }
 }

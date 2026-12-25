@@ -36,6 +36,7 @@ Every setting is an environment variable. On a server installed with `install.sh
 | `RUNTIME_CPU` | none; e.g. `0.5` cores (Linux cgroups) |
 | `RUNTIME_OPEN_FILES` | 4096 |
 | `RUNTIME_PROCESSES` | 512 processes + threads (Linux cgroups) |
+| `RUNTIME_MAX_MEMORY`, `RUNTIME_MAX_CPU`, `RUNTIME_MAX_OPEN_FILES`, `RUNTIME_MAX_PROCESSES` | none: the most any app gets, whatever its `app.toml` says, like `2GB`, `1.5`, `8192`, `1024` (see [Maximums](isolation.md#maximums)) |
 | `RUNTIME_NETWORK` | `true`: apps may connect out |
 | `RUNTIME_SUBPROCESS` | `false`: apps may not run other programs |
 | `RUNTIME_CGROUP` | Linux: the cgroup v2 directory to manage; default: the runtime's own |
