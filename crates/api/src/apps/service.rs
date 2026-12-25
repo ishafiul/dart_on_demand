@@ -162,9 +162,10 @@ impl AppService {
         blocking(move || b.current(&n)).await
     }
 
-    /// Where `name` is reached, if the service knows its address pattern.
-    fn url_of(&self, name: &str) -> Option<String> {
-        self.site.app_url().map(|u| u.for_app(name).url)
+    /// Where `name` is reached: its main domain if it has one, if the service knows its address pattern.
+    fn url_of(&self, name: &str, live: Option<&Manifest>) -> Option<String> {
+        let main = live.map(|m| m.main_domain.as_str()).filter(|d| !d.is_empty());
+        self.site.app_url().map(|u| main.map_or_else(|| u.for_app(name), |d| u.for_domain(d)).url)
     }
 
     /// Gives `team` the apps in the bucket that no team owns yet (deployed
@@ -202,8 +203,9 @@ impl AppService {
         let mut out = Vec::with_capacity(apps.len());
         for a in apps {
             let team = teams::repo::by_id(&self.db, a.team_id).await?.map(|t| t.name).unwrap_or_default();
-            let live = self.current(&a.name).await?.map(|m| VersionDto::of(&m, true));
-            let url = self.url_of(&a.name);
+            let live = self.current(&a.name).await?;
+            let url = self.url_of(&a.name, live.as_ref());
+            let live = live.map(|m| VersionDto::of(&m, true));
             out.push(AppDto { name: a.name, label: a.label, team, live, url, runtime: None });
         }
         Ok(out)
@@ -211,8 +213,9 @@ impl AppService {
 
     pub async fn get(&self, me: &AuthUser, name: &str) -> ApiResult<AppDto> {
         let (a, t) = self.access(me, name).await?;
-        let live = self.current(&a.name).await?.map(|m| VersionDto::of(&m, true));
-        let url = self.url_of(&a.name);
+        let live = self.current(&a.name).await?;
+        let url = self.url_of(&a.name, live.as_ref());
+        let live = live.map(|m| VersionDto::of(&m, true));
         Ok(AppDto { name: a.name, label: a.label, team: t.name, live, url, runtime: None })
     }
 
@@ -505,7 +508,7 @@ impl AppService {
         };
         audit::record(&self.db, Event { user_id: Some(me.id()), team_id: Some(team.id), app: Some(name), action: "deploy", detail })
             .await?;
-        let url = self.url_of(name);
+        let url = self.url_of(name, Some(&d.manifest));
         Ok(DeployResult { app: name.into(), label, team: team.name, version: d.manifest.version, previous, created: new.is_some(), url })
     }
 

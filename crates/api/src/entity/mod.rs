@@ -2,6 +2,7 @@
 //! [`crate::db::migration`]; keep the two in step.
 
 pub mod app;
+pub mod app_domain;
 pub mod app_key;
 pub mod app_minute;
 pub mod app_output;

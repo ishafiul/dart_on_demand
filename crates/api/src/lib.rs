@@ -4,6 +4,7 @@
 //! service (rules and permissions) and repo (database).
 
 pub mod app;
+pub mod app_domains;
 pub mod apps;
 pub mod audit;
 pub mod auth;

@@ -125,6 +125,7 @@ async fn delete_version(
 async fn delete_app(me: AuthUser, State(s): State<AppState>, Path(name): Path<String>) -> ApiResult<StatusCode> {
     me.require(Scope::AppsDeploy)?;
     s.apps.delete(&me, &name).await?;
+    s.app_domains.deleted().await;
     Ok(StatusCode::NO_CONTENT)
 }
 

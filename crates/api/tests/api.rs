@@ -16,6 +16,9 @@ use api::users::model::CreateUser;
 use store::blob::{BlobStore, FsStore};
 use store::bucket::Bucket;
 
+#[path = "support/dns.rs"]
+mod fake_dns;
+
 struct Api {
     router: Router,
     bucket: Bucket,
@@ -972,6 +975,74 @@ async fn data_outlives_going_offline_until_it_is_deleted() {
     assert!(api.bucket.erased(&shop).unwrap(), "nodes delete their copies");
     // And it can come back
     assert_eq!(api.send(Method::POST, "/v1/apps/shop/rollback", &bob, json!({})).await.0, StatusCode::OK);
+}
+
+#[tokio::test]
+async fn a_domain_goes_to_the_app_whose_code_is_in_dns() {
+    let dir = tempfile::tempdir().unwrap();
+    let store: Arc<dyn BlobStore> = Arc::new(FsStore::open(&dir.path().join("bucket")).unwrap());
+    let bucket = Bucket::new(store);
+    let records = Arc::new(std::sync::Mutex::new(Vec::new()));
+    let dns = api::app_domains::txt::Resolver::at(fake_dns::fake(records.clone(), false).await);
+    let db = api::db::open("sqlite::memory:").await.unwrap();
+    let master = api::secrets::crypto::MasterKey::from_hex(&"5e".repeat(32)).unwrap();
+    let mut state = AppState::new(db, bucket.clone(), master, dir.path().to_path_buf(), 1 << 20, "http://deploy.test", store::url::AppUrls::parse("https://{app}.apps.test").ok());
+    state.app_domains = state.app_domains.clone().with_dns(dns);
+    let admin = first_admin(&state).await;
+    let domains = state.domains.clone();
+    let api = Api { tokens: state.tokens.clone(), apps: state.apps.clone(), router: api::app::router(state), bucket, _dir: dir };
+    let (bob, eve) = (api.user(&admin, "bob@example.com").await, api.user(&admin, "eve@example.com").await);
+    let mut ids = Vec::new();
+    for (team, who) in [("bob", &bob), ("eve", &eve)] {
+        let (data, sha) = snapshot(team);
+        api.upload(team, who, &sha, &data).await;
+        ids.push(app_id(&api.send(Method::POST, "/v1/apps/shop/deploys", who, json!({ "build": sha })).await.1));
+    }
+    let add = |who: &str, d: &str| { let (api, who, d) = (&api, who.to_string(), d.to_string()); async move { api.send(Method::POST, "/v1/apps/shop/domains", &who, json!({ "domain": d })).await } };
+    let check = |who: &str| { let (api, who) = (&api, who.to_string()); async move { api.send(Method::POST, "/v1/apps/shop/domains/www.shop.com/check", &who, json!({})).await } };
+    let live = |n: usize| api.bucket.current(&ids[n]).unwrap().unwrap();
+    // Given names an app can't have
+    for bad in ["localhost", "deploy.test", "apps.test", "other.apps.test", "https://x.com", ""] {
+        assert_eq!(add(&bob, bad).await.0, StatusCode::BAD_REQUEST, "{bad}");
+    }
+    // Given two teams that want the same domain
+    let (s, bobs) = add(&bob, "WWW.shop.com.").await;
+    assert_eq!((s, bobs["domain"].as_str(), bobs["checked"].as_bool()), (StatusCode::CREATED, Some("www.shop.com"), Some(false)), "{bobs}");
+    assert_eq!(bobs["records"][0]["name"], "_dod.www.shop.com");
+    assert_eq!(bobs["records"][1], json!({ "kind": "CNAME", "name": "www.shop.com", "value": format!("{}.apps.test", ids[0]) }));
+    let eves = add(&eve, "www.shop.com").await.1;
+    let code = |d: &Value| ("_dod.www.shop.com".to_string(), d["records"][0]["value"].as_str().unwrap().to_string());
+    assert_ne!(code(&bobs), code(&eves));
+    // When there's no record, or only the other team's, then it isn't theirs
+    assert!(check(&bob).await.1["error"].as_str().unwrap().contains("there is none yet"));
+    records.lock().unwrap().push(code(&bobs));
+    let (s, e) = check(&eve).await;
+    assert_eq!(s, StatusCode::BAD_REQUEST, "{e}");
+    assert!(!domains.allows_certificate("www.shop.com").await.unwrap(), "no certificate before a check");
+    assert!(live(0).domains.is_empty());
+    assert_eq!(api.send(Method::PUT, "/v1/apps/shop/main-domain", &bob, json!({ "domain": "www.shop.com" })).await.0, StatusCode::CONFLICT);
+    // When the owner's record is there, then the domain is their app's
+    let (s, d) = check(&bob).await;
+    assert_eq!((s, d["checked"].as_bool()), (StatusCode::OK, Some(true)), "{d}");
+    assert_eq!(live(0).domains, ["www.shop.com"]);
+    assert!(domains.allows_certificate("www.shop.com").await.unwrap());
+    // And as its main address, it's the one the console shows
+    let (s, l) = api.send(Method::PUT, "/v1/apps/shop/main-domain", &bob, json!({ "domain": "www.shop.com" })).await;
+    assert_eq!((s, l[0]["main"].as_bool()), (StatusCode::OK, Some(true)), "{l}");
+    assert_eq!(api.get("/v1/apps/shop", &bob).await.1["url"], "https://www.shop.com");
+    // When another team's code is there too, then it stays with the first
+    records.lock().unwrap().push(code(&eves));
+    assert_eq!(check(&eve).await.0, StatusCode::CONFLICT);
+    // When the first code is gone, then the domain has a new owner
+    records.lock().unwrap().remove(0);
+    assert_eq!(check(&eve).await.0, StatusCode::OK);
+    assert_eq!((live(0).domains.len(), live(0).main_domain.as_str()), (0, ""));
+    assert_eq!(live(1).domains, ["www.shop.com"]);
+    assert_eq!(api.get("/v1/apps/shop/domains", &bob).await.1, json!([]));
+    // When its app is deleted, then nobody has it
+    api.send(Method::DELETE, "/v1/apps/shop/live", &eve, json!({})).await;
+    assert_eq!(api.send(Method::DELETE, "/v1/apps/shop", &eve, json!({})).await.0, StatusCode::NO_CONTENT);
+    assert!(!domains.allows_certificate("www.shop.com").await.unwrap());
 }
 
 #[tokio::test]

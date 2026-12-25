@@ -3,7 +3,7 @@ use std::path::PathBuf;
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
 
-use sea_orm::DatabaseConnection;
+use sea_orm::{ColumnTrait, DatabaseConnection, EntityTrait, QueryFilter, QueryOrder};
 use store::url::AppUrls;
 
 use super::caddy::{caddyfile, Caddy, Plan};
@@ -11,6 +11,7 @@ use super::model::{DomainsDto, HttpsStatus, UpdateDomains};
 use crate::settings as repo;
 use crate::audit::{self, Event};
 use crate::auth::AuthUser;
+use crate::entity::app_domain;
 use crate::error::{blocking, ApiError, ApiResult};
 use crate::site::Site;
 
@@ -158,6 +159,31 @@ impl DomainService {
         self.cfg.caddy_admin.is_some()
     }
 
+    /// The server's public IP, if it's known.
+    pub fn public_ip(&self) -> Option<String> {
+        self.cfg.public_ip.clone()
+    }
+
+    /// Whether `domain` is for the console or for apps by their id, so no app
+    /// can have it as its own.
+    pub async fn is_ours(&self, domain: &str) -> ApiResult<bool> {
+        let s = self.saved().await?;
+        let public = self.site.public_url();
+        let console = public.split("://").last().unwrap_or_default().split([':', '/']).next().unwrap_or_default().to_string();
+        let under = |parent: &str| domain == parent || domain.ends_with(&format!(".{parent}"));
+        let apps = [self.site.app_url(), self.cfg.app_url.clone()].into_iter().flatten().map(|u| u.for_app("app").host);
+        Ok(s.console.as_deref() == Some(domain)
+            || console == domain
+            || s.apps.as_deref().is_some_and(under)
+            || apps.into_iter().any(|h| h.strip_prefix("app.").is_some_and(under)))
+    }
+
+    /// The domains that apps have as their own.
+    async fn own_domains(&self) -> ApiResult<Vec<String>> {
+        let has = app_domain::Entity::find().filter(app_domain::Column::Checked.eq(true)).order_by_asc(app_domain::Column::Domain);
+        Ok(has.all(&self.db).await?.into_iter().map(|d| d.domain).collect())
+    }
+
     async fn saved(&self) -> ApiResult<Saved> {
         Ok(Saved {
             console: repo::get(&self.db, CONSOLE).await?,
@@ -180,6 +206,7 @@ impl DomainService {
             console: s.console.clone(),
             console_ready: s.ready,
             apps: s.apps.clone(),
+            own: self.own_domains().await?,
             plain_apps: self.cfg.app_url.as_ref().and_then(plain_apps),
             email: s.email.clone(),
             local_certs: self.cfg.local_certs,
@@ -265,6 +292,12 @@ impl DomainService {
                 )));
             }
         }
+        // Caddy can't have a name twice.
+        if let Some(c) = &console {
+            if self.own_domains().await?.contains(c) {
+                return Err(ApiError::Conflict(format!("an app has {c} as its own domain: take it from the app first")));
+            }
+        }
         let before = self.saved().await?;
         if console != before.console {
             if let Some(c) = &console {
@@ -300,7 +333,7 @@ impl DomainService {
     /// Asks `http://<host>/.well-known/dod-check/<token>`, which only this
     /// server answers with the token: `host` points here. `shown` names it
     /// in errors (`*.example.com`).
-    async fn reaches_here(&self, shown: &str, host: &str) -> ApiResult<()> {
+    pub(crate) async fn reaches_here(&self, shown: &str, host: &str) -> ApiResult<()> {
         let token = random_hex(16);
         {
             let mut checks = self.checks.lock().unwrap();
@@ -354,11 +387,15 @@ impl DomainService {
     }
 
     /// Caddy asks before getting a certificate: yes for the console's
-    /// domain and for `<app>.<apps domain>` of an app that exists.
+    /// domain, for `<app>.<apps domain>` of an app that exists, and for the
+    /// checked domains of apps.
     pub async fn allows_certificate(&self, domain: &str) -> ApiResult<bool> {
         let d = domain.trim_end_matches('.').to_lowercase();
         let s = self.saved().await?;
         if s.console.as_deref() == Some(d.as_str()) {
+            return Ok(true);
+        }
+        if self.own_domains().await?.contains(&d) {
             return Ok(true);
         }
         let Some(apps) = &s.apps else { return Ok(false) };
