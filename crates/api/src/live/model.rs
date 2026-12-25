@@ -252,6 +252,9 @@ pub struct AppReport {
     pub requests: u64,
     pub starts: u64,
     pub crashes: u64,
+    /// Set while it keeps crashing; none from older nodes.
+    #[serde(default)]
+    pub crashing: Option<Crashing>,
     /// Stopped before the idle timeout to free memory for other apps.
     #[serde(default)]
     pub early_stops: u64,
@@ -272,6 +275,17 @@ pub struct AppReport {
     /// Its durable objects' WebSockets the node holds, per binding.
     #[serde(default)]
     pub object_sockets: std::collections::BTreeMap<String, u64>,
+}
+
+/// An app that crashed, or didn't start, more than twice in a row. It starts
+/// again later each time.
+#[derive(Deserialize, Serialize, ToSchema, Clone, Debug, PartialEq)]
+pub struct Crashing {
+    pub in_a_row: u32,
+    /// The last one's reason.
+    pub why: String,
+    /// Until it may start again; 0: it runs, or the next request starts it.
+    pub wait_secs: u64,
 }
 
 /// One finished request: Cloudflare-style request fields. Headers come only
@@ -351,6 +365,8 @@ pub struct AppLive {
     pub requests: u64,
     pub starts: u64,
     pub crashes: u64,
+    /// Set while it keeps crashing on a node: the one with the most.
+    pub crashing: Option<Crashing>,
     /// Stopped before the idle timeout to free memory for other apps.
     pub early_stops: u64,
     /// The newest report.

@@ -457,6 +457,7 @@ impl LiveService {
             requests: fresh.iter().map(|(_, seen)| seen.app.requests).sum(),
             starts: fresh.iter().map(|(_, seen)| seen.app.starts).sum(),
             crashes: fresh.iter().map(|(_, seen)| seen.app.crashes).sum(),
+            crashing: fresh.iter().filter_map(|(_, seen)| seen.app.crashing.clone()).max_by_key(|c| c.in_a_row),
             early_stops: fresh.iter().map(|(_, seen)| seen.app.early_stops).sum(),
             reported_at: fresh.iter().map(|(_, seen)| seen.at).max(),
             nodes: fresh

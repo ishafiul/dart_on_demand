@@ -7149,6 +7149,17 @@
             "format": "int64",
             "minimum": 0
           },
+          "crashing": {
+            "oneOf": [
+              {
+                "$ref": "#/components/schemas/Crashing",
+                "description": "Set while it keeps crashing on a node: the one with the most."
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
           "early_stops": {
             "type": "integer",
             "format": "int64",
@@ -7369,6 +7380,17 @@
             "type": "integer",
             "format": "int64",
             "minimum": 0
+          },
+          "crashing": {
+            "oneOf": [
+              {
+                "$ref": "#/components/schemas/Crashing",
+                "description": "Set while it keeps crashing; none from older nodes."
+              },
+              {
+                "type": "null"
+              }
+            ]
           },
           "early_stops": {
             "type": "integer",
@@ -7905,6 +7927,32 @@
           },
           "name": {
             "type": "string"
+          }
+        }
+      },
+      "Crashing": {
+        "type": "object",
+        "description": "An app that crashed, or didn't start, more than twice in a row. It starts\nagain later each time.",
+        "required": [
+          "in_a_row",
+          "why",
+          "wait_secs"
+        ],
+        "properties": {
+          "in_a_row": {
+            "type": "integer",
+            "format": "int32",
+            "minimum": 0
+          },
+          "wait_secs": {
+            "type": "integer",
+            "format": "int64",
+            "description": "Until it may start again; 0: it runs, or the next request starts it.",
+            "minimum": 0
+          },
+          "why": {
+            "type": "string",
+            "description": "The last one's reason."
           }
         }
       },

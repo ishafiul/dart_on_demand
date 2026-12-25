@@ -11,6 +11,10 @@ export const appReportCopiesMin = 0;
 
 export const appReportCrashesMin = 0;
 
+export const appReportCrashingOneInARowMin = 0;
+
+export const appReportCrashingOneWaitSecsMin = 0;
+
 export const appReportEarlyStopsMin = 0;
 
 export const appReportIdleSecsMin = 0;
@@ -46,6 +50,11 @@ export const AppReport = zod.object({
   "copies": zod.int().min(appReportCopiesMin).optional().describe('Copies running: more than one while one isn\'t enough. CPU and memory\nare of all of them together.'),
   "cpu_percent": zod.number().nullish().describe('Per core: 100 = one full core.'),
   "crashes": zod.int().min(appReportCrashesMin),
+  "crashing": zod.union([zod.object({
+  "in_a_row": zod.int().min(appReportCrashingOneInARowMin),
+  "wait_secs": zod.int().min(appReportCrashingOneWaitSecsMin).describe('Until it may start again; 0: it runs, or the next request starts it.'),
+  "why": zod.string().describe('The last one\'s reason.')
+}).describe('Set while it keeps crashing; none from older nodes.'),zod.null()]).optional(),
   "early_stops": zod.int().min(appReportEarlyStopsMin).optional().describe('Stopped before the idle timeout to free memory for other apps.'),
   "idle_secs": zod.int().min(appReportIdleSecsMin).describe('Since its last request ended.'),
   "idle_timeout_secs": zod.int().min(appReportIdleTimeoutSecsMin).nullish().describe('Its own idle timeout, when running (else the node\'s applies).'),

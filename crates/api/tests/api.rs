@@ -825,7 +825,8 @@ async fn nodes_report_what_runs_and_teams_see_it() {
         "cores": 8, "idle_timeout_secs": 60,
         "apps": [{ "name": "shop", "state": "idle", "version": "abc", "pid": 42, "uptime_secs": 9,
                    "cpu_percent": 1.5, "mem_bytes": 30_000_000, "mem_limit_bytes": 512_000_000,
-                   "in_flight": 0, "idle_secs": 12, "requests": 100, "starts": 1, "crashes": 0 }],
+                   "in_flight": 0, "idle_secs": 12, "requests": 100, "starts": 1, "crashes": 3,
+                   "crashing": { "in_a_row": 3, "why": "exited during startup", "wait_secs": 4 } }],
         "requests": { "shop": [{ "at": 1, "method": "GET", "path": "/a", "status": 200, "micros": 400, "note": "" }] },
         "minutes": [{ "app": "shop", "minute": minute, "requests": 100, "s2xx": 97, "s3xx": 0, "s4xx": 2, "s5xx": 1,
                       "cold_starts": 1, "cpu_micros": 5000, "cpu_samples": 10, "latency": latency,
@@ -840,6 +841,7 @@ async fn nodes_report_what_runs_and_teams_see_it() {
     let (s, live) = api.get("/v1/apps/shop/live", &bob).await;
     assert_eq!(s, StatusCode::OK);
     assert_eq!((live["state"].as_str(), live["stops_in_secs"].as_u64()), (Some("idle"), Some(48)));
+    assert_eq!(live["crashing"], json!({ "in_a_row": 3, "why": "exited during startup", "wait_secs": 4 }));
     assert_eq!(api.get("/v1/apps", &bob).await.1[0]["runtime"]["state"], "idle");
 
     let (s, stats) = api.get("/v1/apps/shop/stats?range=1h", &bob).await;
