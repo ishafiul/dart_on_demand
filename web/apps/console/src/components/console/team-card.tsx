@@ -109,6 +109,13 @@ export function TeamCard({ team }: { team: TeamDto }) {
                 </Link>
               </Button>
             )}
+            {canManage && (
+              <Button asChild variant="outline" size="sm">
+                <Link to="/console/audit-log" search={{ team: team.name }}>
+                  Audit log
+                </Link>
+              </Button>
+            )}
             {canManage && <AddMember team={team.name} />}
             {canManage && <RenameTeam team={team.name} />}
             {canManage && <DeleteTeam team={team.name} />}
