@@ -239,6 +239,78 @@ fn applies_headers_and_redirects_without_starting_the_app() {
 }
 
 #[test]
+fn sends_parts_of_files_and_compressed_ones() {
+    // Given a site with a large file that doesn't compress, a stylesheet that
+    // does, and one a rule keeps as it is
+    let dir = std::env::temp_dir().join(format!("runtime-parts-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&dir);
+    std::fs::create_dir_all(&dir).unwrap();
+    let video: String = (0..60_000).map(|i| format!("{i:05}")).collect();
+    let css = "body { color: red }\n".repeat(500);
+    let rules = "/kept.css\n  ! Content-Encoding\n/site.css\n  Vary: Origin\n";
+    deploy_site(&dir, "tube", &[("a.mp4", &video), ("site.css", &css), ("kept.css", &css), ("_headers", rules)], "", false);
+    let (_node, base) = start(&dir);
+    // As it comes over the wire: ureq unpacks gzip by itself.
+    let get = |path: &str, headers: &[(&str, &str)]| {
+        use std::io::{Read, Write};
+        let mut c = std::net::TcpStream::connect(base.trim_start_matches("http://")).unwrap();
+        let more: String = headers.iter().map(|(n, v)| format!("{n}: {v}\r\n")).collect();
+        write!(c, "GET {path} HTTP/1.1\r\nhost: localhost\r\nx-app: tube\r\nconnection: close\r\n{more}\r\n").unwrap();
+        let mut all = Vec::new();
+        c.read_to_end(&mut all).unwrap();
+        let end = all.windows(4).position(|w| w == b"\r\n\r\n").unwrap();
+        let body = all.split_off(end + 4);
+        let head = String::from_utf8(all).unwrap();
+        let h = |n: &str| {
+            let of = head.lines().filter_map(|l| l.split_once(": ")).filter(|(k, _)| k.eq_ignore_ascii_case(n));
+            of.map(|(_, v)| v).collect::<Vec<_>>().join(", ")
+        };
+        let status: u16 = head.split(' ').nth(1).unwrap().parse().unwrap();
+        (status, h("content-range"), h("etag"), h("content-encoding"), h("vary"), h("accept-ranges"), body)
+    };
+
+    // Then the whole file comes in one piece, and says parts are possible
+    let (status, range, etag, _, vary, accepts, body) = get("/a.mp4", &[]);
+    assert_eq!((status, range.as_str(), accepts.as_str(), vary.as_str()), (200, "", "bytes", ""));
+    assert!(body == video.as_bytes());
+
+    // Parts: small, large, to the end, the last bytes, and none
+    for (range, from, to) in [("bytes=0-1", 0, 2), ("bytes=7-250000", 7, 250_001), ("bytes=299990-", 299_990, 300_000), ("bytes=-5", 299_995, 300_000)] {
+        let (status, got, _, _, _, _, body) = get("/a.mp4", &[("range", range)]);
+        assert_eq!((status, got), (206, format!("bytes {from}-{}/300000", to - 1)), "{range}");
+        assert!(body == video.as_bytes()[from..to], "{range}");
+    }
+    let (status, got, ..) = get("/a.mp4", &[("range", "bytes=300000-")]);
+    assert_eq!((status, got.as_str()), (416, "bytes */300000"));
+    // A download goes on only with the version it began with
+    assert_eq!(get("/a.mp4", &[("range", "bytes=5-"), ("if-range", &etag)]).0, 206);
+    assert_eq!(get("/a.mp4", &[("range", "bytes=5-"), ("if-range", "\"other\"")]).0, 200);
+    assert_eq!(get("/a.mp4", &[("range", "bytes=5-"), ("if-none-match", &etag)]).0, 304);
+    assert_eq!(get("/none", &[("range", "bytes=0-1")]).0, 404);
+
+    // The compressed copy, once the node has made it
+    let t0 = Instant::now();
+    while get("/site.css", &[("accept-encoding", "gzip")]).3 != "gzip" {
+        assert!(t0.elapsed() < Duration::from_secs(10), "never compressed");
+        std::thread::sleep(Duration::from_millis(20));
+    }
+    let (status, _, zipped, _, vary, _, body) = get("/site.css", &[("accept-encoding", "br, gzip")]);
+    assert_eq!((status, vary.as_str()), (200, "Origin, accept-encoding"));
+    assert!(body.len() < css.len() / 10, "{}", body.len());
+    let (_, _, plain, encoding, vary, _, body) = get("/site.css", &[]);
+    assert_eq!((encoding.as_str(), vary.as_str()), ("", "Origin, accept-encoding"));
+    assert!(body == css.as_bytes() && plain != zipped);
+    // Each kind has its own ETag, and a part is of the file itself
+    assert_eq!(get("/site.css", &[("accept-encoding", "gzip"), ("if-none-match", &zipped)]).0, 304);
+    assert_eq!(get("/site.css", &[("accept-encoding", "gzip"), ("if-none-match", &plain)]).0, 200);
+    let (status, _, _, encoding, _, _, body) = get("/site.css", &[("accept-encoding", "gzip"), ("range", "bytes=0-3")]);
+    assert_eq!((status, encoding.as_str(), body.as_slice()), (206, "", &b"body"[..]));
+    let kept = get("/kept.css", &[("accept-encoding", "gzip")]);
+    assert_eq!((kept.3.as_str(), kept.4.as_str(), kept.6.len()), ("", "", css.len()));
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
+#[test]
 fn an_apps_own_domains_reach_it_and_lead_to_the_main_one() {
     // Given a static site with two domains of its own
     let dir = std::env::temp_dir().join(format!("runtime-domains-{}", std::process::id()));

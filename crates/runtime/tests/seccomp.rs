@@ -111,6 +111,7 @@ async fn the_sandbox_program_never_sees_the_apps_variables() {
         idle_timeout: None,
         max_copies: None,
         max_in_flight: None,
+        request_timeout: None,
         kv: vec![],
         objects: vec![],
         queues: vec![],

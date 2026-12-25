@@ -26,7 +26,7 @@ Every setting is an environment variable. On a server installed with `install.sh
 | `RUNTIME_APPS_PRIVATE_ALLOW` | none: with that `off`, what apps may reach all the same, like `10.0.0.5,shop-k3f9x2=10.0.0.6:5432` |
 | `RUNTIME_APPS_MEMORY` | `75%` of the machine's memory; or a size like `6GB`, or `none`: how much all apps together may use. Over it, idle apps stop before their timeout, the least recently used first |
 | `RUNTIME_STARTUP_TIMEOUT` | 10 s |
-| `RUNTIME_REQUEST_TIMEOUT` | 30 s |
+| `RUNTIME_REQUEST_TIMEOUT` | 30 s: how long an app may take to start its answer; an app can set its own `request_timeout` (see [Slow requests](isolation.md#slow-requests)) |
 | `RUNTIME_STOP_GRACE` | 5 s (SIGTERM, then SIGKILL) |
 | `RUNTIME_STATS_INTERVAL` | 5 s |
 | `RUNTIME_METRICS_LISTEN` | none: an address for Prometheus, like `127.0.0.1:9464` (see [Metrics](metrics.md)) |

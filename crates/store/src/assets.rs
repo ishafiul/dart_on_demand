@@ -191,6 +191,59 @@ pub fn unpack_with(bundle: &Path, dest: &Path, caps: &Caps) -> Result<Packed, St
     Ok(Packed { files, bytes })
 }
 
+/// Smaller files aren't compressed: they fit in a packet or two anyway.
+const COMPRESS_FROM: u64 = 1024;
+
+/// Whether a file with this content type gets smaller: images, video and
+/// archives are compressed already.
+pub fn compressible(content_type: &str) -> bool {
+    content_type.starts_with("text/")
+        || matches!(
+            content_type,
+            "application/json" | "application/manifest+json" | "application/xml" | "application/yaml" | "application/wasm"
+                | "image/svg+xml" | "font/ttf" | "font/otf"
+        )
+}
+
+/// What [`compress`] did.
+#[derive(Debug, PartialEq, Eq)]
+pub struct Compressed {
+    pub files: usize,
+    /// Their bytes before and after.
+    pub from: u64,
+    pub to: u64,
+}
+
+/// Makes a gzip copy of each file in `dir` that gets at least a tenth
+/// smaller, at the same path in `dest`, which must not exist yet.
+pub fn compress(dir: &Path, dest: &Path) -> Result<Compressed, String> {
+    std::fs::create_dir(dest).map_err(|e| format!("{}: {e}", dest.display()))?;
+    let mut done = Compressed { files: 0, from: 0, to: 0 };
+    for (path, file) in list(dir)? {
+        let fail = |e: std::io::Error| format!("{}: {e}", file.display());
+        let from = file.metadata().map_err(fail)?.len();
+        if from < COMPRESS_FROM || !compressible(content_type(&path)) || crate::rules::is_rules_file(&path) {
+            continue;
+        }
+        let to = dest.join(&path);
+        if let Some(parent) = to.parent() {
+            std::fs::create_dir_all(parent).map_err(|e| format!("{}: {e}", parent.display()))?;
+        }
+        let mut src = File::open(&file).map_err(fail)?;
+        let out = File::create(&to).map_err(|e| format!("{}: {e}", to.display()))?;
+        let mut gz = flate2::write::GzEncoder::new(BufWriter::new(out), flate2::Compression::new(6));
+        std::io::copy(&mut src, &mut gz).map_err(fail)?;
+        gz.finish().and_then(|mut w| w.flush()).map_err(|e| format!("{}: {e}", to.display()))?;
+        let size = to.metadata().map_err(|e| format!("{}: {e}", to.display()))?.len();
+        if size > from / 10 * 9 {
+            std::fs::remove_file(&to).map_err(|e| format!("{}: {e}", to.display()))?;
+            continue;
+        }
+        done = Compressed { files: done.files + 1, from: done.from + from, to: done.to + size };
+    }
+    Ok(done)
+}
+
 /// The `content-type` for a file, by its extension.
 pub fn content_type(path: &str) -> &'static str {
     let ext = path.rsplit_once('.').map(|(_, e)| e.to_ascii_lowercase()).unwrap_or_default();
@@ -268,6 +321,32 @@ mod tests {
         assert!(out.join(".well-known/security.txt").is_file());
         assert!(!out.join(".DS_Store").exists() && !out.join(".git").exists());
         assert!(unpack(&a, &out).is_err(), "the folder exists already");
+        std::fs::remove_dir_all(root).unwrap();
+    }
+
+    #[test]
+    fn compresses_what_gets_smaller() {
+        let root = dir("gz");
+        let site = root.join("public");
+        let long = "body { color: red }\n".repeat(200);
+        write(&site, "css/site.css", &long);
+        write(&site, "small.css", "body{}");
+        write(&site, "photo.png", &long);
+        write(&site, "_headers", &long);
+        // Text by its name, but it doesn't get smaller.
+        let mut noise = vec![0u8; 4096];
+        getrandom::fill(&mut noise).unwrap();
+        std::fs::write(site.join("noise.txt"), noise).unwrap();
+
+        let out = root.join("gz");
+        let done = compress(&site, &out).unwrap();
+        assert_eq!((done.files, done.from), (1, long.len() as u64));
+        let mut text = String::new();
+        flate2::read::GzDecoder::new(File::open(out.join("css/site.css")).unwrap()).read_to_string(&mut text).unwrap();
+        assert_eq!(text, long);
+        for not in ["small.css", "photo.png", "_headers", "noise.txt"] {
+            assert!(!out.join(not).exists(), "{not}");
+        }
         std::fs::remove_dir_all(root).unwrap();
     }
 

@@ -520,6 +520,7 @@ impl Supervisor {
         let mut finishing = Vec::new();
         for process in old {
             let i = &process.instance;
+            let time = self.finish_time(&i.spec);
             i.close();
             if i.in_flight() > 0 {
                 let what = format!("{} requests and {} cron jobs or queue batches", i.requests(), i.crons());
@@ -528,7 +529,7 @@ impl Supervisor {
             finishing.push(Finishing {
                 app: app.clone(),
                 process,
-                until: Instant::now() + self.drain_timeout,
+                until: Instant::now() + time,
                 why: format!("replaced by version {version}"),
             });
         }
@@ -559,6 +560,12 @@ impl Supervisor {
         Ok(Some(new))
     }
 
+    /// How long requests of a version that was replaced get to finish: the
+    /// node's time, or the app's own when that is longer.
+    pub fn finish_time(&self, spec: &crate::catalog::AppSpec) -> Duration {
+        spec.request_timeout.unwrap_or_default().max(self.drain_timeout)
+    }
+
     /// Stops processes of replaced versions whose work is done or out of time,
     /// or all of them.
     async fn stop_finished(&self, all: bool) {
@@ -566,7 +573,8 @@ impl Supervisor {
         join_all(done.into_iter().map(|f| async move {
             let left = f.process.instance.in_flight();
             if left > 0 {
-                log(Event::Warn, f.app.name(), format!("{left} requests still running after {:?}, stopping anyway", self.drain_timeout));
+                let time = self.finish_time(&f.process.instance.spec);
+                log(Event::Warn, f.app.name(), format!("{left} requests still running after {time:?}, stopping anyway"));
             }
             self.stop(&f.app, f.process, &f.why).await;
         }))

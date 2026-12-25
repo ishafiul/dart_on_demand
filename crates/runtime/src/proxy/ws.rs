@@ -18,7 +18,7 @@
 use std::sync::Arc;
 
 use bytes::Bytes;
-use http_body_util::{BodyExt, Full, Limited};
+use http_body_util::{BodyExt, Limited};
 use hyper::body::Incoming;
 use hyper::{Request, Response, StatusCode};
 use hyper_util::rt::TokioIo;
@@ -26,7 +26,7 @@ use percent_encoding::percent_decode_str;
 use tokio::net::TcpStream;
 use tokio_tungstenite::tungstenite::handshake::derive_accept_key;
 
-use super::body::{text, InFlight};
+use super::body::{text, InFlight, Own};
 use super::conn::ConnCtx;
 use super::handler::{enter, failed, limited, not_found, Fail};
 use super::reqlog::ReqLog;
@@ -51,7 +51,7 @@ pub fn is_websocket<B>(req: &Request<B>) -> bool {
 /// Headers that describe the handshake itself, copied to the client's 101.
 const HANDSHAKE: &[&str] = &["upgrade", "connection", "sec-websocket-accept", "sec-websocket-protocol", "sec-websocket-extensions"];
 
-pub async fn handle(node: &Arc<Node>, ctx: &ConnCtx, mut req: Request<Incoming>, rl: &mut ReqLog) -> Result<(String, Response<Full<Bytes>>), Fail> {
+pub async fn handle(node: &Arc<Node>, ctx: &ConnCtx, mut req: Request<Incoming>, rl: &mut ReqLog) -> Result<(String, Response<Own>), Fail> {
     let Some(name) = app_name(&req, || node.is_local(), |h| node.apps.catalog.by_domain(h)) else {
         return Err(("-".into(), text(StatusCode::BAD_REQUEST, "no app selected\n")));
     };
@@ -79,7 +79,8 @@ pub async fn handle(node: &Arc<Node>, ctx: &ConnCtx, mut req: Request<Incoming>,
 
     let (instance, _cold, _) = enter(node, &app, false, rl).await?;
     let in_flight = InFlight(app.clone(), instance.clone());
-    let sent = tokio::time::timeout(node.cfg.request_timeout, send(&instance.pool.target, req)).await;
+    let limit = rl.rules.request_timeout.unwrap_or(node.cfg.request_timeout);
+    let sent = tokio::time::timeout(limit, send(&instance.pool.target, req)).await;
     let mut resp = match sent {
         Ok(Ok(r)) => r,
         Ok(Err(e)) => return Err((name, failed(node, app.name(), "didn't answer", &e.to_string(), rl))),
@@ -107,7 +108,7 @@ pub async fn handle(node: &Arc<Node>, ctx: &ConnCtx, mut req: Request<Incoming>,
             counted.socket(&at, false);
             log(Event::Info, &label, "websocket closed");
         });
-        return Ok((name, out.body(Full::new(Bytes::new())).unwrap()));
+        return Ok((name, out.body(Own::empty()).unwrap()));
     }
 
     // 2. The app hands the socket to a durable object.
@@ -116,7 +117,7 @@ pub async fn handle(node: &Arc<Node>, ctx: &ConnCtx, mut req: Request<Incoming>,
         // A refusal (404, 401, ...): passed on as it is.
         let (parts, body) = resp.into_parts();
         let body = Limited::new(body, 1 << 20).collect().await.map(|b| b.to_bytes()).unwrap_or_default();
-        return Ok((name, Response::from_parts(parts, Full::new(body))));
+        return Ok((name, Response::from_parts(parts, Own::from(body))));
     };
     let get = |n: &str| resp.headers().get(n).and_then(|v| v.to_str().ok()).map(str::to_string);
     let app_protocol = get("sec-websocket-protocol");
@@ -149,7 +150,7 @@ pub async fn handle(node: &Arc<Node>, ctx: &ConnCtx, mut req: Request<Incoming>,
     let sid = r.header("x-dod-ws-id").map(str::to_string);
     let (Some(sid), 200) = (sid, r.status) else {
         // The object refused (or couldn't be reached): its answer goes back.
-        return Ok((name, crate::platform::objects::respond(r)));
+        return Ok((name, crate::platform::objects::respond(r).map(Own::from)));
     };
     let owner = r.header("x-dod-ws-node").unwrap_or_default().to_string();
     let addr = r.header("x-dod-ws-addr").map(str::to_string);
@@ -179,7 +180,7 @@ pub async fn handle(node: &Arc<Node>, ctx: &ConnCtx, mut req: Request<Incoming>,
     if let Some(p) = protocol {
         out = out.header("sec-websocket-protocol", p);
     }
-    Ok((name, out.body(Full::new(Bytes::new())).unwrap()))
+    Ok((name, out.body(Own::empty()).unwrap()))
 }
 
 /// The subprotocols the client offered (`Sec-WebSocket-Protocol`, which may

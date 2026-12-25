@@ -51,6 +51,9 @@ pub struct AppSpec {
     /// Most requests one copy works on at once (settings `max_in_flight`);
     /// None: the node's.
     pub max_in_flight: Option<usize>,
+    /// How long its answer may take to start (settings `request_timeout`);
+    /// None: the node's.
+    pub request_timeout: Option<std::time::Duration>,
     /// Its main address, when that is a domain of its own.
     pub main_domain: Option<String>,
     /// Its `[[kv]]` bindings.
@@ -82,6 +85,14 @@ pub struct Files {
     pub dir: PathBuf,
     /// Its `_headers` and `_redirects`.
     pub rules: Arc<store::rules::Rules>,
+}
+
+impl Files {
+    /// Where gzip copies of its files are, once they're made: the same paths,
+    /// only the files that got smaller.
+    pub fn gzipped(&self) -> PathBuf {
+        self.dir.with_extension("gz")
+    }
 }
 
 /// What the catalog currently says about an app, without loading it.

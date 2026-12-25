@@ -31,6 +31,18 @@ myapp/
 
 Each response has a `Content-Type` from the file's extension and an `ETag`, so a browser that has the file gets a quick `304 Not Modified`. `Cache-Control: public, max-age=0, must-revalidate` makes browsers check every time, which the ETag keeps cheap; a deploy shows up at once. A [`_headers`](#headers) file changes any of these.
 
+### Compression
+
+The node makes a gzip copy of each file that gets smaller (text, scripts, JSON, SVG, WebAssembly; from 1 KB) when it unpacks a deploy, and sends it to every browser that takes gzip. There is nothing to set up. A few seconds after a big deploy, until the copies are made, files go out as they are. The compressed answer has its own `ETag` and `Vary: accept-encoding`, so caches keep both apart.
+
+To send a file as it is, or when it's compressed already, name `Content-Encoding` in a [`_headers`](#headers) rule: `! Content-Encoding`, or `Content-Encoding: br` for a file you compressed with Brotli yourself.
+
+What your Dart app answers isn't compressed by the node.
+
+### Parts of a file
+
+A request with a `Range` header gets only that part (`206 Partial Content`). Safari needs this to play video, other browsers use it to skip ahead, and downloads can go on where they broke off. With `If-Range`, a part comes only while the file's version is still the same; after a deploy the whole new file does. Asked for several parts at once, the node sends the whole file. Parts are never compressed.
+
 ## What goes in
 
 - Regular files only. A link (symlink) stops the deploy: copy the file in.
@@ -126,4 +138,4 @@ API reference pages load their scripts from a CDN, so they work as they are. Ser
 
 ## Where they're kept
 
-The bucket keeps each bundle once by hash in `assets/<sha256>.tar`, next to the builds. A node downloads the bundle of every live version when it's deployed, checks its hash, and unpacks it into `<RUNTIME_CACHE>/assets/<sha256>/`. Bundles that are no longer live are removed from the cache after a week, like builds.
+The bucket keeps each bundle once by hash in `assets/<sha256>.tar`, next to the builds. A node downloads the bundle of every live version when it's deployed, checks its hash, and unpacks it into `<RUNTIME_CACHE>/assets/<sha256>/`, with the gzip copies in `<sha256>.gz/` next to it. Large files are read from there while they're sent, not into memory. Bundles that are no longer live are removed from the cache after a week, like builds.

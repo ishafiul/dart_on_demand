@@ -466,6 +466,7 @@ mod tests {
             idle_timeout: None,
             max_copies: None,
             max_in_flight: None,
+            request_timeout: None,
             kv: vec![],
             objects: vec![],
             queues: vec![],

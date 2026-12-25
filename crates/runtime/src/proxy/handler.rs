@@ -2,20 +2,24 @@
 #![allow(clippy::result_large_err)] // error responses are the slow path
 
 use std::convert::Infallible;
-use std::sync::atomic::Ordering;
+use std::future::Future;
+use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::Arc;
+use std::time::Duration;
 
 use bytes::Bytes;
-use http_body_util::{BodyExt, Either, Full};
+use http_body_util::Either;
 use hyper::body::Incoming;
 use hyper::{Request, Response, StatusCode};
 use store::settings::lower;
+use tokio::time::Instant;
 
-use super::body::{text, AppBody, Hold, InFlight, Paced, RespBody};
+use super::body::{text, AppBody, Hold, InFlight, Own, RespBody, Served, Upload};
 use super::conn::ConnCtx;
 use super::forward::{forward, FwdErr};
 use super::reqlog::{Measured, ReqLog};
 use super::resolve::{app_name, host_of, valid_name};
+use crate::apps::app::now_ms;
 use crate::apps::supervisor::Ensured;
 use crate::apps::{App, Instance};
 use crate::node::Node;
@@ -74,15 +78,18 @@ pub async fn handle(node: Arc<Node>, ctx: Arc<ConnCtx>, mut req: Request<Incomin
             if let Some(h) = rl.headers.as_mut() {
                 h.response = crate::telemetry::recent::headers(resp.headers());
             }
-            rl.write(&app);
             let rate = bandwidth(&node, &rl);
-            match rate.and_then(|_| ctx.app(&node.apps, &app)) {
+            let counted = rate.is_some() || matches!(resp.body(), Own::File(_));
+            match ctx.app(&node.apps, &app).filter(|_| counted) {
                 Some(app) => {
-                    let (parts, body) = resp.into_parts();
-                    let bytes = body.collect().await.map(|b| b.to_bytes()).unwrap_or_default();
-                    Ok(Response::from_parts(parts, Either::Right(Either::Right(Paced { bytes, app, hold: Hold::new(rate) }))))
+                    rl.response_bytes = 0;
+                    let hold = Hold::new(rate);
+                    Ok(resp.map(|inner| Either::Right(Either::Right(Served { inner, piece: Bytes::new(), app, hold, log: rl }))))
                 }
-                None => Ok(resp.map(Either::Left)),
+                None => {
+                    rl.write(&app);
+                    Ok(resp.map(Either::Left))
+                }
             }
         }
     }
@@ -105,11 +112,11 @@ struct Forwarded {
 
 /// A response the node makes itself (an error, or a static file), and the
 /// app label for its log line.
-pub(super) type Fail = (String, Response<Full<Bytes>>);
+pub(super) type Fail = (String, Response<Own>);
 
 /// The apps are listed only on a node for local use: a server doesn't tell
 /// visitors what else it runs.
-pub(super) fn not_found(node: &Node, name: &str) -> Response<Full<Bytes>> {
+pub(super) fn not_found(node: &Node, name: &str) -> Response<Own> {
     if !node.is_local() {
         return text(StatusCode::NOT_FOUND, format!("app '{name}' not found\n"));
     }
@@ -129,7 +136,7 @@ pub(super) fn not_found(node: &Node, name: &str) -> Response<Full<Bytes>> {
 /// 502 for an app that couldn't answer. Why goes into the request's log
 /// line, for the app's team; the visitor is told only on a node for local
 /// use, since it can hold paths, settings and output of the server.
-pub(super) fn failed(node: &Node, app: &str, what: &str, why: &str, rl: &mut ReqLog) -> Response<Full<Bytes>> {
+pub(super) fn failed(node: &Node, app: &str, what: &str, why: &str, rl: &mut ReqLog) -> Response<Own> {
     rl.note = format!("{what}: {}", why.chars().take(500).collect::<String>());
     let body = match node.is_local() {
         true => format!("app '{app}' {what}: {why}\n"),
@@ -178,8 +185,11 @@ async fn route(node: &Node, ctx: &ConnCtx, req: Request<Incoming>, rl: &mut ReqL
         return Err((name.to_string(), resp));
     }
 
-    let deadline = tokio::time::Instant::now() + node.cfg.request_timeout;
-    let mut req = req;
+    let limit = rl.rules.request_timeout.unwrap_or(node.cfg.request_timeout);
+    let began = Instant::now();
+    let (parts, body) = req.into_parts();
+    let (body, uploaded) = Upload::new(body);
+    let mut req = Request::from_parts(parts, body);
     let mut retried = false;
     loop {
         let (instance, cold, before) = enter(node, &app, retried, rl).await?;
@@ -190,27 +200,27 @@ async fn route(node: &Node, ctx: &ConnCtx, req: Request<Incoming>, rl: &mut ReqL
             rl.cold = true;
         }
 
-        match tokio::time::timeout_at(deadline, forward(ctx, &instance, req)).await {
-            Ok(Ok((resp, conn))) => {
+        match in_time(forward(ctx, &instance, req), began, limit, uploaded.as_deref()).await {
+            Some(Ok((resp, conn))) => {
                 let (parts, body) = resp.into_parts();
                 return Ok(Forwarded { parts, body, conn, instance, in_flight });
             }
             // Could not connect, and the request was not sent: the process may
             // have died. Check it (and restart) once via the supervisor.
-            Ok(Err(FwdErr::Connect(_, r))) if !retried => {
+            Some(Err(FwdErr::Connect(_, r))) if !retried => {
                 drop(in_flight);
                 retried = true;
                 req = *r;
             }
-            Ok(Err(FwdErr::Connect(e, _))) | Ok(Err(FwdErr::Other(e))) => {
+            Some(Err(FwdErr::Connect(e, _))) | Some(Err(FwdErr::Other(e))) => {
                 drop(in_flight);
                 rl.proc = None;
                 return Err((app.name().to_string(), failed(node, app.name(), "didn't answer", &e, rl)));
             }
-            Err(_) => {
+            None => {
                 drop(in_flight);
                 rl.proc = None;
-                rl.note = format!("no response within {:?}", node.cfg.request_timeout);
+                rl.note = format!("no response within {limit:?}");
                 let body = format!("app '{}' timed out\n", app.name());
                 return Err((app.name().to_string(), text(StatusCode::GATEWAY_TIMEOUT, body)));
             }
@@ -218,10 +228,31 @@ async fn route(node: &Node, ctx: &ConnCtx, req: Request<Incoming>, rl: &mut ReqL
     }
 }
 
+/// The longest one request may take to arrive.
+const UPLOAD_MOST: Duration = Duration::from_secs(3600);
+
+/// `answer`, if it comes within `limit` of the request: from when it `began`,
+/// or, with a body, from when the last part of that went on to the app. So a
+/// slow upload has the time it needs, while one that stands still doesn't.
+async fn in_time<T>(answer: impl Future<Output = T>, began: Instant, limit: Duration, uploaded: Option<&AtomicU64>) -> Option<T> {
+    let mut answer = std::pin::pin!(answer);
+    let mut deadline = began + limit;
+    loop {
+        if let Ok(t) = tokio::time::timeout_at(deadline, &mut answer).await {
+            return Some(t);
+        }
+        let since = Duration::from_millis(now_ms().saturating_sub(uploaded?.load(Ordering::Relaxed)));
+        if since >= limit || began.elapsed() >= UPLOAD_MOST {
+            return None;
+        }
+        deadline = Instant::now() + (limit - since);
+    }
+}
+
 /// A redirect to the app's main domain, if it has one and the request came to
 /// another of its addresses. The method and body stay (308). Browsers keep it
 /// for ten minutes only, so another main domain can be picked later.
-fn to_main_domain<B>(node: &Node, name: &str, req: &Request<B>) -> Option<Response<Full<Bytes>>> {
+fn to_main_domain<B>(node: &Node, name: &str, req: &Request<B>) -> Option<Response<Own>> {
     let main = node.apps.catalog.main_domain(name)?;
     if host_of(req)? == main || (node.is_local() && req.headers().contains_key("x-app")) {
         return None;
@@ -238,7 +269,7 @@ fn to_main_domain<B>(node: &Node, name: &str, req: &Request<B>) -> Option<Respon
 
 /// Counts the request against the app's `[rate_limit]`. Some: it's over, and
 /// this is the answer; the app isn't woken.
-pub(super) fn limited(app: &App, rl: &mut ReqLog) -> Option<Response<Full<Bytes>>> {
+pub(super) fn limited(app: &App, rl: &mut ReqLog) -> Option<Response<Own>> {
     let rules = &rl.rules.rate_limit;
     if *rules == Default::default() {
         return None;
@@ -326,5 +357,34 @@ fn measure(rl: &mut ReqLog, app: &Arc<App>, instance: &Instance, before: usize) 
         if let Some(b) = sample(instance.pid) {
             rl.proc = Some(Measured { app: app.clone(), pid: instance.pid, before: b, seq });
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[tokio::test]
+    async fn the_time_limit_starts_when_the_upload_ends() {
+        let ms = Duration::from_millis;
+        let slow = |t| async move { tokio::time::sleep(ms(t)).await };
+        // No body: from the start
+        assert!(in_time(slow(10), Instant::now(), ms(500), None).await.is_some());
+        assert!(in_time(slow(5000), Instant::now(), ms(50), None).await.is_none());
+
+        // A body that keeps coming for longer than the limit, then an answer
+        let at = Arc::new(AtomicU64::new(now_ms()));
+        let sent = at.clone();
+        let upload = async move {
+            for _ in 0..12 {
+                tokio::time::sleep(ms(50)).await;
+                sent.store(now_ms(), Ordering::Relaxed);
+            }
+        };
+        assert!(in_time(upload, Instant::now(), ms(400), Some(&at)).await.is_some());
+        // One that stands still
+        let t0 = Instant::now();
+        assert!(in_time(slow(5000), t0, ms(100), Some(&at)).await.is_none());
+        assert!(t0.elapsed() < ms(2000));
     }
 }
