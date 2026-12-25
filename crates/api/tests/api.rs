@@ -1544,6 +1544,105 @@ async fn new_users_and_new_links_are_emailed() {
     assert_eq!(last.subject, "Set your Dart on Demand password");
 }
 
+/// The next email sent, which may take a moment.
+async fn next_mail(sent: &Arc<std::sync::Mutex<Vec<api::mail::Email>>>) -> api::mail::Email {
+    for _ in 0..200 {
+        if !sent.lock().unwrap().is_empty() {
+            return sent.lock().unwrap().remove(0);
+        }
+        tokio::time::sleep(std::time::Duration::from_millis(10)).await;
+    }
+    panic!("no email came");
+}
+
+/// The code in the link an email has.
+fn code_in(mail: &api::mail::Email) -> String {
+    mail.text.split("code=").nth(1).unwrap().split_whitespace().next().unwrap().to_string()
+}
+
+async fn open(api: &Api, path: &str, body: Value) -> (StatusCode, Value) {
+    api.call(Method::POST, path, None, Body::from(body.to_string()), "application/json").await
+}
+
+#[tokio::test]
+async fn a_forgotten_password_is_reset_by_email() {
+    let (api, admin, sent) = setup_mail(vec![]).await;
+    let (_, created) = api.send(Method::POST, "/v1/users", &admin, json!({ "email": "bob@example.com" })).await;
+    accept(&api, &created, "correct horse battery").await;
+    sent.lock().unwrap().clear();
+    let ask = |email: &'static str| open(&api, "/v1/password-resets", json!({ "email": email }));
+
+    // The same answer with and without an account; only one gets an email.
+    let nobody = ask("nobody@example.com").await;
+    assert_eq!((nobody.0, &nobody), (StatusCode::ACCEPTED, &ask("Bob@Example.com").await));
+    let mail = next_mail(&sent).await;
+    assert_eq!(mail.to, "bob@example.com");
+    let new = "another long password";
+    let link = json!({ "setup_url": format!("/setup?code={}", code_in(&mail)) });
+    assert_eq!(accept(&api, &link, new).await.0, StatusCode::NO_CONTENT);
+    assert_eq!(accept(&api, &link, new).await.0, StatusCode::NOT_FOUND, "once");
+    assert!(sign_in(&api, "bob@example.com", new, None).await.is_ok());
+
+    // Nobody can flood an inbox, whether it has an account or not.
+    for email in ["bob@example.com", "nobody@example.com"] {
+        assert_eq!(ask(email).await.0, StatusCode::ACCEPTED);
+        assert_eq!(ask(email).await.0, StatusCode::ACCEPTED);
+        assert_eq!(ask(email).await.0, StatusCode::TOO_MANY_REQUESTS, "{email}");
+    }
+    let (api, _) = setup(1 << 20).await;
+    let (s, e) = open(&api, "/v1/password-resets", json!({ "email": "bob@example.com" })).await;
+    assert_eq!(s, StatusCode::SERVICE_UNAVAILABLE, "no email: {e}");
+}
+
+#[tokio::test]
+async fn you_change_your_email_address() {
+    let (api, admin, sent) = setup_mail(vec![]).await;
+    let (_, created) = api.send(Method::POST, "/v1/users", &admin, json!({ "email": "bob@example.com" })).await;
+    let pw = "correct horse battery";
+    let bob = accept(&api, &created, pw).await.1.unwrap();
+    let old_link = api.send(Method::POST, "/v1/users/bob@example.com/invite", &admin, json!({})).await.1;
+    sent.lock().unwrap().clear();
+    let change = |email: &'static str, pw: &'static str| {
+        let (api, bob) = (&api, bob.clone());
+        async move { console(api, Method::POST, "/v1/me/email", Some(&bob), true, Some(json!({ "email": email, "password": pw }))).await.0 }
+    };
+    assert_eq!(change("rob@example.com", "wrong").await, StatusCode::BAD_REQUEST);
+    assert_eq!(change("admin@example.com", pw).await, StatusCode::CONFLICT);
+    assert_eq!(change("typo@example.com", pw).await, StatusCode::ACCEPTED);
+    let typo = next_mail(&sent).await;
+    assert_eq!(change("rob@example.com", pw).await, StatusCode::ACCEPTED);
+    let mail = next_mail(&sent).await;
+    assert_eq!(mail.to, "rob@example.com");
+
+    // Nothing changes until the link is opened, and only the last one works.
+    assert!(sign_in(&api, "bob@example.com", pw, None).await.is_ok());
+    let confirm = |code: String| open(&api, "/v1/email-changes", json!({ "code": code }));
+    assert_eq!(confirm(code_in(&typo)).await.0, StatusCode::NOT_FOUND);
+    let (s, v) = confirm(code_in(&mail)).await;
+    assert_eq!((s, v["email"].as_str()), (StatusCode::OK, Some("rob@example.com")));
+    assert_eq!(confirm(code_in(&mail)).await.0, StatusCode::NOT_FOUND);
+    let told = next_mail(&sent).await;
+    assert!(told.to == "bob@example.com" && told.text.contains("rob@example.com"), "{told:?}");
+    assert!(sign_in(&api, "rob@example.com", pw, None).await.is_ok());
+    assert_eq!(sign_in(&api, "bob@example.com", pw, None).await.unwrap_err(), "unauthorized");
+    assert_eq!(accept(&api, &old_link, "a thief's password").await.0, StatusCode::NOT_FOUND, "links to the old inbox end");
+
+    // An admin changes it without a link; others can't.
+    let patch = |token: String, email: &'static str, new: &'static str| {
+        let api = &api;
+        async move { api.patch(&format!("/v1/users/{email}"), &token, json!({ "email": new })).await }
+    };
+    let ci = api.tokens.issue(created["user"]["id"].as_i64().unwrap(), "ci").await.unwrap();
+    assert_eq!(patch(ci, "rob@example.com", "x@example.com").await.0, StatusCode::FORBIDDEN);
+    assert_eq!(patch(admin.clone(), "rob@example.com", "admin@example.com").await.0, StatusCode::CONFLICT);
+    let (s, v) = patch(admin.clone(), "rob@example.com", "Robert@Example.com").await;
+    assert_eq!((s, v["email"].as_str()), (StatusCode::OK, Some("robert@example.com")), "{v}");
+    assert_eq!(next_mail(&sent).await.to, "rob@example.com");
+    let (_, t) = api.send(Method::POST, "/v1/tokens", &admin, json!({ "name": "n", "expires_in_days": 5 })).await;
+    let narrow = t["token"].as_str().unwrap().to_string();
+    assert_eq!(patch(narrow, "admin@example.com", "mine@example.com").await.0, StatusCode::FORBIDDEN, "it could then reset the password");
+}
+
 #[tokio::test]
 async fn invite_requests_go_to_the_admins() {
     // Given a server that sends email, with no API_NOTIFY_EMAIL

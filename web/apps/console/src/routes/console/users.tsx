@@ -1,4 +1,4 @@
-import { useState } from "react"
+import { useId, useState } from "react"
 import { useQueryClient } from "@tanstack/react-query"
 import { createFileRoute, useNavigate } from "@tanstack/react-router"
 import {
@@ -168,8 +168,9 @@ function UserRow({ user, isMe }: { user: Account; isMe: boolean }) {
         <span className="text-muted-foreground">{ago(user.created_at)}</span>
       </TableCell>
       <TableCell className="text-right">
-        <div className="flex justify-end gap-1">
+        <div className="flex flex-wrap justify-end gap-1">
           <NewLink email={user.email} invited={!user.has_password} />
+          <NewAddress email={user.email} />
           {!isMe && user.two_step && <ResetTwoStep email={user.email} />}
           {!isMe && <ToggleAdmin user={user} />}
           {!isMe && <RemoveUser user={user} />}
@@ -326,6 +327,65 @@ function NewLink({ email, invited }: { email: string; invited: boolean }) {
             </Button>
           </DialogFooter>
         )}
+      </DialogContent>
+    </Dialog>
+  )
+}
+
+/** Changes the address they sign in with, without a link. */
+function NewAddress({ email }: { email: string }) {
+  const [open, setOpen] = useState(false)
+  const update = useUpdateUser()
+  const queryClient = useQueryClient()
+  const id = useId()
+
+  const submit = (e: React.FormEvent<HTMLFormElement>) => {
+    e.preventDefault()
+    const form = new FormData(e.currentTarget)
+    update.mutate(
+      { email, data: { email: String(form.get("email") ?? "").trim() } },
+      { onSuccess: () => void queryClient.invalidateQueries() }
+    )
+  }
+
+  return (
+    <Dialog
+      open={open}
+      onOpenChange={(o) => {
+        setOpen(o)
+        if (o) update.reset()
+      }}
+    >
+      <DialogTrigger asChild>
+        <Button variant="ghost" size="sm">
+          Change email
+        </Button>
+      </DialogTrigger>
+      <DialogContent>
+        <form onSubmit={submit} className="flex flex-col gap-4">
+          <DialogHeader>
+            <DialogTitle>Change the address of {email}</DialogTitle>
+            <DialogDescription>
+              They sign in with the new one at once. Check that it&apos;s
+              theirs: whoever reads its mail can reset the password.
+            </DialogDescription>
+          </DialogHeader>
+          {update.isError && <ApiErrorAlert error={update.error} />}
+          <FieldGroup>
+            <Field>
+              <FieldLabel htmlFor={id}>New address</FieldLabel>
+              <Input id={id} name="email" type="email" autoComplete="off" spellCheck={false} required />
+            </Field>
+          </FieldGroup>
+          <DialogFooter>
+            <Button type="button" variant="outline" onClick={() => setOpen(false)}>
+              Cancel
+            </Button>
+            <Button type="submit" disabled={update.isPending}>
+              Change it
+            </Button>
+          </DialogFooter>
+        </form>
       </DialogContent>
     </Dialog>
   )

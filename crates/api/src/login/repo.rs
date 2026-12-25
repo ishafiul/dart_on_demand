@@ -93,6 +93,12 @@ pub async fn delete_invites_by<C: ConnectionTrait>(db: &C, admin: i64) -> Result
     invite::Entity::delete_many().filter(invite::Column::UsedAt.is_null()).filter(theirs).exec(db).await.map(|_| ())
 }
 
+/// Deletes the user's unused password links.
+pub async fn delete_invites_for<C: ConnectionTrait>(db: &C, user_id: i64) -> Result<(), DbErr> {
+    let theirs = invite::Entity::delete_many().filter(invite::Column::UserId.eq(user_id));
+    theirs.filter(invite::Column::UsedAt.is_null()).exec(db).await.map(|_| ())
+}
+
 /// Marks an invite used; false if it already was.
 pub async fn use_invite<C: ConnectionTrait>(db: &C, id: i64) -> Result<bool, DbErr> {
     let r = invite::Entity::update_many()
@@ -109,8 +115,7 @@ pub async fn use_invite<C: ConnectionTrait>(db: &C, id: i64) -> Result<bool, DbE
 pub async fn end_access<C: ConnectionTrait>(db: &C, user_id: i64, keep: Option<&str>) -> Result<(), DbErr> {
     let sessions = session::Entity::delete_many().filter(session::Column::UserId.eq(user_id));
     sessions.filter(session::Column::Hash.ne(keep.unwrap_or_default())).exec(db).await?;
-    let invites = invite::Entity::delete_many().filter(invite::Column::UserId.eq(user_id));
-    invites.filter(invite::Column::UsedAt.is_null()).exec(db).await?;
+    delete_invites_for(db, user_id).await?;
     let codes = oauth_code::Entity::delete_many().filter(oauth_code::Column::UserId.eq(user_id));
     codes.filter(oauth_code::Column::UsedAt.is_null()).exec(db).await?;
     Ok(())

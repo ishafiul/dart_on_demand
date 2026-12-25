@@ -7,7 +7,7 @@ import {
   useEndSession,
   useListSessions,
 } from "@workspace/api/endpoints/session"
-import { useChangePassword, useMe } from "@workspace/api/endpoints/users"
+import { useChangeEmail, useChangePassword, useMe } from "@workspace/api/endpoints/users"
 import { Alert, AlertDescription } from "@workspace/ui/components/alert"
 import { Badge } from "@workspace/ui/components/badge"
 import { Button } from "@workspace/ui/components/button"
@@ -77,6 +77,7 @@ function Account() {
       </Card>
       <TwoStep email={me.data?.email ?? ""} />
       <Sessions />
+      <ChangeEmail />
       <ChangePassword email={me.data?.email ?? ""} />
     </div>
   )
@@ -170,6 +171,70 @@ function Sessions() {
             </Table>
           )}
         </div>
+      </CardContent>
+    </Card>
+  )
+}
+
+function ChangeEmail() {
+  const change = useChangeEmail()
+
+  const submit = (e: React.FormEvent<HTMLFormElement>) => {
+    e.preventDefault()
+    const formEl = e.currentTarget
+    const form = new FormData(formEl)
+    change.mutate(
+      {
+        data: {
+          email: String(form.get("email") ?? "").trim(),
+          password: String(form.get("password") ?? ""),
+        },
+      },
+      { onSuccess: () => formEl.reset() }
+    )
+  }
+
+  return (
+    <Card>
+      <CardHeader>
+        <CardTitle>Change your email address</CardTitle>
+        <CardDescription>
+          The address you sign in with. It changes once you open the link we
+          send to the new one.
+        </CardDescription>
+      </CardHeader>
+      <CardContent>
+        <form onSubmit={submit}>
+          <FieldGroup>
+            {change.isError && <ApiErrorAlert error={change.error} />}
+            {change.isSuccess && (
+              <Alert>
+                <CircleCheck />
+                <AlertDescription>
+                  We sent a link to {change.variables.data.email}. Open it
+                  within a day to finish.
+                </AlertDescription>
+              </Alert>
+            )}
+            <Field>
+              <FieldLabel htmlFor="new-email">New address</FieldLabel>
+              <Input id="new-email" name="email" type="email" autoComplete="email" spellCheck={false} required />
+            </Field>
+            <Field>
+              <FieldLabel htmlFor="email-password">Your password</FieldLabel>
+              <Input
+                id="email-password"
+                name="password"
+                type="password"
+                autoComplete="current-password"
+                required
+              />
+            </Field>
+            <Button type="submit" className="w-fit" disabled={change.isPending}>
+              {change.isPending ? "Sending…" : "Send the link"}
+            </Button>
+          </FieldGroup>
+        </form>
       </CardContent>
     </Card>
   )

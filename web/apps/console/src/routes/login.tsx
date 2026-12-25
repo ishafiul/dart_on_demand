@@ -113,6 +113,9 @@ function SignIn() {
             />
           </Field>
           {twoStep && <CodeField autoFocus />}
+          <Link to="/forgot-password" className="w-fit text-sm underline underline-offset-4">
+            Forgot your password?
+          </Link>
           <Button type="submit" disabled={signIn.isPending}>
             {signIn.isPending ? "Signing in…" : "Sign in"}
           </Button>

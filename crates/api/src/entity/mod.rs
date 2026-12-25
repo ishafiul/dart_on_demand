@@ -9,6 +9,7 @@ pub mod app_output;
 pub mod app_usage;
 pub mod asset_bundle;
 pub mod build;
+pub mod email_change;
 pub mod event;
 pub mod invite;
 pub mod lib_bundle;

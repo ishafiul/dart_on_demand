@@ -41,6 +41,35 @@ pub struct UpdateUser {
     /// Make them an admin, or not. The last admin stays one.
     #[serde(default)]
     pub admin: Option<bool>,
+    /// Their new email address, which they sign in with. It isn't checked:
+    /// make sure it's theirs.
+    #[serde(default)]
+    pub email: Option<String>,
+}
+
+/// `POST /v1/password-resets`: a link for a forgotten password.
+#[derive(Deserialize, ToSchema)]
+pub struct ResetRequest {
+    pub email: String,
+}
+
+/// `POST /v1/me/email`: your new address.
+#[derive(Deserialize, ToSchema)]
+pub struct ChangeEmail {
+    pub email: String,
+    pub password: String,
+}
+
+/// `POST /v1/email-changes`: the code from the link sent to the new address.
+#[derive(Deserialize, ToSchema)]
+pub struct ConfirmEmail {
+    pub code: String,
+}
+
+/// The address you sign in with now.
+#[derive(Serialize, ToSchema)]
+pub struct EmailChanged {
+    pub email: String,
 }
 
 /// `PUT /v1/me/password`.

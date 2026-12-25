@@ -1988,6 +1988,57 @@
         ]
       }
     },
+    "/v1/email-changes": {
+      "post": {
+        "tags": [
+          "users"
+        ],
+        "summary": "Confirm a new email address with the code from its link (no sign-in\nneeded). The old address is told.",
+        "operationId": "confirm_email",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/ConfirmEmail"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "description": "Changed",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/EmailChanged"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "Invalid, used or expired",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "The address got an account meanwhile",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
     "/v1/invite-requests": {
       "post": {
         "tags": [
@@ -2155,6 +2206,75 @@
           },
           "401": {
             "description": "Not signed in, or the token is invalid",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "token": []
+          }
+        ]
+      }
+    },
+    "/v1/me/email": {
+      "post": {
+        "tags": [
+          "users"
+        ],
+        "summary": "Change the email address you sign in with. A link goes to the new one;\nnothing changes until it's opened.",
+        "operationId": "change_email",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/ChangeEmail"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "202": {
+            "description": "Sent"
+          },
+          "400": {
+            "description": "Not an email address, or the password is wrong",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "That address has an account",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
+          "429": {
+            "description": "Too many attempts; see Retry-After",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
+          "503": {
+            "description": "This server doesn't send email, or it couldn't be sent",
             "content": {
               "application/json": {
                 "schema": {
@@ -3149,6 +3269,60 @@
             "token": []
           }
         ]
+      }
+    },
+    "/v1/password-resets": {
+      "post": {
+        "tags": [
+          "users"
+        ],
+        "summary": "Email a link to set a new password, good for an hour (no sign-in\nneeded). The answer doesn't say whether the address has an account.",
+        "operationId": "request_reset",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/ResetRequest"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "202": {
+            "description": "Sent, if the address has an account"
+          },
+          "400": {
+            "description": "Not an email address",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
+          "429": {
+            "description": "Too many requests lately; see Retry-After",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
+          "503": {
+            "description": "This server doesn't send email",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          }
+        }
       }
     },
     "/v1/platform": {
@@ -4909,7 +5083,7 @@
         "tags": [
           "users"
         ],
-        "summary": "Make someone an admin, or not (admins only). The last admin stays one.",
+        "summary": "Make someone an admin, or not, or change their email address (admins\nonly). The last admin stays one.",
         "operationId": "update_user",
         "parameters": [
           {
@@ -4963,7 +5137,7 @@
             }
           },
           "409": {
-            "description": "They're the only admin",
+            "description": "They're the only admin, or the address has an account",
             "content": {
               "application/json": {
                 "schema": {
@@ -5859,6 +6033,22 @@
           }
         }
       },
+      "ChangeEmail": {
+        "type": "object",
+        "description": "`POST /v1/me/email`: your new address.",
+        "required": [
+          "email",
+          "password"
+        ],
+        "properties": {
+          "email": {
+            "type": "string"
+          },
+          "password": {
+            "type": "string"
+          }
+        }
+      },
       "ChangePassword": {
         "type": "object",
         "description": "`PUT /v1/me/password`.",
@@ -5910,6 +6100,18 @@
             "format": "int64",
             "description": "The newest change; send it back as `after`.",
             "minimum": 0
+          }
+        }
+      },
+      "ConfirmEmail": {
+        "type": "object",
+        "description": "`POST /v1/email-changes`: the code from the link sent to the new address.",
+        "required": [
+          "code"
+        ],
+        "properties": {
+          "code": {
+            "type": "string"
           }
         }
       },
@@ -6295,6 +6497,18 @@
           "public_url": {
             "type": "string",
             "description": "Where the console is reached now."
+          }
+        }
+      },
+      "EmailChanged": {
+        "type": "object",
+        "description": "The address you sign in with now.",
+        "required": [
+          "email"
+        ],
+        "properties": {
+          "email": {
+            "type": "string"
           }
         }
       },
@@ -8089,6 +8303,18 @@
           "everyone"
         ]
       },
+      "ResetRequest": {
+        "type": "object",
+        "description": "`POST /v1/password-resets`: a link for a forgotten password.",
+        "required": [
+          "email"
+        ],
+        "properties": {
+          "email": {
+            "type": "string"
+          }
+        }
+      },
       "Role": {
         "type": "string",
         "enum": [
@@ -8815,6 +9041,13 @@
               "null"
             ],
             "description": "Make them an admin, or not. The last admin stays one."
+          },
+          "email": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "Their new email address, which they sign in with. It isn't checked:\nmake sure it's theirs."
           }
         }
       },

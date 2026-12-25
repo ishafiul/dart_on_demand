@@ -45,7 +45,7 @@ function Setup() {
     return (
       <AuthPage
         title="This link doesn't work"
-        description="It was already used, it expired, or it's incomplete. Ask whoever invited you for a new one."
+        description={`It was already used, it expired, or it's incomplete. For a new one, use "Forgot your password?" on the sign-in page, or ask your admin.`}
         footer={
           <Button asChild variant="outline">
             <Link to="/login">
@@ -84,10 +84,10 @@ function Setup() {
   return (
     <AuthPage
       title="Set your password"
-      description="You're invited to Dart on Demand. Choose a password to finish."
+      description="Choose the password you sign in to Dart on Demand with."
       footer={
         <p className="text-xs text-muted-foreground">
-          This invite link works once and expires 7 days after it was made.
+          This link works once.
         </p>
       }
     >
