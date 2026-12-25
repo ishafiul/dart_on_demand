@@ -103,6 +103,11 @@ pub trait Deliver: Send + Sync {
     fn ready(&self) -> bool {
         true
     }
+
+    /// Whether the app is live.
+    fn live(&self, _app: &str) -> bool {
+        true
+    }
 }
 
 /// Who an object is: in the `COUNTERS` namespace, this id.
@@ -183,6 +188,11 @@ impl Objects {
 
     pub(crate) fn ready(&self) -> bool {
         self.deliver.get().is_some_and(|d| d.ready())
+    }
+
+    /// Whether `app` is live, as far as this node knows.
+    pub(crate) fn live(&self, app: &str) -> bool {
+        self.deliver.get().is_none_or(|d| d.live(app))
     }
 
     pub fn set_deliver(&self, d: Arc<dyn Deliver>) {
@@ -808,6 +818,45 @@ mod tests {
     fn alarm_req() -> ObjReq {
         let trusted = vec![("x-dod-event".to_string(), "alarm".to_string())];
         ObjReq { method: "POST".into(), path: "/".into(), headers: vec![], body: Bytes::new(), trusted }
+    }
+
+    /// A fake node where no app is live.
+    struct Offline(Broken);
+
+    impl Deliver for Offline {
+        fn deliver(&self, app: String, req: ObjReq) -> Delivered {
+            self.0.deliver(app, req)
+        }
+        fn live(&self, _app: &str) -> bool {
+            false
+        }
+    }
+
+    #[tokio::test(flavor = "multi_thread")]
+    async fn an_offline_apps_alarms_wait() {
+        let dir = tempfile_dir("offline-alarms");
+        let store: Arc<dyn BlobStore> = Arc::new(FsStore::open(&dir.join("bucket")).unwrap());
+        let (d, s) = (dir.clone(), store.clone());
+        let (kv, seeded, _) = tokio::task::spawn_blocking(move || node(&d, &s, "a", None)).await.unwrap();
+        let t = Target { binding: "REMINDERS".into(), id: id_from_name("REMINDERS", "r"), name: None };
+        seeded.call("shop", &t, req("/"), false).await;
+        let at = super::super::kv::now_ms() - 1;
+        let (o2, tt) = (seeded.clone(), Target { binding: t.binding.clone(), id: t.id.clone(), name: None });
+        tokio::task::spawn_blocking(move || save(&o2, "shop", &tt, 1, vec![Op::Alarm(at)])).await.unwrap().unwrap();
+        // Given an app that went offline with an alarm set
+        let asked = Arc::new(AtomicUsize::new(0));
+        let o = Arc::new(Objects::new(kv.clone(), None));
+        o.set_deliver(Arc::new(Offline(Broken(asked.clone()))));
+        // When it is due, more often than an alarm is retried
+        for _ in 0..10 {
+            o.fire("shop", &t.binding, &t.id, at).await;
+            assert_eq!(o.call("shop", &t, alarm_req(), false).await.status, 503);
+        }
+        // Then the app isn't asked, and the alarm is still there
+        assert_eq!(asked.load(Ordering::SeqCst), 0);
+        assert_eq!(kv.open_cell("shop", &t.cell()).unwrap().alarm(), Some(at));
+        assert!(store.exists(&super::super::alarms::wake_key("shop", &t.binding, &t.id, at)).unwrap());
+        let _ = std::fs::remove_dir_all(dir);
     }
 
     #[tokio::test(flavor = "multi_thread")]

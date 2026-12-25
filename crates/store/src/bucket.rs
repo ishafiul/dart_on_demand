@@ -8,6 +8,7 @@
 //! libs/<sha256>.tar                native libraries a build loads, also by hash
 //! apps/<name>/versions/<v>.json    a deployed version: build + settings
 //! apps/<name>/current.json         the live version (a copy of one above)
+//! apps/<name>/erased               an offline app whose stored data was deleted
 //! ```
 //!
 //! A deploy uploads the build if the bucket doesn't have it, writes the
@@ -159,6 +160,9 @@ fn assets_key(sha: &str) -> String {
 }
 fn libs_key(sha: &str) -> String {
     format!("libs/{sha}.tar")
+}
+fn erased_key(app: &str) -> String {
+    format!("apps/{app}/erased")
 }
 fn env_prefix(app: &str) -> String {
     format!("apps/{app}/env/")
@@ -451,7 +455,7 @@ impl Bucket {
         };
         let body = serde_json::to_vec_pretty(&manifest).map_err(|e| e.to_string())?;
         self.store.put(&version_key(app, &manifest.version), &body)?;
-        self.store.put(&current_key(app), &body)?;
+        self.go_live(app, &body)?;
         Ok(Deployed { manifest, uploaded: false, previous })
     }
 
@@ -486,8 +490,14 @@ impl Bucket {
         let mut target = target.clone();
         target.secrets = secrets.unwrap_or_else(|| current.as_ref().map_or(target.secrets, |c| c.secrets));
         let body = serde_json::to_vec_pretty(&target).map_err(|e| e.to_string())?;
-        self.store.put(&current_key(app), &body)?;
+        self.go_live(app, &body)?;
         Ok((current, target))
+    }
+
+    fn go_live(&self, app: &str, manifest: &[u8]) -> Result<(), String> {
+        // What it stores from now on is new: no node may delete that.
+        self.store.delete(&erased_key(app))?;
+        self.store.put(&current_key(app), manifest)
     }
 
     /// Sets the live version's secrets revision, which makes nodes restart
@@ -539,6 +549,24 @@ impl Bucket {
         }
         self.store.delete(&key)?;
         Ok(true)
+    }
+
+    /// Deletes everything an offline app stored (`store::kv`), and tells
+    /// nodes to delete their copies. Ok(false) if it's live.
+    pub fn erase(&self, app: &str) -> Result<bool, String> {
+        check_app(app)?;
+        if self.store.exists(&current_key(app))? {
+            return Ok(false);
+        }
+        self.store.put(&erased_key(app), b"")?;
+        crate::kv::erase(&*self.store, app)?;
+        Ok(true)
+    }
+
+    /// Whether nodes should delete what this offline app stored.
+    pub fn erased(&self, app: &str) -> Result<bool, String> {
+        check_app(app)?;
+        Ok(!self.store.exists(&current_key(app))? && self.store.exists(&erased_key(app))?)
     }
 
     /// Downloads a build to `dest`. Ok(false) if the bucket doesn't have it.

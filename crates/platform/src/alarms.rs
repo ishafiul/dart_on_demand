@@ -139,7 +139,11 @@ impl Objects {
     }
 
     /// Asks the object's owner (maybe this node) to fire its alarm.
-    async fn fire(self: &Arc<Self>, app: &str, binding: &str, id: &str, at: u64) {
+    pub(crate) async fn fire(self: &Arc<Self>, app: &str, binding: &str, id: &str, at: u64) {
+        // Offline: it waits. The entry is listed again within a minute.
+        if !self.live(app) {
+            return;
+        }
         let t = Target { binding: binding.into(), id: id.into(), name: None };
         let trusted = vec![("x-dod-event".to_string(), "alarm".to_string()), ("x-dod-alarm-at".to_string(), at.to_string())];
         let req = ObjReq { method: "POST".into(), path: "/".into(), headers: vec![], body: Default::default(), trusted };
@@ -155,6 +159,10 @@ impl Objects {
     /// On the owner: runs the alarm if it is still due. Answers 2xx when
     /// done with it (fired, skipped, or rescheduled after a failure).
     pub(crate) async fn fire_here(self: &Arc<Self>, app: &str, t: &Target, epoch: u64, mut req: ObjReq) -> super::objects::ObjResp {
+        // Offline: not a failed try, so the alarm isn't dropped.
+        if !self.live(app) {
+            return super::objects::ObjResp::empty(503);
+        }
         let key = (app.to_string(), t.binding.clone(), t.id.clone());
         let Some(cell) = self.kv.open_cell(app, &t.cell()) else { return super::objects::ObjResp::empty(503) };
         let now = now_ms();

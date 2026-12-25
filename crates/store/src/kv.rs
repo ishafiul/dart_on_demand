@@ -338,6 +338,43 @@ pub fn bindings(store: &dyn crate::blob::BlobStore, app: &str) -> Result<Vec<Str
     store.children(&format!("kv/cells/{app}/"))
 }
 
+fn erased_key(app: &str) -> String {
+    format!("kv/erased/{app}")
+}
+
+/// Deletes everything `app` stored in the bucket: its cells and alarms.
+pub fn erase(store: &dyn crate::blob::BlobStore, app: &str) -> Result<(), String> {
+    fn tree(store: &dyn crate::blob::BlobStore, prefix: &str) -> Result<(), String> {
+        for name in store.children(prefix)? {
+            let key = format!("{prefix}{name}");
+            tree(store, &format!("{key}/"))?;
+            store.delete(&key)?;
+        }
+        Ok(())
+    }
+    // First, so a cell made from now on can't be taken for an old one.
+    let now = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map(|d| d.as_millis() as u64).unwrap_or(0);
+    let base = now.max(first_epoch(store, app)?);
+    store.put(&erased_key(app), base.to_string().as_bytes())?;
+    tree(store, &format!("kv/cells/{app}/"))?;
+    store.delete(&format!("kv/cells/{app}"))?;
+    // Its alarms, so no node tries to wake it.
+    for name in store.children(ALARMS)? {
+        if parse_wake(&name).is_some_and(|(a, ..)| a == app) {
+            store.delete(&format!("{ALARMS}{name}"))?;
+        }
+    }
+    Ok(())
+}
+
+/// The epoch a new cell of `app` starts at: 1, or after [`erase`] a number no
+/// earlier cell reached, so a copy on a node that slept through it never
+/// matches.
+pub fn first_epoch(store: &dyn crate::blob::BlobStore, app: &str) -> Result<u64, String> {
+    let Some(b) = store.get(&erased_key(app))? else { return Ok(1) };
+    std::str::from_utf8(&b).ok().and_then(|t| t.parse::<u64>().ok()).map(|n| n + 1).ok_or_else(|| format!("{}: not a number", erased_key(app)))
+}
+
 /// Where a cell's current state is in the bucket.
 #[derive(Debug, Clone, PartialEq)]
 pub struct Found {

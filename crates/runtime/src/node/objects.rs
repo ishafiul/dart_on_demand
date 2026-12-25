@@ -59,6 +59,10 @@ impl Deliver for Delivery {
         })
     }
 
+    fn live(&self, app: &str) -> bool {
+        self.0.upgrade().is_some_and(|n| n.apps.catalog.exists(app))
+    }
+
     fn ready(&self) -> bool {
         self.0.upgrade().is_some_and(|n| !n.supervisor.stopping.load(Ordering::SeqCst) && !n.supervisor.paused.load(Ordering::SeqCst))
     }

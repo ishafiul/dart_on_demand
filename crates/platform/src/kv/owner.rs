@@ -152,8 +152,9 @@ pub fn write(store: &dyn BlobStore, cell: &str, o: &Owner, expect: Option<&str>)
 /// The record after `node` claims the cell, its writes starting at `from`.
 /// Drops epochs that can no longer matter: those that wrote nothing, and
 /// those that ended before `snapshot` (txid, epoch), where a rebuild starts.
-pub fn claimed(prev: Option<&Owner>, node: &str, from: u64, snapshot: Option<(u64, u64)>) -> Owner {
-    let epoch = prev.map_or(0, |p| p.epoch) + 1;
+/// `first`: a new cell's epoch.
+pub fn claimed(prev: Option<&Owner>, first: u64, node: &str, from: u64, snapshot: Option<(u64, u64)>) -> Owner {
+    let epoch = prev.map_or(first, |p| p.epoch + 1);
     let history: Vec<Epoch> = prev.map(|p| p.history.clone()).unwrap_or_default();
     let untils: Vec<u64> = history.iter().skip(1).map(|h| h.from).chain([from]).collect();
     let mut history: Vec<Epoch> = history
@@ -178,17 +179,17 @@ mod tests {
 
     #[test]
     fn claims_bump_the_epoch_and_trim_history() {
-        let a = claimed(None, "a", 1, None);
+        let a = claimed(None, 1, "a", 1, None);
         assert_eq!(a, Owner { node: "a".into(), epoch: 1, history: vec![Epoch { epoch: 1, from: 1 }] });
-        let b = claimed(Some(&a), "b", 11, None);
+        let b = claimed(Some(&a), 1, "b", 11, None);
         assert_eq!(b.epoch, 2);
         assert_eq!(b.history, [Epoch { epoch: 1, from: 1 }, Epoch { epoch: 2, from: 11 }]);
         // A snapshot at 20 (in epoch 2): epoch 1 can't matter any more.
-        let c = claimed(Some(&b), "a", 31, Some((20, 2)));
+        let c = claimed(Some(&b), 1, "a", 31, Some((20, 2)));
         assert_eq!(c.history, [Epoch { epoch: 2, from: 11 }, Epoch { epoch: 3, from: 31 }]);
         // Epoch 4 wrote nothing (claimed at 31, next claim also from 31).
-        let d = claimed(Some(&c), "b", 31, Some((20, 2)));
-        let e = claimed(Some(&d), "a", 31, Some((20, 2)));
+        let d = claimed(Some(&c), 1, "b", 31, Some((20, 2)));
+        let e = claimed(Some(&d), 1, "a", 31, Some((20, 2)));
         assert_eq!(e.history, [Epoch { epoch: 2, from: 11 }, Epoch { epoch: 5, from: 31 }]);
     }
 }

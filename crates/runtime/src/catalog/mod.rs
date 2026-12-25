@@ -91,21 +91,28 @@ pub enum Revision {
     Is(String),
 }
 
-/// Told which apps were removed, so what they stored goes too.
+/// Told which apps went offline, and whose data to delete. An app missing
+/// from the bucket is no reason to delete anything: the bucket may be the
+/// wrong one, and an offline app can come back.
 pub trait Removals: Send + Sync {
-    fn removed(&self, apps: &[String]);
-    /// The apps that exist, on the first full read: data of any other app is
-    /// left from one removed while the node was down.
-    fn keep_only(&self, live: &[String]);
+    fn offline(&self, apps: &[String]);
+    /// Its team deleted what it stored.
+    fn erase(&self, app: &str);
+    /// The apps with data on this node's disk.
+    fn stored(&self) -> Vec<String>;
 }
 
 impl Removals for crate::platform::Platform {
-    fn removed(&self, apps: &[String]) {
-        crate::platform::Platform::removed(self, apps)
+    fn offline(&self, apps: &[String]) {
+        crate::platform::Platform::offline(self, apps)
     }
 
-    fn keep_only(&self, live: &[String]) {
-        crate::platform::Platform::keep_only(self, live)
+    fn erase(&self, app: &str) {
+        crate::platform::Platform::erase(self, app)
+    }
+
+    fn stored(&self) -> Vec<String> {
+        self.kv.local_apps()
     }
 }
 
