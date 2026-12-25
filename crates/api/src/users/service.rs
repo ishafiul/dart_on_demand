@@ -15,7 +15,7 @@ use crate::login::throttle::client_key;
 use crate::login::{Keep, LoginService, Tokens};
 use crate::mail::{self, Mailer};
 use crate::teams::{self, Role};
-use crate::{login, nodes};
+use crate::{login, nodes, two_step};
 
 /// Invite requests per client address, and from everyone, per hour: enough
 /// for people, too few to flood the admins' inbox.
@@ -194,18 +194,21 @@ impl UserService {
         let mut teams = teams::repo::for_user(&self.db, me.id()).await?;
         teams.retain(|(t, _)| me.only.as_ref().is_none_or(|o| o.team_id == t.id));
         let scopes = me.scopes.names().into_iter().map(String::from).collect();
-        Ok(Me { user: me.user.clone().into(), teams: teams.into_iter().map(Into::into).collect(), scopes })
+        let two_step_setup = self.login.two_step.must_set_up(&me.user).await?;
+        Ok(Me { two_step_setup, user: me.user.clone().into(), teams: teams.into_iter().map(Into::into).collect(), scopes })
     }
 
     pub async fn list(&self, me: &AuthUser) -> ApiResult<Vec<Account>> {
         me.require_admin()?;
         let teams = teams::repo::all_memberships(&self.db).await?;
         let nodes = nodes::repo::all(&self.db).await?;
+        let two_step = two_step::repo::users(&self.db).await?;
         Ok(repo::all(&self.db)
             .await?
             .into_iter()
             .map(|u| Account {
                 has_password: u.password_hash.is_some(),
+                two_step: two_step.contains(&u.id),
                 teams: teams.iter().filter(|(id, _)| *id == u.id).map(|(_, t)| t.clone()).collect(),
                 nodes: nodes.iter().filter(|n| n.created_by == Some(u.id)).map(|n| n.name.clone()).collect(),
                 user: u.into(),
@@ -240,6 +243,38 @@ impl UserService {
         }
         tx.commit().await?;
         self.list(me).await?.into_iter().find(|a| a.user.id == u.id).ok_or_else(|| ApiError::NotFound(format!("no account for {email}")))
+    }
+
+    /// Turns off someone's two-step sign-in (admins), who lost their app and
+    /// their recovery codes. They then sign in with their password only.
+    pub async fn reset_two_step(&self, me: &AuthUser, email: &str) -> ApiResult<()> {
+        me.require_admin()?;
+        let u = self.find(email).await?;
+        if u.id == me.id() {
+            return Err(ApiError::Conflict("turn off your own on your Account page".into()));
+        }
+        if u.admin && !me.is_full() {
+            return Err(ApiError::Forbidden(
+                "turning it off for an admin needs the console, or a token with every scope that doesn't expire".into(),
+            ));
+        }
+        if self.login.two_step.on(u.id).await?.is_none() {
+            return Err(ApiError::Conflict(format!("two-step sign-in is off for {}", u.email)));
+        }
+        self.login.two_step.turn_off(&u, Some(me.id())).await
+    }
+
+    /// A way back in for someone nobody else can help, such as the only
+    /// admin: turns off their two-step sign-in and returns a link to set a
+    /// new password. Only from the server itself.
+    pub async fn recover(&self, email: &str) -> ApiResult<String> {
+        let u = self.find(email).await?;
+        if self.login.two_step.on(u.id).await?.is_some() {
+            self.login.two_step.turn_off(&u, None).await?;
+        }
+        let e = Event { user_id: None, team_id: None, app: None, action: "user.invite", detail: u.email.clone() };
+        audit::record(&self.db, e).await?;
+        self.login.invite(u.id, None).await
     }
 
     /// Removes an account (admins), with its tokens and sessions. Refused

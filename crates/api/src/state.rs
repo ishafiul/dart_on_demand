@@ -58,7 +58,7 @@ impl AppState {
     ) -> AppState {
         let teams = TeamService::new(db.clone());
         let site = crate::site::Site::new(public_url, app_url);
-        let login = LoginService::new(db.clone(), site.clone());
+        let login = LoginService::new(db.clone(), site.clone(), crate::two_step::TwoStep::new(db.clone(), master.clone()));
         let bucket = Arc::new(bucket);
         let kv = crate::kv::KvService::new(bucket.clone());
         let queues = crate::queues::QueueService::new(bucket.clone(), kv.clone());

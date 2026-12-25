@@ -7,7 +7,7 @@ use utoipa_axum::router::OpenApiRouter;
 use utoipa_axum::routes;
 
 use super::model::{Account, ChangePassword, CreateUser, CreatedUser, Invite, InviteRequest, Me, UpdateUser};
-use crate::auth::AuthUser;
+use crate::auth::{AuthUser, SignedIn};
 use crate::error::{ApiResult, ErrorBody};
 use crate::login::session::MaybeSession;
 use crate::login::throttle::ClientIp;
@@ -65,7 +65,7 @@ async fn request_invite(State(s): State<AppState>, ClientIp(ip): ClientIp, heade
 /// Who you are signed in as, and your teams.
 #[utoipa::path(get, path = "/me", tag = "users", security(("token" = [])),
     responses((status = 200, description = "OK", body = Me), (status = 401, description = "Not signed in, or the token is invalid", body = ErrorBody)))]
-async fn me(me: AuthUser, State(s): State<AppState>) -> ApiResult<Json<Me>> {
+async fn me(SignedIn(me): SignedIn, State(s): State<AppState>) -> ApiResult<Json<Me>> {
     Ok(Json(s.users.me(&me).await?))
 }
 

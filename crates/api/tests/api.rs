@@ -2191,6 +2191,183 @@ async fn you_see_your_open_sessions_and_end_them() {
     assert_eq!(api.get("/v1/me/sessions", &ci).await.1, json!([]));
 }
 
+/// Signs in to the console: the cookie, or the error's code.
+async fn sign_in(api: &Api, email: &str, pw: &str, code: Option<&str>) -> Result<String, String> {
+    let body = json!({ "email": email, "password": pw, "code": code });
+    let (_, cookie, e) = console(api, Method::POST, "/v1/session", None, false, Some(body)).await;
+    cookie.ok_or_else(|| e["code"].as_str().unwrap_or_default().to_string())
+}
+
+/// Turns on two-step sign-in: the app's secret, the code used and the
+/// recovery codes.
+async fn turn_on(api: &Api, cookie: &str, pw: &str) -> (String, String, Vec<String>) {
+    let (s, _, v) = console(api, Method::POST, "/v1/me/two-step", Some(cookie), true, Some(json!({ "password": pw }))).await;
+    assert_eq!(s, StatusCode::OK, "{v}");
+    let secret = v["secret"].as_str().unwrap().to_string();
+    let code = api::two_step::totp::shown(&secret, 0);
+    let (s, _, v) = console(api, Method::POST, "/v1/me/two-step/confirm", Some(cookie), true, Some(json!({ "code": code }))).await;
+    assert_eq!(s, StatusCode::OK, "{v}");
+    (secret, code, v["codes"].as_array().unwrap().iter().map(|c| c.as_str().unwrap().to_string()).collect())
+}
+
+#[tokio::test]
+async fn two_step_sign_in_takes_a_code() {
+    use api::two_step::totp::shown;
+    let (api, admin) = setup(1 << 20).await;
+    let (_, created) = api.send(Method::POST, "/v1/users", &admin, json!({ "email": "bob@example.com" })).await;
+    let (bob, pw) = ("bob@example.com", "correct horse battery");
+    let here = accept(&api, &created, pw).await.1.unwrap();
+    let there = sign_in(&api, bob, pw, None).await.unwrap();
+    let post = |path: &'static str, body: Value| {
+        let (api, here) = (&api, here.clone());
+        async move { console(api, Method::POST, path, Some(&here), true, Some(body)).await }
+    };
+
+    // Starting takes the password, and changes nothing until a code is right.
+    assert_eq!(post("/v1/me/two-step", json!({ "password": "wrong" })).await.0, StatusCode::BAD_REQUEST);
+    assert_eq!(post("/v1/me/two-step/confirm", json!({ "code": "000000" })).await.0, StatusCode::CONFLICT);
+    let (_, _, v) = post("/v1/me/two-step", json!({ "password": pw })).await;
+    assert!(v["uri"].as_str().unwrap().starts_with("otpauth://totp/") && v["uri"].as_str().unwrap().contains("deploy.test"), "{v}");
+    assert_eq!(post("/v1/me/two-step/confirm", json!({ "code": shown(v["secret"].as_str().unwrap(), 20) })).await.0, StatusCode::BAD_REQUEST);
+    assert!(sign_in(&api, bob, pw, None).await.is_ok(), "not on yet");
+
+    let (secret, used, recovery) = turn_on(&api, &here, pw).await;
+    assert_eq!(recovery.len(), 10);
+    let me = |cookie: String| {
+        let api = &api;
+        async move { console(api, Method::GET, "/v1/me", Some(&cookie), false, None).await.0 }
+    };
+    assert_eq!((me(here.clone()).await, me(there).await), (StatusCode::OK, StatusCode::UNAUTHORIZED), "others end");
+    assert_eq!(post("/v1/me/two-step", json!({ "password": pw })).await.0, StatusCode::CONFLICT);
+
+    // The password alone, a wrong code and a used one don't sign in; a wrong
+    // password doesn't say that a code would be needed.
+    assert_eq!(sign_in(&api, bob, pw, None).await.unwrap_err(), "two_step");
+    assert_eq!(sign_in(&api, bob, "wrong", None).await.unwrap_err(), "unauthorized");
+    assert_eq!(sign_in(&api, bob, pw, Some(&used)).await.unwrap_err(), "two_step", "used to turn it on");
+    let next = shown(&secret, 1);
+    assert!(sign_in(&api, bob, pw, Some(&format!("{} {}", &next[..3], &next[3..]))).await.is_ok());
+    assert_eq!(sign_in(&api, bob, pw, Some(&next)).await.unwrap_err(), "two_step");
+    // A recovery code works once, however it's typed.
+    let typed = recovery[0].to_lowercase().replace('-', " ");
+    assert!(sign_in(&api, bob, pw, Some(&typed)).await.is_ok());
+    assert_eq!(sign_in(&api, bob, pw, Some(&typed)).await.unwrap_err(), "two_step");
+    let (_, _, v) = console(&api, Method::GET, "/v1/me/two-step", Some(&here), false, None).await;
+    assert_eq!((v["on"].clone(), v["recovery_codes"].clone(), v["required"].clone()), (json!(true), json!(9), json!(false)));
+
+    // A new password from a link doesn't sign in without a code.
+    let (_, link) = api.send(Method::POST, "/v1/users/bob@example.com/invite", &admin, json!({})).await;
+    let code = link["setup_url"].as_str().unwrap().split("code=").nth(1).unwrap();
+    assert_eq!(console(&api, Method::GET, &format!("/v1/invites/{code}"), None, false, None).await.2["two_step"], json!(true));
+    let pw = "another long password";
+    assert_eq!(accept(&api, &link, pw).await, (StatusCode::NO_CONTENT, None));
+    let here = sign_in(&api, bob, pw, Some(&recovery[1])).await.unwrap();
+
+    // New recovery codes, and turning it off, take both steps.
+    let post = |path: &'static str, body: Value| {
+        let (api, here) = (&api, here.clone());
+        async move { console(api, Method::POST, path, Some(&here), true, Some(body)).await }
+    };
+    let (s, _, v) = post("/v1/me/two-step/recovery-codes", json!({ "password": pw, "code": recovery[2] })).await;
+    assert_eq!(s, StatusCode::OK, "{v}");
+    let fresh = v["codes"][0].as_str().unwrap();
+    assert_eq!(post("/v1/me/two-step/off", json!({ "password": pw, "code": recovery[3] })).await.0, StatusCode::BAD_REQUEST, "replaced");
+    assert_eq!(post("/v1/me/two-step/off", json!({ "password": "wrong", "code": fresh })).await.0, StatusCode::BAD_REQUEST);
+    assert_eq!(post("/v1/me/two-step/off", json!({ "password": pw, "code": fresh })).await.0, StatusCode::NO_CONTENT);
+    assert!(sign_in(&api, bob, pw, None).await.is_ok());
+}
+
+#[tokio::test]
+async fn the_server_lets_a_locked_out_admin_back_in() {
+    let dir = tempfile::tempdir().unwrap();
+    let store: Arc<dyn BlobStore> = Arc::new(FsStore::open(&dir.path().join("bucket")).unwrap());
+    let db = api::db::open("sqlite::memory:").await.unwrap();
+    let master = api::secrets::crypto::MasterKey::from_hex(&"5e".repeat(32)).unwrap();
+    let bucket = Bucket::new(store);
+    let state = AppState::new(db, bucket.clone(), master, dir.path().to_path_buf(), 1 << 20, "http://deploy.test", None);
+    let created = state.users.create(None, CreateUser { email: "ada@example.com".into(), admin: true }).await.unwrap();
+    let api = Api { tokens: state.tokens.clone(), apps: state.apps.clone(), router: api::app::router(state.clone()), bucket, _dir: dir };
+    let pw = "correct horse battery";
+    let ada = accept(&api, &json!({ "setup_url": created.setup_url }), pw).await.1.unwrap();
+    turn_on(&api, &ada, pw).await;
+
+    let link = state.users.recover("ada@example.com").await.unwrap();
+    let (s, back) = accept(&api, &json!({ "setup_url": link }), "another long password").await;
+    assert_eq!(s, StatusCode::NO_CONTENT);
+    assert_eq!(console(&api, Method::GET, "/v1/me", Some(&back.unwrap()), false, None).await.0, StatusCode::OK);
+    assert!(sign_in(&api, "ada@example.com", "another long password", None).await.is_ok());
+    assert!(state.users.recover("nobody@example.com").await.is_err());
+}
+
+#[tokio::test]
+async fn guessing_codes_locks_the_account() {
+    let (api, admin) = setup(1 << 20).await;
+    let (_, created) = api.send(Method::POST, "/v1/users", &admin, json!({ "email": "bob@example.com" })).await;
+    let (bob, pw) = ("bob@example.com", "correct horse battery");
+    let here = accept(&api, &created, pw).await.1.unwrap();
+    let (_, _, recovery) = turn_on(&api, &here, pw).await;
+    // The password alone between guesses doesn't start the count again.
+    for _ in 0..10 {
+        assert_eq!(sign_in(&api, bob, pw, Some("not-a-code")).await.unwrap_err(), "two_step");
+        let _ = sign_in(&api, bob, pw, None).await;
+    }
+    assert_eq!(sign_in(&api, bob, pw, Some(&recovery[0])).await.unwrap_err(), "too_many");
+}
+
+#[tokio::test]
+async fn an_admin_can_require_two_step_sign_in() {
+    let (api, admin) = setup(1 << 20).await;
+    let (_, created) = api.send(Method::POST, "/v1/users", &admin, json!({ "email": "bob@example.com" })).await;
+    let (_, second) = api.send(Method::POST, "/v1/users", &admin, json!({ "email": "ada@example.com", "admin": true })).await;
+    let pw = "correct horse battery";
+    let bob = accept(&api, &created, pw).await.1.unwrap();
+    let ada = accept(&api, &second, pw).await.1.unwrap();
+    let ci = api.tokens.issue(created["user"]["id"].as_i64().unwrap(), "ci").await.unwrap();
+    let rule = |cookie: String, r: &'static str| {
+        let api = &api;
+        async move { console(api, Method::PUT, "/v1/two-step", Some(&cookie), true, Some(json!({ "required": r }))).await.0 }
+    };
+    let get = |cookie: String, path: &'static str| {
+        let api = &api;
+        async move { console(api, Method::GET, path, Some(&cookie), false, None).await }
+    };
+    assert_eq!(rule(bob.clone(), "everyone").await, StatusCode::FORBIDDEN);
+    assert_eq!(rule(ada.clone(), "everyone").await, StatusCode::CONFLICT, "they'd lock themselves out");
+    turn_on(&api, &ada, pw).await;
+    assert_eq!(rule(ada.clone(), "admins").await, StatusCode::OK);
+    assert_eq!(get(bob.clone(), "/v1/apps").await.0, StatusCode::OK, "not an admin");
+    assert_eq!(rule(ada.clone(), "everyone").await, StatusCode::OK);
+
+    // Until it's set up, only what that takes; tokens keep working.
+    let (s, _, e) = get(bob.clone(), "/v1/apps").await;
+    assert_eq!((s, e["code"].as_str()), (StatusCode::FORBIDDEN, Some("two_step_setup")));
+    let (s, _, me) = get(bob.clone(), "/v1/me").await;
+    assert_eq!((s, me["two_step_setup"].clone()), (StatusCode::OK, json!(true)));
+    assert_eq!(api.get("/v1/apps", &ci).await.0, StatusCode::OK);
+    let ask = "/oauth/authorize?response_type=code&client_id=dod&redirect_uri=http%3A%2F%2F127.0.0.1%3A5%2Fcallback&state=s\
+               &code_challenge=E9Melhoa2OwvFrEMTJguCHaoeK1t8URWbuGJSstw-cM&code_challenge_method=S256";
+    let (s, _, page) = api.web(Method::GET, ask, Some(&bob), None).await;
+    assert_eq!(s, StatusCode::FORBIDDEN, "{page}");
+    assert!(page.contains("two-step"), "{page}");
+    let (_, _, recovery) = turn_on(&api, &bob, pw).await;
+    assert_eq!(get(bob.clone(), "/v1/apps").await.0, StatusCode::OK);
+    assert_eq!(api.web(Method::GET, ask, Some(&bob), None).await.0, StatusCode::OK);
+    let off = Some(json!({ "password": pw, "code": recovery[0] }));
+    assert_eq!(console(&api, Method::POST, "/v1/me/two-step/off", Some(&bob), true, off).await.0, StatusCode::CONFLICT, "required");
+
+    // Bob lost the phone: an admin turns it off, and Bob sets it up again.
+    let list = api.get("/v1/users", &admin).await.1;
+    let has = |email: &str| list.as_array().unwrap().iter().find(|u| u["email"] == email).unwrap()["two_step"].clone();
+    assert_eq!((has("bob@example.com"), has("admin@example.com")), (json!(true), json!(false)));
+    let reset = "/v1/users/bob@example.com/two-step";
+    assert_eq!(api.send(Method::DELETE, reset, &ci, json!({})).await.0, StatusCode::FORBIDDEN);
+    assert_eq!(api.send(Method::DELETE, reset, &admin, json!({})).await.0, StatusCode::NO_CONTENT);
+    assert_eq!(api.send(Method::DELETE, reset, &admin, json!({})).await.0, StatusCode::CONFLICT);
+    let again = sign_in(&api, "bob@example.com", pw, None).await.unwrap();
+    assert_eq!(get(again, "/v1/apps").await.0, StatusCode::FORBIDDEN);
+    assert_eq!(api.send(Method::DELETE, "/v1/users/bob@example.com", &admin, json!({})).await.0, StatusCode::NO_CONTENT);
+}
+
 #[tokio::test]
 async fn an_admins_limited_token_stays_in_their_teams() {
     let (api, admin) = setup(1 << 20).await;

@@ -42,6 +42,7 @@ pub async fn set_admin<C: ConnectionTrait>(db: &C, id: i64, admin: bool) -> Resu
 /// Deletes the account and everything that signs in as it: tokens,
 /// sessions, invite links, login codes and team memberships.
 pub async fn delete<C: ConnectionTrait>(db: &C, id: i64) -> Result<(), DbErr> {
+    crate::two_step::repo::delete(db, id).await?;
     token::Entity::delete_many().filter(token::Column::UserId.eq(id)).exec(db).await?;
     session::Entity::delete_many().filter(session::Column::UserId.eq(id)).exec(db).await?;
     invite::Entity::delete_many().filter(invite::Column::UserId.eq(id)).exec(db).await?;

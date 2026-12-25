@@ -125,6 +125,15 @@ impl MasterKey {
         hex(&self.raw)
     }
 
+    /// The secret of an account's authenticator app, to store.
+    pub(crate) fn seal_two_step(&self, user_id: i64, secret: &[u8]) -> Vec<u8> {
+        seal(&self.cipher, format!("two-step:{user_id}").as_bytes(), secret)
+    }
+
+    pub(crate) fn open_two_step(&self, user_id: i64, sealed: &[u8]) -> Result<Vec<u8>, String> {
+        open(&self.cipher, format!("two-step:{user_id}").as_bytes(), sealed)
+    }
+
     /// A new data key for `app_id`, and its wrapped form to store.
     pub fn new_data_key(&self, app_id: i64) -> (DataKey, Vec<u8>) {
         let raw = random::<32>();

@@ -7,7 +7,7 @@ pub struct Migrator;
 #[async_trait::async_trait]
 impl MigratorTrait for Migrator {
     fn migrations() -> Vec<Box<dyn MigrationTrait>> {
-        vec![Box::new(M0001Accounts), Box::new(M0002Secrets), Box::new(M0003BrowserLogin), Box::new(M0004AppMinutes), Box::new(M0005RequestLogs), Box::new(M0006AppUsage), Box::new(M0007AssetBundles), Box::new(M0008LibBundles), Box::new(M0009NodePause), Box::new(M0010NodeMain), Box::new(M0011Settings), Box::new(M0012AppLabels), Box::new(M0013FirstTokens), Box::new(M0014Makers), Box::new(M0015ReportOnce), Box::new(M0016AppOutput), Box::new(M0017UnusedFiles), Box::new(M0018AppDomains), Box::new(M0019TeamQuotas), Box::new(M0020TokenReach), Box::new(M0021SessionDevices)]
+        vec![Box::new(M0001Accounts), Box::new(M0002Secrets), Box::new(M0003BrowserLogin), Box::new(M0004AppMinutes), Box::new(M0005RequestLogs), Box::new(M0006AppUsage), Box::new(M0007AssetBundles), Box::new(M0008LibBundles), Box::new(M0009NodePause), Box::new(M0010NodeMain), Box::new(M0011Settings), Box::new(M0012AppLabels), Box::new(M0013FirstTokens), Box::new(M0014Makers), Box::new(M0015ReportOnce), Box::new(M0016AppOutput), Box::new(M0017UnusedFiles), Box::new(M0018AppDomains), Box::new(M0019TeamQuotas), Box::new(M0020TokenReach), Box::new(M0021SessionDevices), Box::new(M0022TwoStep)]
     }
 }
 
@@ -814,5 +814,46 @@ impl MigrationTrait for M0021SessionDevices {
             m.alter_table(Table::alter().table("sessions").drop_column(col).to_owned()).await?;
         }
         Ok(())
+    }
+}
+
+/// Two-step sign-in: accounts' authenticator apps and recovery codes.
+pub struct M0022TwoStep;
+
+impl MigrationName for M0022TwoStep {
+    fn name(&self) -> &str {
+        "m0022_two_step"
+    }
+}
+
+#[async_trait::async_trait]
+impl MigrationTrait for M0022TwoStep {
+    async fn up(&self, m: &SchemaManager) -> Result<(), DbErr> {
+        m.create_table(
+            Table::create()
+                .table("two_step")
+                .col(big_integer("user_id").primary_key())
+                .col(blob("secret"))
+                .col(timestamp_with_time_zone_null("on_at"))
+                .col(big_integer("last_step"))
+                .foreign_key(&mut fk("two_step", "user_id", "users"))
+                .to_owned(),
+        )
+        .await?;
+        m.create_table(
+            Table::create()
+                .table("recovery_codes")
+                .col(pk_auto("id"))
+                .col(big_integer("user_id"))
+                .col(string("hash"))
+                .foreign_key(&mut fk("recovery_codes", "user_id", "users"))
+                .to_owned(),
+        )
+        .await
+    }
+
+    async fn down(&self, m: &SchemaManager) -> Result<(), DbErr> {
+        m.drop_table(Table::drop().table("recovery_codes").to_owned()).await?;
+        m.drop_table(Table::drop().table("two_step").to_owned()).await
     }
 }

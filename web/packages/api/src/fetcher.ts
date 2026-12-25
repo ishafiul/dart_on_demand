@@ -8,10 +8,13 @@
 export type ErrorCode =
   | "bad_request"
   | "unauthorized"
+  | "two_step"
+  | "two_step_setup"
   | "forbidden"
   | "not_found"
   | "conflict"
   | "too_large"
+  | "too_many"
   | "unavailable"
   | "internal"
 

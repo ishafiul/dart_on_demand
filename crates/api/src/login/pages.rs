@@ -42,7 +42,7 @@ h1{font-size:20px;margin:0 0 8px}
 p{margin:8px 0}
 .muted{color:#69707d;font-size:13px}
 label{display:block;font-weight:600;font-size:13px;margin:16px 0 6px}
-input[type=email],input[type=password]{width:100%;padding:10px 12px;border:1px solid #cdd1d8;border-radius:8px;font:inherit}
+input[type=email],input[type=password],input[name=code]{width:100%;padding:10px 12px;border:1px solid #cdd1d8;border-radius:8px;font:inherit}
 input:focus{outline:2px solid #2f6fed;border-color:#2f6fed}
 button{font:inherit;font-weight:600;padding:10px 16px;border-radius:8px;border:1px solid #cdd1d8;background:#fff;cursor:pointer}
 button.primary{background:#2f6fed;border-color:#2f6fed;color:#fff}
@@ -100,6 +100,8 @@ pub fn login(error: Option<&str>, email: &str, next: &str) -> Response {
          <input type=hidden name=next value=\"{}\">\
          <label for=email>Email</label><input id=email type=email name=email value=\"{}\" required autofocus autocomplete=username>\
          <label for=password>Password</label><input id=password type=password name=password required autocomplete=current-password>\
+         <label for=code>Code from your authenticator app</label>\
+         <p class=muted>Only with two-step sign-in. A recovery code works too.</p><input id=code name=code autocomplete=one-time-code>\
          <div class=row><button class=primary type=submit>Sign in</button></div></form>\
          <p class=muted>No password yet? Use the link from your admin's invite.</p>",
         notice(error),

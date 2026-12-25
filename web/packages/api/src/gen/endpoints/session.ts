@@ -250,7 +250,8 @@ export const getAcceptInviteUrl = (code: string,) => {
 
 /**
  * @summary Accept an invite: set the password, then sign in to the console. The
-account's other sessions, links and API tokens stop working.
+account's other sessions, links and API tokens stop working. An account
+with two-step sign-in isn't signed in: that takes a code.
  */
 export const acceptInvite = async (code: string,
     acceptInviteBody: AcceptInvite, options?: Parameters<typeof apiFetch>[1]): Promise<void> => {
@@ -304,7 +305,8 @@ const {mutation: mutationOptions, request: requestOptions} = options ?
 
     /**
  * @summary Accept an invite: set the password, then sign in to the console. The
-account's other sessions, links and API tokens stop working.
+account's other sessions, links and API tokens stop working. An account
+with two-step sign-in isn't signed in: that takes a code.
  */
 export const useAcceptInvite = <TError = ErrorType<ErrorBody>,
     TContext = unknown>(options?: { mutation?:UseMutationOptions<Awaited<ReturnType<typeof acceptInvite>>, TError,AcceptInviteMutationVariables, TContext>, request?: SecondParameter<typeof apiFetch>}

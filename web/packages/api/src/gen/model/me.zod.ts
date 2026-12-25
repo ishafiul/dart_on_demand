@@ -17,7 +17,8 @@ export const Me = zod.object({
   "teams": zod.array(zod.object({
   "name": zod.string(),
   "role": zod.enum(['member', 'owner']).describe('Your role in it.')
-}))
+})),
+  "two_step_setup": zod.boolean().describe('An admin requires two-step sign-in, and you have yet to set it up:\nuntil then, the console\'s session can\'t do anything else.')
 }))
 
 export type Me = zod.input<typeof Me>;

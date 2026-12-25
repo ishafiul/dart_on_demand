@@ -28,6 +28,7 @@ use crate::{apps, browser, cron, kv, live, login, nodes, queues, secrets, setup,
         (name = "login", description = "Browser login for dod (OAuth 2 with PKCE)"),
         (name = "setup", description = "First run: the first admin"),
         (name = "users", description = "Accounts"),
+        (name = "two-step", description = "Two-step sign-in"),
         (name = "tokens", description = "API tokens"),
         (name = "teams", description = "Teams own apps"),
         (name = "quotas", description = "What a team may use in all"),
@@ -73,6 +74,7 @@ fn routes() -> OpenApiRouter<AppState> {
         .merge(crate::updates::router())
         .merge(crate::backup::router())
         .merge(login::console_router())
+        .merge(crate::two_step::router())
         .merge(setup::router())
         .merge(live::router())
         .merge(kv::router())

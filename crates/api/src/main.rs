@@ -6,6 +6,7 @@
 //! api bucket copy <to>           copy every object to another bucket
 //! api bucket check <url>         create the bucket if needed, write and read a test object
 //! api app adopt <team> [names]   give a team the apps no team owns
+//! api user recover <email>       a way back in: a password link, two-step sign-in off
 //! api backup                     back up the database and the secrets key to the bucket
 //! api backup --to <file>         into a file (`-`: standard output)
 //! api backup list                the backups there are
@@ -45,6 +46,11 @@ enum Cmd {
     App {
         #[command(subcommand)]
         cmd: AppCmd,
+    },
+    /// Help someone sign in, from the server itself.
+    User {
+        #[command(subcommand)]
+        cmd: UserCmd,
     },
     /// Manage nodes from the server itself.
     Node {
@@ -113,6 +119,13 @@ enum NodeCmd {
     /// Mark the node whose token is in RUNTIME_NODE_TOKEN as the main one:
     /// the node on this machine, which can't be paused or removed.
     Main,
+}
+
+#[derive(Subcommand)]
+enum UserCmd {
+    /// For someone locked out whom no admin can help: turns off their
+    /// two-step sign-in, and prints a link to set a new password.
+    Recover { email: String },
 }
 
 #[derive(Subcommand)]
@@ -225,6 +238,12 @@ async fn run(cmd: Cmd) -> Result<(), String> {
                 [] => println!("nothing to adopt: every app in the bucket has a team"),
                 a => println!("team {team} now owns {}", a.join(", ")),
             }
+            Ok(())
+        }
+        Cmd::User { cmd: UserCmd::Recover { email } } => {
+            let link = state.users.recover(&email).await.map_err(|e| e.to_string())?;
+            println!("{link}");
+            eprintln!("It works once, for 7 days, and ends the account's sessions and API tokens. Two-step sign-in is off for {email}: set it up again afterwards.");
             Ok(())
         }
         Cmd::Node { cmd: NodeCmd::Main } => {

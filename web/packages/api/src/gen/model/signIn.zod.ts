@@ -8,6 +8,7 @@
 import * as zod from 'zod';
 
 export const SignIn = zod.object({
+  "code": zod.string().nullish().describe('With two-step sign-in: the code the authenticator app shows, or a\nrecovery code. Without it the answer is a 401 with the code `two_step`.'),
   "email": zod.string(),
   "password": zod.string()
 }).describe('`POST /v1/session`: sign in to the console.')
