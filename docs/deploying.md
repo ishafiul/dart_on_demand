@@ -26,6 +26,8 @@ dod rollback hello [VERSION]          # the previous version, or a given one (a 
 dod logs hello --follow               # what it prints, and its starts and crashes (see Logs)
 dod remove hello                      # take it offline; versions and stored data stay for rollback
 dod erase hello                       # delete what an offline app stored (it asks for the name)
+dod delete hello                      # delete an offline app for good (it asks for the name)
+dod delete hello 3f9a                 # delete one version that isn't live
 ```
 
 `.env` holds this machine's settings and credentials: `RUNTIME_BUCKET=s3://apps`, `S3_ENDPOINT`, `AWS_REGION`, `AWS_ACCESS_KEY_ID`, `AWS_SECRET_ACCESS_KEY`. The deploy service, the runtime and `docker compose` read it; `dod` takes only `DART_SDK` and `FLUTTER_ROOT` from it, never a server or a token, so a cloned project can't send your login elsewhere (compose gives the same key pair to RustFS as its admin login, which is also the console login). Variables set in the shell win. Apps never see any of it: their environment is cleared. The same settings work for Cloudflare R2, MinIO or AWS S3 by changing `S3_ENDPOINT` and the keys. `RUNTIME_BUCKET` can also be a directory (or `file://...`), for tests or offline use.
@@ -46,6 +48,9 @@ What happens:
 - A removed app gets no new requests, finishes the ones in flight and stops.
 - **Builds live on the node's disk** in `RUNTIME_CACHE`, named by hash. As soon as the node hears of a deploy, it downloads the new build and checks its SHA-256 (a build changed in the bucket is refused). So the first request after a deploy doesn't wait for a download, and no cold start reads the bucket: the node already knows each app's live version. A cold start only downloads when the build isn't there yet (for example, right after the node starts, or an app it hasn't seen). Measured with RustFS: 75 ms with a download, 41 ms from disk.
 - **The cache cleans itself:** once an hour it removes builds that aren't live and weren't used for 7 days (a rollback to one downloads it again), and leftover partial downloads. Live builds are always kept.
+- **Old versions go by themselves:** once a day the deploy service deletes each app's versions beyond its newest 20 (`API_KEEP_VERSIONS`; `all` keeps every one). The live version always stays, however old.
+- **So do files nobody uses:** builds, static files and native libraries that no version of any app needs any more are deleted from the bucket after 7 days. Deploying one again within that time uploads nothing.
+- **Deleting an app** (`dod delete`, or Settings in the console) is for an owner of its team, and only while it's offline. Its versions, secrets, logs and everything it stored are gone for good. The audit log keeps who did it. Its address isn't given to another app, and deploying the project again makes a new app with a new address. A node that is off deletes its copy of the data when it's back, within 30 days.
 - If the bucket server is down, running apps keep serving their last known version and the node logs one warning, then one line when it's back. A node can also start before the bucket exists (it's created on the first `dod deploy`).
 - `dod deploy` refuses a file that isn't an AOT snapshot, bad app names, and invalid settings (unknown keys, reserved env vars), before uploading anything. `dod versions` shows settings keys but never env values.
 

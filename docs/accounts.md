@@ -118,7 +118,7 @@ How it works:
 - **Accounts:** an admin adds each account in the console. It gets a personal team and an invite link (good for 7 days) to set a password. The first admin is made in the browser with the setup link (see [The first admin](#the-first-admin)).
 - **Your apps:** lists (`dod apps`, the console) show your teams' apps only, admins included. Admins can still open any app by its id, with a token that has the `admin` scope.
 - **Tokens:** a token is `dod_` and 48 hex digits. Only its SHA-256 is stored, and the list shows just the first characters. `dod login` saves it in `~/.config/dod/config.toml`, readable only by you.
-- **Who can do what:** teams own apps. Members deploy, roll back and remove. Owners also manage members, and the last owner can't leave. Admins act as owners of every team, in the console and with a token that has the `admin` scope; without it, an admin's token reaches only the teams they're in.
+- **Who can do what:** teams own apps. Members deploy, roll back and remove. Owners also manage members and delete apps for good, and the last owner can't leave. Admins act as owners of every team, in the console and with a token that has the `admin` scope; without it, an admin's token reaches only the teams they're in.
 - **Names and addresses:** an app's name (`shop`, from `pubspec.yaml` or `--name`) is unique in its team, so two teams can each have a `shop`. The first deploy of a name makes the app and gives it an id: the name and a random suffix, `shop-k3f9x2`. The id is unique on the server and is the app's address (`https://shop-k3f9x2.example.com`), and its name in the bucket, on nodes and in logs. `dod` and the API take either: the name, for your teams' apps, or the id (an exact id wins). When two of your teams have a `shop`, use its id, or `dod deploy --team`. Apps made before ids keep their name as their id, so their addresses don't change. Apps in the bucket with no owner are given to a team with `api app adopt`.
 - **What gets refused:**
   - a wrong hash or size
@@ -144,6 +144,7 @@ How it works:
 | `RUNTIME_BUCKET` and the S3 settings | `.data/bucket` | the bucket the nodes serve: a directory, or `s3://name` with the S3 settings |
 | `API_MAX_BUILD` | `256MB` | largest build upload |
 | `API_KEEP_LOGS` | `7` | days the request log and what apps print are kept, 1 to 90. An app's output is also limited to its newest 20 MB |
+| `API_KEEP_VERSIONS` | `20` | versions kept of each app, besides the live one. Older ones are deleted once a day; `all` keeps every one |
 | `API_KEEP_EVENTS` | `365` | days the audit log (who deployed, changed secrets, added people, ...) goes back; older entries are deleted once a day. `forever` keeps all of it |
 | `API_TMP` | system temp dir | where uploads are staged |
 | `API_SECRET_KEY` | none | the master key for secrets, 64 hex digits (`openssl rand -hex 32`) |
