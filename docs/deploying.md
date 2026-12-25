@@ -19,6 +19,7 @@ dod deploy --settings prod.toml       # limits/env; default: app.toml in the pro
                                       # assets = "public" in it ships static files (static-files.md)
 dod deploy apps/hello.aot             # an already built snapshot (name: hello); ../lib/ next to its bin/ goes too
 dod deploy ./site                     # a folder of files, or a Flutter app: a static site (static-files.md)
+dod deploy --preview                  # try it at an address of its own first (previews.md)
 dod build                             # build only: .dart_tool/dod/<name>/ (bin/<name>.aot, lib/)
 dod apps                              # live version of each app
 dod versions hello                    # every version, * = live
