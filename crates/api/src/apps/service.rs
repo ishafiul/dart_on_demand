@@ -19,12 +19,12 @@ use super::model::{
 };
 use super::repo;
 use crate::audit::{self, Event};
-use crate::auth::AuthUser;
+use crate::auth::{AuthUser, Only};
 use crate::entity::{app, app_minute, app_output, request_log, team};
 use crate::error::{blocking, ApiError, ApiResult};
 use crate::quotas::QuotaService;
 use crate::teams::{self, Role, TeamService};
-use crate::users;
+use crate::{tokens, users};
 
 #[derive(Clone)]
 pub struct AppService {
@@ -84,6 +84,11 @@ fn random_suffix() -> String {
     b.iter().map(|x| ALPHABET[*x as usize % ALPHABET.len()] as char).collect()
 }
 
+/// For a token that is for one app only, asked for another or a new one.
+fn other_app(name: &str) -> ApiError {
+    ApiError::Forbidden(format!("this token is for one app only, and {name} isn't it"))
+}
+
 fn check_platform(field: &str, v: &str) -> ApiResult<()> {
     if v.len() <= 32 && v.chars().all(|c| c.is_ascii_alphanumeric() || ".-_+".contains(c)) {
         Ok(())
@@ -135,12 +140,13 @@ impl AppService {
         check_name(name)?;
         let not_found = || ApiError::NotFound(format!("you have no app named {name}"));
         if let Some(a) = repo::by_name(&self.db, name).await? {
-            if let Ok(t) = self.teams.access_id(me, a.team_id, Role::Member).await {
+            if let (true, Ok(t)) = (me.reaches_app(&a.name), self.teams.access_id(me, a.team_id, Role::Member).await) {
                 return Ok((a, t));
             }
         }
-        let mine = teams::repo::for_user(&self.db, me.id()).await?;
+        let mine = self.teams.mine(me).await?;
         let mut found = repo::by_label(&self.db, mine.iter().map(|(t, _)| t.id).collect(), name).await?;
+        found.retain(|a| me.reaches_app(&a.name));
         match found.len() {
             0 => Err(not_found()),
             1 => {
@@ -153,6 +159,24 @@ impl AppService {
                 found.iter().map(|a| a.name.as_str()).collect::<Vec<_>>().join(", ")
             ))),
         }
+    }
+
+    /// What a token for `team` or `app` reaches. The user must be in the
+    /// team, admins too: such a token isn't an admin's.
+    pub async fn only(&self, me: &AuthUser, team: Option<&str>, app: Option<&str>) -> ApiResult<Option<Only>> {
+        let (t, app) = match (team, app) {
+            (None, None) => return Ok(None),
+            (Some(_), Some(_)) => return Err(ApiError::BadRequest("give a team or an app, not both".into())),
+            (Some(t), None) => (self.teams.access(me, t, Role::Member).await?, None),
+            (None, Some(a)) => {
+                let (a, t) = self.access(me, a).await?;
+                (t, Some(a.name))
+            }
+        };
+        if !self.teams.mine(me).await?.iter().any(|(mine, _)| mine.id == t.id) {
+            return Err(ApiError::Forbidden(format!("you're not in {}: a token for its apps takes a member", t.name)));
+        }
+        Ok(Some(Only { team_id: t.id, app }))
     }
 
     /// A new app's id: its label made fit for an address (lower case, `-`
@@ -210,8 +234,9 @@ impl AppService {
     /// The apps of your teams. Admins too: they can open any app by name,
     /// but their list shows only their own.
     pub async fn list(&self, me: &AuthUser) -> ApiResult<Vec<AppDto>> {
-        let mine = teams::repo::for_user(&self.db, me.id()).await?;
-        let apps = repo::list(&self.db, mine.iter().map(|(t, _)| t.id).collect()).await?;
+        let mine = self.teams.mine(me).await?;
+        let mut apps = repo::list(&self.db, mine.iter().map(|(t, _)| t.id).collect()).await?;
+        apps.retain(|a| me.reaches_app(&a.name));
         let mut out = Vec::with_capacity(apps.len());
         for a in apps {
             let team = teams::repo::by_id(&self.db, a.team_id).await?.map(|t| t.name).unwrap_or_default();
@@ -444,8 +469,15 @@ impl AppService {
         // What the team calls it, or the id of one of its apps.
         let by_id = repo::by_name(&self.db, name).await?.filter(|a| a.team_id == t.id);
         if let Some(a) = repo::by_label(&self.db, vec![t.id], name).await?.pop().or(by_id) {
+            if !me.reaches_app(&a.name) {
+                return Err(other_app(name));
+            }
             let id = a.name.clone();
             return Ok((Some(a), t, id));
+        }
+        // An app of its own isn't there yet, so this would be another.
+        if me.only.as_ref().is_some_and(|o| o.app.is_some()) {
+            return Err(other_app(name));
         }
         let id = self.new_id(name).await?;
         Ok((None, t, id))
@@ -651,6 +683,7 @@ impl AppService {
         request_log::Entity::delete_many().filter(request_log::Column::App.eq(name)).exec(&db).await?;
         app_minute::Entity::delete_many().filter(app_minute::Column::App.eq(name)).exec(&db).await?;
         app_output::Entity::delete_many().filter(app_output::Column::App.eq(name)).exec(&db).await?;
+        tokens::repo::delete_for_app(&db, name).await?;
         repo::delete(&db, app.id).await?;
         let e = Event { user_id: Some(me.id()), team_id: Some(team.id), app: Some(name), action: "app.delete", detail: app.label.clone() };
         audit::record(&db, e).await?;

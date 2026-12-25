@@ -33,7 +33,8 @@ async fn create_token(
     Json(req): Json<CreateToken>,
 ) -> ApiResult<(StatusCode, Json<CreatedToken>)> {
     me.require(Scope::TokensWrite)?;
-    Ok((StatusCode::CREATED, Json(s.tokens.create(&me, req).await?)))
+    let only = s.apps.only(&me, req.team.as_deref(), req.app.as_deref()).await?;
+    Ok((StatusCode::CREATED, Json(s.tokens.create(&me, req, only).await?)))
 }
 
 /// Revoke the token this request is made with (`dod logout`), and the tokens

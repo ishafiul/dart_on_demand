@@ -5396,6 +5396,13 @@
           "name"
         ],
         "properties": {
+          "app": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "Only this app, by its id or its name in one of your teams. It can't\nmake new apps."
+          },
           "expires_in_days": {
             "type": [
               "integer",
@@ -5415,6 +5422,13 @@
               "null"
             ],
             "description": "Space-separated scopes (`apps:read apps:deploy`); default: the\ncalling token's. Never more than the calling token has."
+          },
+          "team": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "Only this team's apps. Such a token can't have `teams:write`,\n`tokens:write` or `admin`."
           }
         }
       },
@@ -7876,6 +7890,13 @@
           "scopes"
         ],
         "properties": {
+          "app": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "The only app it reaches, by its id."
+          },
           "created_at": {
             "type": "string",
             "format": "date-time"
@@ -7923,6 +7944,13 @@
               "type": "string"
             },
             "description": "What it may do."
+          },
+          "team": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "The only team it reaches."
           }
         }
       },

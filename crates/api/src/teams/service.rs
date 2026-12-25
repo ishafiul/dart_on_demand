@@ -24,6 +24,9 @@ impl TeamService {
     /// only the teams they're in. `need` is the least role required.
     pub async fn access(&self, me: &AuthUser, team: &str, need: Role) -> ApiResult<team::Model> {
         let t = repo::by_name(&self.db, team).await?;
+        if me.only.as_ref().is_some_and(|o| t.as_ref().is_none_or(|t| t.id != o.team_id)) {
+            return Err(ApiError::NotFound(format!("this token doesn't reach a team named {team}")));
+        }
         let role = match &t {
             Some(t) => repo::role(&self.db, t.id, me.id()).await?,
             None => None,
@@ -45,9 +48,17 @@ impl TeamService {
         self.access(me, &t.name, need).await
     }
 
+    /// The teams `me` is in, with their role: with a token for one team,
+    /// that one.
+    pub async fn mine(&self, me: &AuthUser) -> ApiResult<Vec<(team::Model, Role)>> {
+        let mut all = repo::for_user(&self.db, me.id()).await?;
+        all.retain(|(t, _)| me.only.as_ref().is_none_or(|o| o.team_id == t.id));
+        Ok(all)
+    }
+
     /// The user's only team; an error asking to pick one if they have several.
     pub async fn default_for(&self, me: &AuthUser) -> ApiResult<team::Model> {
-        let mut all = repo::for_user(&self.db, me.id()).await?;
+        let mut all = self.mine(me).await?;
         match all.len() {
             1 => Ok(all.remove(0).0),
             0 => Err(ApiError::BadRequest("you're not in any team".into())),
@@ -59,7 +70,7 @@ impl TeamService {
     }
 
     pub async fn list(&self, me: &AuthUser) -> ApiResult<Vec<TeamDto>> {
-        Ok(repo::for_user(&self.db, me.id()).await?.into_iter().map(Into::into).collect())
+        Ok(self.mine(me).await?.into_iter().map(Into::into).collect())
     }
 
     pub async fn create(&self, me: &AuthUser, req: CreateTeam) -> ApiResult<TeamDto> {
@@ -91,6 +102,9 @@ impl TeamService {
     /// The teams that added `me`, until they accept or decline.
     pub async fn invitations(&self, me: &AuthUser) -> ApiResult<Vec<InvitationDto>> {
         let mut out = Vec::new();
+        if me.only.is_some() {
+            return Ok(out);
+        }
         for (t, m) in repo::invitations(&self.db, me.id()).await? {
             let owners = repo::members(&self.db, t.id).await?;
             let owners = owners.into_iter().filter(|(m, _)| !m.pending && Role::parse(&m.role) == Role::Owner);

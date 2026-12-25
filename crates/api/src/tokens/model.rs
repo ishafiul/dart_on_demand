@@ -19,10 +19,15 @@ pub struct TokenDto {
     pub scopes: Vec<String>,
     /// The token it was made with: revoking that one revokes this one too.
     pub parent_id: Option<i64>,
+    /// The only team it reaches.
+    pub team: Option<String>,
+    /// The only app it reaches, by its id.
+    pub app: Option<String>,
 }
 
 impl TokenDto {
-    pub fn from(t: token::Model, current_id: i64) -> TokenDto {
+    /// `team`: the name of the only team it reaches.
+    pub fn from(t: token::Model, team: Option<String>, current_id: i64) -> TokenDto {
         let scopes = crate::auth::scope::Scopes::parse(&t.scopes).unwrap_or_else(|_| crate::auth::scope::Scopes::parse("").unwrap());
         TokenDto {
             scopes: scopes.names().into_iter().map(String::from).collect(),
@@ -34,6 +39,8 @@ impl TokenDto {
             last_used_at: t.last_used_at,
             expires_at: t.expires_at,
             parent_id: t.parent_id,
+            team,
+            app: t.app,
         }
     }
 }
@@ -48,6 +55,14 @@ pub struct CreateToken {
     /// Space-separated scopes (`apps:read apps:deploy`); default: the
     /// calling token's. Never more than the calling token has.
     pub scopes: Option<String>,
+    /// Only this team's apps. Such a token can't have `teams:write`,
+    /// `tokens:write` or `admin`.
+    #[serde(default)]
+    pub team: Option<String>,
+    /// Only this app, by its id or its name in one of your teams. It can't
+    /// make new apps.
+    #[serde(default)]
+    pub app: Option<String>,
 }
 
 #[derive(Serialize, ToSchema)]

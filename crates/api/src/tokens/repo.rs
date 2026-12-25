@@ -4,8 +4,10 @@ use sea_orm::{
 };
 
 use crate::auth::token::NewToken;
+use crate::auth::Only;
 use crate::entity::token;
 
+#[allow(clippy::too_many_arguments)]
 pub async fn insert<C: ConnectionTrait>(
     db: &C,
     user_id: i64,
@@ -14,6 +16,7 @@ pub async fn insert<C: ConnectionTrait>(
     expires_at: Option<DateTime<Utc>>,
     scopes: &str,
     parent_id: Option<i64>,
+    only: Option<Only>,
 ) -> Result<token::Model, DbErr> {
     token::ActiveModel {
         user_id: Set(user_id),
@@ -25,6 +28,8 @@ pub async fn insert<C: ConnectionTrait>(
         expires_at: Set(expires_at),
         scopes: Set(scopes.to_string()),
         parent_id: Set(parent_id),
+        team_id: Set(only.as_ref().map(|o| o.team_id)),
+        app: Set(only.and_then(|o| o.app)),
         ..Default::default()
     }
     .insert(db)
@@ -72,4 +77,9 @@ pub async fn delete<C: ConnectionTrait>(db: &C, user_id: i64, id: i64) -> Result
     }
     let r = token::Entity::delete_many().filter(token::Column::Id.is_in(ids)).exec(db).await?;
     Ok(r.rows_affected)
+}
+
+/// Deletes the tokens for one app, which is gone.
+pub async fn delete_for_app<C: ConnectionTrait>(db: &C, app: &str) -> Result<(), DbErr> {
+    token::Entity::delete_many().filter(token::Column::App.eq(app)).exec(db).await.map(|_| ())
 }

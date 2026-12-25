@@ -5,9 +5,9 @@ use super::model::{CreateToken, CreatedToken, TokenDto};
 use super::repo;
 use crate::audit::{self, Event};
 use crate::auth::scope::Scopes;
-use crate::auth::{token, AuthUser};
+use crate::auth::{token, AuthUser, Only};
 use crate::error::{ApiError, ApiResult};
-use crate::users;
+use crate::{teams, users};
 
 /// `last_used_at` is written at most this often per token.
 const TOUCH_EVERY: Duration = Duration::minutes(1);
@@ -34,20 +34,34 @@ impl TokenService {
         }
         let user = users::repo::by_id(&self.db, t.user_id).await?.ok_or(ApiError::Unauthorized)?;
         let (token_id, expires_at) = (t.id, t.expires_at);
+        let only = t.team_id.map(|team_id| Only { team_id, app: t.app.clone() });
         // Unknown names (from a newer version) are dropped, not granted.
         let scopes = Scopes::parse(&t.scopes).unwrap_or_else(|_| Scopes::parse("").unwrap());
         if t.last_used_at.is_none_or(|at| now - at > TOUCH_EVERY) {
             repo::touch(&self.db, t).await?;
         }
-        Ok(AuthUser { user, token_id, scopes, expires_at })
+        Ok(AuthUser { user, token_id, scopes, expires_at, only })
     }
 
     pub async fn list(&self, me: &AuthUser) -> ApiResult<Vec<TokenDto>> {
         let all = repo::for_user(&self.db, me.id()).await?;
-        Ok(all.into_iter().map(|t| TokenDto::from(t, me.token_id)).collect())
+        let mut out = Vec::new();
+        // One for a team or app sees no others.
+        for t in all.into_iter().filter(|t| me.only.is_none() || t.id == me.token_id) {
+            out.push(self.dto(t, me).await?);
+        }
+        Ok(out)
     }
 
-    pub async fn create(&self, me: &AuthUser, req: CreateToken) -> ApiResult<CreatedToken> {
+    async fn dto(&self, t: crate::entity::token::Model, me: &AuthUser) -> ApiResult<TokenDto> {
+        let team = match t.team_id {
+            Some(id) => teams::repo::by_id(&self.db, id).await?.map(|t| t.name),
+            None => None,
+        };
+        Ok(TokenDto::from(t, team, me.token_id))
+    }
+
+    pub async fn create(&self, me: &AuthUser, req: CreateToken, only: Option<Only>) -> ApiResult<CreatedToken> {
         let name = req.name.trim();
         if name.is_empty() || name.len() > 64 {
             return Err(ApiError::BadRequest("name: 1 to 64 characters".into()));
@@ -72,8 +86,12 @@ impl TokenService {
                 if ok != asked {
                     return Err(ApiError::Forbidden("a token can't get scopes the calling token doesn't have".into()));
                 }
+                if let Some(s) = Only::NEVER.into_iter().find(|s| only.is_some() && asked.has(*s)) {
+                    return Err(ApiError::BadRequest(format!("a token for one team or app can't have {s}")));
+                }
                 asked
             }
+            None if only.is_some() => Only::NEVER.into_iter().fold(me.scopes.clone(), Scopes::without),
             None => me.scopes.clone(),
         };
         let new = token::generate();
@@ -81,23 +99,28 @@ impl TokenService {
         // one is revoked, it would be left behind.
         let tx = self.db.begin().await?;
         let parent = (!me.is_session()).then_some(me.token_id);
-        let t = repo::insert(&tx, me.id(), name, &new, expires, &scopes.to_text(), parent).await?;
+        let t = repo::insert(&tx, me.id(), name, &new, expires, &scopes.to_text(), parent, only).await?;
         let mut detail = format!("{} ({})", t.name, t.prefix);
+        if let Some(app) = &t.app {
+            detail.push_str(&format!(", only for {app}"));
+        } else if t.team_id.is_some() {
+            detail.push_str(", only for the team");
+        }
         if let Some(id) = parent {
             let by = repo::by_id(&tx, id).await?.ok_or(ApiError::Unauthorized)?;
             detail.push_str(&format!(", made with {} ({})", by.name, by.prefix));
         }
-        audit::record(&tx, Event { user_id: Some(me.id()), team_id: None, app: None, action: "token.create", detail })
+        audit::record(&tx, Event { user_id: Some(me.id()), team_id: t.team_id, app: None, action: "token.create", detail })
             .await?;
         tx.commit().await?;
-        Ok(CreatedToken { token: new.raw, info: TokenDto::from(t, me.token_id) })
+        Ok(CreatedToken { token: new.raw, info: self.dto(t, me).await? })
     }
 
     /// A token for an account, with every scope: only for code on the server
     /// itself (tests).
     pub async fn issue(&self, user_id: i64, name: &str) -> ApiResult<String> {
         let new = token::generate();
-        repo::insert(&self.db, user_id, name, &new, None, "*", None).await?;
+        repo::insert(&self.db, user_id, name, &new, None, "*", None, None).await?;
         Ok(new.raw)
     }
 

@@ -4,7 +4,7 @@ use sea_orm::{
 };
 
 use super::Role;
-use crate::entity::{app, asset_bundle, build, lib_bundle, member, team, user};
+use crate::entity::{app, asset_bundle, build, lib_bundle, member, team, token, user};
 
 pub async fn by_name<C: ConnectionTrait>(db: &C, name: &str) -> Result<Option<team::Model>, DbErr> {
     team::Entity::find().filter(team::Column::Name.eq(name)).one(db).await
@@ -152,7 +152,8 @@ pub async fn delete_if_unused<C: ConnectionTrait>(db: &C, team_id: i64) -> Resul
     if used {
         return Ok(false);
     }
-    // Only people who never accepted are left.
+    // Only people who never accepted are left, and tokens for the team.
+    token::Entity::delete_many().filter(token::Column::TeamId.eq(team_id)).exec(db).await?;
     member::Entity::delete_many().filter(member::Column::TeamId.eq(team_id)).exec(db).await?;
     team::Entity::delete_by_id(team_id).exec(db).await?;
     Ok(true)

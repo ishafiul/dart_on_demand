@@ -2206,6 +2206,76 @@ async fn token(api: &Api, by: &str, body: Value) -> (String, i64) {
 }
 
 #[tokio::test]
+async fn a_token_for_one_team_or_app_reaches_nothing_else() {
+    // Given an admin in two teams, with an app in each and two in the first
+    let (api, me) = setup(1 << 20).await;
+    api.send(Method::POST, "/v1/teams", &me, json!({ "name": "acme" })).await;
+    let mut ids = Vec::new();
+    for (team, app, build) in [("admin", "shop", "1"), ("admin", "blog", "2"), ("acme", "api", "3")] {
+        let (data, sha) = snapshot(build);
+        assert!(api.upload(team, &me, &sha, &data).await.0.is_success());
+        let (s, v) = api.send(Method::POST, &format!("/v1/apps/{app}/deploys"), &me, json!({ "build": sha, "team": team })).await;
+        assert!(s.is_success(), "{v}");
+        ids.push(v["app"].as_str().unwrap().to_string());
+    }
+    let names = |v: &Value| v.as_array().unwrap().iter().map(|a| a["label"].as_str().unwrap().to_string()).collect::<Vec<_>>();
+
+    // When a token is made for one team, with the scopes of its maker
+    let (t, _) = token(&api, &me, json!({ "name": "ci", "team": "admin" })).await;
+    // Then it reaches that team's apps, and can deploy them and new ones
+    assert_eq!(names(&api.get("/v1/apps", &t).await.1), ["blog", "shop"]);
+    assert_eq!(api.get("/v1/teams", &t).await.1.as_array().unwrap().len(), 1);
+    assert_eq!(api.get("/v1/me", &t).await.1["teams"].as_array().unwrap().len(), 1);
+    let (_, sha) = snapshot("1");
+    assert!(api.send(Method::POST, "/v1/apps/new/deploys", &t, json!({ "build": sha })).await.0.is_success());
+    // But not the other team's, nor anything of the account or the server
+    assert_eq!(api.get(&format!("/v1/apps/{}", ids[2]), &t).await.0, StatusCode::NOT_FOUND);
+    assert_eq!(api.send(Method::POST, "/v1/apps/api/deploys", &t, json!({ "build": sha, "team": "acme" })).await.0, StatusCode::NOT_FOUND);
+    assert_eq!(api.get("/v1/teams/acme/members", &t).await.0, StatusCode::NOT_FOUND);
+    for path in ["/v1/users", "/v1/nodes", "/v1/quotas"] {
+        assert_eq!(api.get(path, &t).await.0, StatusCode::FORBIDDEN, "{path}");
+    }
+    assert_eq!(api.send(Method::POST, "/v1/tokens", &t, json!({ "name": "more" })).await.0, StatusCode::FORBIDDEN);
+    assert_eq!(api.send(Method::POST, "/v1/teams", &t, json!({ "name": "mine" })).await.0, StatusCode::FORBIDDEN);
+    assert_eq!(api.get("/v1/tokens", &t).await.1.as_array().unwrap().len(), 1);
+
+    // When one is made for an app
+    let (t, _) = token(&api, &me, json!({ "name": "shop-ci", "app": "shop", "scopes": "apps:read apps:deploy env:write" })).await;
+    let mine = api.get("/v1/tokens", &t).await.1;
+    assert_eq!((&mine[0]["team"], &mine[0]["app"]), (&json!("admin"), &json!(ids[0])));
+    // Then it deploys that one, by its name or id, with or without the team
+    for (name, body) in [("shop", json!({ "build": sha })), (ids[0].as_str(), json!({ "build": sha, "team": "admin" }))] {
+        assert!(api.send(Method::POST, &format!("/v1/apps/{name}/deploys"), &t, body).await.0.is_success(), "{name}");
+    }
+    assert_eq!(names(&api.get("/v1/apps", &t).await.1), ["shop"]);
+    // And no other app of the team, or a new one
+    assert_eq!(api.get(&format!("/v1/apps/{}", ids[1]), &t).await.0, StatusCode::NOT_FOUND);
+    for app in ["blog", "other"] {
+        for body in [json!({ "build": sha }), json!({ "build": sha, "team": "admin" })] {
+            let (s, v) = api.send(Method::POST, &format!("/v1/apps/{app}/deploys"), &t, body).await;
+            assert_eq!(s, StatusCode::FORBIDDEN, "{app}: {v}");
+        }
+        let (s, _) = api.patch(&format!("/v1/apps/{app}/env"), &t, json!({ "set": { "A": "1" }, "team": "admin" })).await;
+        assert_eq!(s, StatusCode::FORBIDDEN, "{app}");
+    }
+
+    // A token for a team can't have what reaches past it, and takes a member.
+    for scope in ["teams:write", "tokens:write", "admin"] {
+        let body = json!({ "name": "x", "team": "admin", "scopes": scope });
+        assert_eq!(api.send(Method::POST, "/v1/tokens", &me, body).await.0, StatusCode::BAD_REQUEST, "{scope}");
+    }
+    assert_eq!(api.send(Method::POST, "/v1/tokens", &me, json!({ "name": "x", "team": "admin", "app": "shop" })).await.0, StatusCode::BAD_REQUEST);
+    api.user(&me, "bob@example.com").await;
+    assert_eq!(api.send(Method::POST, "/v1/tokens", &me, json!({ "name": "x", "team": "bob" })).await.0, StatusCode::FORBIDDEN);
+
+    // It ends with its app.
+    api.send(Method::DELETE, &format!("/v1/apps/{}/live", ids[0]), &me, Value::Null).await;
+    let (s, v) = api.send(Method::DELETE, &format!("/v1/apps/{}", ids[0]), &me, Value::Null).await;
+    assert_eq!(s, StatusCode::NO_CONTENT, "{v}");
+    assert_eq!(api.get("/v1/apps", &t).await.0, StatusCode::UNAUTHORIZED);
+}
+
+#[tokio::test]
 async fn revoking_a_token_revokes_what_it_made() {
     // Given a token that made one, which made another; and one beside them
     let (api, admin) = setup(1 << 20).await;

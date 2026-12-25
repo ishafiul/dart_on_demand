@@ -291,7 +291,7 @@ impl LoginService {
         }
         let new = token::generate();
         let name = format!("dod on {}", c.device);
-        tokens::repo::insert(&tx, u.id, &name, &new, None, &c.scopes, None).await?;
+        tokens::repo::insert(&tx, u.id, &name, &new, None, &c.scopes, None, None).await?;
         let e = Event { user_id: Some(u.id), team_id: None, app: None, action: "login", detail: format!("{name} ({})", c.scopes) };
         audit::record(&tx, e).await?;
         tx.commit().await?;
