@@ -46,7 +46,7 @@ impl About {
         match self {
             About::Signins => (&["signin", "login"], &["signin."]),
             About::People => (&[], &["user."]),
-            About::Teams => (&["quota", "app.move", "app.adopt"], &["team.", "alerts."]),
+            About::Teams => (&["quota", "app.move", "app.adopt"], &["team.", "alerts.", "logs."]),
             About::Tokens => (&[], &["token."]),
             About::Secrets => (&["env"], &[]),
             About::Domains => (&["domains"], &["domain."]),

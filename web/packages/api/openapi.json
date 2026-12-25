@@ -3509,6 +3509,208 @@
         }
       }
     },
+    "/v1/log-drains": {
+      "get": {
+        "tags": [
+          "log-drains"
+        ],
+        "summary": "Where a team's logs are sent (for its owners), or every app's (admins).",
+        "operationId": "list_log_drains",
+        "parameters": [
+          {
+            "name": "team",
+            "in": "query",
+            "description": "The team's, for its owners. Without it: the server's, with the logs of\nevery app, for admins.",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "OK",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "array",
+                  "items": {
+                    "$ref": "#/components/schemas/LogDrain"
+                  }
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Not an owner or admin",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "token": []
+          }
+        ]
+      },
+      "post": {
+        "tags": [
+          "log-drains"
+        ],
+        "summary": "Send logs to another service from now on.",
+        "operationId": "add_log_drain",
+        "parameters": [
+          {
+            "name": "team",
+            "in": "query",
+            "description": "The team's, for its owners. Without it: the server's, with the logs of\nevery app, for admins.",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/NewDrain"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "201": {
+            "description": "Added",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/LogDrain"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "Not an address it can send to",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Not an owner or admin",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "token": []
+          }
+        ]
+      }
+    },
+    "/v1/log-drains/{id}": {
+      "delete": {
+        "tags": [
+          "log-drains"
+        ],
+        "summary": "Send no more logs there.",
+        "operationId": "remove_log_drain",
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "integer",
+              "format": "int64"
+            }
+          }
+        ],
+        "responses": {
+          "204": {
+            "description": "Removed"
+          },
+          "404": {
+            "description": "Not found",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "token": []
+          }
+        ]
+      }
+    },
+    "/v1/log-drains/{id}/test": {
+      "post": {
+        "tags": [
+          "log-drains"
+        ],
+        "summary": "Send a line that says it's a test. The answer says whether it arrived\n(`error`).",
+        "operationId": "test_log_drain",
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "integer",
+              "format": "int64"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Sent, or not: see error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/LogDrain"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "Not found",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "token": []
+          }
+        ]
+      }
+    },
     "/v1/me": {
       "get": {
         "tags": [
@@ -8826,6 +9028,14 @@
           }
         }
       },
+      "DrainFormat": {
+        "type": "string",
+        "description": "How logs are written.",
+        "enum": [
+          "otlp",
+          "json"
+        ]
+      },
       "EmailChanged": {
         "type": "object",
         "description": "The address you sign in with now.",
@@ -9514,6 +9724,73 @@
           }
         }
       },
+      "LogDrain": {
+        "type": "object",
+        "description": "A service that logs are sent to.",
+        "required": [
+          "id",
+          "url",
+          "headers",
+          "format",
+          "output",
+          "requests",
+          "created_at"
+        ],
+        "properties": {
+          "created_at": {
+            "type": "string",
+            "format": "date-time"
+          },
+          "error": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "failing_since": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "format": "date-time",
+            "description": "Since when nothing arrives; it's tried again until it does."
+          },
+          "format": {
+            "$ref": "#/components/schemas/DrainFormat"
+          },
+          "headers": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            },
+            "description": "The names of the headers it gets; their values aren't shown again."
+          },
+          "id": {
+            "type": "integer",
+            "format": "int64"
+          },
+          "output": {
+            "type": "boolean",
+            "description": "What apps print, and their starts, stops and crashes."
+          },
+          "requests": {
+            "type": "boolean",
+            "description": "The request log."
+          },
+          "sent_at": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "format": "date-time",
+            "description": "When something last arrived."
+          },
+          "url": {
+            "type": "string",
+            "description": "Without what comes after `?`, which can hold a key."
+          }
+        }
+      },
       "LogPage": {
         "type": "object",
         "description": "A page of the request log, newest first.",
@@ -9741,6 +10018,39 @@
             "description": "The process sampled while it ran: how many times, the sums and peaks\nof CPU (hundredths of a percent of one core) and memory (bytes)."
           }
         }
+      },
+      "NewDrain": {
+        "type": "object",
+        "required": [
+          "url",
+          "format"
+        ],
+        "properties": {
+          "format": {
+            "$ref": "#/components/schemas/DrainFormat"
+          },
+          "headers": {
+            "type": "object",
+            "description": "Sent with each request, like `Authorization`.",
+            "additionalProperties": {
+              "type": "string"
+            },
+            "propertyNames": {
+              "type": "string"
+            }
+          },
+          "output": {
+            "type": "boolean"
+          },
+          "requests": {
+            "type": "boolean"
+          },
+          "url": {
+            "type": "string",
+            "description": "The whole address: for `otlp` it usually ends in `/v1/logs`."
+          }
+        },
+        "additionalProperties": false
       },
       "NewWebhook": {
         "type": "object",
@@ -11915,6 +12225,10 @@
     {
       "name": "alerts",
       "description": "Problems, and who is told about them"
+    },
+    {
+      "name": "log-drains",
+      "description": "Other services that apps' logs are sent to"
     },
     {
       "name": "quotas",
