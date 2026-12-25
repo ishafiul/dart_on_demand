@@ -85,6 +85,7 @@ async fn enter(node: &Node, name: &str, cron: bool) -> Result<Entered, String> {
             Ensured::Gone => return Err(format!("app {name} is gone")),
             Ensured::Stopping => return Err("the node is shutting down".into()),
             Ensured::Paused => return Err("the node is paused".into()),
+            Ensured::Crashing(left, why) => return Err(format!("{name} keeps crashing ({why}): not started again for {:.0}s", left.as_secs_f64().ceil())),
             Ensured::Failed(e) => return Err(format!("{name} didn't start: {e}")),
         },
     };

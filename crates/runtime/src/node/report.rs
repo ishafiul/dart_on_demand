@@ -8,12 +8,13 @@
 use std::collections::HashMap;
 use std::sync::atomic::Ordering;
 use std::sync::Arc;
-use std::time::Duration;
+use std::time::{Duration, Instant};
 
 use serde::{Deserialize, Serialize};
 use sysinfo::{Pid, ProcessRefreshKind, ProcessesToUpdate, System};
 
 use super::Node;
+use crate::apps::crashes::Crashing;
 use crate::catalog::secrets::Service;
 use crate::telemetry::log::{log, Event};
 use crate::telemetry::{history, minutes, output, recent};
@@ -131,6 +132,8 @@ struct AppReport {
     requests: u64,
     starts: u64,
     crashes: u64,
+    /// Set while it keeps crashing.
+    crashing: Option<Crashing>,
     /// Stopped before the idle timeout to free memory.
     early_stops: u64,
     /// kv and durable object writes this month (UTC) in the cells this node
@@ -234,6 +237,7 @@ pub async fn run(node: Arc<Node>, api: Service, token: String) {
                         requests: a.counters.requests.load(Ordering::Relaxed),
                         starts: a.counters.starts.load(Ordering::Relaxed),
                         crashes: a.counters.crashes.load(Ordering::Relaxed),
+                        crashing: a.crashed.lock().unwrap().report(Instant::now(), i.as_ref().map(|i| i.started.elapsed())),
                         early_stops: a.counters.early_stops.load(Ordering::Relaxed),
                         kv_writes: kept.get(a.name()).map_or(0, |k| k.0),
                         stored_bytes: kept.get(a.name()).map_or(0, |k| k.1),

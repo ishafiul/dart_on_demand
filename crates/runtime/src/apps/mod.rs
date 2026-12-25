@@ -2,6 +2,7 @@
 //!
 //! - [`gate`]: the lock-free "may a request enter?" state of one process.
 //! - [`app`]: one app: its copies (processes, each with a [`Gate`]), counters.
+//! - [`crashes`]: how long an app that keeps crashing waits for its next start.
 //! - [`disk`]: how much an app keeps in its private folder.
 //! - [`rate`]: `[rate_limit]`: requests a minute, per visitor and app.
 //! - [`registry`]: the apps the node knows, looked up by name.
@@ -13,6 +14,7 @@
 //! objects always run in copy 0, so each object still lives in one process.
 
 pub mod app;
+pub mod crashes;
 pub mod disk;
 pub mod gate;
 pub mod rate;
