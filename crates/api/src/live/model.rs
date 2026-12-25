@@ -281,8 +281,8 @@ pub struct RequestDto {
     /// `cold start`, `no response within 30s`, ...
     #[serde(default)]
     pub note: String,
-    /// The client's address as the node saw it (a proxy in front shows up as
-    /// itself; see `x-forwarded-for`).
+    /// The client's address: the connection's, or what a proxy the node
+    /// trusts said in `X-Forwarded-For`.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub client_ip: Option<String>,
     /// `HTTP/1.1`, ...

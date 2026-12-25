@@ -86,6 +86,9 @@ pub struct Config {
     pub stop_grace: Duration,
     pub stats_interval: Duration,
     pub req_log: ReqLogLevel,
+    /// RUNTIME_TRUSTED_PROXIES: whose `X-Forwarded-For` names the client,
+    /// besides proxies on this machine.
+    pub trusted_proxies: crate::proxy::client::TrustedProxies,
     /// Spare kept-alive connections per app process.
     pub pool_max_idle: usize,
     pub sandbox: SandboxMode,
@@ -349,6 +352,10 @@ impl Config {
             stop_grace: env_secs("RUNTIME_STOP_GRACE", 5.0),
             stats_interval: env_secs("RUNTIME_STATS_INTERVAL", 5.0),
             req_log,
+            trusted_proxies: std::env::var("RUNTIME_TRUSTED_PROXIES")
+                .unwrap_or_default()
+                .parse()
+                .map_err(|e| format!("RUNTIME_TRUSTED_PROXIES: {e}"))?,
             pool_max_idle: env_parse("RUNTIME_POOL_MAX_IDLE", 256),
             sandbox,
             seccomp: env_bool("RUNTIME_SECCOMP", true)?,

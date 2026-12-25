@@ -82,13 +82,13 @@ pub struct Measured {
 }
 
 impl ReqLog {
-    pub fn new<B>(level: ReqLogLevel, req: &hyper::Request<B>, peer: Option<std::net::SocketAddr>) -> ReqLog {
+    pub fn new<B>(level: ReqLogLevel, req: &hyper::Request<B>, client: Option<std::net::IpAddr>) -> ReqLog {
         // Copying headers costs, so only while someone watches some app.
         let headers = crate::telemetry::recent::any_watched().then(|| {
             Box::new(Headers { request: crate::telemetry::recent::headers(req.headers()), response: Vec::new() })
         });
         let info = Info {
-            client_ip: peer.map(|p| p.ip().to_string()),
+            client_ip: client.map(|ip| ip.to_string()),
             http_version: format!("{:?}", req.version()),
             host: header(req, "host", 200),
             user_agent: header(req, "user-agent", 300),

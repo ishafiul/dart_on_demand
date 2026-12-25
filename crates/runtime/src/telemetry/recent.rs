@@ -38,8 +38,7 @@ pub struct Request {
     pub mem_bytes: Option<u64>,
     /// `cold start`, `no response within 30s`, ...
     pub note: String,
-    /// The connection's address (a proxy in front shows up as itself; see
-    /// `x-forwarded-for` in the headers).
+    /// The client's address (see `proxy::client`).
     #[serde(skip_serializing_if = "Option::is_none")]
     pub client_ip: Option<String>,
     #[serde(skip_serializing_if = "Option::is_none")]

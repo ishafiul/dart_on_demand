@@ -37,7 +37,7 @@ fn drop_node_headers(h: &mut hyper::HeaderMap) {
 
 pub async fn handle(node: Arc<Node>, ctx: Arc<ConnCtx>, mut req: Request<Incoming>) -> Result<Response<RespBody>, Infallible> {
     drop_node_headers(req.headers_mut());
-    let mut rl = ReqLog::new(node.cfg.req_log, &req, ctx.peer);
+    let mut rl = ReqLog::new(node.cfg.req_log, &req, ctx.peer.map(|p| node.cfg.trusted_proxies.client(p.ip(), req.headers())));
     if super::ws::is_websocket(&req) {
         let (app, resp) = match super::ws::handle(&node, &ctx, req, &mut rl).await {
             Ok(ok) => ok,

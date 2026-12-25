@@ -14,6 +14,7 @@
 
 mod assets;
 pub mod body;
+pub mod client;
 pub mod conn;
 pub mod forward;
 pub mod handler;
