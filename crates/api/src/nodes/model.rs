@@ -15,6 +15,9 @@ pub struct NodeDto {
     /// The node on the deploy service's own machine: it can't be paused or
     /// removed.
     pub main: bool,
+    /// Whoever added it has seen its token and isn't an admin any more: give
+    /// it a new one.
+    pub replace_token: bool,
     /// What it said in its last report, if it reported since the deploy
     /// service started.
     pub live: Option<NodeLive>,
@@ -22,7 +25,7 @@ pub struct NodeDto {
 
 impl From<node::Model> for NodeDto {
     fn from(n: node::Model) -> NodeDto {
-        NodeDto { name: n.name, created_at: n.created_at, last_seen_at: n.last_seen_at, paused: n.paused, main: n.main, live: None }
+        NodeDto { name: n.name, created_at: n.created_at, last_seen_at: n.last_seen_at, paused: n.paused, main: n.main, replace_token: false, live: None }
     }
 }
 
@@ -95,6 +98,14 @@ pub struct CreateNode {
     /// Join over plain HTTP while the console has no HTTPS address. The
     /// bucket's keys, the node's token and app secrets then travel
     /// unencrypted: only for machines on a private network.
+    #[serde(default)]
+    pub allow_http: bool,
+}
+
+/// `POST /v1/nodes/{name}/token`.
+#[derive(Deserialize, ToSchema)]
+pub struct ReplaceToken {
+    /// As in `CreateNode`.
     #[serde(default)]
     pub allow_http: bool,
 }

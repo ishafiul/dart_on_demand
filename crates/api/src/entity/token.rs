@@ -17,6 +17,9 @@ pub struct Model {
     pub expires_at: Option<DateTimeUtc>,
     /// What it may do: `apps:read apps:deploy`, or `*` for everything.
     pub scopes: String,
+    /// The token that made it, which it ends with; None if it was made in
+    /// the console or by `dod login`.
+    pub parent_id: Option<i64>,
 }
 
 impl ActiveModelBehavior for ActiveModel {}

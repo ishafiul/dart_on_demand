@@ -5,11 +5,12 @@ use std::sync::Arc;
 
 use store::blob::S3Config;
 
-use super::model::{CreateNode, CreatedNode, NodeConfig, NodeDto, StorageDto, UpdateNode};
+use super::model::{CreateNode, CreatedNode, NodeConfig, NodeDto, ReplaceToken, StorageDto, UpdateNode};
 use super::repo;
 use crate::audit::{self, Event};
 use crate::auth::{token, AuthNode, AuthUser};
 use crate::error::{ApiError, ApiResult};
+use crate::users;
 
 /// Where apps are stored, for nodes that join and for the console.
 #[derive(Clone, Default)]
@@ -107,7 +108,15 @@ impl NodeService {
 
     pub async fn list(&self, me: &AuthUser) -> ApiResult<Vec<NodeDto>> {
         me.require_admin()?;
-        Ok(repo::all(&self.db).await?.into_iter().map(Into::into).collect())
+        let users = users::repo::all(&self.db).await?;
+        Ok(repo::all(&self.db)
+            .await?
+            .into_iter()
+            .map(|n| {
+                let left = n.created_by.is_some_and(|by| !users.iter().any(|u| u.id == by && u.admin));
+                NodeDto { replace_token: left && !n.main, ..n.into() }
+            })
+            .collect())
     }
 
     /// `by`: the admin doing it; None for the server's `api node add`.
@@ -122,8 +131,45 @@ impl NodeService {
         if repo::by_name(&self.db, name).await?.is_some() {
             return Err(ApiError::Conflict(format!("there's already a node named {name}")));
         }
-        let plain = !self.site.secure() && !self.site.loopback();
-        if plain && !req.allow_http {
+        self.check_plain(req.allow_http)?;
+        let new = token::generate_with(token::NODE_PREFIX);
+        let n = repo::insert(&self.db, name, &new.hash, by.map(AuthUser::id)).await?;
+        let e = Event { user_id: by.map(AuthUser::id), team_id: None, app: None, action: "node.create", detail: name.into() };
+        audit::record(&self.db, e).await?;
+        let join_command = self.join_command(&new.raw);
+        Ok(CreatedNode { node: n.into(), token: new.raw, join_command })
+    }
+
+    /// A new token for a node (admins), for when someone who isn't an admin
+    /// any more saw the old one. That one stops working at once, and the env
+    /// key it opened is replaced: the node gets no changes until it joins
+    /// again. Follow with [`crate::secrets::SecretService::seal_soon`].
+    pub async fn replace_token(&self, me: &AuthUser, name: &str, req: ReplaceToken) -> ApiResult<CreatedNode> {
+        me.require_admin()?;
+        self.check_plain(req.allow_http)?;
+        let missing = || ApiError::NotFound(format!("no node named {name}"));
+        let tx = self.db.begin().await?;
+        let n = repo::by_name(&tx, name).await?.ok_or_else(missing)?;
+        if n.main {
+            return Err(ApiError::Conflict(format!("{name} runs on the deploy service's own machine and keeps its token")));
+        }
+        let new = token::generate_with(token::NODE_PREFIX);
+        repo::set_token(&tx, n.id, &new.hash, me.id()).await?;
+        let e = Event { user_id: Some(me.id()), team_id: None, app: None, action: "node.token", detail: name.into() };
+        audit::record(&tx, e).await?;
+        crate::secrets::replace_env_key(&tx).await?;
+        let n = repo::by_name(&tx, name).await?.ok_or_else(missing)?;
+        tx.commit().await?;
+        let join_command = self.join_command(&new.raw);
+        Ok(CreatedNode { node: n.into(), token: new.raw, join_command })
+    }
+
+    fn plain(&self) -> bool {
+        !self.site.secure() && !self.site.loopback()
+    }
+
+    fn check_plain(&self, allowed: bool) -> ApiResult<()> {
+        if self.plain() && !allowed {
             return Err(ApiError::Conflict(format!(
                 "this server is at {}, without HTTPS: a machine that joins would get the bucket's keys and app secrets \
                  unencrypted. Set the console's domain first (under Domains), or allow plain HTTP if every machine is \
@@ -131,17 +177,16 @@ impl NodeService {
                 self.site.public_url()
             )));
         }
-        let new = token::generate_with(token::NODE_PREFIX);
-        let n = repo::insert(&self.db, name, &new.hash).await?;
-        let e = Event { user_id: by.map(AuthUser::id), team_id: None, app: None, action: "node.create", detail: name.into() };
-        audit::record(&self.db, e).await?;
-        let join_command = format!(
+        Ok(())
+    }
+
+    fn join_command(&self, token: &str) -> String {
+        format!(
             "curl -fsSL {INSTALLER} | sudo bash -s -- --join {} --token {}{}",
             self.site.public_url(),
-            new.raw,
-            if plain { " --allow-http" } else { "" }
-        );
-        Ok(CreatedNode { node: n.into(), token: new.raw, join_command })
+            token,
+            if self.plain() { " --allow-http" } else { "" }
+        )
     }
 
     /// Marks the node with this token as the main one: the node on the deploy

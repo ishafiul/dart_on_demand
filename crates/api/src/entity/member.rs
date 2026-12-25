@@ -11,6 +11,8 @@ pub struct Model {
     pub user_id: i64,
     pub role: String,
     pub created_at: DateTimeUtc,
+    /// Not in the team until they accept.
+    pub pending: bool,
 }
 
 impl ActiveModelBehavior for ActiveModel {}

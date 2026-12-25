@@ -133,7 +133,6 @@ pub fn setup(error: Option<&str>, code: &str, email: &str, tokens: u64) -> Respo
 pub fn consent(email: &str, r: &Authorize, scopes: &Scopes, csrf: &str) -> Response {
     let device = if r.device.trim().is_empty() { "this computer".to_string() } else { r.device.clone() };
     let items: String = scopes.iter().map(|s| format!("<li>{}</li>", esc(s.describe()))).collect();
-    let items = if items.is_empty() { "<li>See your account and teams</li>".into() } else { items };
     let hidden: String = [
         ("response_type", &r.response_type),
         ("client_id", &r.client_id),

@@ -28,6 +28,9 @@ pub struct Account {
     pub has_password: bool,
     /// The teams they're in, by name.
     pub teams: Vec<String>,
+    /// The nodes they added, whose tokens they saw: replace those when they
+    /// stop being an admin.
+    pub nodes: Vec<String>,
 }
 
 /// `PATCH /v1/users/{email}`: what to change.

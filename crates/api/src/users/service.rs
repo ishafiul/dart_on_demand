@@ -15,6 +15,7 @@ use crate::login::throttle::client_key;
 use crate::login::{Keep, LoginService, Tokens};
 use crate::mail::{self, Mailer};
 use crate::teams::{self, Role};
+use crate::{login, nodes};
 
 /// Invite requests per client address, and from everyone, per hour: enough
 /// for people, too few to flood the admins' inbox.
@@ -37,6 +38,17 @@ pub struct UserService {
     /// `API_SITE_ORIGINS`: other sites whose pages may send invite requests
     /// (`https://example.com`), such as a landing page on another domain.
     site_origins: Arc<Vec<String>>,
+}
+
+/// Whoever opens an admin's password link is signed in as them, with every
+/// scope and no end: a narrower token mustn't be able to get there.
+fn require_full(me: &AuthUser) -> ApiResult<()> {
+    if me.is_full() {
+        return Ok(());
+    }
+    Err(ApiError::Forbidden(
+        "making an admin, or a password link for one, needs the console, or a token with every scope that doesn't expire".into(),
+    ))
 }
 
 /// `Ada.Lovelace@Example.com` -> `ada.lovelace@example.com`, if it looks
@@ -87,7 +99,10 @@ impl UserService {
         me.require_admin()?;
         let email = normalize_email(email)?;
         let u = repo::by_email(&self.db, &email).await?.ok_or_else(|| ApiError::NotFound(format!("no account for {email}")))?;
-        let setup_url = self.login.invite(u.id).await?;
+        if u.admin {
+            require_full(me)?;
+        }
+        let setup_url = self.login.invite(u.id, Some(me.id())).await?;
         let e = Event { user_id: Some(me.id()), team_id: None, app: None, action: "user.invite", detail: email.clone() };
         audit::record(&self.db, e).await?;
         let emailed = self.mailer.try_send(mail::invite_email(&email, &setup_url, &self.login.site.public_url(), false)).await;
@@ -184,12 +199,14 @@ impl UserService {
     pub async fn list(&self, me: &AuthUser) -> ApiResult<Vec<Account>> {
         me.require_admin()?;
         let teams = teams::repo::all_memberships(&self.db).await?;
+        let nodes = nodes::repo::all(&self.db).await?;
         Ok(repo::all(&self.db)
             .await?
             .into_iter()
             .map(|u| Account {
                 has_password: u.password_hash.is_some(),
                 teams: teams.iter().filter(|(id, _)| *id == u.id).map(|(_, t)| t.clone()).collect(),
+                nodes: nodes.iter().filter(|n| n.created_by == Some(u.id)).map(|n| n.name.clone()).collect(),
                 user: u.into(),
             })
             .collect())
@@ -200,7 +217,9 @@ impl UserService {
         repo::by_email(&self.db, &email).await?.ok_or_else(|| ApiError::NotFound(format!("no account for {email}")))
     }
 
-    /// Makes someone an admin, or not (admins). There's always one admin left.
+    /// Makes someone an admin, or not (admins). There's always one admin
+    /// left. Who stops being one loses the password links they made; the
+    /// tokens of nodes they added stay in use, and the Fleet page says so.
     pub async fn update(&self, me: &AuthUser, email: &str, req: UpdateUser) -> ApiResult<Account> {
         me.require_admin()?;
         let u = self.find(email).await?;
@@ -208,6 +227,11 @@ impl UserService {
         if let Some(admin) = req.admin.filter(|a| *a != u.admin) {
             if !admin && repo::admins(&tx).await? <= 1 {
                 return Err(ApiError::Conflict(format!("{} is the only admin: make someone else an admin first", u.email)));
+            }
+            if admin {
+                require_full(me)?;
+            } else {
+                login::repo::delete_invites_by(&tx, u.id).await?;
             }
             repo::set_admin(&tx, u.id, admin).await?;
             let detail = format!("{} {}", u.email, if admin { "is an admin" } else { "is no longer an admin" });
@@ -249,6 +273,9 @@ impl UserService {
                 }
             }
         }
+        if u.admin {
+            login::repo::delete_invites_by(&tx, u.id).await?;
+        }
         repo::delete(&tx, u.id).await?;
         for (t, _) in &theirs {
             teams::repo::delete_if_unused(&tx, t.id).await?;
@@ -286,6 +313,9 @@ impl UserService {
     pub async fn create(&self, by: Option<&AuthUser>, req: CreateUser) -> ApiResult<CreatedUser> {
         if let Some(by) = by {
             by.require_admin()?;
+            if req.admin {
+                require_full(by)?;
+            }
         }
         let email = normalize_email(&req.email)?;
         let tx = self.db.begin().await?;
@@ -294,7 +324,7 @@ impl UserService {
         let event = Event { user_id: by.map(AuthUser::id), team_id: Some(team.id), app: None, action: "user.create", detail };
         audit::record(&tx, event).await?;
         tx.commit().await?;
-        let setup_url = self.login.invite(user.id).await?;
+        let setup_url = self.login.invite(user.id, by.map(AuthUser::id)).await?;
         let emailed = self.mailer.try_send(mail::invite_email(&email, &setup_url, &self.login.site.public_url(), true)).await;
         Ok(CreatedUser { user: user.into(), team: team.name, setup_url, emailed })
     }
@@ -307,7 +337,7 @@ async fn insert_account<C: sea_orm::ConnectionTrait>(tx: &C, email: &str, admin:
     }
     let user = repo::insert(tx, email, admin).await?;
     let team = teams::repo::insert_unique(tx, &teams::personal_name(email)).await?;
-    teams::repo::add_member(tx, team.id, user.id, Role::Owner).await?;
+    teams::repo::add_member(tx, team.id, user.id, Role::Owner, false).await?;
     Ok((user, team))
 }
 

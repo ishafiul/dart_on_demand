@@ -36,7 +36,8 @@ async fn create_token(
     Ok((StatusCode::CREATED, Json(s.tokens.create(&me, req).await?)))
 }
 
-/// Revoke the token this request is made with (`dod logout`). Needs no scope.
+/// Revoke the token this request is made with (`dod logout`), and the tokens
+/// made with it. Needs no scope.
 #[utoipa::path(delete, path = "/tokens/current", tag = "tokens", security(("token" = [])),
     responses((status = 204, description = "Done, no content"), (status = 401, description = "Not signed in, or the token is invalid", body = ErrorBody)))]
 async fn revoke_current(me: AuthUser, State(s): State<AppState>) -> ApiResult<StatusCode> {
@@ -47,7 +48,8 @@ async fn revoke_current(me: AuthUser, State(s): State<AppState>) -> ApiResult<St
     Ok(StatusCode::NO_CONTENT)
 }
 
-/// Revoke one of your tokens. It stops working at once.
+/// Revoke one of your tokens, and the tokens made with it. They stop working
+/// at once.
 #[utoipa::path(delete, path = "/tokens/{id}", tag = "tokens", security(("token" = [])),
     params(("id" = i64, Path)),
     responses((status = 204, description = "Done, no content"), (status = 404, description = "Not found", body = ErrorBody)))]

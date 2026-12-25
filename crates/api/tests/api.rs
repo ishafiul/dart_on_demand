@@ -379,8 +379,9 @@ async fn teams_and_limits() {
     assert_eq!(s, StatusCode::CREATED);
     let (s, _) = api.send(Method::POST, "/v1/teams/acme/members", &carol, json!({ "email": "carol@example.com" })).await;
     assert_eq!(s, StatusCode::NOT_FOUND);
-    let (s, _) = api.send(Method::POST, "/v1/teams/acme/members", &bob, json!({ "email": "carol@example.com" })).await;
-    assert_eq!(s, StatusCode::OK);
+    let (s, m) = api.send(Method::POST, "/v1/teams/acme/members", &bob, json!({ "email": "carol@example.com" })).await;
+    assert_eq!((s, &m["pending"]), (StatusCode::OK, &json!(true)));
+    assert_eq!(api.send(Method::POST, "/v1/team-invitations/acme", &carol, json!({})).await.0, StatusCode::OK);
     let (_, members) = api.get("/v1/teams/acme/members", &carol).await;
     assert_eq!(members.as_array().unwrap().len(), 2);
     // Members can't manage members; the last owner can't leave.
@@ -615,6 +616,23 @@ async fn browser_login() {
     assert_eq!(api.send(Method::POST, "/v1/tokens", &bob, json!({ "name": "x" })).await.0, StatusCode::FORBIDDEN);
     let (_, tokens) = api.get("/v1/tokens", &bob).await;
     assert!(tokens.as_array().unwrap().iter().any(|t| t["name"] == "dod on bobs-laptop" && t["current"] == true));
+
+    // Asking for nothing the account can give is refused, not taken for
+    // everything: when the page opens, and when its form comes back.
+    let asked = enc("apps:read apps:deploy env:write admin");
+    for nothing in [",", "admin"] {
+        let (s, _, html) = api.web(Method::GET, &authorize.replace(&asked, &enc(nothing)), Some(&cookie), None).await;
+        assert_eq!(s, StatusCode::BAD_REQUEST, "{nothing}: {html}");
+    }
+    let (s, _, html) = api.web(Method::GET, &authorize.replace(&asked, ""), Some(&cookie), None).await;
+    assert_eq!(s, StatusCode::OK);
+    assert!(html.contains("Upload builds, deploy") && !html.contains("Administer"), "all of them, and it says so");
+    let form = consent(csrf, "allow");
+    for nothing in ["", ",", "admin"] {
+        let form = form.replace(&enc("apps:read apps:deploy env:write"), &enc(nothing));
+        let (s, h, _) = api.web(Method::POST, "/oauth/authorize", Some(&cookie), Some(&form)).await;
+        assert_eq!((s, header(&h, "location").as_str()), (StatusCode::BAD_REQUEST, ""), "{nothing:?}");
+    }
 
     // Broken requests get an error page, never a redirect.
     let bad = authorize.replace(&enc(redirect), &enc("https://evil.com/callback"));
@@ -1417,6 +1435,7 @@ async fn admins_manage_accounts() {
     assert_eq!(api.send(Method::POST, "/v1/teams", &carol, json!({ "name": "acme" })).await.0, StatusCode::CREATED);
     let add = json!({ "email": "dave@example.com" });
     assert_eq!(api.send(Method::POST, "/v1/teams/acme/members", &carol, add).await.0, StatusCode::OK);
+    assert_eq!(api.send(Method::POST, "/v1/team-invitations/acme", &dave, json!({})).await.0, StatusCode::OK);
     let (s, v) = api.send(Method::DELETE, "/v1/users/carol@example.com", &admin, json!({})).await;
     assert_eq!(s, StatusCode::CONFLICT);
     assert!(v["error"].as_str().unwrap().contains("acme"), "{v}");
@@ -1885,4 +1904,170 @@ async fn a_big_report_is_taken() {
     let report = json!({ "cores": 8, "idle_timeout_secs": 60, "apps": [], "logs": vec![log; 2000] });
     let (s, v) = api.send(Method::POST, "/v1/node/report", n["token"].as_str().unwrap(), report).await;
     assert_eq!(s, StatusCode::OK, "{v}");
+}
+
+/// A token made with `by`; the token and its id.
+async fn token(api: &Api, by: &str, body: Value) -> (String, i64) {
+    let (s, t) = api.send(Method::POST, "/v1/tokens", by, body).await;
+    assert_eq!(s, StatusCode::CREATED, "{t}");
+    (t["token"].as_str().unwrap().to_string(), t["id"].as_i64().unwrap())
+}
+
+#[tokio::test]
+async fn revoking_a_token_revokes_what_it_made() {
+    // Given a token that made one, which made another; and one beside them
+    let (api, admin) = setup(1 << 20).await;
+    let bob = api.user(&admin, "bob@example.com").await;
+    let (leaked, id) = token(&api, &bob, json!({ "name": "leaked" })).await;
+    let (child, child_id) = token(&api, &leaked, json!({ "name": "child" })).await;
+    let (grandchild, _) = token(&api, &child, json!({ "name": "grandchild" })).await;
+    let (other, _) = token(&api, &bob, json!({ "name": "other" })).await;
+    let (_, list) = api.get("/v1/tokens", &bob).await;
+    assert!(list.as_array().unwrap().iter().any(|t| t["id"] == json!(child_id) && t["parent_id"] == json!(id)), "{list}");
+    // When the first is revoked
+    let (s, _) = api.send(Method::DELETE, &format!("/v1/tokens/{id}"), &bob, json!({})).await;
+    assert_eq!(s, StatusCode::NO_CONTENT);
+    // Then so are the ones that came from it, and no others
+    for t in [&leaked, &child, &grandchild] {
+        assert_eq!(api.get("/v1/me", t).await.0, StatusCode::UNAUTHORIZED);
+    }
+    assert_eq!(api.get("/v1/me", &other).await.0, StatusCode::OK);
+    assert_eq!(api.get("/v1/me", &bob).await.0, StatusCode::OK);
+}
+
+#[tokio::test]
+async fn a_limited_admin_token_cant_become_a_full_session() {
+    let (api, admin) = setup(1 << 20).await;
+    api.user(&admin, "bob@example.com").await;
+    // Given admin tokens with fewer scopes, or an end
+    let (narrow, _) = token(&api, &admin, json!({ "name": "narrow", "scopes": "admin" })).await;
+    let (short, _) = token(&api, &admin, json!({ "name": "short", "expires_in_days": 1 })).await;
+    for t in [&narrow, &short] {
+        // When they ask for a way into an admin account, then it's refused
+        assert_eq!(api.send(Method::POST, "/v1/users/admin@example.com/invite", t, json!({})).await.0, StatusCode::FORBIDDEN);
+        assert_eq!(api.send(Method::POST, "/v1/users", t, json!({ "email": "eve@example.com", "admin": true })).await.0, StatusCode::FORBIDDEN);
+        assert_eq!(api.patch("/v1/users/bob@example.com", t, json!({ "admin": true })).await.0, StatusCode::FORBIDDEN);
+        // And other accounts are still theirs to manage
+        assert_eq!(api.send(Method::POST, "/v1/users/bob@example.com/invite", t, json!({})).await.0, StatusCode::OK);
+    }
+    let (_, users) = api.get("/v1/users", &admin).await;
+    assert!(!users.to_string().contains("eve@"), "{users}");
+    // And a token with everything still can
+    assert_eq!(api.send(Method::POST, "/v1/users/admin@example.com/invite", &admin, json!({})).await.0, StatusCode::OK);
+}
+
+#[tokio::test]
+async fn a_team_is_yours_once_you_accept() {
+    // Given an app of eve's, in a team she added bob to
+    let (api, admin) = setup(1 << 20).await;
+    let bob = api.user(&admin, "bob@example.com").await;
+    let eve = api.user(&admin, "eve@example.com").await;
+    assert_eq!(api.send(Method::POST, "/v1/teams", &eve, json!({ "name": "trap" })).await.0, StatusCode::CREATED);
+    let (data, sha) = snapshot("eves");
+    api.upload("trap", &eve, &sha, &data).await;
+    let (s, app) = api.send(Method::POST, "/v1/apps/shop/deploys", &eve, json!({ "build": sha, "team": "trap" })).await;
+    assert_eq!(s, StatusCode::CREATED, "{app}");
+    let add = json!({ "email": "bob@example.com" });
+    assert_eq!(api.send(Method::POST, "/v1/teams/trap/members", &eve, add.clone()).await.1["pending"], json!(true));
+    // When bob sets a secret for his own, new `shop`
+    let secret = json!({ "set": { "STRIPE_KEY": "sk_live" } });
+    let (s, v) = api.patch("/v1/apps/shop/env", &bob, secret.clone()).await;
+    assert_eq!(s, StatusCode::OK, "{v}");
+    // Then it's in his team, not hers
+    let id = app_id(&app);
+    assert_eq!(api.get(&format!("/v1/apps/{id}/env"), &eve).await.1, json!([]));
+    assert_eq!(api.get("/v1/apps/shop", &bob).await.1["team"], "bob");
+    // And her team isn't his in any other way
+    assert_eq!(api.get("/v1/teams/trap/members", &bob).await.0, StatusCode::NOT_FOUND);
+    assert_eq!(api.get(&format!("/v1/apps/{id}"), &bob).await.0, StatusCode::NOT_FOUND);
+    assert_eq!(api.get("/v1/me", &bob).await.1["teams"].as_array().unwrap().len(), 1);
+    let (_, asked) = api.get("/v1/team-invitations", &bob).await;
+    assert_eq!((asked[0]["team"].clone(), asked[0]["owners"].clone()), (json!("trap"), json!(["eve@example.com"])));
+
+    // When he declines, then the team is gone from his list
+    assert_eq!(api.send(Method::DELETE, "/v1/team-invitations/trap", &bob, json!({})).await.0, StatusCode::NO_CONTENT);
+    assert_eq!(api.get("/v1/team-invitations", &bob).await.1, json!([]));
+    assert_eq!(api.send(Method::POST, "/v1/team-invitations/trap", &bob, json!({})).await.0, StatusCode::NOT_FOUND);
+    // And a change of role doesn't let someone in who hasn't accepted
+    api.send(Method::POST, "/v1/teams/trap/members", &eve, add).await;
+    let owner = json!({ "email": "bob@example.com", "role": "owner" });
+    assert_eq!(api.send(Method::POST, "/v1/teams/trap/members", &eve, owner).await.1["pending"], json!(true));
+    assert_eq!(api.send(Method::DELETE, "/v1/teams/trap/members/eve@example.com", &eve, json!({})).await.0, StatusCode::CONFLICT, "still the only owner");
+    // And declining isn't a way out of a team you're in
+    assert_eq!(api.send(Method::POST, "/v1/team-invitations/trap", &bob, json!({})).await.1["role"], "owner");
+    assert_eq!(api.send(Method::DELETE, "/v1/team-invitations/trap", &bob, json!({})).await.0, StatusCode::NOT_FOUND);
+    // And someone an admin adds is in at once
+    let (_, m) = api.send(Method::POST, "/v1/teams/trap/members", &admin, json!({ "email": "admin@example.com" })).await;
+    assert_eq!(m["pending"], json!(false));
+    // Also if the team had asked them already
+    api.user(&admin, "carol@example.com").await;
+    let carol = json!({ "email": "carol@example.com" });
+    for (who, pending) in [(&eve, true), (&admin, false)] {
+        assert_eq!(api.send(Method::POST, "/v1/teams/trap/members", who, carol.clone()).await.1["pending"], json!(pending));
+    }
+}
+
+#[tokio::test]
+async fn stored_data_and_logs_need_their_own_scope() {
+    let (api, admin) = setup(1 << 20).await;
+    let bob = api.user(&admin, "bob@example.com").await;
+    let (data, sha) = snapshot("bobs");
+    api.upload("bob", &bob, &sha, &data).await;
+    api.send(Method::POST, "/v1/apps/shop/deploys", &bob, json!({ "build": sha })).await;
+    // Given a token that may only see apps, and one that may read data too
+    let (sees, _) = token(&api, &bob, json!({ "name": "sees", "scopes": "apps:read" })).await;
+    let (reads, _) = token(&api, &bob, json!({ "name": "reads", "scopes": "apps:read data:read" })).await;
+    // Then only the second reaches what the app stores and its requests
+    let data = ["kv/CACHE/keys", "kv/CACHE/value?key=a", "queues/0a/messages", "logs", "logs/live"];
+    for path in data {
+        let path = format!("/v1/apps/shop/{path}");
+        let (s, e) = api.get(&path, &sees).await;
+        assert_eq!(s, StatusCode::FORBIDDEN, "{path}");
+        assert!(e["error"].as_str().unwrap().contains("data:read"), "{e}");
+    }
+    assert_eq!(api.get("/v1/apps/shop/logs", &reads).await.0, StatusCode::OK);
+    assert_ne!(api.get("/v1/apps/shop/kv/CACHE/keys", &reads).await.0, StatusCode::FORBIDDEN);
+    // And the overviews stay with apps:read
+    for path in ["kv", "queues", "stats"] {
+        assert_eq!(api.get(&format!("/v1/apps/shop/{path}"), &sees).await.0, StatusCode::OK, "{path}");
+    }
+}
+
+#[tokio::test]
+async fn what_an_admin_made_ends_with_their_rights() {
+    // Given an admin who made a password link for someone, and added a node
+    let (api, admin) = setup(1 << 20).await;
+    let mallory = api.user(&admin, "mallory@example.com").await;
+    assert_eq!(api.patch("/v1/users/mallory@example.com", &admin, json!({ "admin": true })).await.0, StatusCode::OK);
+    api.user(&admin, "bob@example.com").await;
+    let (_, kept) = api.send(Method::POST, "/v1/users/bob@example.com/invite", &mallory, json!({})).await;
+    let (_, ours) = api.send(Method::POST, "/v1/users/bob@example.com/invite", &admin, json!({})).await;
+    let (s, n) = api.send(Method::POST, "/v1/nodes", &mallory, json!({ "name": "eu-1", "allow_http": true })).await;
+    assert_eq!(s, StatusCode::CREATED, "{n}");
+    let old = n["token"].as_str().unwrap().to_string();
+    let node = |v: Value| v.as_array().unwrap()[0].clone();
+    assert_eq!(node(api.get("/v1/nodes", &admin).await.1)["replace_token"], json!(false));
+    let (_, users) = api.get("/v1/users", &admin).await;
+    assert!(users.as_array().unwrap().iter().any(|u| u["email"] == "mallory@example.com" && u["nodes"] == json!(["eu-1"])), "{users}");
+    // When they stop being an admin
+    assert_eq!(api.patch("/v1/users/mallory@example.com", &admin, json!({ "admin": false })).await.0, StatusCode::OK);
+    // Then their link is worth nothing, and others' still work
+    assert_eq!(accept(&api, &kept, "a kept password link").await.0, StatusCode::NOT_FOUND);
+    assert_eq!(accept(&api, &ours, "bob's own password").await.0, StatusCode::NO_CONTENT);
+    // And the node says its token should be replaced, also once they are gone
+    assert_eq!(node(api.get("/v1/nodes", &admin).await.1)["replace_token"], json!(true));
+    assert_eq!(api.send(Method::DELETE, "/v1/users/mallory@example.com", &admin, json!({})).await.0, StatusCode::NO_CONTENT);
+    assert_eq!(node(api.get("/v1/nodes", &admin).await.1)["replace_token"], json!(true));
+    // And replacing it ends the old one
+    let report = || json!({ "cores": 1, "idle_timeout_secs": 20, "apps": [] });
+    let path = "/v1/nodes/eu-1/token";
+    let bob = api.user(&admin, "carl@example.com").await;
+    assert_eq!(api.send(Method::POST, path, &bob, json!({ "allow_http": true })).await.0, StatusCode::FORBIDDEN);
+    let (s, n) = api.send(Method::POST, path, &admin, json!({ "allow_http": true })).await;
+    assert_eq!(s, StatusCode::OK, "{n}");
+    let new = n["token"].as_str().unwrap();
+    assert!(n["join_command"].as_str().unwrap().contains(new));
+    assert_eq!(api.send(Method::POST, "/v1/node/report", &old, report()).await.0, StatusCode::UNAUTHORIZED);
+    assert_eq!(api.send(Method::POST, "/v1/node/report", new, report()).await.0, StatusCode::OK);
+    assert_eq!(node(api.get("/v1/nodes", &admin).await.1)["replace_token"], json!(false));
 }

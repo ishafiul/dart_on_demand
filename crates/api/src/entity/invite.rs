@@ -13,6 +13,8 @@ pub struct Model {
     pub created_at: DateTimeUtc,
     pub expires_at: DateTimeUtc,
     pub used_at: Option<DateTimeUtc>,
+    /// The admin who made it, and saw it.
+    pub created_by: Option<i64>,
 }
 
 impl ActiveModelBehavior for ActiveModel {}

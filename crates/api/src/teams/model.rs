@@ -29,6 +29,18 @@ pub struct MemberDto {
     pub email: String,
     pub role: Role,
     pub added_at: DateTime<Utc>,
+    /// Added, but not in the team until they accept.
+    pub pending: bool,
+}
+
+/// A team that added you: you're in it once you accept.
+#[derive(Serialize, ToSchema)]
+pub struct InvitationDto {
+    pub team: String,
+    pub role: Role,
+    pub invited_at: DateTime<Utc>,
+    /// Who runs the team.
+    pub owners: Vec<String>,
 }
 
 #[derive(Deserialize, ToSchema)]

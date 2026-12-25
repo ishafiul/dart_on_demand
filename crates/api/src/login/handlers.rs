@@ -196,7 +196,7 @@ async fn setup(State(st): State<AppState>, Form(f): Form<SetupForm>) -> Response
 
 /// `dod login` opens this: sign in if needed, then the consent screen.
 async fn authorize(State(st): State<AppState>, s: MaybeSession, Query(r): Query<Authorize>) -> Response {
-    let asked = match st.login.check(&r) {
+    let scopes = match st.login.check(&r, s.current.as_ref().map(|(_, u)| u), true) {
         Ok(a) => a,
         Err(e) => return pages::message(StatusCode::BAD_REQUEST, "Can't sign in", &format!("This login link is broken: {e}. Run dod login again.")),
     };
@@ -204,7 +204,7 @@ async fn authorize(State(st): State<AppState>, s: MaybeSession, Query(r): Query<
         let here = format!("/oauth/authorize?{}", serde_urlencoded(&r));
         return Redirect::to(&format!("/login?next={}", urlencode(&here))).into_response();
     };
-    pages::consent(&u.email, &r, &LoginService::grantable(u, asked), &sess.csrf)
+    pages::consent(&u.email, &r, &scopes, &sess.csrf)
 }
 
 async fn consent(State(st): State<AppState>, s: MaybeSession, Form(c): Form<Consent>) -> Response {
@@ -214,14 +214,14 @@ async fn consent(State(st): State<AppState>, s: MaybeSession, Form(c): Form<Cons
     if sess.csrf != c.csrf {
         return pages::message(StatusCode::FORBIDDEN, "Not allowed", "That form expired. Run dod login again.");
     }
-    let asked = match st.login.check(&c.req) {
+    let scopes = match st.login.check(&c.req, Some(u), false) {
         Ok(a) => a,
         Err(e) => return pages::message(StatusCode::BAD_REQUEST, "Can't sign in", &e),
     };
     if c.decision != "allow" {
         return Redirect::to(&LoginService::deny(&c.req)).into_response();
     }
-    match st.login.approve(u, &c.req, &LoginService::grantable(u, asked)).await {
+    match st.login.approve(u, &c.req, &scopes).await {
         Ok(to) => Redirect::to(&to).into_response(),
         Err(e) => internal(e),
     }

@@ -136,10 +136,11 @@ impl LoginService {
         Ok(repo::delete_session(&self.db, &token::hash(raw)).await?)
     }
 
-    /// A link to set a password, good for a week.
-    pub async fn invite(&self, user_id: i64) -> ApiResult<String> {
+    /// A link to set a password, good for a week. `by`: the admin who gets
+    /// to see it.
+    pub async fn invite(&self, user_id: i64, by: Option<i64>) -> ApiResult<String> {
         let raw = random_hex(24);
-        repo::insert_invite(&self.db, user_id, &token::hash(&raw), Utc::now() + INVITE_FOR).await?;
+        repo::insert_invite(&self.db, user_id, &token::hash(&raw), Utc::now() + INVITE_FOR, by).await?;
         Ok(format!("{}/setup?code={raw}", self.site.public_url()))
     }
 
@@ -199,9 +200,12 @@ impl LoginService {
         Ok(u)
     }
 
-    /// Checks a `/oauth/authorize` request; returns the scopes it asks for.
-    /// Errors are shown on the page, never sent to `redirect_uri`.
-    pub fn check(&self, r: &Authorize) -> Result<Scopes, String> {
+    /// Checks a `/oauth/authorize` request; returns the scopes `u` can grant
+    /// of what it asks for. Without a `scope` that is all of them, but only
+    /// as the page opens (`first`): the form it sends back says what the page
+    /// showed, so there nothing means nothing. Errors are shown on the page,
+    /// never sent to `redirect_uri`.
+    pub fn check(&self, r: &Authorize, u: Option<&user::Model>, first: bool) -> Result<Scopes, String> {
         if r.client_id != CLIENT_ID {
             return Err(format!("unknown client {:?}", r.client_id));
         }
@@ -217,7 +221,14 @@ impl LoginService {
         if r.state.is_empty() || r.state.len() > 256 {
             return Err("state is required".into());
         }
-        let s = if r.scope.trim().is_empty() { Scopes::all() } else { Scopes::parse(&r.scope)? };
+        let all = first && r.scope.trim().is_empty();
+        let mut s = if all { Scopes::all() } else { Scopes::parse(&r.scope)? };
+        if let Some(u) = u {
+            s = LoginService::grantable(u, s);
+        }
+        if s.iter().next().is_none() {
+            return Err("it asks for no permission your account can give".into());
+        }
         Ok(s)
     }
 
@@ -280,7 +291,7 @@ impl LoginService {
         }
         let new = token::generate();
         let name = format!("dod on {}", c.device);
-        tokens::repo::insert(&tx, u.id, &name, &new, None, &c.scopes).await?;
+        tokens::repo::insert(&tx, u.id, &name, &new, None, &c.scopes, None).await?;
         let e = Event { user_id: Some(u.id), team_id: None, app: None, action: "login", detail: format!("{name} ({})", c.scopes) };
         audit::record(&tx, e).await?;
         tx.commit().await?;

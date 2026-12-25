@@ -5,7 +5,7 @@ use sea_orm::{
 
 use crate::entity::node;
 
-pub async fn insert<C: ConnectionTrait>(db: &C, name: &str, hash: &str) -> Result<node::Model, DbErr> {
+pub async fn insert<C: ConnectionTrait>(db: &C, name: &str, hash: &str, created_by: Option<i64>) -> Result<node::Model, DbErr> {
     node::ActiveModel {
         name: Set(name.to_string()),
         hash: Set(hash.to_string()),
@@ -13,10 +13,22 @@ pub async fn insert<C: ConnectionTrait>(db: &C, name: &str, hash: &str) -> Resul
         last_seen_at: Set(None),
         paused: Set(false),
         main: Set(false),
+        created_by: Set(created_by),
         ..Default::default()
     }
     .insert(db)
     .await
+}
+
+/// Gives a node a new token, which `by` saw; the old one stops working.
+pub async fn set_token<C: ConnectionTrait>(db: &C, id: i64, hash: &str, by: i64) -> Result<(), DbErr> {
+    node::Entity::update_many()
+        .col_expr(node::Column::Hash, hash.into())
+        .col_expr(node::Column::CreatedBy, by.into())
+        .filter(node::Column::Id.eq(id))
+        .exec(db)
+        .await
+        .map(|_| ())
 }
 
 pub async fn by_name<C: ConnectionTrait>(db: &C, name: &str) -> Result<Option<node::Model>, DbErr> {

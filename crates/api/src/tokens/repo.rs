@@ -13,6 +13,7 @@ pub async fn insert<C: ConnectionTrait>(
     t: &NewToken,
     expires_at: Option<DateTime<Utc>>,
     scopes: &str,
+    parent_id: Option<i64>,
 ) -> Result<token::Model, DbErr> {
     token::ActiveModel {
         user_id: Set(user_id),
@@ -23,6 +24,7 @@ pub async fn insert<C: ConnectionTrait>(
         last_used_at: Set(None),
         expires_at: Set(expires_at),
         scopes: Set(scopes.to_string()),
+        parent_id: Set(parent_id),
         ..Default::default()
     }
     .insert(db)
@@ -31,6 +33,10 @@ pub async fn insert<C: ConnectionTrait>(
 
 pub async fn by_hash<C: ConnectionTrait>(db: &C, hash: &str) -> Result<Option<token::Model>, DbErr> {
     token::Entity::find().filter(token::Column::Hash.eq(hash)).one(db).await
+}
+
+pub async fn by_id<C: ConnectionTrait>(db: &C, id: i64) -> Result<Option<token::Model>, DbErr> {
+    token::Entity::find_by_id(id).one(db).await
 }
 
 pub async fn for_user<C: ConnectionTrait>(db: &C, user_id: i64) -> Result<Vec<token::Model>, DbErr> {
@@ -53,12 +59,17 @@ pub async fn delete_others<C: ConnectionTrait>(db: &C, user_id: i64, keep: i64) 
     theirs.filter(token::Column::Id.ne(keep)).exec(db).await.map(|_| ())
 }
 
-/// Deletes the user's token `id`; false if they have no such token.
-pub async fn delete<C: ConnectionTrait>(db: &C, user_id: i64, id: i64) -> Result<bool, DbErr> {
-    let r = token::Entity::delete_many()
-        .filter(token::Column::Id.eq(id))
-        .filter(token::Column::UserId.eq(user_id))
-        .exec(db)
-        .await?;
-    Ok(r.rows_affected > 0)
+/// Deletes the user's token `id`, the tokens made with it, and those made
+/// with them. How many; 0 if they have no such token.
+pub async fn delete<C: ConnectionTrait>(db: &C, user_id: i64, id: i64) -> Result<u64, DbErr> {
+    let theirs = for_user(db, user_id).await?;
+    let mut ids: Vec<i64> = theirs.iter().filter(|t| t.id == id).map(|t| t.id).collect();
+    let mut at = 0;
+    while let Some(parent) = ids.get(at).copied() {
+        let made: Vec<i64> = theirs.iter().filter(|t| t.parent_id == Some(parent) && !ids.contains(&t.id)).map(|t| t.id).collect();
+        ids.extend(made);
+        at += 1;
+    }
+    let r = token::Entity::delete_many().filter(token::Column::Id.is_in(ids)).exec(db).await?;
+    Ok(r.rows_affected)
 }

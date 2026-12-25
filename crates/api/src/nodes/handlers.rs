@@ -4,7 +4,7 @@ use axum::Json;
 use utoipa_axum::router::OpenApiRouter;
 use utoipa_axum::routes;
 
-use super::model::{CreateNode, CreatedNode, NodeConfig, NodeDto, StorageDto, UpdateNode};
+use super::model::{CreateNode, CreatedNode, NodeConfig, NodeDto, ReplaceToken, StorageDto, UpdateNode};
 use crate::auth::{AuthNode, AuthUser};
 use crate::error::{ApiResult, ErrorBody};
 use crate::state::AppState;
@@ -13,6 +13,7 @@ pub fn router() -> OpenApiRouter<AppState> {
     OpenApiRouter::new()
         .routes(routes!(list_nodes, create_node))
         .routes(routes!(update_node, remove_node))
+        .routes(routes!(replace_node_token))
         .routes(routes!(storage))
         .routes(routes!(node_config))
 }
@@ -71,6 +72,24 @@ async fn create_node(
     Json(req): Json<CreateNode>,
 ) -> ApiResult<(StatusCode, Json<CreatedNode>)> {
     Ok((StatusCode::CREATED, Json(s.nodes.create(Some(&me), req).await?)))
+}
+
+/// Give a node a new token (admins only), such as when who added it isn't an
+/// admin any more. The old one stops working at once, and the key that opens
+/// app secrets in the bucket is replaced. Run the join command on the
+/// machine: until then its apps run on, but it hears of no changes.
+#[utoipa::path(post, path = "/nodes/{name}/token", tag = "nodes", security(("token" = [])),
+    params(("name" = String, Path)), request_body = ReplaceToken,
+    responses((status = 200, description = "OK", body = CreatedNode), (status = 404, description = "Not found", body = ErrorBody), (status = 409, description = "Conflicts with the current state", body = ErrorBody)))]
+async fn replace_node_token(
+    me: AuthUser,
+    State(s): State<AppState>,
+    Path(name): Path<String>,
+    Json(req): Json<ReplaceToken>,
+) -> ApiResult<Json<CreatedNode>> {
+    let n = s.nodes.replace_token(&me, &name, req).await?;
+    s.secrets.seal_soon();
+    Ok(Json(n))
 }
 
 /// Remove a node (admins only). Its token stops working at once, and the

@@ -20,6 +20,7 @@ dod whoami                              # you, your teams, and what this token m
 dod logout                              # revokes this machine's token
 dod team create acme                    # a team; you're its owner (or in the console, under Teams)
 dod team add acme bob@example.com       # add a member (--owner to let them manage members)
+dod team accept acme                    # join a team that added you (dod team list shows them)
 dod deploy --team acme                  # a new app goes to a team (default: your only team)
 dod history hello                       # who deployed, rolled back or removed it
 dod token create ci --expires 90        # a token for CI: DOD_API=... DOD_TOKEN=... dod deploy
@@ -45,9 +46,9 @@ Everything about accounts and teams is in the console. There are no CLI commands
 - **Users** (admins only): everyone who can sign in, whether they've set a password yet, and their teams.
   - **Invite someone:** their email, and whether they're an admin. They get an account with a personal team and a link to set their password (emailed when the server sends email, and shown to copy either way). The link works once, for 7 days.
   - **New invite link / Reset password:** a fresh link, for an expired invite or a forgotten password. Using it ends the account's other sessions and links, and revokes its API tokens.
-  - **Make admin / Remove admin:** there's always at least one admin.
+  - **Make admin / Remove admin:** there's always at least one admin. Password links a former admin made for others stop working. The nodes they added keep their tokens, which they have seen: the Fleet page marks those, and **New token** replaces one (run the command it shows on the machine).
   - **Remove:** signs them out everywhere and revokes their tokens. It's refused for yourself, for the only owner of a team others are in (make someone else an owner first), and for the only member of a team that still has apps. Their personal team goes too when nothing is left in it.
-- **Teams:** your teams and their members. Owners (and admins) add people who have an account, switch them between member and owner, and remove them; anyone can leave. A team always keeps one owner. The switcher at the top of the sidebar picks whose apps, stores, queues and jobs the console shows: one team's, or all of yours.
+- **Teams:** your teams and their members. Owners (and admins) add people who have an account, switch them between member and owner, and remove them; anyone can leave. Someone an owner adds is in the team once they accept, on their Teams page or with `dod team accept`; until then nothing they deploy can go to it. Someone an admin adds is in at once. A team always keeps one owner. The switcher at the top of the sidebar picks whose apps, stores, queues and jobs the console shows: one team's, or all of yours.
 - **Account:** change your password. That signs you out everywhere else and cancels unused password links; tick **Also revoke my API tokens** if someone else may know the old one.
 - **Tokens:** tokens for CI and other machines.
 
@@ -86,14 +87,15 @@ This is OAuth 2 with PKCE and a loopback redirect, which is what `gh`, `gcloud` 
 
 | Scope | Allows |
 |---|---|
-| `apps:read` | apps, versions, history, env names |
+| `apps:read` | apps, versions, history, env names, usage |
+| `data:read` | what apps store (KV keys and values, queue messages) and their request logs. `dod login` doesn't ask for it; the console has it |
 | `apps:deploy` | upload, deploy, roll back, remove |
 | `env:write` | `dod env set` / `unset` |
 | `teams:write` | create teams, manage members |
 | `tokens:write` | create and revoke tokens |
 | `admin` | accounts, nodes, and other people's teams and apps (only offered to admins) |
 
-**Inviting people** (invite-only): an admin's token with the `admin` scope creates the account, and the response has the link to send them:
+**Inviting people** (invite-only): an admin's token with the `admin` scope creates the account, and the response has the link to send them. Making someone an admin, or a password link for an admin, takes the console or a token with every scope and no expiry:
 
 ```sh
 curl -X POST https://deploy.example.com/v1/users \
@@ -110,7 +112,7 @@ curl -X POST https://deploy.example.com/v1/users \
 
 **Other ways to sign in:**
 - **No browser on the machine** (SSH, CI): `dod login --token dod_…`, `--paste`, or `DOD_API` and `DOD_TOKEN`. Set both in the environment, not in a `.env` file: `dod` ignores them there, and sends a saved token only to the server it was saved for.
-- **A narrower token**, for example for CI: `POST /v1/tokens` with `"scopes": "apps:read apps:deploy"`. A token can never have more scopes than the token that made it, or outlive it: one made with a token that expires expires with it, unless you ask for sooner.
+- **A narrower token**, for example for CI: `POST /v1/tokens` with `"scopes": "apps:read apps:deploy"`. A token can never have more scopes than the token that made it, or outlive it: one made with a token that expires expires with it, unless you ask for sooner, and one made with a token that is revoked (also by `dod logout`) is revoked with it. For CI, make the token in the console, so it doesn't depend on your machine's.
 
 How it works:
 - **Accounts:** an admin adds each account in the console. It gets a personal team and an invite link (good for 7 days) to set a password. The first admin is made in the browser with the setup link (see [The first admin](#the-first-admin)).

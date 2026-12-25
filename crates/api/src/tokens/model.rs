@@ -17,6 +17,8 @@ pub struct TokenDto {
     pub current: bool,
     /// What it may do.
     pub scopes: Vec<String>,
+    /// The token it was made with: revoking that one revokes this one too.
+    pub parent_id: Option<i64>,
 }
 
 impl TokenDto {
@@ -31,6 +33,7 @@ impl TokenDto {
             created_at: t.created_at,
             last_used_at: t.last_used_at,
             expires_at: t.expires_at,
+            parent_id: t.parent_id,
         }
     }
 }

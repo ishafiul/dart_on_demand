@@ -1,5 +1,5 @@
 use chrono::{Duration, Utc};
-use sea_orm::DatabaseConnection;
+use sea_orm::{DatabaseConnection, TransactionTrait};
 
 use super::model::{CreateToken, CreatedToken, TokenDto};
 use super::repo;
@@ -77,10 +77,19 @@ impl TokenService {
             None => me.scopes.clone(),
         };
         let new = token::generate();
-        let t = repo::insert(&self.db, me.id(), name, &new, expires, &scopes.to_text()).await?;
-        let detail = format!("{} ({})", t.name, t.prefix);
-        audit::record(&self.db, Event { user_id: Some(me.id()), team_id: None, app: None, action: "token.create", detail })
+        // In one transaction with a look at the caller's token: made as that
+        // one is revoked, it would be left behind.
+        let tx = self.db.begin().await?;
+        let parent = (!me.is_session()).then_some(me.token_id);
+        let t = repo::insert(&tx, me.id(), name, &new, expires, &scopes.to_text(), parent).await?;
+        let mut detail = format!("{} ({})", t.name, t.prefix);
+        if let Some(id) = parent {
+            let by = repo::by_id(&tx, id).await?.ok_or(ApiError::Unauthorized)?;
+            detail.push_str(&format!(", made with {} ({})", by.name, by.prefix));
+        }
+        audit::record(&tx, Event { user_id: Some(me.id()), team_id: None, app: None, action: "token.create", detail })
             .await?;
+        tx.commit().await?;
         Ok(CreatedToken { token: new.raw, info: TokenDto::from(t, me.token_id) })
     }
 
@@ -88,17 +97,23 @@ impl TokenService {
     /// itself (tests).
     pub async fn issue(&self, user_id: i64, name: &str) -> ApiResult<String> {
         let new = token::generate();
-        repo::insert(&self.db, user_id, name, &new, None, "*").await?;
+        repo::insert(&self.db, user_id, name, &new, None, "*", None).await?;
         Ok(new.raw)
     }
 
+    /// Revokes a token and the tokens made with it: whoever had it may have
+    /// made one to keep.
     pub async fn revoke(&self, me: &AuthUser, id: i64) -> ApiResult<()> {
-        if !repo::delete(&self.db, me.id(), id).await? {
-            return Err(ApiError::NotFound(format!("you have no token {id}")));
-        }
-        let detail = id.to_string();
-        audit::record(&self.db, Event { user_id: Some(me.id()), team_id: None, app: None, action: "token.revoke", detail })
+        let tx = self.db.begin().await?;
+        let n = repo::delete(&tx, me.id(), id).await?;
+        let detail = match n {
+            0 => return Err(ApiError::NotFound(format!("you have no token {id}"))),
+            1 => id.to_string(),
+            n => format!("{id}, and {} made with it", n - 1),
+        };
+        audit::record(&tx, Event { user_id: Some(me.id()), team_id: None, app: None, action: "token.revoke", detail })
             .await?;
+        tx.commit().await?;
         Ok(())
     }
 }

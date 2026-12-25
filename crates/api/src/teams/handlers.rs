@@ -4,7 +4,7 @@ use axum::Json;
 use utoipa_axum::router::OpenApiRouter;
 use utoipa_axum::routes;
 
-use super::model::{AddMember, CreateTeam, MemberDto, TeamDto};
+use super::model::{AddMember, CreateTeam, InvitationDto, MemberDto, TeamDto};
 use crate::auth::scope::Scope;
 use crate::auth::AuthUser;
 use crate::error::{ApiResult, ErrorBody};
@@ -15,6 +15,8 @@ pub fn router() -> OpenApiRouter<AppState> {
         .routes(routes!(list_teams, create_team))
         .routes(routes!(list_members, add_member))
         .routes(routes!(remove_member))
+        .routes(routes!(list_invitations))
+        .routes(routes!(accept_invitation, decline_invitation))
 }
 
 /// Your teams.
@@ -45,6 +47,7 @@ async fn list_members(me: AuthUser, State(s): State<AppState>, Path(team): Path<
 }
 
 /// Add someone with an account to a team, or change their role (owners only).
+/// They are in it once they accept, or at once if an admin adds them.
 #[utoipa::path(post, path = "/teams/{team}/members", tag = "teams", security(("token" = [])),
     params(("team" = String, Path)), request_body = AddMember,
     responses((status = 200, description = "OK", body = MemberDto), (status = 403, description = "Not allowed", body = ErrorBody), (status = 404, description = "Not found", body = ErrorBody)))]
@@ -69,5 +72,31 @@ async fn remove_member(
 ) -> ApiResult<StatusCode> {
     me.require(Scope::TeamsWrite)?;
     s.teams.remove_member(&me, &team, &email).await?;
+    Ok(StatusCode::NO_CONTENT)
+}
+
+/// Teams that added you and wait for you to accept.
+#[utoipa::path(get, path = "/team-invitations", tag = "teams", security(("token" = [])),
+    responses((status = 200, description = "OK", body = Vec<InvitationDto>), (status = 401, description = "Not signed in, or the token is invalid", body = ErrorBody)))]
+async fn list_invitations(me: AuthUser, State(s): State<AppState>) -> ApiResult<Json<Vec<InvitationDto>>> {
+    Ok(Json(s.teams.invitations(&me).await?))
+}
+
+/// Join a team that added you.
+#[utoipa::path(post, path = "/team-invitations/{team}", tag = "teams", security(("token" = [])),
+    params(("team" = String, Path)),
+    responses((status = 200, description = "OK", body = TeamDto), (status = 404, description = "Not found", body = ErrorBody)))]
+async fn accept_invitation(me: AuthUser, State(s): State<AppState>, Path(team): Path<String>) -> ApiResult<Json<TeamDto>> {
+    me.require(Scope::TeamsWrite)?;
+    Ok(Json(s.teams.accept(&me, &team).await?))
+}
+
+/// Don't join a team that added you.
+#[utoipa::path(delete, path = "/team-invitations/{team}", tag = "teams", security(("token" = [])),
+    params(("team" = String, Path)),
+    responses((status = 204, description = "Done, no content"), (status = 404, description = "Not found", body = ErrorBody)))]
+async fn decline_invitation(me: AuthUser, State(s): State<AppState>, Path(team): Path<String>) -> ApiResult<StatusCode> {
+    me.require(Scope::TeamsWrite)?;
+    s.teams.decline(&me, &team).await?;
     Ok(StatusCode::NO_CONTENT)
 }

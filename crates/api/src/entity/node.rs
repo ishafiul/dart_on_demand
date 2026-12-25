@@ -18,6 +18,8 @@ pub struct Model {
     pub paused: bool,
     /// The node on the deploy service's own machine: never paused or removed.
     pub main: bool,
+    /// The admin who last got its token, if known.
+    pub created_by: Option<i64>,
 }
 
 impl ActiveModelBehavior for ActiveModel {}

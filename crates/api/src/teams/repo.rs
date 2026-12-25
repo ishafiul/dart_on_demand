@@ -30,12 +30,13 @@ pub async fn insert_unique<C: ConnectionTrait>(db: &C, name: &str) -> Result<tea
     insert(db, &candidate).await
 }
 
-pub async fn add_member<C: ConnectionTrait>(db: &C, team_id: i64, user_id: i64, role: Role) -> Result<(), DbErr> {
+pub async fn add_member<C: ConnectionTrait>(db: &C, team_id: i64, user_id: i64, role: Role, pending: bool) -> Result<(), DbErr> {
     member::ActiveModel {
         team_id: Set(team_id),
         user_id: Set(user_id),
         role: Set(role.as_str().to_string()),
         created_at: Set(Utc::now()),
+        pending: Set(pending),
     }
     .insert(db)
     .await
@@ -61,22 +62,52 @@ pub async fn remove_member<C: ConnectionTrait>(db: &C, team_id: i64, user_id: i6
     Ok(r.rows_affected > 0)
 }
 
+/// Their role in the team; None too while they haven't accepted.
 pub async fn role<C: ConnectionTrait>(db: &C, team_id: i64, user_id: i64) -> Result<Option<Role>, DbErr> {
     let m = member::Entity::find_by_id((team_id, user_id)).one(db).await?;
-    Ok(m.map(|m| Role::parse(&m.role)))
+    Ok(m.filter(|m| !m.pending).map(|m| Role::parse(&m.role)))
+}
+
+/// Whether they were added and haven't accepted yet.
+pub async fn is_pending<C: ConnectionTrait>(db: &C, team_id: i64, user_id: i64) -> Result<bool, DbErr> {
+    Ok(member::Entity::find_by_id((team_id, user_id)).one(db).await?.is_some_and(|m| m.pending))
+}
+
+/// Accepts a membership; false if there was none to accept.
+pub async fn accept<C: ConnectionTrait>(db: &C, team_id: i64, user_id: i64) -> Result<bool, DbErr> {
+    let r = member::Entity::update_many()
+        .col_expr(member::Column::Pending, false.into())
+        .filter(member::Column::TeamId.eq(team_id))
+        .filter(member::Column::UserId.eq(user_id))
+        .filter(member::Column::Pending.eq(true))
+        .exec(db)
+        .await?;
+    Ok(r.rows_affected > 0)
+}
+
+/// Teams that added the user, who hasn't accepted yet.
+pub async fn invitations<C: ConnectionTrait>(db: &C, user_id: i64) -> Result<Vec<(team::Model, member::Model)>, DbErr> {
+    let theirs = member::Entity::find().filter(member::Column::UserId.eq(user_id)).filter(member::Column::Pending.eq(true));
+    let mut out = Vec::new();
+    for m in theirs.order_by_asc(member::Column::CreatedAt).all(db).await? {
+        out.extend(by_id(db, m.team_id).await?.map(|t| (t, m)));
+    }
+    Ok(out)
 }
 
 pub async fn owners<C: ConnectionTrait>(db: &C, team_id: i64) -> Result<u64, DbErr> {
     member::Entity::find()
         .filter(member::Column::TeamId.eq(team_id))
         .filter(member::Column::Role.eq(Role::Owner.as_str()))
+        .filter(member::Column::Pending.eq(false))
         .count(db)
         .await
 }
 
-/// The user's teams with their role, by name.
+/// The user's teams with their role, by name; not those they haven't
+/// accepted.
 pub async fn for_user<C: ConnectionTrait>(db: &C, user_id: i64) -> Result<Vec<(team::Model, Role)>, DbErr> {
-    let ms = member::Entity::find().filter(member::Column::UserId.eq(user_id)).all(db).await?;
+    let ms = member::Entity::find().filter(member::Column::UserId.eq(user_id)).filter(member::Column::Pending.eq(false)).all(db).await?;
     let ids: Vec<i64> = ms.iter().map(|m| m.team_id).collect();
     let teams = team::Entity::find().filter(team::Column::Id.is_in(ids)).order_by_asc(team::Column::Name).all(db).await?;
     Ok(teams
@@ -88,7 +119,8 @@ pub async fn for_user<C: ConnectionTrait>(db: &C, user_id: i64) -> Result<Vec<(t
         .collect())
 }
 
-/// Members of a team with their user, owners first.
+/// Members of a team with their user, owners first, also those who haven't
+/// accepted.
 pub async fn members<C: ConnectionTrait>(db: &C, team_id: i64) -> Result<Vec<(member::Model, user::Model)>, DbErr> {
     let ms = member::Entity::find().filter(member::Column::TeamId.eq(team_id)).all(db).await?;
     let ids: Vec<i64> = ms.iter().map(|m| m.user_id).collect();
@@ -100,7 +132,7 @@ pub async fn members<C: ConnectionTrait>(db: &C, team_id: i64) -> Result<Vec<(me
 }
 
 pub async fn member_count<C: ConnectionTrait>(db: &C, team_id: i64) -> Result<u64, DbErr> {
-    member::Entity::find().filter(member::Column::TeamId.eq(team_id)).count(db).await
+    member::Entity::find().filter(member::Column::TeamId.eq(team_id)).filter(member::Column::Pending.eq(false)).count(db).await
 }
 
 /// The names of the apps a team owns.
@@ -120,13 +152,15 @@ pub async fn delete_if_unused<C: ConnectionTrait>(db: &C, team_id: i64) -> Resul
     if used {
         return Ok(false);
     }
+    // Only people who never accepted are left.
+    member::Entity::delete_many().filter(member::Column::TeamId.eq(team_id)).exec(db).await?;
     team::Entity::delete_by_id(team_id).exec(db).await?;
     Ok(true)
 }
 
 /// Every membership with its team's name: (user id, team name).
 pub async fn all_memberships<C: ConnectionTrait>(db: &C) -> Result<Vec<(i64, String)>, DbErr> {
-    let ms = member::Entity::find().all(db).await?;
+    let ms = member::Entity::find().filter(member::Column::Pending.eq(false)).all(db).await?;
     let teams = team::Entity::find().order_by_asc(team::Column::Name).all(db).await?;
     let mut out: Vec<(i64, String)> = ms
         .into_iter()

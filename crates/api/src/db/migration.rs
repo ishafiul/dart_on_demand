@@ -7,7 +7,7 @@ pub struct Migrator;
 #[async_trait::async_trait]
 impl MigratorTrait for Migrator {
     fn migrations() -> Vec<Box<dyn MigrationTrait>> {
-        vec![Box::new(M0001Accounts), Box::new(M0002Secrets), Box::new(M0003BrowserLogin), Box::new(M0004AppMinutes), Box::new(M0005RequestLogs), Box::new(M0006AppUsage), Box::new(M0007AssetBundles), Box::new(M0008LibBundles), Box::new(M0009NodePause), Box::new(M0010NodeMain), Box::new(M0011Settings), Box::new(M0012AppLabels), Box::new(M0013FirstTokens)]
+        vec![Box::new(M0001Accounts), Box::new(M0002Secrets), Box::new(M0003BrowserLogin), Box::new(M0004AppMinutes), Box::new(M0005RequestLogs), Box::new(M0006AppUsage), Box::new(M0007AssetBundles), Box::new(M0008LibBundles), Box::new(M0009NodePause), Box::new(M0010NodeMain), Box::new(M0011Settings), Box::new(M0012AppLabels), Box::new(M0013FirstTokens), Box::new(M0014Makers)]
     }
 }
 
@@ -567,6 +567,37 @@ impl MigrationTrait for M0013FirstTokens {
     }
 
     async fn down(&self, _: &SchemaManager) -> Result<(), DbErr> {
+        Ok(())
+    }
+}
+
+/// Who made each token, node and password link, so they can end with their
+/// maker; and memberships that wait until the person accepts.
+pub struct M0014Makers;
+
+impl MigrationName for M0014Makers {
+    fn name(&self) -> &str {
+        "m0014_makers"
+    }
+}
+
+#[async_trait::async_trait]
+impl MigrationTrait for M0014Makers {
+    async fn up(&self, m: &SchemaManager) -> Result<(), DbErr> {
+        m.alter_table(Table::alter().table("tokens").add_column(big_integer_null("parent_id")).to_owned()).await?;
+        m.alter_table(Table::alter().table("nodes").add_column(big_integer_null("created_by")).to_owned()).await?;
+        m.alter_table(Table::alter().table("invites").add_column(big_integer_null("created_by")).to_owned()).await?;
+        m.alter_table(Table::alter().table("members").add_column(boolean("pending").default(false)).to_owned()).await?;
+        // The audit log knows who added the nodes there are.
+        let makers = "UPDATE nodes SET created_by = (SELECT e.user_id FROM events e \
+                      WHERE e.action = 'node.create' AND e.detail = nodes.name ORDER BY e.id DESC LIMIT 1)";
+        m.get_connection().execute_unprepared(makers).await.map(|_| ())
+    }
+
+    async fn down(&self, m: &SchemaManager) -> Result<(), DbErr> {
+        for (table, column) in [("tokens", "parent_id"), ("nodes", "created_by"), ("invites", "created_by"), ("members", "pending")] {
+            m.alter_table(Table::alter().table(table).drop_column(column).to_owned()).await?;
+        }
         Ok(())
     }
 }

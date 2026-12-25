@@ -57,6 +57,12 @@ impl AuthUser {
         }
     }
 
+    /// Nothing here is narrower than signing in: a console session, or a
+    /// token with every scope and no end.
+    pub fn is_full(&self) -> bool {
+        self.is_session() || (self.expires_at.is_none() && self.scopes == Scopes::all())
+    }
+
     /// An admin, with a token allowed to act as one.
     pub fn is_admin(&self) -> bool {
         self.user.admin && self.scopes.has(Scope::Admin)

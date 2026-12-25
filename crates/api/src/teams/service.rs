@@ -1,7 +1,7 @@
 use sea_orm::{DatabaseConnection, TransactionTrait};
 use store::valid_name;
 
-use super::model::{AddMember, CreateTeam, MemberDto, TeamDto};
+use super::model::{AddMember, CreateTeam, InvitationDto, MemberDto, TeamDto};
 use super::{repo, Role};
 use crate::audit::{self, Event};
 use crate::auth::AuthUser;
@@ -72,7 +72,7 @@ impl TeamService {
             return Err(ApiError::Conflict(format!("the team name {name} is taken")));
         }
         let t = repo::insert(&tx, name).await?;
-        repo::add_member(&tx, t.id, me.id(), Role::Owner).await?;
+        repo::add_member(&tx, t.id, me.id(), Role::Owner, false).await?;
         let e = Event { user_id: Some(me.id()), team_id: Some(t.id), app: None, action: "team.create", detail: name.into() };
         audit::record(&tx, e).await?;
         tx.commit().await?;
@@ -84,11 +84,57 @@ impl TeamService {
         let all = repo::members(&self.db, t.id).await?;
         Ok(all
             .into_iter()
-            .map(|(m, u)| MemberDto { email: u.email, role: Role::parse(&m.role), added_at: m.created_at })
+            .map(|(m, u)| MemberDto { email: u.email, role: Role::parse(&m.role), added_at: m.created_at, pending: m.pending })
             .collect())
     }
 
-    /// Adds someone, or changes their role if they're already in.
+    /// The teams that added `me`, until they accept or decline.
+    pub async fn invitations(&self, me: &AuthUser) -> ApiResult<Vec<InvitationDto>> {
+        let mut out = Vec::new();
+        for (t, m) in repo::invitations(&self.db, me.id()).await? {
+            let owners = repo::members(&self.db, t.id).await?;
+            let owners = owners.into_iter().filter(|(m, _)| !m.pending && Role::parse(&m.role) == Role::Owner);
+            out.push(InvitationDto {
+                team: t.name,
+                role: Role::parse(&m.role),
+                invited_at: m.created_at,
+                owners: owners.map(|(_, u)| u.email).collect(),
+            });
+        }
+        Ok(out)
+    }
+
+    pub async fn accept(&self, me: &AuthUser, team: &str) -> ApiResult<TeamDto> {
+        let none = || ApiError::NotFound(format!("no team named {team} has asked you to join"));
+        let tx = self.db.begin().await?;
+        let t = repo::by_name(&tx, team).await?.ok_or_else(none)?;
+        if !repo::accept(&tx, t.id, me.id()).await? {
+            return Err(none());
+        }
+        let role = repo::role(&tx, t.id, me.id()).await?.ok_or_else(none)?;
+        let detail = format!("{} as {}", me.user.email, role.as_str());
+        audit::record(&tx, Event { user_id: Some(me.id()), team_id: Some(t.id), app: None, action: "team.accept", detail }).await?;
+        tx.commit().await?;
+        Ok((t, role).into())
+    }
+
+    pub async fn decline(&self, me: &AuthUser, team: &str) -> ApiResult<()> {
+        let none = || ApiError::NotFound(format!("no team named {team} has asked you to join"));
+        let tx = self.db.begin().await?;
+        let t = repo::by_name(&tx, team).await?.ok_or_else(none)?;
+        if !repo::is_pending(&tx, t.id, me.id()).await? {
+            return Err(none());
+        }
+        repo::remove_member(&tx, t.id, me.id()).await?;
+        let detail = me.user.email.clone();
+        audit::record(&tx, Event { user_id: Some(me.id()), team_id: Some(t.id), app: None, action: "team.decline", detail }).await?;
+        tx.commit().await?;
+        Ok(())
+    }
+
+    /// Adds someone, or changes their role if they're already in. They are
+    /// in once they accept: until then their deploys and secrets can't end
+    /// up in a team they never heard of. An admin's word is enough.
     pub async fn add_member(&self, me: &AuthUser, team: &str, req: AddMember) -> ApiResult<MemberDto> {
         let t = self.access(me, team, Role::Owner).await?;
         let email = req.email.trim().to_lowercase();
@@ -97,7 +143,13 @@ impl TeamService {
             .ok_or_else(|| ApiError::NotFound(format!("no account for {email}: an admin adds it first, under Users in the console")))?;
         let tx = self.db.begin().await?;
         match repo::role(&tx, t.id, user.id).await? {
-            None => repo::add_member(&tx, t.id, user.id, req.role).await?,
+            None if repo::is_pending(&tx, t.id, user.id).await? => {
+                repo::set_role(&tx, t.id, user.id, req.role).await?;
+                if me.is_admin() {
+                    repo::accept(&tx, t.id, user.id).await?;
+                }
+            }
+            None => repo::add_member(&tx, t.id, user.id, req.role, !me.is_admin()).await?,
             Some(Role::Owner) if req.role != Role::Owner && repo::owners(&tx, t.id).await? <= 1 => {
                 return Err(ApiError::Conflict(format!("{email} is the last owner of {team}")));
             }
@@ -106,8 +158,9 @@ impl TeamService {
         let detail = format!("{email} as {}", req.role.as_str());
         audit::record(&tx, Event { user_id: Some(me.id()), team_id: Some(t.id), app: None, action: "team.member", detail })
             .await?;
+        let pending = repo::is_pending(&tx, t.id, user.id).await?;
         tx.commit().await?;
-        Ok(MemberDto { email, role: req.role, added_at: chrono::Utc::now() })
+        Ok(MemberDto { email, role: req.role, added_at: chrono::Utc::now(), pending })
     }
 
     pub async fn remove_member(&self, me: &AuthUser, team: &str, email: &str) -> ApiResult<()> {

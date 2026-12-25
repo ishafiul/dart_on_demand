@@ -1,6 +1,6 @@
 use chrono::{DateTime, Utc};
 use sea_orm::{
-    ActiveModelTrait, ColumnTrait, ConnectionTrait, DbErr, EntityTrait, IntoActiveModel, QueryFilter, Set,
+    ActiveModelTrait, ColumnTrait, ConnectionTrait, DbErr, EntityTrait, ExprTrait, IntoActiveModel, QueryFilter, Set,
 };
 
 use crate::entity::{invite, oauth_code, session, user};
@@ -38,6 +38,7 @@ pub async fn insert_invite<C: ConnectionTrait>(
     user_id: i64,
     hash: &str,
     expires_at: DateTime<Utc>,
+    created_by: Option<i64>,
 ) -> Result<(), DbErr> {
     invite::ActiveModel {
         user_id: Set(user_id),
@@ -45,6 +46,7 @@ pub async fn insert_invite<C: ConnectionTrait>(
         created_at: Set(Utc::now()),
         expires_at: Set(expires_at),
         used_at: Set(None),
+        created_by: Set(created_by),
         ..Default::default()
     }
     .insert(db)
@@ -54,6 +56,13 @@ pub async fn insert_invite<C: ConnectionTrait>(
 
 pub async fn invite<C: ConnectionTrait>(db: &C, hash: &str) -> Result<Option<invite::Model>, DbErr> {
     invite::Entity::find().filter(invite::Column::Hash.eq(hash)).one(db).await
+}
+
+/// Deletes the unused links `admin` made for others, and those from before
+/// it was kept who made them.
+pub async fn delete_invites_by<C: ConnectionTrait>(db: &C, admin: i64) -> Result<(), DbErr> {
+    let theirs = invite::Column::CreatedBy.eq(admin).or(invite::Column::CreatedBy.is_null());
+    invite::Entity::delete_many().filter(invite::Column::UsedAt.is_null()).filter(theirs).exec(db).await.map(|_| ())
 }
 
 /// Marks an invite used; false if it already was.
