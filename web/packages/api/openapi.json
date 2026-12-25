@@ -768,7 +768,7 @@
         "tags": [
           "apps"
         ],
-        "summary": "The request log: every request (no headers), newest first, kept 7 days.",
+        "summary": "The request log: every request (no headers), newest first, kept 7 days\n(`API_KEEP_LOGS`).",
         "operationId": "app_log_history",
         "parameters": [
           {
@@ -904,6 +904,164 @@
             "description": "A text/event-stream of `request` events",
             "content": {
               "text/event-stream": {}
+            }
+          },
+          "404": {
+            "description": "Not found",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "token": []
+          }
+        ]
+      }
+    },
+    "/v1/apps/{name}/output": {
+      "get": {
+        "tags": [
+          "apps"
+        ],
+        "summary": "What the app printed, and its starts, stops and crashes: the newest lines,\noldest first. Kept 7 days (`API_KEEP_LOGS`), and up to 20 MB per app.",
+        "operationId": "app_output",
+        "parameters": [
+          {
+            "name": "name",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "before",
+            "in": "query",
+            "description": "The `seq` of a line: the ones before it.",
+            "required": false,
+            "schema": {
+              "type": [
+                "integer",
+                "null"
+              ],
+              "format": "int64"
+            }
+          },
+          {
+            "name": "after",
+            "in": "query",
+            "description": "The `seq` of a line: the ones after it. Ask again with the last one's\nto follow the output.",
+            "required": false,
+            "schema": {
+              "type": [
+                "integer",
+                "null"
+              ],
+              "format": "int64"
+            }
+          },
+          {
+            "name": "limit",
+            "in": "query",
+            "description": "At most this many (default 200, at most 1000).",
+            "required": false,
+            "schema": {
+              "type": [
+                "integer",
+                "null"
+              ],
+              "format": "int64",
+              "minimum": 0
+            }
+          },
+          {
+            "name": "kind",
+            "in": "query",
+            "description": "`out`, `err`, `node` (what the node says: starts, stops, crashes) or\n`problems` (`err`, crashes, limits and warnings).",
+            "required": false,
+            "schema": {
+              "type": [
+                "string",
+                "null"
+              ]
+            }
+          },
+          {
+            "name": "search",
+            "in": "query",
+            "description": "Text the line contains.",
+            "required": false,
+            "schema": {
+              "type": [
+                "string",
+                "null"
+              ]
+            }
+          },
+          {
+            "name": "node",
+            "in": "query",
+            "description": "Only from this node.",
+            "required": false,
+            "schema": {
+              "type": [
+                "string",
+                "null"
+              ]
+            }
+          },
+          {
+            "name": "from",
+            "in": "query",
+            "description": "Unix time in milliseconds: not before this.",
+            "required": false,
+            "schema": {
+              "type": [
+                "integer",
+                "null"
+              ],
+              "format": "int64"
+            }
+          },
+          {
+            "name": "to",
+            "in": "query",
+            "description": "Unix time in milliseconds: not after this.",
+            "required": false,
+            "schema": {
+              "type": [
+                "integer",
+                "null"
+              ],
+              "format": "int64"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "OK",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/OutputPage"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "A filter is invalid",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
             }
           },
           "404": {
@@ -5818,6 +5976,13 @@
             },
             "description": "Per-minute summaries that finished since the last report."
           },
+          "output": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/OutputDto"
+            },
+            "description": "What apps printed since the last report, and their starts, stops and\ncrashes, oldest first."
+          },
           "paused": {
             "type": "boolean",
             "description": "Whether it's paused now."
@@ -5864,6 +6029,93 @@
           "version": {
             "type": "string",
             "description": "The node's release (`v0.4.0`); empty from older nodes."
+          }
+        }
+      },
+      "OutputDto": {
+        "type": "object",
+        "description": "One line an app printed, or its node said about it.",
+        "required": [
+          "id",
+          "app",
+          "at",
+          "kind",
+          "text"
+        ],
+        "properties": {
+          "app": {
+            "type": "string"
+          },
+          "at": {
+            "type": "integer",
+            "format": "int64",
+            "description": "Unix time in milliseconds.",
+            "minimum": 0
+          },
+          "id": {
+            "type": "string",
+            "description": "The node's id for it."
+          },
+          "kind": {
+            "type": "string",
+            "description": "See `OutputLine`."
+          },
+          "text": {
+            "type": "string"
+          }
+        }
+      },
+      "OutputLine": {
+        "type": "object",
+        "description": "One line of an app's output.",
+        "required": [
+          "seq",
+          "node",
+          "at",
+          "kind",
+          "text"
+        ],
+        "properties": {
+          "at": {
+            "type": "integer",
+            "format": "int64",
+            "description": "Unix time in milliseconds.",
+            "minimum": 0
+          },
+          "kind": {
+            "type": "string",
+            "description": "`out` and `err`: the app printed it. From the node: `start`, `stop`,\n`crash`, `limit`, `warn`, and `skipped` for lines left out."
+          },
+          "node": {
+            "type": "string"
+          },
+          "seq": {
+            "type": "integer",
+            "format": "int64",
+            "description": "Its place in the log, for `before` and `after`."
+          },
+          "text": {
+            "type": "string"
+          }
+        }
+      },
+      "OutputPage": {
+        "type": "object",
+        "description": "Lines of an app's output, oldest first.",
+        "required": [
+          "lines",
+          "more"
+        ],
+        "properties": {
+          "lines": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/OutputLine"
+            }
+          },
+          "more": {
+            "type": "boolean",
+            "description": "There are more: older ones, or newer ones with `after`."
           }
         }
       },
@@ -6166,7 +6418,7 @@
               "string",
               "null"
             ],
-            "description": "The client's address as the node saw it (a proxy in front shows up as\nitself; see `x-forwarded-for`)."
+            "description": "The client's address: the connection's, or what a proxy the node\ntrusts said in `X-Forwarded-For`."
           },
           "content_type": {
             "type": [

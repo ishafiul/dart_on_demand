@@ -70,7 +70,7 @@ const SCOPES = [
   { scope: "apps:read", label: "See apps, versions and history" },
   {
     scope: "data:read",
-    label: "Read what apps store (keys, queue messages) and their request logs",
+    label: "Read what apps store (keys, queue messages), their request logs and output",
   },
   { scope: "apps:deploy", label: "Deploy, roll back and take apps offline" },
   { scope: "env:write", label: "Set and remove env variables" },

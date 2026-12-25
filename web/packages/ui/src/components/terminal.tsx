@@ -3,7 +3,9 @@ import { cva, type VariantProps } from "class-variance-authority"
 import { cn } from "cn"
 
 /** A dark terminal or log view; it stays dark in both themes. Lines stack
- * from the bottom, and its height is fixed so new lines never move the page. */
+ * from the bottom, and its height is fixed so new lines never move the page.
+ * `log` scrolls and starts at its end: put the lines in one child, and the
+ * browser keeps the newest in view until someone scrolls up. */
 const terminalVariants = cva(
   "flex flex-col overflow-hidden bg-terminal px-4 py-3 font-mono text-xs leading-[22px] text-terminal-foreground",
   {
@@ -11,6 +13,7 @@ const terminalVariants = cva(
       size: {
         default: "h-72 justify-end contain-strict",
         sm: "h-44 justify-end contain-strict",
+        log: "h-128 flex-col-reverse justify-start overflow-auto overscroll-contain rounded-xl border border-terminal-border",
         auto: "justify-start rounded-xl border border-terminal-border p-5 text-[13px] leading-relaxed",
       },
     },
@@ -55,20 +58,25 @@ const terminalLineVariants = cva(
         muted: "justify-center text-terminal-muted italic",
         info: "text-terminal-info",
       },
+      wrap: {
+        true: "wrap-anywhere whitespace-pre-wrap",
+        false: "",
+      },
     },
-    defaultVariants: { tone: "default" },
+    defaultVariants: { tone: "default", wrap: false },
   }
 )
 
 function TerminalLine({
   className,
   tone,
+  wrap,
   ...props
 }: React.ComponentProps<"div"> & VariantProps<typeof terminalLineVariants>) {
   return (
     <div
       data-slot="terminal-line"
-      className={cn(terminalLineVariants({ tone }), className)}
+      className={cn(terminalLineVariants({ tone, wrap }), className)}
       {...props}
     />
   )

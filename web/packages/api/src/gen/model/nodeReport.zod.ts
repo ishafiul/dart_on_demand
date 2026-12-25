@@ -61,6 +61,8 @@ export const nodeReportLogsItemStatusMin = 0;
 
 export const nodeReportLogsDroppedMin = 0;
 
+export const nodeReportOutputItemAtMin = 0;
+
 export const nodeReportQueuesOneLimitMin = 0;
 
 export const nodeReportRequestsItemAtMin = 0;
@@ -111,7 +113,7 @@ export const NodeReport = zod.object({
   "logs": zod.array(zod.object({
   "app": zod.string().optional(),
   "at": zod.int().min(nodeReportLogsItemAtMin).describe('Unix time in milliseconds.'),
-  "client_ip": zod.string().nullish().describe('The client\'s address as the node saw it (a proxy in front shows up as\nitself; see `x-forwarded-for`).'),
+  "client_ip": zod.string().nullish().describe('The client\'s address: the connection\'s, or what a proxy the node\ntrusts said in `X-Forwarded-For`.'),
   "content_type": zod.string().nullish(),
   "country": zod.string().nullish().describe('Two letters, when Cloudflare is in front (`cf-ipcountry`).'),
   "cpu_micros": zod.int().min(nodeReportLogsItemCpuMicrosMin).nullish().describe('CPU time, when the request ran alone in its process.'),
@@ -153,6 +155,13 @@ export const NodeReport = zod.object({
   "s5xx": zod.int(),
   "samples": zod.int().optional().describe('The process sampled while it ran: how many times, the sums and peaks\nof CPU (hundredths of a percent of one core) and memory (bytes).')
 }).describe('One app\'s requests in one minute, from a node.')).optional().describe('Per-minute summaries that finished since the last report.'),
+  "output": zod.array(zod.object({
+  "app": zod.string(),
+  "at": zod.int().min(nodeReportOutputItemAtMin).describe('Unix time in milliseconds.'),
+  "id": zod.string().describe('The node\'s id for it.'),
+  "kind": zod.string().describe('See `OutputLine`.'),
+  "text": zod.string()
+}).describe('One line an app printed, or its node said about it.')).optional().describe('What apps printed since the last report, and their starts, stops and\ncrashes, oldest first.'),
   "paused": zod.boolean().optional().describe('Whether it\'s paused now.'),
   "plain_http": zod.boolean().optional().describe('It calls this service over plain HTTP from another machine.'),
   "queues": zod.union([zod.object({
@@ -161,7 +170,7 @@ export const NodeReport = zod.object({
   "requests": zod.record(zod.string(), zod.array(zod.object({
   "app": zod.string().optional(),
   "at": zod.int().min(nodeReportRequestsItemAtMin).describe('Unix time in milliseconds.'),
-  "client_ip": zod.string().nullish().describe('The client\'s address as the node saw it (a proxy in front shows up as\nitself; see `x-forwarded-for`).'),
+  "client_ip": zod.string().nullish().describe('The client\'s address: the connection\'s, or what a proxy the node\ntrusts said in `X-Forwarded-For`.'),
   "content_type": zod.string().nullish(),
   "country": zod.string().nullish().describe('Two letters, when Cloudflare is in front (`cf-ipcountry`).'),
   "cpu_micros": zod.int().min(nodeReportRequestsItemCpuMicrosMin).nullish().describe('CPU time, when the request ran alone in its process.'),

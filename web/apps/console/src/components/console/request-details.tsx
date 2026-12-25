@@ -9,6 +9,7 @@ import {
 } from "@workspace/ui/components/sheet"
 import { Table, TableBody, TableCell, TableRow } from "@workspace/ui/components/table"
 
+import { OutputAround } from "@/components/console/app-output"
 import { megabytes, micros } from "@/lib/format"
 
 /** What a details panel shows: a request, and the node that served it. */
@@ -23,7 +24,7 @@ function size(n?: number | null) {
 
 /** One request, like Cloudflare's request log: what was asked, what was
  * answered, and how long it took. Headers only for live-log requests. */
-export function RequestDetails({ shown, onClose }: { shown?: Shown; onClose: () => void }) {
+export function RequestDetails({ app, shown, onClose }: { app: string; shown?: Shown; onClose: () => void }) {
   const r = shown?.request
   const [path, query] = (r?.path ?? "").split("?", 2) as [string, string | undefined]
   const params = query ? [...new URLSearchParams(query).entries()] : []
@@ -80,6 +81,10 @@ export function RequestDetails({ shown, onClose }: { shown?: Shown; onClose: () 
                 <Row name="Memory after" value={r.mem_bytes != null ? megabytes(r.mem_bytes) : "-"} />
                 {shown.node && <Row name="Node" value={shown.node} />}
               </Section>
+              <section className="flex flex-col gap-2">
+                <h3 className="text-sm font-medium">App output at that time</h3>
+                <OutputAround name={app} request={r} node={shown.node} />
+              </section>
               {live ? (
                 <>
                   <Headers title="Request headers" headers={r.request_headers} />
