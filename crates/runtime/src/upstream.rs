@@ -5,7 +5,7 @@
 //! app connection (see `proxy::conn`), and only spares come back here.
 
 use std::net::SocketAddr;
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicUsize, Ordering};
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
@@ -46,6 +46,33 @@ impl Target {
         let err = |e: std::io::Error| format!("find a free port: {e}");
         let l = std::net::TcpListener::bind("127.0.0.1:0").map_err(err)?;
         Ok(Target::Tcp(l.local_addr().map_err(err)?))
+    }
+}
+
+/// Connects to a socket in an app's directory. The app can write there, so it
+/// could put a link to another app's socket in its place: only a socket that
+/// is really at `path` will do.
+pub async fn connect_unix(path: &Path) -> std::io::Result<UnixStream> {
+    let refused = || std::io::Error::new(std::io::ErrorKind::PermissionDenied, "not a socket the app made");
+    #[cfg(target_os = "linux")]
+    {
+        use std::os::fd::AsRawFd;
+        use std::os::unix::fs::{FileTypeExt, OpenOptionsExt};
+        // Connects to the file that was checked, whatever the path names by then.
+        let f = std::fs::OpenOptions::new().read(true).custom_flags(libc::O_PATH | libc::O_NOFOLLOW).open(path)?;
+        if !f.metadata()?.file_type().is_socket() {
+            return Err(refused());
+        }
+        UnixStream::connect(format!("/proc/self/fd/{}", f.as_raw_fd())).await
+    }
+    #[cfg(not(target_os = "linux"))]
+    {
+        // No O_PATH: asks the connection where its listener was bound.
+        let s = UnixStream::connect(path).await?;
+        if s.peer_addr()?.as_pathname() != Some(path) {
+            return Err(refused());
+        }
+        Ok(s)
     }
 }
 
@@ -129,7 +156,7 @@ impl Pool {
             (busy, format!("connect: {e}"))
         };
         let s = match &self.target {
-            Target::Unix(path) => handshake(UnixStream::connect(path).await.map_err(failed)?).await,
+            Target::Unix(path) => handshake(connect_unix(path).await.map_err(failed)?).await,
             Target::Tcp(addr) => {
                 let stream = TcpStream::connect(addr).await.map_err(failed)?;
                 let _ = stream.set_nodelay(true);
@@ -152,4 +179,31 @@ where
         let _ = conn.await;
     });
     Ok(s)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::connect_unix;
+    use tokio::net::UnixListener;
+
+    #[tokio::test]
+    async fn connects_only_to_the_apps_own_socket() {
+        // Given another app's socket, and this app's
+        let dir = std::env::temp_dir().join(format!("up-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let (own, other, link) = (dir.join("s.sock"), dir.join("p.sock"), dir.join("l.sock"));
+        for p in [&own, &other, &link] {
+            let _ = std::fs::remove_file(p);
+        }
+        let _own = UnixListener::bind(&own).unwrap();
+        let _other = UnixListener::bind(&other).unwrap();
+        // When the app puts a link to the other one in its directory
+        std::os::unix::fs::symlink(&other, &link).unwrap();
+        let (real, linked, missing) = (connect_unix(&own).await, connect_unix(&link).await, connect_unix(&dir.join("x")).await);
+        let _ = std::fs::remove_dir_all(&dir);
+        // Then only the real socket connects
+        assert!(real.is_ok(), "{real:?}");
+        assert_eq!(linked.unwrap_err().kind(), std::io::ErrorKind::PermissionDenied);
+        assert_eq!(missing.unwrap_err().kind(), std::io::ErrorKind::NotFound);
+    }
 }

@@ -10,7 +10,7 @@ use std::time::{Duration, Instant};
 use bytes::Bytes;
 use http_body_util::{BodyExt, Full, Limited};
 use hyper_util::rt::TokioIo;
-use tokio::net::{TcpStream, UnixStream};
+use tokio::net::TcpStream;
 
 use super::Node;
 use crate::apps::supervisor::Ensured;
@@ -19,7 +19,7 @@ use crate::launcher::OBJECT_SOCKET;
 use crate::platform::cron::NO_RETRY;
 use crate::platform::queue::NOT_TAKEN;
 use crate::platform::objects::{Deliver, Delivered, ObjReq, ObjResp, MAX_BODY};
-use crate::upstream::Target;
+use crate::upstream::{connect_unix, Target};
 
 /// How long a freshly started app has to open its object socket.
 const SOCKET_WAIT: Duration = Duration::from_secs(10);
@@ -100,7 +100,7 @@ async fn deliver(node: &Node, name: &str, req: ObjReq) -> Result<ObjResp, String
     // its cron or queue handlers.
     let started = Instant::now();
     let stream = loop {
-        match UnixStream::connect(&path).await {
+        match connect_unix(&path).await {
             Ok(s) => break s,
             Err(_) if started.elapsed() < SOCKET_WAIT => tokio::time::sleep(Duration::from_millis(20)).await,
             Err(_) if cron => {
@@ -125,7 +125,7 @@ async fn deliver(node: &Node, name: &str, req: ObjReq) -> Result<ObjResp, String
 async fn web(node: &Node, name: &str, req: ObjReq) -> Result<ObjResp, String> {
     let entered = enter(node, name, true).await?;
     match &entered.instance.pool.target {
-        Target::Unix(p) => send(UnixStream::connect(p).await.map_err(|e| e.to_string())?, "localhost", name, req).await,
+        Target::Unix(p) => send(connect_unix(p).await.map_err(|e| e.to_string())?, "localhost", name, req).await,
         Target::Tcp(a) => send(TcpStream::connect(a).await.map_err(|e| e.to_string())?, "localhost", name, req).await,
     }
 }

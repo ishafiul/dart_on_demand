@@ -23,7 +23,7 @@ use hyper::body::Incoming;
 use hyper::{Request, Response, StatusCode};
 use hyper_util::rt::TokioIo;
 use percent_encoding::percent_decode_str;
-use tokio::net::{TcpStream, UnixStream};
+use tokio::net::TcpStream;
 use tokio_tungstenite::tungstenite::handshake::derive_accept_key;
 
 use super::body::{text, InFlight};
@@ -34,7 +34,7 @@ use super::resolve::{app_name, valid_name};
 use crate::node::Node;
 use crate::platform::objects::{id_from_name, valid_id, ObjReq, Target};
 use crate::telemetry::log::{log, Event};
-use crate::upstream::Target as Upstream;
+use crate::upstream::{connect_unix, Target as Upstream};
 
 /// `Connection: upgrade` and `Upgrade: websocket`.
 pub fn is_websocket<B>(req: &Request<B>) -> bool {
@@ -184,7 +184,7 @@ async fn send(target: &Upstream, req: Request<Incoming>) -> Result<Response<Inco
         s.send_request(req).await.map_err(|e| e.to_string())
     }
     match target {
-        Upstream::Unix(p) => over(UnixStream::connect(p).await.map_err(|e| e.to_string())?, req).await,
+        Upstream::Unix(p) => over(connect_unix(p).await.map_err(|e| e.to_string())?, req).await,
         Upstream::Tcp(a) => over(TcpStream::connect(a).await.map_err(|e| e.to_string())?, req).await,
     }
 }
