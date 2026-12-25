@@ -449,7 +449,8 @@ impl Objects {
                 g.sent = Some((this, sent));
             }
         }
-        let wrote = cell.write_all(ops);
+        // A dead letter leaves another queue as it comes here: always taken.
+        let wrote = if counts { self.kv.store_in(app, cell, ops) } else { cell.write_all(ops) };
         q.guard.lock().unwrap().sending -= 1;
         wrote.map(|_| ids)
     }
@@ -787,6 +788,8 @@ mod tests {
                 durability: Durability::Bucket,
                 release_after: Duration::from_secs(3600),
                 write_limit: Some(2),
+                store_limit: None,
+                app_limit: None,
             };
             let store = self.store.clone();
             let kv = tokio::task::spawn_blocking(move || Kv::open(cfg, store)).await.unwrap().unwrap();

@@ -30,7 +30,7 @@ use nodelog::log::{log, Event};
 const DATA: TableDefinition<&[u8], &[u8]> = TableDefinition::new("data");
 /// expiry ++ key -> ().
 const EXPIRY: TableDefinition<&[u8], ()> = TableDefinition::new("expiry");
-/// "txid", "epoch".
+/// "txid", "epoch", "bytes" (the size of every key and value in DATA).
 const META: TableDefinition<&str, u64> = TableDefinition::new("meta");
 /// txid -> its writes, encoded, until uploaded.
 const OUTBOX: TableDefinition<u64, &[u8]> = TableDefinition::new("outbox");
@@ -72,6 +72,17 @@ fn count_key(month: &str) -> String {
     format!("writes:{month}")
 }
 
+/// What a key and its value count for in a store's size.
+fn size(key: &[u8], value: usize) -> u64 {
+    (key.len() + value) as u64
+}
+
+/// What `ops` add, if they replace nothing.
+pub fn added(ops: &[Op]) -> u64 {
+    let put = |op: &Op| if let Op::Put(k, _, v) = op { size(k, v.len()) } else { 0 };
+    ops.iter().map(put).sum()
+}
+
 /// Applies writes to the tables (no txid, no outbox: also used to rebuild).
 fn apply(
     data: &mut redb::Table<&[u8], &[u8]>,
@@ -79,6 +90,7 @@ fn apply(
     meta: &mut redb::Table<&str, u64>,
     ops: &[Op],
 ) -> Result<(), redb::Error> {
+    let mut bytes = meta.get("bytes")?.map_or(0, |v| v.value());
     for op in ops {
         let key = match op {
             Op::Count(month, n) => {
@@ -92,6 +104,7 @@ fn apply(
             Op::Put(k, ..) | Op::Delete(k) => k,
         };
         if let Some(old) = data.remove(key.as_slice())? {
+            bytes = bytes.saturating_sub(size(key, old.value().len().saturating_sub(8)));
             if let Some(at) = expires(old.value()) {
                 exp.remove(expiry_key(at, key).as_slice())?;
             }
@@ -101,11 +114,13 @@ fn apply(
             stored.extend_from_slice(&at.to_be_bytes());
             stored.extend_from_slice(v);
             data.insert(k.as_slice(), stored.as_slice())?;
+            bytes += size(k, v.len());
             if *at != 0 {
                 exp.insert(expiry_key(*at, k).as_slice(), ())?;
             }
         }
     }
+    meta.insert("bytes", bytes)?;
     Ok(())
 }
 
@@ -135,9 +150,20 @@ pub fn open_db(path: &Path) -> Result<Database, KvError> {
         }
     };
     let w = db.begin_write().map_err(err)?;
-    w.open_table(DATA).map_err(err)?;
+    {
+        let data = w.open_table(DATA).map_err(err)?;
+        let mut meta = w.open_table(META).map_err(err)?;
+        // A copy from before sizes were kept: add it up once.
+        if meta.get("bytes").map_err(err)?.is_none() {
+            let mut bytes = 0;
+            for item in data.iter().map_err(err)? {
+                let (k, v) = item.map_err(err)?;
+                bytes += size(k.value(), v.value().len().saturating_sub(8));
+            }
+            meta.insert("bytes", bytes).map_err(err)?;
+        }
+    }
     w.open_table(EXPIRY).map_err(err)?;
-    w.open_table(META).map_err(err)?;
     w.open_table(OUTBOX).map_err(err)?;
     w.commit().map_err(err)?;
     Ok(db)
@@ -165,6 +191,16 @@ pub fn month_writes(db: &Database, month: &str) -> u64 {
     read().unwrap_or(0)
 }
 
+/// The size of a cell's keys and values (0 if unreadable).
+pub fn stored_bytes(db: &Database) -> u64 {
+    let read = || -> Result<u64, redb::Error> {
+        let r = db.begin_read()?;
+        let n = r.open_table(META)?.get("bytes")?.map_or(0, |v| v.value());
+        Ok(n)
+    };
+    read().unwrap_or(0)
+}
+
 /// Replays `segments` (a snapshot first, if any) into the cell: from empty
 /// if `fresh`, else on top of what's there. Sets its txid and epoch and
 /// empties the outbox.
@@ -180,6 +216,9 @@ pub fn rebuild(db: &Database, fresh: bool, segments: &[Segment], txid: u64, epoc
         let mut d = w.open_table(DATA).map_err(err)?;
         let mut e = w.open_table(EXPIRY).map_err(err)?;
         let mut m = w.open_table(META).map_err(err)?;
+        if fresh {
+            m.insert("bytes", 0).map_err(err)?;
+        }
         for seg in segments {
             apply(&mut d, &mut e, &mut m, &seg.ops).map_err(err)?;
         }
@@ -238,8 +277,9 @@ pub type Pair = (Vec<u8>, Vec<u8>);
 type Reply = mpsc::SyncSender<Result<(), KvError>>;
 
 enum Job {
-    /// Writes committed together (one request's, or one object turn's).
-    Write(Vec<Op>, Reply),
+    /// Writes committed together (one request's, or one object turn's), and
+    /// whether a full store refuses them.
+    Write(Vec<Op>, bool, Reply),
     Stop,
 }
 
@@ -253,6 +293,10 @@ struct Shared {
     name: String,
     epoch: u64,
     durability: Durability,
+    /// Most bytes it may hold.
+    max: Option<u64>,
+    /// How many it holds, as in the meta table.
+    bytes: AtomicU64,
     /// Writes waiting for their txid to reach the bucket.
     waiting: Mutex<VecDeque<(u64, Instant, Reply)>>,
     /// Wakes the shipper.
@@ -283,11 +327,16 @@ pub struct Opened {
     pub epoch: u64,
     /// Logs since the snapshot the cell was rebuilt from, if known.
     pub logs_since_snap: u64,
+    /// Most bytes it may hold (see [`Cell::write_limited`]).
+    pub max: Option<u64>,
 }
 
 impl Cell {
     pub fn start(o: Opened, store: Arc<dyn BlobStore>, lease: Arc<Lease>, durability: Durability) -> Arc<Cell> {
+        let bytes = AtomicU64::new(stored_bytes(&o.db));
         let shared = Arc::new(Shared {
+            max: o.max,
+            bytes,
             db: o.db,
             store,
             lease,
@@ -328,18 +377,35 @@ impl Cell {
         Ok(())
     }
 
-    pub fn write(&self, op: Op) -> Result<(), KvError> {
-        self.write_all(vec![op])
+    /// Writes that land together or not at all: one transaction. For the
+    /// node's own bookkeeping: a full store takes them too.
+    pub fn write_all(&self, ops: Vec<Op>) -> Result<(), KvError> {
+        self.send(ops, false)
     }
 
-    /// Writes that land together or not at all: one transaction.
-    pub fn write_all(&self, ops: Vec<Op>) -> Result<(), KvError> {
+    /// Like [`Cell::write_all`], for what an app stores: refused (507) if it
+    /// would make the store larger than its limit.
+    pub fn write_limited(&self, ops: Vec<Op>) -> Result<(), KvError> {
+        self.send(ops, true)
+    }
+
+    /// The size of every key and value here.
+    pub fn bytes(&self) -> u64 {
+        self.shared.bytes.load(Ordering::Relaxed)
+    }
+
+    /// How much larger `ops` make it, counting what they replace.
+    pub fn growth(&self, ops: &[Op]) -> Result<i64, KvError> {
+        self.shared.growth(ops)
+    }
+
+    fn send(&self, ops: Vec<Op>, limited: bool) -> Result<(), KvError> {
         self.touch()?;
         if ops.is_empty() {
             return Ok(());
         }
         let (tx, rx) = mpsc::sync_channel(1);
-        self.jobs.send(Job::Write(ops, tx)).map_err(|_| KvError::moved())?;
+        self.jobs.send(Job::Write(ops, limited, tx)).map_err(|_| KvError::moved())?;
         rx.recv().map_err(|_| KvError::moved())?
     }
 
@@ -469,6 +535,8 @@ impl Cell {
         {
             let mut exp = w.open_table(EXPIRY).map_err(err)?;
             let mut data = w.open_table(DATA).map_err(err)?;
+            let mut meta = w.open_table(META).map_err(err)?;
+            let mut bytes = meta.get("bytes").map_err(err)?.map_or(0, |v| v.value());
             let due: Vec<Vec<u8>> = exp
                 .range(..now.to_be_bytes().as_slice())
                 .map_err(err)?
@@ -477,9 +545,14 @@ impl Cell {
                 .collect();
             for ek in due {
                 exp.remove(ek.as_slice()).map_err(err)?;
-                data.remove(&ek[8..]).map_err(err)?;
+                if let Some(old) = data.remove(&ek[8..]).map_err(err)? {
+                    bytes = bytes.saturating_sub(size(&ek[8..], old.value().len().saturating_sub(8)));
+                }
                 n += 1;
             }
+            meta.insert("bytes", bytes).map_err(err)?;
+            // Writers take turns, so this can't undo a later one's.
+            self.shared.bytes.store(bytes, Ordering::Relaxed);
         }
         w.commit().map_err(err)?;
         Ok(n)
@@ -517,6 +590,44 @@ impl Cell {
 }
 
 impl Shared {
+    fn growth(&self, ops: &[Op]) -> Result<i64, KvError> {
+        let r = self.db.begin_read().map_err(err)?;
+        let t = r.open_table(DATA).map_err(err)?;
+        // The last op on a key is what stays.
+        let mut last = std::collections::HashMap::new();
+        for op in ops {
+            match op {
+                Op::Put(k, _, v) => last.insert(k.as_slice(), size(k, v.len()) as i64),
+                Op::Delete(k) => last.insert(k.as_slice(), 0),
+                Op::Count(..) | Op::Alarm(_) => None,
+            };
+        }
+        let mut n = 0;
+        for (k, new) in last {
+            let old = t.get(k).map_err(err)?.map_or(0, |v| size(k, v.value().len().saturating_sub(8)));
+            n += new - old as i64;
+        }
+        Ok(n)
+    }
+
+    /// Refuses writes that would make the store too big. `used`: its size
+    /// with the writes already let in with them.
+    fn fits(&self, ops: &[Op], used: &mut u64) -> Result<(), KvError> {
+        let Some(max) = self.max else { return Ok(()) };
+        let mut more = added(ops);
+        if more > 0 && *used + more > max {
+            let growth = self.growth(ops)?;
+            if growth > 0 && *used + growth as u64 > max {
+                return Err(KvError::full(format!(
+                    "this store has {used} of the {max} bytes it can hold. Delete keys to make room; reads and deletes still work."
+                )));
+            }
+            more = growth.max(0) as u64;
+        }
+        *used += more;
+        Ok(())
+    }
+
     fn kick(&self) {
         *self.pending.lock().unwrap() = true;
         self.wake.notify_one();
@@ -543,6 +654,7 @@ impl Shared {
             let mut data = w.open_table(DATA).map_err(err)?;
             let mut exp = w.open_table(EXPIRY).map_err(err)?;
             apply(&mut data, &mut exp, &mut meta, &ops).map_err(err)?;
+            self.bytes.store(meta.get("bytes").map_err(err)?.map_or(0, |v| v.value()), Ordering::Relaxed);
             let mut enc = Vec::new();
             encode_ops(&ops, &mut enc);
             w.open_table(OUTBOX).map_err(err)?.insert(txid, enc.as_slice()).map_err(err)?;
@@ -598,33 +710,39 @@ impl Shared {
     }
 
     fn write_snapshot(&self) -> Result<(), String> {
-        let (txid, ops) = {
+        // It holds the whole store in memory, so one at a time on this node.
+        static ONE: Mutex<()> = Mutex::new(());
+        let one = ONE.lock().unwrap_or_else(|e| e.into_inner());
+        let (txid, seg) = {
             let r = self.db.begin_read().map_err(|e| e.to_string())?;
             let meta = r.open_table(META).map_err(|e| e.to_string())?;
             let txid = meta.get("txid").map_err(|e| e.to_string())?.map_or(0, |v| v.value());
             let t = r.open_table(DATA).map_err(|e| e.to_string())?;
             let now = now_ms();
-            let mut ops = Vec::new();
+            let mut seg = Vec::with_capacity(self.bytes.load(Ordering::Relaxed) as usize + 1024);
+            Segment::begin(true, self.epoch, 0, txid, &mut seg);
             // This month's count and the alarm travel in the snapshot too.
             let month = super::month(now);
             if let Some(n) = meta.get(count_key(&month).as_str()).map_err(|e| e.to_string())? {
-                ops.push(Op::Count(month, n.value()));
+                encode_ops(&[Op::Count(month, n.value())], &mut seg);
             }
             if let Some(at) = meta.get("alarm").map_err(|e| e.to_string())?.filter(|a| a.value() != 0) {
-                ops.push(Op::Alarm(at.value()));
+                encode_ops(&[Op::Alarm(at.value())], &mut seg);
             }
             for item in t.iter().map_err(|e| e.to_string())? {
                 let (k, v) = item.map_err(|e| e.to_string())?;
                 if live(v.value(), now) {
-                    ops.push(Op::Put(k.value().to_vec(), expires(v.value()).unwrap_or(0), v.value()[8..].to_vec()));
+                    let put = Op::Put(k.value().to_vec(), expires(v.value()).unwrap_or(0), v.value()[8..].to_vec());
+                    encode_ops(&[put], &mut seg);
                 }
             }
-            (txid, ops)
+            Segment::end(&mut seg);
+            (txid, seg)
         };
-        let mut enc = Vec::new();
-        encode_ops(&ops, &mut enc);
         let snap = SnapName { txid, epoch: self.epoch };
-        self.store.put(&snap.key(&self.prefix), &Segment::encode(true, self.epoch, 0, txid, &enc))?;
+        self.store.put(&snap.key(&self.prefix), &seg)?;
+        drop(seg);
+        drop(one);
         // Only an owner that is surely still the owner deletes anything.
         if !self.lease.valid() {
             return Ok(());
@@ -649,9 +767,15 @@ fn write_loop(s: &Shared, jobs: mpsc::Receiver<Job>) {
     while let Ok(first) = jobs.recv() {
         let mut batch = Vec::new();
         let mut stop = false;
+        let mut used = s.bytes.load(Ordering::Relaxed);
         for job in std::iter::once(first).chain(std::iter::from_fn(|| jobs.try_recv().ok())).take(MAX_BATCH) {
             match job {
-                Job::Write(ops, reply) => batch.push((ops, reply)),
+                Job::Write(ops, limited, reply) => match if limited { s.fits(&ops, &mut used) } else { Ok(()) } {
+                    Ok(()) => batch.push((ops, reply)),
+                    Err(e) => {
+                        let _ = reply.send(Err(e));
+                    }
+                },
                 Job::Stop => stop = true,
             }
         }
@@ -692,7 +816,7 @@ fn write_loop(s: &Shared, jobs: mpsc::Receiver<Job>) {
         }
     }
     // Anything sent after Stop: the caller retries on the new owner.
-    while let Ok(Job::Write(_, r)) = jobs.try_recv() {
+    while let Ok(Job::Write(_, _, r)) = jobs.try_recv() {
         let _ = r.send(Err(KvError::moved()));
     }
 }

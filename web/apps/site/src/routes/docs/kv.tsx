@@ -274,6 +274,12 @@ try {
         A server admin can change the limit with <C>RUNTIME_KV_WRITE_LIMIT</C>, or set it to{" "}
         <C>none</C>.
       </P>
+      <P>
+        There's also a limit on how much is stored: 256 MB in one store, and 1 GB in all of an app's
+        stores, objects and queues. A write that goes over gets a <C>507</C>; reads and deletes keep
+        working. A server admin can change these with <C>RUNTIME_KV_STORE_MAX_MB</C> and{" "}
+        <C>RUNTIME_KV_APP_MAX_MB</C>.
+      </P>
 
       <H2 id="files">What's in the bucket</H2>
       <P>If you open the bucket, this is what you'll see. Numbers are written in hex, so they sort in order.</P>

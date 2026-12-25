@@ -239,15 +239,26 @@ impl Segment {
     /// `ops` is already encoded (with [`encode_ops`]), as the outbox keeps it.
     pub fn encode(snapshot: bool, epoch: u64, first: u64, last: u64, ops: &[u8]) -> Vec<u8> {
         let mut out = Vec::with_capacity(ops.len() + 40);
+        Segment::begin(snapshot, epoch, first, last, &mut out);
+        out.extend_from_slice(ops);
+        Segment::end(&mut out);
+        out
+    }
+
+    /// What comes before the ops: [`Segment::encode`] in steps, for a
+    /// snapshot too big to have in memory twice. Then [`encode_ops`] adds
+    /// the ops, and [`Segment::end`] closes it.
+    pub fn begin(snapshot: bool, epoch: u64, first: u64, last: u64, out: &mut Vec<u8>) {
         out.extend_from_slice(MAGIC);
         out.push(if snapshot { SNAP } else { LOG });
         for n in [epoch, first, last] {
             out.extend_from_slice(&n.to_be_bytes());
         }
-        out.extend_from_slice(ops);
-        let sum = checksum(&out);
+    }
+
+    pub fn end(out: &mut Vec<u8>) {
+        let sum = checksum(out);
         out.extend_from_slice(&sum.to_be_bytes());
-        out
     }
 
     pub fn decode(b: &[u8]) -> Result<Segment, String> {

@@ -82,6 +82,9 @@ pub struct PlatformConfig {
     pub kv_durability: kv::Durability,
     pub kv_release: Duration,
     pub kv_write_limit: Option<u64>,
+    /// `RUNTIME_KV_STORE_MAX_MB` and `RUNTIME_KV_APP_MAX_MB`, in bytes.
+    pub kv_store_limit: Option<u64>,
+    pub kv_app_limit: Option<u64>,
     /// `RUNTIME_QUEUE_LIMIT`: messages an app may send in a month.
     pub queue_limit: Option<u64>,
 }
@@ -107,6 +110,8 @@ impl Platform {
                 durability: cfg.kv_durability,
                 release_after: cfg.kv_release,
                 write_limit: cfg.kv_write_limit,
+                store_limit: cfg.kv_store_limit,
+                app_limit: cfg.kv_app_limit,
             },
             store.clone(),
         )?;

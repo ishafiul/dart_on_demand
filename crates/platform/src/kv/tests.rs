@@ -41,6 +41,18 @@ fn limited(
     addr: Option<String>,
     write_limit: Option<u64>,
 ) -> Arc<Kv> {
+    sized(d, store, id, durability, addr, write_limit, (None, None))
+}
+
+fn sized(
+    d: &Dir,
+    store: &Arc<dyn BlobStore>,
+    id: &str,
+    durability: Durability,
+    addr: Option<String>,
+    write_limit: Option<u64>,
+    (store_limit, app_limit): (Option<u64>, Option<u64>),
+) -> Arc<Kv> {
     Kv::open(
         KvConfig {
             dir: d.0.join(id),
@@ -50,6 +62,8 @@ fn limited(
             durability,
             release_after: Duration::from_secs(3600),
             write_limit,
+            store_limit,
+            app_limit,
         },
         store.clone(),
     )
@@ -355,4 +369,67 @@ fn forwarded_writes_are_not_sent_twice() {
     assert_eq!(seen.load(std::sync::atomic::Ordering::SeqCst) - before, 3, "reads are retried");
     // The real owner still has the old value: nothing was applied twice.
     assert_eq!(get(&a, "k").as_deref(), Some("1"));
+}
+
+#[test]
+fn a_full_store_takes_no_more_but_still_frees() {
+    // Given stores of at most 1000 bytes, and 1500 for the app
+    let d = tmp("full");
+    let store = bucket(&d);
+    let a = sized(&d, &store, "a", Durability::Bucket, None, None, (Some(1000), Some(1500)));
+    let set = |kv: &Kv, b: &str, k: &str, n: usize| kv.call("shop", b, Action::Put(k.into(), vec![b'x'; n], None), false);
+    set(&a, "CACHE", "a", 599).unwrap();
+    // When one more value doesn't fit, then it's refused
+    let e = set(&a, "CACHE", "b", 600).unwrap_err();
+    assert_eq!(e.status, 507, "{e}");
+    // And replacing a value counts what it replaces
+    set(&a, "CACHE", "a", 900).unwrap();
+    assert_eq!(a.stored("shop"), 901);
+    // And another store is refused once the app is full
+    set(&a, "OTHER", "a", 500).unwrap();
+    assert_eq!(set(&a, "OTHER", "b", 200).unwrap_err().status, 507);
+    // And another app has its own room
+    a.call("blog", "CACHE", Action::Put("a".into(), vec![b'x'; 900], None), false).unwrap();
+    // And deleting makes room
+    a.call("shop", "CACHE", Action::Delete("a".into()), false).unwrap();
+    set(&a, "OTHER", "b", 200).unwrap();
+    assert_eq!(a.stored("shop"), 702);
+
+    // When the node starts again, then what's in stores nobody opened counts
+    a.close_all();
+    drop(a);
+    let a = sized(&d, &store, "a", Durability::Bucket, None, None, (Some(1000), Some(1500)));
+    a.declare("shop", &["CACHE".into()]);
+    for _ in 0..200 {
+        if a.stored("shop") == 702 {
+            break;
+        }
+        std::thread::sleep(Duration::from_millis(10));
+    }
+    assert_eq!(a.stored("shop"), 702);
+    // And a node that rebuilds it from the bucket has the same size
+    a.close_all();
+    let b = sized(&d, &store, "b", Durability::Bucket, None, None, (Some(1000), None));
+    b.call("shop", "OTHER", Action::Get("a".into()), false).unwrap();
+    assert_eq!(b.stored("shop"), 702);
+}
+
+#[test]
+fn many_writes_at_once_stay_within_the_store() {
+    // Given a store with room for ten values
+    let d = tmp("race");
+    let store = bucket(&d);
+    let a = sized(&d, &store, "a", Durability::Local, None, None, (Some(1000), None));
+    // When forty are written at once
+    let took: usize = std::thread::scope(|s| {
+        let all: Vec<_> = (0..40)
+            .map(|i| {
+                let a = &a;
+                s.spawn(move || a.call("shop", "CACHE", Action::Put(format!("{i:02}"), vec![b'x'; 98], None), false).is_ok())
+            })
+            .collect();
+        all.into_iter().map(|t| t.join().unwrap() as usize).sum()
+    });
+    // Then ten are kept
+    assert_eq!((took, a.stored("shop")), (10, 1000));
 }

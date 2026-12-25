@@ -383,7 +383,7 @@ fn save(o: &Objects, app: &str, t: &Target, epoch: u64, ops: Vec<Op>) -> Result<
         _ => None,
     });
     let before = cell.alarm();
-    cell.write_all(ops)?;
+    o.kv.store_in(app, &cell, ops)?;
     if let Some(at) = alarm {
         o.alarm_moved(app, t, before, at).map_err(KvError::unavailable)?;
     }
@@ -654,6 +654,8 @@ mod tests {
                 durability: Durability::Bucket,
                 release_after: Duration::from_secs(3600),
                 write_limit: Some(3),
+                store_limit: None,
+                app_limit: None,
             },
             store.clone(),
         )

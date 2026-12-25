@@ -23,7 +23,7 @@ pub use store::kv as log;
 pub mod owner;
 pub mod peer;
 
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 use std::path::PathBuf;
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, SystemTime, UNIX_EPOCH};
@@ -98,6 +98,12 @@ pub struct KvConfig {
     /// Most writes (puts and deletes) an app may make in a calendar month,
     /// over all its bindings. None: no limit.
     pub write_limit: Option<u64>,
+    /// Most bytes of keys and values one store (or object, or queue) may
+    /// hold. A node has a whole store in memory when it snapshots or
+    /// rebuilds it. None: no limit.
+    pub store_limit: Option<u64>,
+    /// Most bytes an app may hold in all of them. None: no limit.
+    pub app_limit: Option<u64>,
 }
 
 /// A refused request, with its HTTP status.
@@ -128,6 +134,9 @@ impl KvError {
     }
     pub fn limited(msg: impl Into<String>) -> KvError {
         KvError { status: 429, msg: msg.into() }
+    }
+    pub fn full(msg: impl Into<String>) -> KvError {
+        KvError { status: 507, msg: msg.into() }
     }
     pub fn moved() -> KvError {
         KvError { status: MOVED, msg: "this node no longer has the cell".into() }
@@ -225,10 +234,21 @@ pub struct Kv {
     pub lease: Arc<Lease>,
     slots: Mutex<HashMap<(String, String), Arc<Slot>>>,
     peers: peer::Client,
-    /// Write counts of cells not open here: (app, binding) -> (month, n).
-    counts: Mutex<HashMap<(String, String), (String, u64)>>,
+    /// Cells not open here, by (app, binding), as last seen.
+    counts: Mutex<HashMap<(String, String), Seen>>,
+    /// Apps whose cell files here were all read into `counts`.
+    counted_files: Mutex<HashSet<String>>,
     /// Each app's bindings, from its settings, for counting its writes.
     declared: Mutex<HashMap<String, Vec<String>>>,
+}
+
+/// What a closed cell had when it was last open here.
+#[derive(Clone, Default)]
+struct Seen {
+    month: String,
+    /// Its writes in `month`.
+    writes: u64,
+    bytes: u64,
 }
 
 /// A cell the node keeps for itself (a `[[cron]]` job's), whose writes aren't
@@ -254,6 +274,7 @@ impl Kv {
         let peers = peer::Client::new(cfg.peer_token.clone());
         let kv = Arc::new(Kv { cfg, store, lease, slots: Mutex::new(HashMap::new()), peers,
             counts: Mutex::new(HashMap::new()),
+            counted_files: Mutex::new(HashSet::new()),
             declared: Mutex::new(HashMap::new()),
         });
         let k = kv.clone();
@@ -309,7 +330,7 @@ impl Kv {
                     if matches!(action, Action::Put(..) | Action::Delete(_)) {
                         self.check_limit(app, 1)?;
                     }
-                    run(&cell, action.clone())
+                    self.run(app, &cell, action.clone())
                 }
                 Place::There(addr) => self.peers.call(&addr, app, binding, &action),
             };
@@ -416,8 +437,60 @@ impl Kv {
 
     /// Records `app`'s bindings (when it starts), so its write count covers
     /// all of them.
-    pub fn declare(&self, app: &str, bindings: &[String]) {
+    pub fn declare(self: &Arc<Self>, app: &str, bindings: &[String]) {
         self.declared.lock().unwrap().insert(app.to_string(), bindings.to_vec());
+        // What it stored before this node started counts too, such as in
+        // objects nobody has asked for since. There may be many: not here.
+        if self.cfg.app_limit.is_some() && self.counted_files.lock().unwrap().insert(app.to_string()) {
+            let (kv, app) = (self.clone(), app.to_string());
+            let _ = std::thread::Builder::new().name("kv-count".into()).spawn(move || kv.count_files(&app));
+        }
+    }
+
+    fn count_files(&self, app: &str) {
+        for e in std::fs::read_dir(self.cfg.dir.join(app)).into_iter().flatten().flatten() {
+            let name = e.file_name().to_string_lossy().into_owned();
+            if let Some(b) = name.strip_suffix(".redb") {
+                if self.open_cell(app, b).is_none() {
+                    self.counted(app, b);
+                }
+            }
+        }
+    }
+
+    /// Bytes `app` stores in the cells this node knows of. Like its writes,
+    /// one owned elsewhere counts as of when it was last here.
+    pub fn stored(&self, app: &str) -> u64 {
+        let slots: Vec<Arc<Slot>> = self.slots.lock().unwrap().values().filter(|s| s.app == app).cloned().collect();
+        let mut open = HashSet::new();
+        let mut total = 0;
+        for s in &slots {
+            if let Ok(st) = s.state.try_lock() {
+                if let State::Open(c) = &*st {
+                    total += c.bytes();
+                    open.insert(s.binding.as_str());
+                }
+            }
+        }
+        let counts = self.counts.lock().unwrap();
+        total + counts.iter().filter(|((a, b), _)| a == app && !open.contains(b.as_str())).map(|(_, s)| s.bytes).sum::<u64>()
+    }
+
+    /// Writes what `app` stores in `cell`, unless it or its app is full.
+    pub fn store_in(&self, app: &str, cell: &Cell, ops: Vec<Op>) -> Result<(), KvError> {
+        if let Some(max) = self.cfg.app_limit {
+            let more = cell::added(&ops);
+            let used = if more > 0 { self.stored(app) } else { 0 };
+            if more > 0 && used + more > max {
+                let growth = cell.growth(&ops)?;
+                if growth > 0 && used + growth as u64 > max {
+                    return Err(KvError::full(format!(
+                        "{app} stores {used} of the {max} bytes it can. Delete some to make room; reads and deletes still work."
+                    )));
+                }
+            }
+        }
+        cell.write_limited(ops)
     }
 
     /// Refuses a write once `app` has used its writes for the month.
@@ -476,7 +549,7 @@ impl Kv {
             };
             total += match open {
                 Some(c) => c.writes(month),
-                None => self.counted(app, &s.binding, month),
+                None => self.counted(app, &s.binding).writes_in(month),
             };
         }
         // Cells with a file here that no request has touched since start
@@ -486,29 +559,35 @@ impl Kv {
             for e in dir.flatten() {
                 let name = e.file_name().to_string_lossy().into_owned();
                 if let Some(b) = name.strip_suffix(".redb").filter(|b| !seen.contains(*b) && !node_own(b)) {
-                    total += self.counted(app, b, month);
+                    total += self.counted(app, b).writes_in(month);
                 }
             }
         }
         total
     }
 
-    /// A closed cell's count: remembered, or read once from its file.
-    fn counted(&self, app: &str, binding: &str, month: &str) -> u64 {
+    /// A closed cell's counts: remembered, or read once from its file.
+    fn counted(&self, app: &str, binding: &str) -> Seen {
         let key = (app.to_string(), binding.to_string());
-        if let Some((m, n)) = self.counts.lock().unwrap().get(&key) {
-            return if m == month { *n } else { 0 };
+        if let Some(s) = self.counts.lock().unwrap().get(&key) {
+            return s.clone();
         }
-        let n = redb::Database::open(self.path(app, binding)).map(|db| cell::month_writes(&db, month)).unwrap_or(0);
-        self.counts.lock().unwrap().insert(key, (month.to_string(), n));
-        n
+        let path = self.path(app, binding);
+        let month = month(now_ms());
+        let seen = match redb::Database::open(&path) {
+            Ok(db) => Seen { writes: cell::month_writes(&db, &month), bytes: cell::stored_bytes(&db), month },
+            // In use this moment: ask again next time.
+            Err(_) if path.exists() => return Seen::default(),
+            Err(_) => Seen { month, ..Seen::default() },
+        };
+        self.counts.lock().unwrap().entry(key).or_insert(seen).clone()
     }
 
     /// Keeps a closing cell's count for [`Kv::writes`].
     fn remember(&self, slot: &Slot, cell: &Cell) {
-        let m = month(now_ms());
-        let n = cell.writes(&m);
-        self.counts.lock().unwrap().insert((slot.app.clone(), slot.binding.clone()), (m, n));
+        let month = month(now_ms());
+        let seen = Seen { writes: cell.writes(&month), bytes: cell.bytes(), month };
+        self.counts.lock().unwrap().insert((slot.app.clone(), slot.binding.clone()), seen);
     }
 
     fn there(&self, addr: Option<String>, slot: &Slot) -> Result<Place, KvError> {
@@ -589,6 +668,7 @@ impl Kv {
                 name: slot.app.clone(),
                 epoch: next.epoch,
                 logs_since_snap: p.logs.len() as u64,
+                max: self.cfg.store_limit,
             },
             self.store.clone(),
             self.lease.clone(),
@@ -686,6 +766,7 @@ impl Kv {
             }
         }
         self.counts.lock().unwrap().retain(|(a, _), _| a != app);
+        self.counted_files.lock().unwrap().remove(app);
         let dir = self.cfg.dir.join(app);
         if dir.exists() {
             std::fs::remove_dir_all(&dir).map_err(|e| format!("{}: {e}", dir.display()))?;
@@ -711,17 +792,23 @@ impl Kv {
         apps.dedup();
         Ok(apps)
     }
+
+    fn run(&self, app: &str, cell: &Cell, action: Action) -> Result<Outcome, KvError> {
+        match action {
+            Action::Get(k) => cell.get(k.as_bytes()).map(Outcome::Value),
+            Action::Put(k, v, ttl) => {
+                let at = ttl.map_or(0, |t| now_ms() + t.max(MIN_TTL).as_millis() as u64);
+                self.store_in(app, cell, vec![Op::Put(k.into_bytes(), at, v)]).map(|_| Outcome::Done)
+            }
+            Action::Delete(k) => self.store_in(app, cell, vec![Op::Delete(k.into_bytes())]).map(|_| Outcome::Done),
+            Action::List { prefix, cursor, limit } => cell.list(&prefix, cursor.as_deref(), limit).map(Outcome::Page),
+        }
+    }
 }
 
-fn run(cell: &Cell, action: Action) -> Result<Outcome, KvError> {
-    match action {
-        Action::Get(k) => cell.get(k.as_bytes()).map(Outcome::Value),
-        Action::Put(k, v, ttl) => {
-            let at = ttl.map_or(0, |t| now_ms() + t.max(MIN_TTL).as_millis() as u64);
-            cell.write(Op::Put(k.into_bytes(), at, v)).map(|_| Outcome::Done)
-        }
-        Action::Delete(k) => cell.write(Op::Delete(k.into_bytes())).map(|_| Outcome::Done),
-        Action::List { prefix, cursor, limit } => cell.list(&prefix, cursor.as_deref(), limit).map(Outcome::Page),
+impl Seen {
+    fn writes_in(&self, month: &str) -> u64 {
+        if self.month == month { self.writes } else { 0 }
     }
 }
 

@@ -460,6 +460,8 @@ mod tests {
                 durability: Durability::Bucket,
                 release_after: Duration::from_secs(3600),
                 write_limit: Some(2),
+                store_limit: None,
+                app_limit: None,
             };
             let store = self.store.clone();
             let kv = tokio::task::spawn_blocking(move || Kv::open(cfg, store)).await.unwrap().unwrap();

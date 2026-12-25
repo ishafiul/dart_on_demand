@@ -26,7 +26,7 @@ void main() async {
 }
 ```
 
-- **Storage:** each object is a kv cell (`kv/cells/<app>/<BINDING>.<id>/`), so it has the same owner, epochs, log, snapshots, takeover and monthly write limit as a KV store. `getByName` derives the id from the name (SHA-256), so a name reaches the same object from every node.
+- **Storage:** each object is a kv cell (`kv/cells/<app>/<BINDING>.<id>/`), so it has the same owner, epochs, log, snapshots, takeover, monthly write limit and [size limits](kv.md) as a KV store. `getByName` derives the id from the name (SHA-256), so a name reaches the same object from every node.
 - **Code runs on the owner:** a call goes to the app's node, which forwards it (at most once) to the owner node. That node starts the app if needed and delivers the request on the app's object socket (`DOD_OBJECT_SOCKET`), served by `dod_platform`.
 - **Synchronous storage:** an activation loads the object's data into memory, so `get`/`put` never wait, and a read and the write after it can't be interleaved with another request. Each turn's writes are saved as one atomic batch. While one batch is on its way, later ones join the next (one busy counter: about 4,300 exact increments per second through a shelf app with the local RustFS).
 - **Output gate:** the response waits until the object's writes are saved. `state.blockConcurrencyWhile` holds other requests across `await`s.

@@ -38,6 +38,9 @@ pub struct Config {
     pub kv_release: Duration,
     /// Most kv writes per app per calendar month; None: no limit.
     pub kv_write_limit: Option<u64>,
+    /// Most bytes one store may hold, and an app in all of its stores.
+    pub kv_store_limit: Option<u64>,
+    pub kv_app_limit: Option<u64>,
     /// Most queue messages an app may send per calendar month; None: no limit.
     pub queue_limit: Option<u64>,
     /// How often the bucket is checked for deploys.
@@ -108,6 +111,8 @@ impl Config {
             kv_durability: self.kv_durability,
             kv_release: self.kv_release,
             kv_write_limit: self.kv_write_limit,
+            kv_store_limit: self.kv_store_limit,
+            kv_app_limit: self.kv_app_limit,
             queue_limit: self.queue_limit,
         }
     }
@@ -230,6 +235,14 @@ impl Config {
             Ok(v) => return Err(format!("RUNTIME_KV_DURABILITY={v:?} is not bucket|local")),
         };
         let nonempty = |n: &str| std::env::var(n).ok().filter(|v| !v.is_empty());
+        let megabytes = |n: &str, default: u64| match nonempty(n).as_deref() {
+            None => Ok(Some(default << 20)),
+            Some("none") => Ok(None),
+            Some(v) => match v.parse::<u64>().ok().filter(|n| (1..1 << 30).contains(n)) {
+                Some(mb) => Ok(Some(mb << 20)),
+                None => Err(format!("{n}={v:?} is not a number over 0, or none")),
+            },
+        };
         let peer_listen = nonempty("RUNTIME_PEER_LISTEN");
         let peer_url = match (&peer_listen, nonempty("RUNTIME_PEER_URL")) {
             (_, Some(u)) => Some(u.trim_end_matches('/').to_string()),
@@ -272,6 +285,8 @@ impl Config {
                 Some("none") => None,
                 Some(v) => Some(v.parse().map_err(|_| format!("RUNTIME_KV_WRITE_LIMIT={v:?} is not a number or none"))?),
             },
+            kv_store_limit: megabytes("RUNTIME_KV_STORE_MAX_MB", 256)?,
+            kv_app_limit: megabytes("RUNTIME_KV_APP_MAX_MB", 1024)?,
             queue_limit: match nonempty("RUNTIME_QUEUE_LIMIT").as_deref() {
                 None => Some(30_000),
                 Some("none") => None,
