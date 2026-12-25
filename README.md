@@ -62,7 +62,7 @@ Measured on an M4 Mac and in a Linux test server. Details in [Performance](docs/
 - ✅ Cron jobs: the app wakes for each run, on one server ([docs](docs/cron.md)); Serverpod's future calls wake it too
 - ✅ Queues: slow work done later, with retries, batches and dead letters ([docs](docs/queues.md))
 - ✅ WebSockets, including sockets that keep working while the app sleeps
-- ✅ Per-app limits: memory, CPU, open files, network on or off
+- ✅ Per-app limits: memory, CPU, open files, disk, bandwidth, network on or off, with maximums the operator sets
 - ✅ Busy apps get more copies on the same machine, and go back to one (then zero) when it's quiet
 - ✅ A flood gets a quick "busy, try again" instead of slowing everything down
 
@@ -87,7 +87,7 @@ Measured on an M4 Mac and in a Linux test server. Details in [Performance](docs/
 - 🎯 The SDK packages on pub.dev
 - 👥 Optional open sign-up
 - 📈 Moving apps between machines without a pause
-- 🛡️ A stronger sandbox: a separate user per app, and disk and bandwidth limits
+- 🛡️ A stronger sandbox: a separate user per app
 
 ## Install
 
