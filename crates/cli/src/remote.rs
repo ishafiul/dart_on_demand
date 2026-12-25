@@ -362,6 +362,14 @@ impl Client {
         self.send("POST", "/teams", json!({ "name": name }))
     }
 
+    pub fn rename_team(&self, team: &str, name: &str) -> Result<Team, String> {
+        self.send("PATCH", &format!("/teams/{}", seg(team)), json!({ "name": name }))
+    }
+
+    pub fn delete_team(&self, team: &str) -> Result<(), String> {
+        self.delete(&format!("/teams/{}", seg(team)))
+    }
+
     pub fn members(&self, team: &str) -> Result<Vec<Member>, String> {
         self.get(&format!("/teams/{}/members", seg(team)))
     }
@@ -526,6 +534,11 @@ impl Client {
 
     pub fn remove_domain(&self, app: &str, domain: &str) -> Result<(), String> {
         self.delete(&format!("/apps/{}/domains/{}", seg(app), seg(domain)))
+    }
+
+    /// Renames an app, moves it to another team, or both.
+    pub fn change_app(&self, app: &str, label: Option<&str>, team: Option<&str>) -> Result<App, String> {
+        self.send("PATCH", &format!("/apps/{}", seg(app)), json!({ "label": label, "team": team }))
     }
 
     pub fn delete_app(&self, app: &str) -> Result<(), String> {

@@ -123,6 +123,20 @@ enum Cmd {
         #[arg(long)]
         yes: bool,
     },
+    /// Change what an app is called. Its address stays. Deploys of the
+    /// project go to it only with `--name <new name>`.
+    Rename { app: String, new_name: String },
+    /// Move an app to another of your teams, with its address, versions,
+    /// secrets and data.
+    Move {
+        app: String,
+        /// The team that gets it.
+        #[arg(long)]
+        to: String,
+        /// What it's called there, if the team has an app of its name.
+        #[arg(long, value_name = "NAME")]
+        name: Option<String>,
+    },
     /// Who deployed, rolled back or removed an app, newest first.
     History { app: String },
     /// What an app printed, and its starts, stops and crashes. Needs a login
@@ -264,6 +278,15 @@ enum TeamCmd {
     List,
     /// Create a team; you become its owner.
     Create { name: String },
+    /// Rename a team. Its apps keep their addresses.
+    Rename { team: String, new_name: String },
+    /// Delete a team that has no apps.
+    Delete {
+        team: String,
+        /// Don't ask for the team's name first.
+        #[arg(long)]
+        yes: bool,
+    },
     /// List a team's members.
     Members { team: String },
     /// Add someone with an account to a team, or change their role.
@@ -409,6 +432,17 @@ fn run(cmd: Cmd, env_dir: Option<&Path>) -> Result<(), String> {
             }
             client()?.delete_app(&app)?;
             println!("{app} is deleted.");
+            Ok(())
+        }
+        Cmd::Rename { app, new_name } => {
+            let a = client()?.change_app(&app, Some(&new_name), None)?;
+            println!("{} is now {} in team {}. Its address stays.", a.name, a.label, a.team);
+            println!("To deploy the project to it: dod deploy --name {} (its old name would make a new app)", a.label);
+            Ok(())
+        }
+        Cmd::Move { app, to, name } => {
+            let a = client()?.change_app(&app, name.as_deref(), Some(&to))?;
+            println!("{} is now {} in team {}, with its address, versions, secrets and data.", a.name, a.label, a.team);
             Ok(())
         }
         Cmd::History { app } => history(&client()?, &app),
@@ -681,7 +715,7 @@ fn ask_name(app: &str, what: &str) -> Result<(), String> {
     std::io::Write::flush(&mut std::io::stdout()).and_then(|_| std::io::stdin().read_line(&mut typed)).map_err(|e| e.to_string())?;
     match typed.trim() == app {
         true => Ok(()),
-        false => Err("nothing was deleted: that isn't the app's name (in a script, use --yes)".into()),
+        false => Err("nothing was deleted: that isn't its name (in a script, use --yes)".into()),
     }
 }
 
@@ -1014,6 +1048,17 @@ fn teams(c: &Client, cmd: TeamCmd) -> Result<(), String> {
         TeamCmd::Create { name } => {
             let t = c.create_team(&name)?;
             println!("created team {} (you're its owner). Add people with `dod team add {} <email>`", t.name, t.name);
+        }
+        TeamCmd::Rename { team, new_name } => {
+            let t = c.rename_team(&team, &new_name)?;
+            println!("{team} is now {}", t.name);
+        }
+        TeamCmd::Delete { team, yes } => {
+            if !yes {
+                ask_name(&team, &format!("the team {team}, and the API tokens for it"))?;
+            }
+            c.delete_team(&team)?;
+            println!("the team {team} is deleted.");
         }
         TeamCmd::Members { team } => {
             for m in c.members(&team)? {
