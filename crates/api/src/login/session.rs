@@ -1,10 +1,13 @@
 //! The browser session cookie, for the service's own pages only (the API
 //! uses tokens). HttpOnly and SameSite=Lax; Secure over HTTPS.
 
+use std::net::IpAddr;
+
 use axum::extract::FromRequestParts;
 use axum::http::request::Parts;
 use axum::http::{header, HeaderValue};
 
+use super::throttle::ClientIp;
 use crate::entity::{session, user};
 use crate::error::ApiError;
 use crate::state::AppState;
@@ -30,6 +33,12 @@ pub struct MaybeSession {
     pub current: Option<(session::Model, user::Model)>,
 }
 
+impl MaybeSession {
+    pub fn id(&self) -> Option<i64> {
+        self.current.as_ref().map(|(s, _)| s.id)
+    }
+}
+
 fn cookie(parts: &Parts, name: &str) -> Option<String> {
     parts.headers.get_all(header::COOKIE).iter().filter_map(|v| v.to_str().ok()).find_map(|v| {
         v.split(';').find_map(|kv| {
@@ -52,6 +61,42 @@ impl FromRequestParts<AppState> for MaybeSession {
     }
 }
 
+/// Who signs in, for the list of open sessions.
+#[derive(Clone, Debug, Default)]
+pub struct Browser {
+    pub ip: Option<IpAddr>,
+    /// `User-Agent`, at most `MAX_AGENT` characters.
+    pub agent: Option<String>,
+}
+
+const MAX_AGENT: usize = 300;
+
+impl<S: Send + Sync> FromRequestParts<S> for Browser {
+    type Rejection = std::convert::Infallible;
+
+    async fn from_request_parts(parts: &mut Parts, s: &S) -> Result<Self, Self::Rejection> {
+        let ClientIp(ip) = ClientIp::from_request_parts(parts, s).await?;
+        let agent = parts.headers.get(header::USER_AGENT).and_then(|v| v.to_str().ok());
+        Ok(Browser { ip, agent: agent.map(|a| a.chars().take(MAX_AGENT).collect()) })
+    }
+}
+
+/// `Firefox on macOS` from a `User-Agent`; None if it names neither. Only
+/// to recognise your own sessions: a client can send anything.
+pub fn describe(agent: &str) -> Option<String> {
+    // In this order: Edge and Opera also say Chrome, and Chrome says Safari.
+    let browsers = [("Edg", "Edge"), ("OPR/", "Opera"), ("Firefox/", "Firefox"), ("FxiOS/", "Firefox"), ("CriOS/", "Chrome"),
+        ("Chrome/", "Chrome"), ("Safari/", "Safari"), ("curl/", "curl")];
+    // iPhones also say Mac OS X, and Android says Linux.
+    let systems = [("iPhone", "iPhone"), ("iPad", "iPad"), ("Android", "Android"), ("CrOS", "ChromeOS"), ("Windows", "Windows"),
+        ("Mac OS X", "macOS"), ("Linux", "Linux")];
+    let find = |known: &[(&str, &'static str)]| known.iter().find(|(k, _)| agent.contains(k)).map(|(_, name)| *name);
+    match (find(&browsers), find(&systems)) {
+        (Some(b), Some(s)) => Some(format!("{b} on {s}")),
+        (b, s) => b.or(s).map(String::from),
+    }
+}
+
 fn header(raw: &str, max_age: u32, secure: bool) -> HeaderValue {
     let name = name(secure);
     let secure = if secure { "; Secure" } else { "" };
@@ -64,4 +109,25 @@ pub fn set(raw: &str, secure: bool) -> HeaderValue {
 
 pub fn clear(secure: bool) -> HeaderValue {
     header("", 0, secure)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::describe;
+
+    #[test]
+    fn names_browsers() {
+        let mac = "Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/537.36 (KHTML, like Gecko)";
+        let phone = "Mozilla/5.0 (iPhone; CPU iPhone OS 18_0 like Mac OS X) AppleWebKit/605.1.15 (KHTML, like Gecko)";
+        for (agent, want) in [
+            (format!("{mac} Chrome/140.0.0.0 Safari/537.36"), Some("Chrome on macOS")),
+            (format!("{mac} Chrome/140.0.0.0 Safari/537.36 Edg/140.0.0.0"), Some("Edge on macOS")),
+            (format!("{phone} Version/18.0 Mobile/15E148 Safari/604.1"), Some("Safari on iPhone")),
+            ("Mozilla/5.0 (X11; Linux x86_64; rv:140.0) Gecko/20100101 Firefox/140.0".into(), Some("Firefox on Linux")),
+            ("curl/8.7.1".into(), Some("curl")),
+            ("something".into(), None),
+        ] {
+            assert_eq!(describe(&agent).as_deref(), want, "{agent}");
+        }
+    }
 }

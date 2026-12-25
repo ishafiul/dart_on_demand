@@ -20,7 +20,7 @@ use utoipa_axum::routes;
 use crate::entity::user;
 use crate::error::{ApiError, ApiResult, ErrorBody};
 use crate::login::pages::{esc, page};
-use crate::login::session;
+use crate::login::session::{self, Browser};
 use crate::state::AppState;
 use crate::users::UserService;
 
@@ -157,13 +157,13 @@ async fn setup_status(State(s): State<AppState>) -> ApiResult<Json<SetupStatus>>
 #[utoipa::path(post, path = "/setup", tag = "setup", request_body = FirstAdmin,
     responses((status = 204, description = "Created and signed in"), (status = 400, description = "Not an email address, or the password is too weak", body = ErrorBody),
         (status = 403, description = "Wrong setup code", body = ErrorBody), (status = 409, description = "Already set up", body = ErrorBody)))]
-async fn create_admin(State(s): State<AppState>, Json(req): Json<FirstAdmin>) -> ApiResult<Response> {
+async fn create_admin(State(s): State<AppState>, b: Browser, Json(req): Json<FirstAdmin>) -> ApiResult<Response> {
     let u = s.setup.complete(&req.code, &req.email, &req.password).await?;
-    signed_in(&s, u.id, StatusCode::NO_CONTENT.into_response()).await
+    signed_in(&s, u.id, &b, StatusCode::NO_CONTENT.into_response()).await
 }
 
-async fn signed_in(s: &AppState, user_id: i64, mut r: Response) -> ApiResult<Response> {
-    let (raw, _) = s.login.new_session(user_id).await?;
+async fn signed_in(s: &AppState, user_id: i64, b: &Browser, mut r: Response) -> ApiResult<Response> {
+    let (raw, _) = s.login.new_session(user_id, b).await?;
     r.headers_mut().append(header::SET_COOKIE, session::set(&raw, s.login.secure_cookies()));
     Ok(r)
 }
@@ -218,12 +218,12 @@ async fn welcome_page(State(s): State<AppState>, Query(q): Query<CodeQuery>) -> 
     }
 }
 
-async fn welcome(State(s): State<AppState>, Form(f): Form<WelcomeForm>) -> Response {
+async fn welcome(State(s): State<AppState>, b: Browser, Form(f): Form<WelcomeForm>) -> Response {
     if f.password != f.confirm {
         return welcome_form(Some("The two passwords differ."), &f.code, &f.email);
     }
     match s.setup.complete(&f.code, &f.email, &f.password).await {
-        Ok(u) => match signed_in(&s, u.id, Redirect::to("/").into_response()).await {
+        Ok(u) => match signed_in(&s, u.id, &b, Redirect::to("/").into_response()).await {
             Ok(r) => r,
             Err(e) => e.into_response(),
         },

@@ -1,3 +1,4 @@
+use chrono::{DateTime, Utc};
 use serde::{Deserialize, Serialize};
 use utoipa::ToSchema;
 
@@ -59,6 +60,22 @@ pub struct InviteInfo {
     pub email: String,
     /// The account's API tokens, which stop working when the password is set.
     pub tokens: u64,
+}
+
+/// A browser signed in to the console.
+#[derive(Serialize, ToSchema)]
+pub struct SessionDto {
+    pub id: i64,
+    /// `Firefox on macOS`, as the browser says; none when it doesn't.
+    pub device: Option<String>,
+    /// The address it was signed in from, when known.
+    pub ip: Option<String>,
+    pub created_at: DateTime<Utc>,
+    /// When it was last used, to within a few minutes.
+    pub seen_at: DateTime<Utc>,
+    pub expires_at: DateTime<Utc>,
+    /// The one this request comes from.
+    pub current: bool,
 }
 
 /// `POST /v1/invites/{code}`: the password to set.
