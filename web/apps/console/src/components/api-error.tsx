@@ -19,7 +19,7 @@ export function ApiErrorAlert({ error }: { error: unknown }) {
             "Can't reach the deploy API",
             "Is it running? Start it with ./target/release/api (API_URL sets where).",
           ]
-        : ["Something went wrong", e?.message ?? String(error)]
+        : ["Something went wrong", error instanceof Error ? error.message : String(error)]
   return (
     <Alert variant={e?.code === "unauthorized" ? "default" : "destructive"}>
       <AlertTitle>{title}</AlertTitle>

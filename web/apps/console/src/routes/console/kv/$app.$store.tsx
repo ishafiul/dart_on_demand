@@ -16,7 +16,12 @@ import {
   CardTitle,
 } from "@workspace/ui/components/card"
 import { Input } from "@workspace/ui/components/input"
-import { Panel, PanelStat, PanelStats, PanelValue } from "@workspace/ui/components/panel"
+import {
+  Panel,
+  PanelStat,
+  PanelStats,
+  PanelValue,
+} from "@workspace/ui/components/panel"
 import {
   Sheet,
   SheetContent,
@@ -37,15 +42,25 @@ import { Terminal } from "@workspace/ui/components/terminal"
 import { Search } from "lucide-react"
 
 import { ApiErrorAlert } from "@/components/api-error"
+import {
+  DeleteKey,
+  ExportKeys,
+  ImportKeys,
+  SetKey,
+} from "@/components/console/kv-changes"
 import { LimitAlert, NO_WRITES } from "@/components/console/limit-alert"
 import { ResourceHeader } from "@/components/console/resource-header"
 import { routeStates } from "@/components/console/route-states"
 import { bytes, count, pretty } from "@/lib/format"
 
 export const Route = createFileRoute("/console/kv/$app/$store")({
-  head: ({ params }) => ({ meta: [{ title: `${params.store} · Dart on Demand` }] }),
+  head: ({ params }) => ({
+    meta: [{ title: `${params.store} · Dart on Demand` }],
+  }),
   loader: ({ context, params }) => {
-    void context.queryClient.prefetchQuery(getKvOverviewQueryOptions(params.app))
+    void context.queryClient.prefetchQuery(
+      getKvOverviewQueryOptions(params.app)
+    )
   },
   ...routeStates,
   component: Store,
@@ -53,9 +68,14 @@ export const Route = createFileRoute("/console/kv/$app/$store")({
 
 function Store() {
   const { app, store: binding } = Route.useParams()
-  const kv = useKvOverviewSuspense(app, { query: { refetchInterval: 10_000 } }).data
+  const kv = useKvOverviewSuspense(app, {
+    query: { refetchInterval: 10_000 },
+  }).data
   const store = kv.stores.find((s) => s.binding === binding)
-  if (!store) return <p className="text-muted-foreground">The app has no store {binding}.</p>
+  if (!store)
+    return (
+      <p className="text-muted-foreground">The app has no store {binding}.</p>
+    )
   return (
     <div className="flex flex-col gap-6">
       <ResourceHeader
@@ -101,29 +121,41 @@ function Keys({ app, store }: { app: string; store: KvStore }) {
   const [cursors, setCursors] = useState<Array<string | undefined>>([undefined])
   const cursor = cursors[cursors.length - 1]
   const [open, setOpen] = useState<string>()
-  const page = useKvKeys(app, store.binding, { prefix: prefix || undefined, cursor, limit: PAGE })
+  const page = useKvKeys(app, store.binding, {
+    prefix: prefix || undefined,
+    cursor,
+    limit: PAGE,
+  })
 
   return (
     <Card>
       <CardHeader>
         <CardTitle>Keys</CardTitle>
         <CardDescription>
-          Read-only, as the bucket has it. A write from the last second or two may not show yet.
+          As the bucket has them. A write from the last second or two may not
+          show yet.
         </CardDescription>
       </CardHeader>
       <CardContent>
         <div className="flex flex-col gap-4">
-          <div className="flex max-w-sm items-center gap-2">
-            <Search className="size-4 shrink-0 text-muted-foreground" />
-            <Input
-              aria-label="Keys starting with"
-              placeholder="Keys starting with…"
-              value={prefix}
-              onChange={(e) => {
-                setPrefix(e.target.value)
-                setCursors([undefined])
-              }}
-            />
+          <div className="flex flex-wrap items-center justify-between gap-2">
+            <div className="flex max-w-sm items-center gap-2">
+              <Search className="size-4 shrink-0 text-muted-foreground" />
+              <Input
+                aria-label="Keys starting with"
+                placeholder="Keys starting with…"
+                value={prefix}
+                onChange={(e) => {
+                  setPrefix(e.target.value)
+                  setCursors([undefined])
+                }}
+              />
+            </div>
+            <div className="flex flex-wrap gap-2">
+              <ExportKeys app={app} binding={store.binding} />
+              <ImportKeys app={app} binding={store.binding} />
+              <SetKey app={app} binding={store.binding} />
+            </div>
           </div>
           {page.isPending ? (
             <Skeleton className="h-32 w-full" />
@@ -146,8 +178,14 @@ function Keys({ app, store }: { app: string; store: KvStore }) {
                 {page.data.keys.map((k) => (
                   <TableRow key={k.name}>
                     <TableCell>
-                      <Button variant="link" size="sm" onClick={() => setOpen(k.name)}>
-                        <span className="max-w-md truncate font-mono">{k.name}</span>
+                      <Button
+                        variant="link"
+                        size="sm"
+                        onClick={() => setOpen(k.name)}
+                      >
+                        <span className="max-w-md truncate font-mono">
+                          {k.name}
+                        </span>
                       </Button>
                     </TableCell>
                     <TableCell>
@@ -155,7 +193,9 @@ function Keys({ app, store }: { app: string; store: KvStore }) {
                     </TableCell>
                     <TableCell>
                       <span className="text-muted-foreground">
-                        {k.expires_at ? new Date(k.expires_at).toLocaleString() : "never"}
+                        {k.expires_at
+                          ? new Date(k.expires_at).toLocaleString()
+                          : "never"}
                       </span>
                     </TableCell>
                   </TableRow>
@@ -177,7 +217,9 @@ function Keys({ app, store }: { app: string; store: KvStore }) {
                 variant="outline"
                 size="sm"
                 disabled={!page.data.cursor}
-                onClick={() => setCursors((c) => [...c, page.data.cursor ?? undefined])}
+                onClick={() =>
+                  setCursors((c) => [...c, page.data.cursor ?? undefined])
+                }
               >
                 Next
               </Button>
@@ -187,14 +229,31 @@ function Keys({ app, store }: { app: string; store: KvStore }) {
       </CardContent>
       <Sheet open={open != null} onOpenChange={(o) => !o && setOpen(undefined)}>
         <SheetContent>
-          {open != null && <Value app={app} binding={store.binding} keyName={open} />}
+          {open != null && (
+            <Value
+              app={app}
+              binding={store.binding}
+              keyName={open}
+              onDeleted={() => setOpen(undefined)}
+            />
+          )}
         </SheetContent>
       </Sheet>
     </Card>
   )
 }
 
-function Value({ app, binding, keyName }: { app: string; binding: string; keyName: string }) {
+function Value({
+  app,
+  binding,
+  keyName,
+  onDeleted,
+}: {
+  app: string
+  binding: string
+  keyName: string
+  onDeleted: () => void
+}) {
   const v = useKvValue(app, binding, { key: keyName })
   return (
     <>
@@ -221,9 +280,24 @@ function Value({ app, binding, keyName }: { app: string; binding: string; keyNam
               </pre>
             </Terminal>
             <p className="text-xs text-muted-foreground">
-              {v.data.text == null ? "Not text: its first bytes, in hex." : "Text."}
+              {v.data.text == null
+                ? "Not text: its first bytes, in hex."
+                : "Text."}
               {v.data.truncated && " Only the start is shown."}
+              {(v.data.text == null || v.data.truncated) &&
+                " To change it, use dod kv set."}
             </p>
+            <div className="flex gap-2">
+              {v.data.text != null && !v.data.truncated && (
+                <SetKey app={app} binding={binding} value={v.data} />
+              )}
+              <DeleteKey
+                app={app}
+                binding={binding}
+                keyName={keyName}
+                onDeleted={onDeleted}
+              />
+            </div>
           </>
         )}
       </div>

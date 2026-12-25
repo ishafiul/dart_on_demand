@@ -32,6 +32,7 @@ const PAGE = 100
 const abouts: Array<{ value: About; label: string; server?: true }> = [
   { value: "apps", label: "Deploys and apps" },
   { value: "secrets", label: "Secrets" },
+  { value: "data", label: "Stored data" },
   { value: "domains", label: "Domains" },
   { value: "teams", label: "Teams" },
   { value: "tokens", label: "API tokens" },
