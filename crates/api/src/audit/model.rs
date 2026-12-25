@@ -36,6 +36,8 @@ pub enum About {
     Server,
     /// Deploys and other changes to apps, and uploads.
     Apps,
+    /// Changes to what apps store, made from the console or with `dod`.
+    Data,
 }
 
 impl About {
@@ -49,6 +51,7 @@ impl About {
             About::Secrets => (&["env"], &[]),
             About::Domains => (&["domains"], &["domain."]),
             About::Server => (&["update", "update.stop", "backup"], &["node."]),
+            About::Data => (&[], &["data."]),
             About::Apps => (
                 &["deploy", "rollback", "remove", "erase", "version.delete", "build.upload", "assets.upload", "libs.upload"],
                 &["app."],

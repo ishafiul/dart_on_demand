@@ -1,18 +1,22 @@
 use std::sync::{Arc, Mutex};
 
+use base64::engine::general_purpose::STANDARD;
+use base64::Engine;
 use serde::Deserialize;
 use store::blob::BlobStore;
 use store::bucket::Bucket;
 use store::kv::{self, View};
 
 use super::cache::{Cache, Summary};
-use super::model::{KeysQuery, KvKey, KvKeyPage, KvLive, KvObjects, KvOverview, KvStore, KvValue};
+use super::model::{KeysQuery, KvEntry, KvEntryPage, KvKey, KvKeyPage, KvLive, KvObjects, KvOverview, KvStore, KvValue};
 use crate::error::{blocking, ApiError, ApiResult};
 
 /// Writes allowed per app per month when no node has said otherwise (the
 /// nodes' default, `RUNTIME_KV_WRITE_LIMIT`).
 pub const DEFAULT_WRITE_LIMIT: u64 = 30_000;
 
+/// Most bytes of keys and values in one page of entries, about.
+const PAGE_BYTES: usize = 2 << 20;
 /// Most of a value shown as text.
 const SHOW_TEXT: usize = 64 << 10;
 /// Most of a binary value shown, in bytes.
@@ -267,6 +271,50 @@ impl KvService {
             });
         }
         Ok(KvKeyPage { keys, cursor: None })
+    }
+
+    /// Like [`KvService::keys`], with the whole values. A page also ends once
+    /// it has [`PAGE_BYTES`].
+    pub async fn entries(&self, app: &str, binding: &str, q: KeysQuery) -> ApiResult<KvEntryPage> {
+        let mut page = KvEntryPage { entries: vec![], cursor: None };
+        let Some(r) = self.read(app, binding).await? else { return Ok(page) };
+        let (now, prefix) = (now_ms(), q.prefix.unwrap_or_default());
+        let (limit, start) = (q.limit.unwrap_or(100).clamp(1, 1000), q.cursor.unwrap_or_default());
+        let mut size = 0;
+        for (k, (at, v)) in r.view.data.range(prefix.as_bytes().to_vec()..).take_while(|(k, _)| k.starts_with(prefix.as_bytes())) {
+            if !start.is_empty() && k.as_slice() <= start.as_bytes() || !live(*at, now) {
+                continue;
+            }
+            if page.entries.len() == limit || size >= PAGE_BYTES {
+                page.cursor = page.entries.last().map(|e| e.key.clone());
+                break;
+            }
+            size += k.len() + v.len();
+            let text = String::from_utf8(v.clone()).ok();
+            page.entries.push(KvEntry {
+                key: String::from_utf8_lossy(k).into_owned(),
+                base64: text.is_none().then(|| STANDARD.encode(v)),
+                value: text,
+                expires_at: (*at != 0).then_some(*at),
+                ttl: None,
+            });
+        }
+        Ok(page)
+    }
+
+    /// The node that has the store now. An error if the app has no such
+    /// store: a mistyped name would make one.
+    pub(crate) async fn owner(&self, app: &str, binding: &str) -> ApiResult<Option<String>> {
+        let none = || ApiError::NotFound(format!("the app has no store {binding:?}"));
+        if !store::settings::valid_binding(binding) {
+            return Err(none());
+        }
+        let (st, a, b) = (self.store(), app.to_string(), binding.to_string());
+        match blocking(move || kv::owner(&*st, &a, &b)).await? {
+            Some(o) => Ok(Some(o.node).filter(|n| !n.is_empty())),
+            None if self.declared(app).await?.0.iter().any(|b| b == binding) => Ok(None),
+            None => Err(none()),
+        }
     }
 
     pub async fn value(&self, app: &str, binding: &str, key: &str) -> ApiResult<KvValue> {

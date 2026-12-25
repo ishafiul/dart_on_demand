@@ -97,6 +97,45 @@ pub struct ValueQuery {
     pub key: String,
 }
 
+/// A key with its whole value, as text or else in base64.
+#[derive(Serialize, Deserialize, ToSchema)]
+pub struct KvEntry {
+    pub key: String,
+    /// The value, if it is text (UTF-8).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub value: Option<String>,
+    /// The value in base64, if it isn't.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub base64: Option<String>,
+    /// When it expires, ms since the epoch; none if it doesn't.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub expires_at: Option<u64>,
+    /// When setting a key: seconds until it expires, instead of `expires_at`.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub ttl: Option<f64>,
+}
+
+#[derive(Serialize, ToSchema)]
+pub struct KvEntryPage {
+    pub entries: Vec<KvEntry>,
+    /// Where the next page starts; none on the last page.
+    pub cursor: Option<String>,
+}
+
+#[derive(Deserialize, ToSchema)]
+pub struct SetKeys {
+    /// At most 1000, and 8 MB with their values. Of a key that is in it more
+    /// than once, the last counts.
+    pub entries: Vec<KvEntry>,
+}
+
+#[derive(Serialize, ToSchema)]
+pub struct KeysSet {
+    pub written: u64,
+    /// Left out: they had expired already.
+    pub expired: u64,
+}
+
 /// A value, for reading in the console.
 #[derive(Serialize, ToSchema)]
 pub struct KvValue {

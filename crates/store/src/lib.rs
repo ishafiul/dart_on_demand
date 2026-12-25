@@ -7,6 +7,7 @@
 //! - [`queue`]: a queue's messages, in its kv cell.
 //! - [`settings`]: an app's limits and env, as written in its `.toml`.
 //! - [`url`]: each app's public address, from one pattern.
+//! - [`work`]: what the deploy service asks a node to do to an app's data.
 
 pub mod assets;
 pub mod blob;
@@ -18,6 +19,7 @@ pub mod queue;
 pub mod rules;
 pub mod settings;
 pub mod url;
+pub mod work;
 
 /// App names: letters, digits, `-` and `_`, at most 64. They become a
 /// subdomain, a bucket key and part of a path, so nothing else is allowed.

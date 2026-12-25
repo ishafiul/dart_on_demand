@@ -10,6 +10,7 @@
 
 mod browser;
 mod build;
+mod data;
 mod login;
 mod remote;
 mod site;
@@ -44,7 +45,8 @@ enum Cmd {
         /// Paste a token instead of using the browser.
         #[arg(long, conflicts_with = "token")]
         paste: bool,
-        /// Also ask to read your apps' output and data, for `dod logs`.
+        /// Also ask to read your apps' output, and to read and change what
+        /// they store: for `dod logs` and `dod kv`.
         #[arg(long, conflicts_with_all = ["token", "paste"])]
         data: bool,
     },
@@ -160,6 +162,9 @@ enum Cmd {
     /// Domains of an app's own, like www.example.com.
     #[command(subcommand)]
     Domain(DomainCmd),
+    /// An app's key-value stores. Needs a login with --data.
+    #[command(subcommand)]
+    Kv(KvCmd),
     /// An app's env variables and secrets. Values are encrypted and can't be
     /// read back; the app restarts with them.
     #[command(subcommand)]
@@ -205,6 +210,67 @@ enum DomainCmd {
     /// Take a domain from the app.
     Remove {
         domain: String,
+        #[arg(long, short)]
+        app: Option<String>,
+    },
+}
+
+#[derive(Subcommand)]
+enum KvCmd {
+    /// List an app's stores, or the keys of one.
+    List {
+        store: Option<String>,
+        /// Only keys that start with this.
+        #[arg(long, short, requires = "store")]
+        prefix: Option<String>,
+        /// Default: the Dart project in this folder.
+        #[arg(long, short)]
+        app: Option<String>,
+    },
+    /// Print a key's value, as it is.
+    Get {
+        store: String,
+        key: String,
+        #[arg(long, short)]
+        app: Option<String>,
+    },
+    /// Set a key. Counts as a write of the app.
+    Set {
+        store: String,
+        key: String,
+        /// Default: what comes in on stdin.
+        #[arg(allow_hyphen_values = true)]
+        value: Option<String>,
+        /// Take the value from this file.
+        #[arg(long, short, conflicts_with = "value")]
+        file: Option<std::path::PathBuf>,
+        /// Delete it by itself after this many seconds.
+        #[arg(long, value_name = "SECONDS")]
+        ttl: Option<f64>,
+        #[arg(long, short)]
+        app: Option<String>,
+    },
+    /// Delete keys.
+    Delete {
+        store: String,
+        #[arg(required = true)]
+        keys: Vec<String>,
+        #[arg(long, short)]
+        app: Option<String>,
+    },
+    /// Print every key with its value, one JSON object per line.
+    Export {
+        store: String,
+        /// Only keys that start with this.
+        #[arg(long, short)]
+        prefix: Option<String>,
+        #[arg(long, short)]
+        app: Option<String>,
+    },
+    /// Set every key of a file made by `export` (`-`: stdin). Other keys stay.
+    Import {
+        store: String,
+        file: std::path::PathBuf,
         #[arg(long, short)]
         app: Option<String>,
     },
@@ -460,6 +526,7 @@ fn run(cmd: Cmd, env_dir: Option<&Path>) -> Result<(), String> {
             Ok(())
         }
         Cmd::Domain(cmd) => domain(&client()?, cmd),
+        Cmd::Kv(cmd) => data::kv(&client()?, cmd),
         Cmd::Env(cmd) => env(&client()?, cmd),
         Cmd::Node(cmd) => nodes(&client()?, cmd),
         Cmd::Token(cmd) => tokens(&client()?, cmd),
@@ -758,8 +825,8 @@ fn logs(c: &Client, app: &str, q: &remote::OutputFilter, lines: u32, follow: boo
         }
         out.flush()
     };
-    let page = c.output(app, q, &format!("limit={lines}")).map_err(|e| match e.contains(browser::DATA_SCOPE) {
-        true => format!("this login may not read what apps print: run `dod login --data` (or use a token with {})", browser::DATA_SCOPE),
+    let page = c.output(app, q, &format!("limit={lines}")).map_err(|e| match e.contains(browser::DATA_READ) {
+        true => format!("this login may not read what apps print: run `dod login --data` (or use a token with {})", browser::DATA_READ),
         false => e,
     })?;
     if page.lines.is_empty() && !follow {

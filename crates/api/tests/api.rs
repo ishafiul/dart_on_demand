@@ -1446,6 +1446,10 @@ async fn kv_stores_usage_and_keys() {
     let (s, v) = api.get("/v1/apps/shop/kv/CACHE/value?key=a%20b%2Fc", &bob).await;
     assert_eq!((s, v["text"].as_str()), (StatusCode::OK, Some("spaces and slashes")));
     assert_eq!(api.get("/v1/apps/shop/kv/CACHE/value?key=nope", &bob).await.0, StatusCode::NOT_FOUND);
+    let (_, page) = api.get("/v1/apps/shop/kv/CACHE/entries?limit=1", &bob).await;
+    assert_eq!(page, json!({ "entries": [{ "key": "a b/c", "value": "spaces and slashes" }], "cursor": "a b/c" }));
+    let (_, page) = api.get("/v1/apps/shop/kv/CACHE/entries?cursor=a%20b%2Fc", &bob).await;
+    assert_eq!((&page["entries"][0]["key"], &page["cursor"]), (&json!("user:1"), &Value::Null));
 
     // Only the app's team sees it.
     assert_eq!(api.get("/v1/apps/shop/kv", &carol).await.0, StatusCode::NOT_FOUND);
@@ -1469,6 +1473,70 @@ async fn kv_stores_usage_and_keys() {
     assert_eq!(o["objects"][0]["websockets"], 40);
     api.send(Method::POST, "/v1/node/report", &node, report(Value::Null)).await;
     assert_eq!(api.get("/v1/apps/shop/kv", &bob).await.1["write_limit"], Value::Null);
+}
+
+#[tokio::test]
+async fn kv_is_changed_by_a_node() {
+    let (api, admin) = setup(1 << 20).await;
+    let bob = api.user(&admin, "bob@example.com").await;
+    let eve = api.user(&admin, "eve@example.com").await;
+    let (v1, sha1) = snapshot("kv-write");
+    api.upload("bob", &bob, &sha1, &v1).await;
+    let settings = "[[kv]]\nbinding = \"CACHE\"\n";
+    let (_, d) = api.send(Method::POST, "/v1/apps/shop/deploys", &bob, json!({ "build": sha1, "settings": settings })).await;
+    let shop = app_id(&d);
+    let (_, n) = api.send(Method::POST, "/v1/nodes", &admin, json!({ "name": "node-1", "allow_http": true })).await;
+    let node = n["token"].as_str().unwrap().to_string();
+    let entries = format!("/v1/apps/{shop}/kv/CACHE/entries");
+    let set = json!({ "entries": [{ "key": "user:1", "value": "Ada" }, { "key": "raw", "base64": "AP8=", "ttl": 60 }] });
+
+    // No node waits for work: nothing is changed, and it says so.
+    let (s, e) = api.send(Method::PUT, &entries, &bob, set.clone()).await;
+    assert!(s == StatusCode::SERVICE_UNAVAILABLE && e["error"].as_str().unwrap().contains("no node"), "{e}");
+    // Only nodes get work.
+    assert_eq!(api.get("/v1/node/work?node=n1&wait=0", &bob).await.0, StatusCode::UNAUTHORIZED);
+    assert_eq!(api.get("/v1/node/work?node=n1&wait=0", &node).await.0, StatusCode::NO_CONTENT);
+
+    // A node does what it is given and answers.
+    let works = |answer: Value| {
+        let (api, node) = (&api, &node);
+        async move {
+            let (s, job) = api.get("/v1/node/work?node=n1&wait=10", node).await;
+            assert_eq!(s, StatusCode::OK);
+            let done = format!("/v1/node/work/{}", job["id"].as_str().unwrap());
+            assert_eq!(api.send(Method::POST, &done, node, answer.clone()).await.0, StatusCode::NO_CONTENT);
+            assert_eq!(api.send(Method::POST, &done, node, answer).await.0, StatusCode::NOT_FOUND, "once");
+            job
+        }
+    };
+    let ((s, r), job) = tokio::join!(api.send(Method::PUT, &entries, &bob, set.clone()), works(json!({ "status": 200, "body": { "written": 2 } })));
+    assert_eq!((s, r), (StatusCode::OK, json!({ "written": 2, "expired": 0 })));
+    assert_eq!(job["app"], json!(shop));
+    let given = json!([{ "key": "user:1", "value": "QWRh", "ttl": null }, { "key": "raw", "value": "AP8=", "ttl": 60.0 }]);
+    assert_eq!(job["task"], json!({ "do": "kv_put", "binding": "CACHE", "entries": given }));
+
+    let value = format!("/v1/apps/{shop}/kv/CACHE/value?key=user%3A1");
+    let ((s, _), job) = tokio::join!(api.send(Method::DELETE, &value, &bob, Value::Null), works(json!({ "status": 200, "body": {} })));
+    assert_eq!((s, &job["task"]["key"]), (StatusCode::NO_CONTENT, &json!("user:1")));
+    // The node's refusal is the answer.
+    let refused = json!({ "status": 429, "body": { "error": "writes used up" } });
+    let ((s, e), _) = tokio::join!(api.send(Method::DELETE, &value, &bob, Value::Null), works(refused));
+    assert_eq!((s, &e["error"]), (StatusCode::TOO_MANY_REQUESTS, &json!("writes used up")));
+
+    // A store the app doesn't have isn't made; another team, or a token that only reads, changes nothing.
+    let other = format!("/v1/apps/{shop}/kv/CACHES/entries");
+    assert_eq!(api.send(Method::PUT, &other, &bob, set.clone()).await.0, StatusCode::NOT_FOUND);
+    assert_eq!(api.send(Method::PUT, &format!("/v1/apps/{shop}/kv/queue.x/entries"), &bob, set.clone()).await.0, StatusCode::NOT_FOUND);
+    assert_eq!(api.send(Method::PUT, &entries, &eve, set.clone()).await.0, StatusCode::NOT_FOUND);
+    let (reads, _) = token(&api, &bob, json!({ "name": "reads", "scopes": "apps:read data:read apps:deploy" })).await;
+    let (s, e) = api.send(Method::PUT, &entries, &reads, set).await;
+    assert!(s == StatusCode::FORBIDDEN && e["error"].as_str().unwrap().contains("data:write"), "{e}");
+    assert_eq!(api.send(Method::DELETE, &value, &reads, Value::Null).await.0, StatusCode::FORBIDDEN);
+
+    // Recorded, without the keys.
+    let (_, log) = api.get("/v1/audit-log?about=data", &admin).await;
+    let log: Vec<_> = log.as_array().unwrap().iter().map(|e| (e["action"].as_str().unwrap(), e["detail"].as_str().unwrap())).collect();
+    assert_eq!(log, [("data.kv.delete", "CACHE: failed: writes used up"), ("data.kv.delete", "CACHE: 1 key deleted"), ("data.kv.set", "CACHE: 2 keys set")]);
 }
 
 #[tokio::test]

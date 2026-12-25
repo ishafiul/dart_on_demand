@@ -34,6 +34,8 @@ pub struct AppState {
     pub setup: crate::setup::SetupService,
     pub live: crate::live::LiveService,
     pub kv: crate::kv::KvService,
+    /// Changes to apps' data, for nodes to make.
+    pub work: crate::work::WorkFeed,
     pub queues: crate::queues::QueueService,
     pub cron: crate::cron::CronService,
     /// Where the service and apps are reached; changed from the console.
@@ -93,6 +95,7 @@ impl AppState {
             apps,
             teams,
             kv,
+            work: Default::default(),
             queues,
             cron,
             site,

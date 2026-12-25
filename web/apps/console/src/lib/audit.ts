@@ -12,6 +12,8 @@ const names: Record<string, string> = {
   "app.delete": "Deleted the app",
   "app.rename": "Renamed the app",
   "app.move": "Moved the app",
+  "data.kv.set": "Set keys",
+  "data.kv.delete": "Deleted a key",
   "version.delete": "Deleted a version",
   "build.upload": "Uploaded a build",
   "assets.upload": "Uploaded static files",

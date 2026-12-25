@@ -43,7 +43,10 @@ import type {
   ChangesParams,
   CreateNode,
   ErrorBody,
+  NodeJob,
+  NodeJobDone,
   NodeReport,
+  NodeWorkParams,
   ReplaceToken,
   UpdateNode
 } from '../model';
@@ -902,6 +905,265 @@ export const useReport = <TError = ErrorType<ErrorBody>,
         TContext
       > => {
       return useMutation(getReportMutationOptions(options), queryClient);
+    }
+    export const getNodeWorkUrl = (params: NodeWorkParams,) => {
+  const normalizedParams = new URLSearchParams();
+
+  Object.entries(params || {}).forEach(([key, value]) => {
+
+    if (value !== undefined) {
+      normalizedParams.append(key, value === null ? 'null' : String(value))
+    }
+  });
+
+  const stringifiedParams = normalizedParams.toString();
+
+  return stringifiedParams.length > 0 ? `/v1/node/work?${stringifiedParams}` : `/v1/node/work`
+}
+
+/**
+ * @summary For nodes (node token): the next change to make to what an app stores.
+Waits up to `wait` seconds for one. Each is handed out once.
+ */
+export const nodeWork = async (params: NodeWorkParams, options?: Parameters<typeof apiFetch>[1]): Promise<NodeJob | void> => {
+
+  return apiFetch<NodeJob | void>(getNodeWorkUrl(params),
+  {
+    ...options,
+    method: 'GET'
+
+
+  }
+);}
+
+
+
+
+
+export const getNodeWorkQueryKey = (params?: NodeWorkParams,) => {
+    return [
+    `/v1/node/work`, ...(params ? [params] : [])
+    ] as const;
+    }
+
+
+export const getNodeWorkQueryOptions = <TData = Awaited<ReturnType<typeof nodeWork>>, TError = ErrorType<ErrorBody>>(params: NodeWorkParams, options?: { query?:Partial<UseQueryOptions<Awaited<ReturnType<typeof nodeWork>>, TError, TData>>, request?: SecondParameter<typeof apiFetch>}
+) => {
+
+const {query: queryOptions, request: requestOptions} = options ?? {};
+
+  const queryKey =  queryOptions?.queryKey ?? getNodeWorkQueryKey(params);
+
+
+
+    const queryFn: QueryFunction<Awaited<ReturnType<typeof nodeWork>>> = ({ signal }) => nodeWork(params, { signal, ...requestOptions });
+
+
+
+
+
+   return  { queryKey, queryFn, ...queryOptions} as UseQueryOptions<Awaited<ReturnType<typeof nodeWork>>, TError, TData> & { queryKey: DataTag<QueryKey, TData, TError> }
+}
+
+export type NodeWorkQueryResult = NonNullable<Awaited<ReturnType<typeof nodeWork>>>
+export type NodeWorkQueryError = ErrorType<ErrorBody>
+
+
+/**
+ * @summary For nodes (node token): the next change to make to what an app stores.
+Waits up to `wait` seconds for one. Each is handed out once.
+ */
+export function useNodeWork<TData = Awaited<ReturnType<typeof nodeWork>>, TError = ErrorType<ErrorBody>>(
+ params: NodeWorkParams, options: { query:Partial<UseQueryOptions<Awaited<ReturnType<typeof nodeWork>>, TError, TData>> & Pick<
+        DefinedInitialDataOptions<
+          Awaited<ReturnType<typeof nodeWork>>,
+          TError,
+          Awaited<ReturnType<typeof nodeWork>>
+        > , 'initialData'
+      >, request?: SecondParameter<typeof apiFetch>}
+ , queryClient?: QueryClient
+  ):  DefinedUseQueryResult<TData, TError> & { queryKey: DataTag<QueryKey, TData, TError> }
+/**
+ * @summary For nodes (node token): the next change to make to what an app stores.
+Waits up to `wait` seconds for one. Each is handed out once.
+ */
+export function useNodeWork<TData = Awaited<ReturnType<typeof nodeWork>>, TError = ErrorType<ErrorBody>>(
+ params: NodeWorkParams, options?: { query?:Partial<UseQueryOptions<Awaited<ReturnType<typeof nodeWork>>, TError, TData>> & Pick<
+        UndefinedInitialDataOptions<
+          Awaited<ReturnType<typeof nodeWork>>,
+          TError,
+          Awaited<ReturnType<typeof nodeWork>>
+        > , 'initialData'
+      >, request?: SecondParameter<typeof apiFetch>}
+ , queryClient?: QueryClient
+  ):  UseQueryResult<TData, TError> & { queryKey: DataTag<QueryKey, TData, TError> }
+/**
+ * @summary For nodes (node token): the next change to make to what an app stores.
+Waits up to `wait` seconds for one. Each is handed out once.
+ */
+export function useNodeWork<TData = Awaited<ReturnType<typeof nodeWork>>, TError = ErrorType<ErrorBody>>(
+ params: NodeWorkParams, options?: { query?:Partial<UseQueryOptions<Awaited<ReturnType<typeof nodeWork>>, TError, TData>>, request?: SecondParameter<typeof apiFetch>}
+ , queryClient?: QueryClient
+  ):  UseQueryResult<TData, TError> & { queryKey: DataTag<QueryKey, TData, TError> }
+/**
+ * @summary For nodes (node token): the next change to make to what an app stores.
+Waits up to `wait` seconds for one. Each is handed out once.
+ */
+export function useNodeWork<TData = Awaited<ReturnType<typeof nodeWork>>, TError = ErrorType<ErrorBody>>(
+ params: NodeWorkParams, options?: { query?:Partial<UseQueryOptions<Awaited<ReturnType<typeof nodeWork>>, TError, TData>>, request?: SecondParameter<typeof apiFetch>}
+ , queryClient?: QueryClient
+ ):  UseQueryResult<TData, TError> & { queryKey: DataTag<QueryKey, TData, TError> } {
+
+  const queryOptions = getNodeWorkQueryOptions(params,options)
+
+  const query = useQuery(queryOptions, queryClient) as  UseQueryResult<TData, TError> & { queryKey: DataTag<QueryKey, TData, TError> };
+
+  return withQueryKey(query, queryOptions.queryKey);
+}
+
+
+
+
+
+
+export const getNodeWorkSuspenseQueryOptions = <TData = Awaited<ReturnType<typeof nodeWork>>, TError = ErrorType<ErrorBody>>(params: NodeWorkParams, options?: { query?:Partial<UseSuspenseQueryOptions<Awaited<ReturnType<typeof nodeWork>>, TError, TData>>, request?: SecondParameter<typeof apiFetch>}
+) => {
+
+const {query: queryOptions, request: requestOptions} = options ?? {};
+
+  const queryKey =  queryOptions?.queryKey ?? getNodeWorkQueryKey(params);
+
+
+
+    const queryFn: QueryFunction<Awaited<ReturnType<typeof nodeWork>>> = ({ signal }) => nodeWork(params, { signal, ...requestOptions });
+
+
+
+
+
+   return  queryOptionsBuilder({ queryKey, ...queryOptions, queryFn: queryOptions?.queryFn ?? queryFn}) as UseSuspenseQueryOptions<Awaited<ReturnType<typeof nodeWork>>, TError, TData> & { queryKey: DataTag<QueryKey, TData, TError> } & { throwOnError?: ((this: never, error: TError) => boolean) & { readonly __inferenceOnly: never } }
+}
+
+export type NodeWorkSuspenseQueryResult = NonNullable<Awaited<ReturnType<typeof nodeWork>>>
+export type NodeWorkSuspenseQueryError = ErrorType<ErrorBody>
+
+
+/**
+ * @summary For nodes (node token): the next change to make to what an app stores.
+Waits up to `wait` seconds for one. Each is handed out once.
+ */
+export function useNodeWorkSuspense<TData = Awaited<ReturnType<typeof nodeWork>>, TError = ErrorType<ErrorBody>>(
+ params: NodeWorkParams, options: { query:Partial<UseSuspenseQueryOptions<Awaited<ReturnType<typeof nodeWork>>, TError, TData>>, request?: SecondParameter<typeof apiFetch>}
+ , queryClient?: QueryClient
+  ):  UseSuspenseQueryResult<TData, TError> & { queryKey: DataTag<QueryKey, TData, TError> }
+/**
+ * @summary For nodes (node token): the next change to make to what an app stores.
+Waits up to `wait` seconds for one. Each is handed out once.
+ */
+export function useNodeWorkSuspense<TData = Awaited<ReturnType<typeof nodeWork>>, TError = ErrorType<ErrorBody>>(
+ params: NodeWorkParams, options?: { query?:Partial<UseSuspenseQueryOptions<Awaited<ReturnType<typeof nodeWork>>, TError, TData>>, request?: SecondParameter<typeof apiFetch>}
+ , queryClient?: QueryClient
+  ):  UseSuspenseQueryResult<TData, TError> & { queryKey: DataTag<QueryKey, TData, TError> }
+/**
+ * @summary For nodes (node token): the next change to make to what an app stores.
+Waits up to `wait` seconds for one. Each is handed out once.
+ */
+export function useNodeWorkSuspense<TData = Awaited<ReturnType<typeof nodeWork>>, TError = ErrorType<ErrorBody>>(
+ params: NodeWorkParams, options?: { query?:Partial<UseSuspenseQueryOptions<Awaited<ReturnType<typeof nodeWork>>, TError, TData>>, request?: SecondParameter<typeof apiFetch>}
+ , queryClient?: QueryClient
+  ):  UseSuspenseQueryResult<TData, TError> & { queryKey: DataTag<QueryKey, TData, TError> }
+/**
+ * @summary For nodes (node token): the next change to make to what an app stores.
+Waits up to `wait` seconds for one. Each is handed out once.
+ */
+export function useNodeWorkSuspense<TData = Awaited<ReturnType<typeof nodeWork>>, TError = ErrorType<ErrorBody>>(
+ params: NodeWorkParams, options?: { query?:Partial<UseSuspenseQueryOptions<Awaited<ReturnType<typeof nodeWork>>, TError, TData>>, request?: SecondParameter<typeof apiFetch>}
+ , queryClient?: QueryClient
+ ):  UseSuspenseQueryResult<TData, TError> & { queryKey: DataTag<QueryKey, TData, TError> } {
+
+  const queryOptions = getNodeWorkSuspenseQueryOptions(params,options)
+
+  const query = useSuspenseQuery(queryOptions, queryClient) as  UseSuspenseQueryResult<TData, TError> & { queryKey: DataTag<QueryKey, TData, TError> };
+
+  return withQueryKey(query, queryOptions.queryKey);
+}
+
+
+
+
+
+
+export const getNodeWorkDoneUrl = (id: string,) => {
+
+
+
+
+  return `/v1/node/work/${id}`
+}
+
+/**
+ * @summary For nodes (node token): how a change it was handed went.
+ */
+export const nodeWorkDone = async (id: string,
+    nodeJobDone: NodeJobDone, options?: Parameters<typeof apiFetch>[1]): Promise<void> => {
+
+  return apiFetch<void>(getNodeWorkDoneUrl(id),
+  {
+    ...options,
+    method: 'POST',
+    headers: getHeaders({ 'Content-Type': 'application/json' }, options?.headers),
+    body: JSON.stringify(nodeJobDone)
+  }
+);}
+
+
+
+
+
+export const getNodeWorkDoneMutationKey = () => ['nodeWorkDone'] as const;
+
+export const getNodeWorkDoneMutationOptions = <TError = ErrorType<ErrorBody | void>,
+    TContext = unknown>(options?: { mutation?:UseMutationOptions<Awaited<ReturnType<typeof nodeWorkDone>>, TError,NodeWorkDoneMutationVariables, TContext>, request?: SecondParameter<typeof apiFetch>}
+): UseMutationOptions<Awaited<ReturnType<typeof nodeWorkDone>>, TError,NodeWorkDoneMutationVariables, TContext> => {
+
+const mutationKey = getNodeWorkDoneMutationKey();
+const {mutation: mutationOptions, request: requestOptions} = options ?
+      options.mutation && 'mutationKey' in options.mutation && options.mutation.mutationKey ?
+      options
+      : {...options, mutation: {...options.mutation, mutationKey}}
+      : {mutation: { mutationKey, }, request: undefined};
+
+
+
+
+      const mutationFn: MutationFunction<Awaited<ReturnType<typeof nodeWorkDone>>, NodeWorkDoneMutationVariables> = (props) => {
+          const {id,data} = props ?? {};
+
+          return  nodeWorkDone(id,data,requestOptions)
+        }
+
+
+
+
+
+
+  return  { mutationFn, ...mutationOptions }}
+
+    export type NodeWorkDoneMutationResult = NonNullable<Awaited<ReturnType<typeof nodeWorkDone>>>
+    export type NodeWorkDoneMutationBody = NodeJobDone
+    export type NodeWorkDoneMutationError = ErrorType<ErrorBody | void>
+    export type NodeWorkDoneMutationVariables = {id: string;data: NodeJobDone}
+
+    /** @summary For nodes (node token): how a change it was handed went. */
+export const useNodeWorkDone = <TError = ErrorType<ErrorBody | void>,
+    TContext = unknown>(options?: { mutation?:UseMutationOptions<Awaited<ReturnType<typeof nodeWorkDone>>, TError,NodeWorkDoneMutationVariables, TContext>, request?: SecondParameter<typeof apiFetch>}
+ , queryClient?: QueryClient): UseMutationResult<
+        Awaited<ReturnType<typeof nodeWorkDone>>,
+        TError,
+        NodeWorkDoneMutationVariables,
+        TContext
+      > => {
+      return useMutation(getNodeWorkDoneMutationOptions(options), queryClient);
     }
     export const getListNodesUrl = () => {
 

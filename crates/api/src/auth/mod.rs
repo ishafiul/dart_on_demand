@@ -94,11 +94,11 @@ impl AuthUser {
 
     /// An admin who may hold a node's token: it never expires, and opens the
     /// bucket and every app's secrets. So nothing that ends or is narrower
-    /// may get one. `data:read` can be missing, as in `dod login`'s tokens:
-    /// who deploys to every app can read what they store anyway.
+    /// may get one. `data:read` and `data:write` can be missing, as in `dod
+    /// login`'s tokens: who deploys to every app reaches its data anyway.
     pub fn require_node_tokens(&self) -> Result<(), ApiError> {
         self.require_admin()?;
-        let narrower = scope::ALL.into_iter().any(|s| s != Scope::DataRead && !self.scopes.has(s));
+        let narrower = scope::ALL.into_iter().any(|s| !matches!(s, Scope::DataRead | Scope::DataWrite) && !self.scopes.has(s));
         if !self.is_session() && (narrower || self.expires_at.is_some()) {
             return Err(ApiError::Forbidden(
                 "a node's token never expires and opens every app: getting one takes the console's Fleet page, or a token \
