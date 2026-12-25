@@ -55,3 +55,28 @@ What happens:
 - `dod deploy` refuses a file that isn't an AOT snapshot, bad app names, and invalid settings (unknown keys, reserved env vars), before uploading anything. `dod versions` shows settings keys but never env values.
 
 Tested on this Mac with the sandbox on, against the RustFS container: deploying a new version while 64 connections kept requesting the app gave 409,125 responses, all 200, at 102k req/s.
+
+## Your own domain
+
+An app is at `<app>.<apps domain>`, and it can have up to 20 domains of its own too. In the console: the app's **Settings**, **Domains**. In the terminal:
+
+```sh
+dod domain add www.example.com        # in the app's folder, or with --app; prints two DNS records to make
+dod domain check www.example.com      # once they're made: the app is served there
+dod domain main www.example.com       # optional: its other addresses lead there
+dod domain list
+dod domain remove www.example.com
+```
+
+The records, at your DNS provider:
+
+| Type | Name | Value |
+|---|---|---|
+| TXT | `_dod.www.example.com` | a code, shown when you add the domain |
+| A | `www.example.com` | the server's IP (or a CNAME to the app's address, when the server doesn't know its IP) |
+
+- **Why the TXT record:** only who controls a domain can make it, so nobody else on the server can take a domain that already points here. Keep it. If it's gone and another app's team makes theirs, the domain goes to that app: that's how a domain's next owner gets it.
+- **HTTPS:** Caddy gets the certificate the first time someone visits, so that visit takes a second or two longer. Plain HTTP leads to HTTPS.
+- **The main address:** without one, every address serves the app. With one, the others (also `<app>.<apps domain>`) answer with a redirect to it that keeps the path, method and body, and the app gets it as `APP_URL`, so it restarts. WebSockets aren't redirected: they work at every address.
+- Domains belong to the app, not to a version: deploys and rollbacks keep them. Taking the app offline keeps them too, and deleting it frees them.
+- Update every node before using this: an older one answers 404 at such a domain.

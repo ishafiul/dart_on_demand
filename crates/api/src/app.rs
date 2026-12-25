@@ -63,6 +63,7 @@ fn routes() -> OpenApiRouter<AppState> {
         .merge(tokens::router())
         .merge(teams::router())
         .merge(apps::router())
+        .merge(crate::app_domains::router())
         .merge(secrets::router())
         .merge(nodes::router())
         .merge(crate::domains::router())

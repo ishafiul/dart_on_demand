@@ -73,6 +73,9 @@ pub struct Plan {
     /// Apps are `<app>.<domain>`, each with its own certificate, got the
     /// first time someone visits.
     pub apps: Option<String>,
+    /// Apps' own domains, checked. Each gets its certificate the first time
+    /// someone visits.
+    pub own: Vec<String>,
     /// Without an apps domain: where apps are reached over plain HTTP, a
     /// host pattern (`*.203.0.113.7.sslip.io`).
     pub plain_apps: Option<String>,
@@ -119,6 +122,9 @@ pub fn caddyfile(p: &Plan) -> String {
             p.api, p.node
         );
     }
+    if !p.own.is_empty() {
+        c += &format!("\n{} {{\n\ttls {{\n\t\ton_demand\n\t}}\n\treverse_proxy {}\n}}\n", p.own.join(", "), p.node);
+    }
     // Any other name on port 80, such as the server's IP: the console over
     // plain HTTP until HTTPS works, then a redirect there. Domain checks
     // still reach the service, and so do the reports of nodes that joined
@@ -158,6 +164,13 @@ mod tests {
         assert!(c.contains("\thandle {\n\t\treverse_proxy 127.0.0.1:8080"));
         assert!(c.contains(":80 {") && c.contains("handle {\n\t\treverse_proxy 127.0.0.1:8100"));
         assert!(!c.contains("redir") && !c.contains("http_port"));
+    }
+
+    #[test]
+    fn apps_own_domains_go_to_the_node() {
+        assert!(!caddyfile(&plan()).contains("on_demand\n"));
+        let c = caddyfile(&Plan { own: vec!["a.com".into(), "www.a.com".into()], ..plan() });
+        assert!(c.contains("\na.com, www.a.com {\n\ttls {\n\t\ton_demand\n\t}\n\treverse_proxy 127.0.0.1:8080\n}\n"), "{c}");
     }
 
     #[test]

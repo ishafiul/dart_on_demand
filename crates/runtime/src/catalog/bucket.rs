@@ -40,6 +40,8 @@ pub struct BucketCatalog {
     node: Built,
     /// Every app's live manifest, refreshed by [`BucketCatalog::watch`].
     index: RwLock<HashMap<String, Manifest>>,
+    /// Apps by their own domains: from the index, whenever that changes.
+    domains: RwLock<HashMap<String, String>>,
     /// The deploy service, for apps with secrets when the bucket can't
     /// give them; None if this node has no access.
     secrets: Option<SecretsClient>,
@@ -99,6 +101,7 @@ impl BucketCatalog {
                 defaults,
                 node,
                 index: RwLock::default(),
+                domains: RwLock::default(),
                 secrets,
                 env_key: Default::default(),
                 removals: Default::default(),
@@ -216,6 +219,12 @@ impl BucketCatalog {
             }
         }
         *index = next;
+        self.index_domains(&index);
+    }
+
+    fn index_domains(&self, index: &HashMap<String, Manifest>) {
+        let next = index.iter().flat_map(|(app, m)| m.domains.iter().map(|d| (d.clone(), app.clone()))).collect();
+        *self.domains.write().unwrap() = next;
     }
 
     /// Re-reads only these apps' `current.json`, as the deploy service named
@@ -254,6 +263,7 @@ impl BucketCatalog {
                 (None, None) => {}
             }
         }
+        self.index_domains(&index);
         drop(index);
         if let (Some(r), false) = (self.removals.get(), gone.is_empty()) {
             r.offline(&gone);
@@ -736,6 +746,7 @@ impl Catalog for BucketCatalog {
         }
         let (artifact, root) = self.local_run(&m)?;
         let version = Some(m.revision());
+        let main_domain = Some(m.main_domain.clone()).filter(|d| !d.is_empty());
         self.index.write().unwrap().entry(name.to_string()).or_insert(m);
         Ok(Some(AppSpec {
             name: name.to_string(),
@@ -753,6 +764,7 @@ impl Catalog for BucketCatalog {
             queues: s.queue.into_iter().map(|q| q.name).collect(),
             postgres: s.postgres,
             version,
+            main_domain,
         }))
     }
 
@@ -764,6 +776,19 @@ impl Catalog for BucketCatalog {
 
     fn describe(&self) -> String {
         self.bucket.store.describe()
+    }
+
+    fn by_domain(&self, host: &str) -> Option<String> {
+        let domains = self.domains.read().unwrap();
+        if domains.is_empty() {
+            return None;
+        }
+        domains.get(host).cloned()
+    }
+
+    fn main_domain(&self, name: &str) -> Option<String> {
+        let index = self.index.read().unwrap();
+        index.get(name).map(|m| &m.main_domain).filter(|d| !d.is_empty()).cloned()
     }
 
     fn revision(&self, name: &str) -> Revision {

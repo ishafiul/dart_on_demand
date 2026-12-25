@@ -203,6 +203,23 @@ fn seg(s: &str) -> String {
         .collect()
 }
 
+/// One of an app's own domains.
+#[derive(Deserialize)]
+pub struct AppDomain {
+    pub domain: String,
+    pub checked: bool,
+    pub main: bool,
+    pub url: String,
+    pub records: Vec<DnsRecord>,
+}
+
+#[derive(Deserialize)]
+pub struct DnsRecord {
+    pub kind: String,
+    pub name: String,
+    pub value: String,
+}
+
 impl Client {
     pub fn new(api: &str, token: &str) -> Client {
         let agent: Agent = Agent::config_builder()
@@ -452,6 +469,26 @@ impl Client {
 
     pub fn erase(&self, app: &str) -> Result<(), String> {
         self.delete(&format!("/apps/{}/data", seg(app)))
+    }
+
+    pub fn domains(&self, app: &str) -> Result<Vec<AppDomain>, String> {
+        self.get(&format!("/apps/{}/domains", seg(app)))
+    }
+
+    pub fn add_domain(&self, app: &str, domain: &str) -> Result<AppDomain, String> {
+        self.send("POST", &format!("/apps/{}/domains", seg(app)), serde_json::json!({ "domain": domain }))
+    }
+
+    pub fn check_domain(&self, app: &str, domain: &str) -> Result<AppDomain, String> {
+        self.send("POST", &format!("/apps/{}/domains/{}/check", seg(app), seg(domain)), serde_json::json!({}))
+    }
+
+    pub fn main_domain(&self, app: &str, domain: Option<&str>) -> Result<Vec<AppDomain>, String> {
+        self.send("PUT", &format!("/apps/{}/main-domain", seg(app)), serde_json::json!({ "domain": domain }))
+    }
+
+    pub fn remove_domain(&self, app: &str, domain: &str) -> Result<(), String> {
+        self.delete(&format!("/apps/{}/domains/{}", seg(app), seg(domain)))
     }
 
     pub fn delete_app(&self, app: &str) -> Result<(), String> {

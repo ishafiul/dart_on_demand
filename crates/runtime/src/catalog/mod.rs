@@ -51,6 +51,8 @@ pub struct AppSpec {
     /// Most requests one copy works on at once (settings `max_in_flight`);
     /// None: the node's.
     pub max_in_flight: Option<usize>,
+    /// Its main address, when that is a domain of its own.
+    pub main_domain: Option<String>,
     /// Its `[[kv]]` bindings.
     pub kv: Vec<String>,
     /// Its `[[durable_objects]]` bindings.
@@ -140,6 +142,14 @@ pub trait Catalog: Send + Sync {
     /// What the request log keeps of the app's requests, as its live version
     /// says. Asked on every request.
     fn log_rules(&self, name: &str) -> Arc<LogRules>;
+    /// The app whose own domain this is (lower case, no port), from memory.
+    fn by_domain(&self, _host: &str) -> Option<String> {
+        None
+    }
+    /// The app's main domain, where its other addresses lead; from memory.
+    fn main_domain(&self, _name: &str) -> Option<String> {
+        None
+    }
     /// The app's static files, from memory; None if it has none.
     fn site(&self, _name: &str) -> Option<Site> {
         None

@@ -45,6 +45,7 @@ import {
 import { CircleCheck, Lock, Plus, Undo2 } from "lucide-react"
 
 import { ApiErrorAlert } from "@/components/api-error"
+import { AppDomains } from "@/components/console/app-domains"
 import { RollbackDialog } from "@/components/console/rollback-dialog"
 import { ago } from "@/lib/format"
 
@@ -59,6 +60,7 @@ function Settings() {
   return (
     <div className="flex flex-col gap-10">
       <Env />
+      <AppDomains app={name} />
       <section className="flex flex-col gap-4">
         <h2 className="font-heading text-lg font-semibold">Live version</h2>
         {rolledBack && (

@@ -20,6 +20,7 @@ pub struct AppState {
     pub users: UserService,
     pub tokens: TokenService,
     pub teams: TeamService,
+    pub app_domains: crate::app_domains::AppDomainService,
     pub apps: AppService,
     pub nodes: NodeService,
     pub secrets: SecretService,
@@ -62,22 +63,20 @@ impl AppState {
         let users = UserService::new(db.clone(), login.clone());
         let live = crate::live::LiveService::new(db.clone(), apps.clone());
         let updates = crate::updates::UpdateService::new(db.clone(), live.clone(), Default::default());
+        let domains = crate::domains::DomainService::new(
+            db.clone(),
+            site.clone(),
+            crate::domains::DomainConfig { public_url: public_url.to_string(), app_url: site.app_url(), ..Default::default() },
+        );
         AppState {
+            app_domains: crate::app_domains::AppDomainService::new(db.clone(), apps.clone(), domains.clone(), site.clone()),
             updates,
             setup: crate::setup::SetupService::new(users.clone()),
             users,
             login,
             tokens: TokenService::new(db.clone()),
             nodes: NodeService::new(db.clone(), site.clone()),
-            domains: crate::domains::DomainService::new(
-                db.clone(),
-                site.clone(),
-                crate::domains::DomainConfig {
-                    public_url: public_url.to_string(),
-                    app_url: site.app_url(),
-                    ..Default::default()
-                },
-            ),
+            domains,
             secrets: SecretService::new(db.clone(), master, apps.clone()),
             live,
             apps,
@@ -119,6 +118,7 @@ impl AppState {
     /// How ports 80 and 443 are served: Caddy, for domains and HTTPS.
     pub fn with_domains(mut self, cfg: crate::domains::DomainConfig) -> AppState {
         self.domains = self.domains.with_config(cfg);
+        self.app_domains = self.app_domains.with_domains(self.domains.clone());
         self
     }
 

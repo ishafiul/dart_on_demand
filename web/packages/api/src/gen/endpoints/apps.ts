@@ -29,6 +29,7 @@ import type {
 } from '@tanstack/react-query';
 
 import {
+  AppDomainDto,
   AppDto,
   AppLive,
   AppStats,
@@ -40,12 +41,14 @@ import {
   VersionDto
 } from '../model';
 import type {
+  AddDomain,
   AppLogHistoryParams,
   AppOutputParams,
   AppStatsParams,
   DeployRequest,
   ErrorBody,
-  RollbackRequest
+  RollbackRequest,
+  SetMainDomain
 } from '../model';
 
 import * as zod from 'zod';
@@ -621,6 +624,386 @@ export const useDeploy = <TError = ErrorType<ErrorBody>,
         TContext
       > => {
       return useMutation(getDeployMutationOptions(options), queryClient);
+    }
+    export const getListAppDomainsUrl = (name: string,) => {
+
+
+
+
+  return `/v1/apps/${name}/domains`
+}
+
+/**
+ * @summary An app's own domains, with the DNS records they need.
+ */
+export const listAppDomains = async (name: string, options?: Parameters<typeof apiFetch>[1]): Promise<AppDomainDto[]> => {
+
+  return apiFetch<AppDomainDto[]>(getListAppDomainsUrl(name),
+  {
+    ...options,
+    method: 'GET'
+
+    ,
+    schema: zod.array(AppDomainDto)
+  }
+);}
+
+
+
+
+
+export const getListAppDomainsQueryKey = (name: string,) => {
+    return [
+    `/v1/apps/${name}/domains`
+    ] as const;
+    }
+
+
+export const getListAppDomainsQueryOptions = <TData = Awaited<ReturnType<typeof listAppDomains>>, TError = ErrorType<ErrorBody>>(name: string, options?: { query?:Partial<UseQueryOptions<Awaited<ReturnType<typeof listAppDomains>>, TError, TData>>, request?: SecondParameter<typeof apiFetch>}
+) => {
+
+const {query: queryOptions, request: requestOptions} = options ?? {};
+
+  const queryKey =  queryOptions?.queryKey ?? getListAppDomainsQueryKey(name);
+
+
+
+    const queryFn: QueryFunction<Awaited<ReturnType<typeof listAppDomains>>> = ({ signal }) => listAppDomains(name, { signal, ...requestOptions });
+
+
+
+
+
+   return  { queryKey, queryFn, enabled: name !== null && name !== undefined, ...queryOptions} as UseQueryOptions<Awaited<ReturnType<typeof listAppDomains>>, TError, TData> & { queryKey: DataTag<QueryKey, TData, TError> }
+}
+
+export type ListAppDomainsQueryResult = NonNullable<Awaited<ReturnType<typeof listAppDomains>>>
+export type ListAppDomainsQueryError = ErrorType<ErrorBody>
+
+
+/** @summary An app's own domains, with the DNS records they need. */
+export function useListAppDomains<TData = Awaited<ReturnType<typeof listAppDomains>>, TError = ErrorType<ErrorBody>>(
+ name: string, options: { query:Partial<UseQueryOptions<Awaited<ReturnType<typeof listAppDomains>>, TError, TData>> & Pick<
+        DefinedInitialDataOptions<
+          Awaited<ReturnType<typeof listAppDomains>>,
+          TError,
+          Awaited<ReturnType<typeof listAppDomains>>
+        > , 'initialData'
+      >, request?: SecondParameter<typeof apiFetch>}
+ , queryClient?: QueryClient
+  ):  DefinedUseQueryResult<TData, TError> & { queryKey: DataTag<QueryKey, TData, TError> }
+/** @summary An app's own domains, with the DNS records they need. */
+export function useListAppDomains<TData = Awaited<ReturnType<typeof listAppDomains>>, TError = ErrorType<ErrorBody>>(
+ name: string, options?: { query?:Partial<UseQueryOptions<Awaited<ReturnType<typeof listAppDomains>>, TError, TData>> & Pick<
+        UndefinedInitialDataOptions<
+          Awaited<ReturnType<typeof listAppDomains>>,
+          TError,
+          Awaited<ReturnType<typeof listAppDomains>>
+        > , 'initialData'
+      >, request?: SecondParameter<typeof apiFetch>}
+ , queryClient?: QueryClient
+  ):  UseQueryResult<TData, TError> & { queryKey: DataTag<QueryKey, TData, TError> }
+/** @summary An app's own domains, with the DNS records they need. */
+export function useListAppDomains<TData = Awaited<ReturnType<typeof listAppDomains>>, TError = ErrorType<ErrorBody>>(
+ name: string, options?: { query?:Partial<UseQueryOptions<Awaited<ReturnType<typeof listAppDomains>>, TError, TData>>, request?: SecondParameter<typeof apiFetch>}
+ , queryClient?: QueryClient
+  ):  UseQueryResult<TData, TError> & { queryKey: DataTag<QueryKey, TData, TError> }
+/** @summary An app's own domains, with the DNS records they need. */
+export function useListAppDomains<TData = Awaited<ReturnType<typeof listAppDomains>>, TError = ErrorType<ErrorBody>>(
+ name: string, options?: { query?:Partial<UseQueryOptions<Awaited<ReturnType<typeof listAppDomains>>, TError, TData>>, request?: SecondParameter<typeof apiFetch>}
+ , queryClient?: QueryClient
+ ):  UseQueryResult<TData, TError> & { queryKey: DataTag<QueryKey, TData, TError> } {
+
+  const queryOptions = getListAppDomainsQueryOptions(name,options)
+
+  const query = useQuery(queryOptions, queryClient) as  UseQueryResult<TData, TError> & { queryKey: DataTag<QueryKey, TData, TError> };
+
+  return withQueryKey(query, queryOptions.queryKey);
+}
+
+
+
+
+
+
+export const getListAppDomainsSuspenseQueryOptions = <TData = Awaited<ReturnType<typeof listAppDomains>>, TError = ErrorType<ErrorBody>>(name: string, options?: { query?:Partial<UseSuspenseQueryOptions<Awaited<ReturnType<typeof listAppDomains>>, TError, TData>>, request?: SecondParameter<typeof apiFetch>}
+) => {
+
+const {query: queryOptions, request: requestOptions} = options ?? {};
+
+  const queryKey =  queryOptions?.queryKey ?? getListAppDomainsQueryKey(name);
+
+
+
+    const queryFn: QueryFunction<Awaited<ReturnType<typeof listAppDomains>>> = ({ signal }) => listAppDomains(name, { signal, ...requestOptions });
+
+
+
+
+
+   return  queryOptionsBuilder({ queryKey, ...queryOptions, queryFn: queryOptions?.queryFn ?? queryFn}) as UseSuspenseQueryOptions<Awaited<ReturnType<typeof listAppDomains>>, TError, TData> & { queryKey: DataTag<QueryKey, TData, TError> } & { throwOnError?: ((this: never, error: TError) => boolean) & { readonly __inferenceOnly: never } }
+}
+
+export type ListAppDomainsSuspenseQueryResult = NonNullable<Awaited<ReturnType<typeof listAppDomains>>>
+export type ListAppDomainsSuspenseQueryError = ErrorType<ErrorBody>
+
+
+/** @summary An app's own domains, with the DNS records they need. */
+export function useListAppDomainsSuspense<TData = Awaited<ReturnType<typeof listAppDomains>>, TError = ErrorType<ErrorBody>>(
+ name: string, options: { query:Partial<UseSuspenseQueryOptions<Awaited<ReturnType<typeof listAppDomains>>, TError, TData>>, request?: SecondParameter<typeof apiFetch>}
+ , queryClient?: QueryClient
+  ):  UseSuspenseQueryResult<TData, TError> & { queryKey: DataTag<QueryKey, TData, TError> }
+/** @summary An app's own domains, with the DNS records they need. */
+export function useListAppDomainsSuspense<TData = Awaited<ReturnType<typeof listAppDomains>>, TError = ErrorType<ErrorBody>>(
+ name: string, options?: { query?:Partial<UseSuspenseQueryOptions<Awaited<ReturnType<typeof listAppDomains>>, TError, TData>>, request?: SecondParameter<typeof apiFetch>}
+ , queryClient?: QueryClient
+  ):  UseSuspenseQueryResult<TData, TError> & { queryKey: DataTag<QueryKey, TData, TError> }
+/** @summary An app's own domains, with the DNS records they need. */
+export function useListAppDomainsSuspense<TData = Awaited<ReturnType<typeof listAppDomains>>, TError = ErrorType<ErrorBody>>(
+ name: string, options?: { query?:Partial<UseSuspenseQueryOptions<Awaited<ReturnType<typeof listAppDomains>>, TError, TData>>, request?: SecondParameter<typeof apiFetch>}
+ , queryClient?: QueryClient
+  ):  UseSuspenseQueryResult<TData, TError> & { queryKey: DataTag<QueryKey, TData, TError> }
+/** @summary An app's own domains, with the DNS records they need. */
+export function useListAppDomainsSuspense<TData = Awaited<ReturnType<typeof listAppDomains>>, TError = ErrorType<ErrorBody>>(
+ name: string, options?: { query?:Partial<UseSuspenseQueryOptions<Awaited<ReturnType<typeof listAppDomains>>, TError, TData>>, request?: SecondParameter<typeof apiFetch>}
+ , queryClient?: QueryClient
+ ):  UseSuspenseQueryResult<TData, TError> & { queryKey: DataTag<QueryKey, TData, TError> } {
+
+  const queryOptions = getListAppDomainsSuspenseQueryOptions(name,options)
+
+  const query = useSuspenseQuery(queryOptions, queryClient) as  UseSuspenseQueryResult<TData, TError> & { queryKey: DataTag<QueryKey, TData, TError> };
+
+  return withQueryKey(query, queryOptions.queryKey);
+}
+
+
+
+
+
+
+export const getAddAppDomainUrl = (name: string,) => {
+
+
+
+
+  return `/v1/apps/${name}/domains`
+}
+
+/**
+ * @summary Add a domain to an app. It's used once a check found its DNS records.
+ */
+export const addAppDomain = async (name: string,
+    addDomain: AddDomain, options?: Parameters<typeof apiFetch>[1]): Promise<AppDomainDto> => {
+
+  return apiFetch<AppDomainDto>(getAddAppDomainUrl(name),
+  {
+    ...options,
+    method: 'POST',
+    headers: getHeaders({ 'Content-Type': 'application/json' }, options?.headers),
+    body: JSON.stringify(addDomain),
+    schema: AppDomainDto
+  }
+);}
+
+
+
+
+
+export const getAddAppDomainMutationKey = () => ['addAppDomain'] as const;
+
+export const getAddAppDomainMutationOptions = <TError = ErrorType<ErrorBody>,
+    TContext = unknown>(options?: { mutation?:UseMutationOptions<Awaited<ReturnType<typeof addAppDomain>>, TError,AddAppDomainMutationVariables, TContext>, request?: SecondParameter<typeof apiFetch>}
+): UseMutationOptions<Awaited<ReturnType<typeof addAppDomain>>, TError,AddAppDomainMutationVariables, TContext> => {
+
+const mutationKey = getAddAppDomainMutationKey();
+const {mutation: mutationOptions, request: requestOptions} = options ?
+      options.mutation && 'mutationKey' in options.mutation && options.mutation.mutationKey ?
+      options
+      : {...options, mutation: {...options.mutation, mutationKey}}
+      : {mutation: { mutationKey, }, request: undefined};
+
+
+
+
+      const mutationFn: MutationFunction<Awaited<ReturnType<typeof addAppDomain>>, AddAppDomainMutationVariables> = (props) => {
+          const {name,data} = props ?? {};
+
+          return  addAppDomain(name,data,requestOptions)
+        }
+
+
+
+
+
+
+  return  { mutationFn, ...mutationOptions }}
+
+    export type AddAppDomainMutationResult = NonNullable<Awaited<ReturnType<typeof addAppDomain>>>
+    export type AddAppDomainMutationBody = AddDomain
+    export type AddAppDomainMutationError = ErrorType<ErrorBody>
+    export type AddAppDomainMutationVariables = {name: string;data: AddDomain}
+
+    /** @summary Add a domain to an app. It's used once a check found its DNS records. */
+export const useAddAppDomain = <TError = ErrorType<ErrorBody>,
+    TContext = unknown>(options?: { mutation?:UseMutationOptions<Awaited<ReturnType<typeof addAppDomain>>, TError,AddAppDomainMutationVariables, TContext>, request?: SecondParameter<typeof apiFetch>}
+ , queryClient?: QueryClient): UseMutationResult<
+        Awaited<ReturnType<typeof addAppDomain>>,
+        TError,
+        AddAppDomainMutationVariables,
+        TContext
+      > => {
+      return useMutation(getAddAppDomainMutationOptions(options), queryClient);
+    }
+    export const getRemoveAppDomainUrl = (name: string,
+    domain: string,) => {
+
+
+
+
+  return `/v1/apps/${name}/domains/${domain}`
+}
+
+/**
+ * @summary Take a domain from an app.
+ */
+export const removeAppDomain = async (name: string,
+    domain: string, options?: Parameters<typeof apiFetch>[1]): Promise<void> => {
+
+  return apiFetch<void>(getRemoveAppDomainUrl(name,domain),
+  {
+    ...options,
+    method: 'DELETE'
+
+
+  }
+);}
+
+
+
+
+
+export const getRemoveAppDomainMutationKey = () => ['removeAppDomain'] as const;
+
+export const getRemoveAppDomainMutationOptions = <TError = ErrorType<ErrorBody>,
+    TContext = unknown>(options?: { mutation?:UseMutationOptions<Awaited<ReturnType<typeof removeAppDomain>>, TError,RemoveAppDomainMutationVariables, TContext>, request?: SecondParameter<typeof apiFetch>}
+): UseMutationOptions<Awaited<ReturnType<typeof removeAppDomain>>, TError,RemoveAppDomainMutationVariables, TContext> => {
+
+const mutationKey = getRemoveAppDomainMutationKey();
+const {mutation: mutationOptions, request: requestOptions} = options ?
+      options.mutation && 'mutationKey' in options.mutation && options.mutation.mutationKey ?
+      options
+      : {...options, mutation: {...options.mutation, mutationKey}}
+      : {mutation: { mutationKey, }, request: undefined};
+
+
+
+
+      const mutationFn: MutationFunction<Awaited<ReturnType<typeof removeAppDomain>>, RemoveAppDomainMutationVariables> = (props) => {
+          const {name,domain} = props ?? {};
+
+          return  removeAppDomain(name,domain,requestOptions)
+        }
+
+
+
+
+
+
+  return  { mutationFn, ...mutationOptions }}
+
+    export type RemoveAppDomainMutationResult = NonNullable<Awaited<ReturnType<typeof removeAppDomain>>>
+
+    export type RemoveAppDomainMutationError = ErrorType<ErrorBody>
+    export type RemoveAppDomainMutationVariables = {name: string;domain: string}
+
+    /** @summary Take a domain from an app. */
+export const useRemoveAppDomain = <TError = ErrorType<ErrorBody>,
+    TContext = unknown>(options?: { mutation?:UseMutationOptions<Awaited<ReturnType<typeof removeAppDomain>>, TError,RemoveAppDomainMutationVariables, TContext>, request?: SecondParameter<typeof apiFetch>}
+ , queryClient?: QueryClient): UseMutationResult<
+        Awaited<ReturnType<typeof removeAppDomain>>,
+        TError,
+        RemoveAppDomainMutationVariables,
+        TContext
+      > => {
+      return useMutation(getRemoveAppDomainMutationOptions(options), queryClient);
+    }
+    export const getCheckAppDomainUrl = (name: string,
+    domain: string,) => {
+
+
+
+
+  return `/v1/apps/${name}/domains/${domain}/check`
+}
+
+/**
+ * @summary Check a domain's DNS records. Once they're there, the app is served at the
+domain.
+ */
+export const checkAppDomain = async (name: string,
+    domain: string, options?: Parameters<typeof apiFetch>[1]): Promise<AppDomainDto> => {
+
+  return apiFetch<AppDomainDto>(getCheckAppDomainUrl(name,domain),
+  {
+    ...options,
+    method: 'POST'
+
+    ,
+    schema: AppDomainDto
+  }
+);}
+
+
+
+
+
+export const getCheckAppDomainMutationKey = () => ['checkAppDomain'] as const;
+
+export const getCheckAppDomainMutationOptions = <TError = ErrorType<ErrorBody>,
+    TContext = unknown>(options?: { mutation?:UseMutationOptions<Awaited<ReturnType<typeof checkAppDomain>>, TError,CheckAppDomainMutationVariables, TContext>, request?: SecondParameter<typeof apiFetch>}
+): UseMutationOptions<Awaited<ReturnType<typeof checkAppDomain>>, TError,CheckAppDomainMutationVariables, TContext> => {
+
+const mutationKey = getCheckAppDomainMutationKey();
+const {mutation: mutationOptions, request: requestOptions} = options ?
+      options.mutation && 'mutationKey' in options.mutation && options.mutation.mutationKey ?
+      options
+      : {...options, mutation: {...options.mutation, mutationKey}}
+      : {mutation: { mutationKey, }, request: undefined};
+
+
+
+
+      const mutationFn: MutationFunction<Awaited<ReturnType<typeof checkAppDomain>>, CheckAppDomainMutationVariables> = (props) => {
+          const {name,domain} = props ?? {};
+
+          return  checkAppDomain(name,domain,requestOptions)
+        }
+
+
+
+
+
+
+  return  { mutationFn, ...mutationOptions }}
+
+    export type CheckAppDomainMutationResult = NonNullable<Awaited<ReturnType<typeof checkAppDomain>>>
+
+    export type CheckAppDomainMutationError = ErrorType<ErrorBody>
+    export type CheckAppDomainMutationVariables = {name: string;domain: string}
+
+    /**
+ * @summary Check a domain's DNS records. Once they're there, the app is served at the
+domain.
+ */
+export const useCheckAppDomain = <TError = ErrorType<ErrorBody>,
+    TContext = unknown>(options?: { mutation?:UseMutationOptions<Awaited<ReturnType<typeof checkAppDomain>>, TError,CheckAppDomainMutationVariables, TContext>, request?: SecondParameter<typeof apiFetch>}
+ , queryClient?: QueryClient): UseMutationResult<
+        Awaited<ReturnType<typeof checkAppDomain>>,
+        TError,
+        CheckAppDomainMutationVariables,
+        TContext
+      > => {
+      return useMutation(getCheckAppDomainMutationOptions(options), queryClient);
     }
     export const getListEventsUrl = (name: string,) => {
 
@@ -1424,7 +1807,84 @@ export function useAppLogsSuspense<TData = Awaited<ReturnType<typeof appLogs>>, 
 
 
 
-export const getAppOutputUrl = (name: string,
+export const getSetMainDomainUrl = (name: string,) => {
+
+
+
+
+  return `/v1/apps/${name}/main-domain`
+}
+
+/**
+ * @summary Make one of the app's domains its main address: visitors of its other
+addresses are sent there, and the app gets it as `APP_URL` (it restarts).
+ */
+export const setMainDomain = async (name: string,
+    setMainDomainBody: SetMainDomain, options?: Parameters<typeof apiFetch>[1]): Promise<AppDomainDto[]> => {
+
+  return apiFetch<AppDomainDto[]>(getSetMainDomainUrl(name),
+  {
+    ...options,
+    method: 'PUT',
+    headers: getHeaders({ 'Content-Type': 'application/json' }, options?.headers),
+    body: JSON.stringify(setMainDomainBody),
+    schema: zod.array(AppDomainDto)
+  }
+);}
+
+
+
+
+
+export const getSetMainDomainMutationKey = () => ['setMainDomain'] as const;
+
+export const getSetMainDomainMutationOptions = <TError = ErrorType<ErrorBody>,
+    TContext = unknown>(options?: { mutation?:UseMutationOptions<Awaited<ReturnType<typeof setMainDomain>>, TError,SetMainDomainMutationVariables, TContext>, request?: SecondParameter<typeof apiFetch>}
+): UseMutationOptions<Awaited<ReturnType<typeof setMainDomain>>, TError,SetMainDomainMutationVariables, TContext> => {
+
+const mutationKey = getSetMainDomainMutationKey();
+const {mutation: mutationOptions, request: requestOptions} = options ?
+      options.mutation && 'mutationKey' in options.mutation && options.mutation.mutationKey ?
+      options
+      : {...options, mutation: {...options.mutation, mutationKey}}
+      : {mutation: { mutationKey, }, request: undefined};
+
+
+
+
+      const mutationFn: MutationFunction<Awaited<ReturnType<typeof setMainDomain>>, SetMainDomainMutationVariables> = (props) => {
+          const {name,data} = props ?? {};
+
+          return  setMainDomain(name,data,requestOptions)
+        }
+
+
+
+
+
+
+  return  { mutationFn, ...mutationOptions }}
+
+    export type SetMainDomainMutationResult = NonNullable<Awaited<ReturnType<typeof setMainDomain>>>
+    export type SetMainDomainMutationBody = SetMainDomain
+    export type SetMainDomainMutationError = ErrorType<ErrorBody>
+    export type SetMainDomainMutationVariables = {name: string;data: SetMainDomain}
+
+    /**
+ * @summary Make one of the app's domains its main address: visitors of its other
+addresses are sent there, and the app gets it as `APP_URL` (it restarts).
+ */
+export const useSetMainDomain = <TError = ErrorType<ErrorBody>,
+    TContext = unknown>(options?: { mutation?:UseMutationOptions<Awaited<ReturnType<typeof setMainDomain>>, TError,SetMainDomainMutationVariables, TContext>, request?: SecondParameter<typeof apiFetch>}
+ , queryClient?: QueryClient): UseMutationResult<
+        Awaited<ReturnType<typeof setMainDomain>>,
+        TError,
+        SetMainDomainMutationVariables,
+        TContext
+      > => {
+      return useMutation(getSetMainDomainMutationOptions(options), queryClient);
+    }
+    export const getAppOutputUrl = (name: string,
     params?: AppOutputParams,) => {
   const normalizedParams = new URLSearchParams();
 

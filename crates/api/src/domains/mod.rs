@@ -22,4 +22,4 @@ pub mod model;
 mod service;
 
 pub use handlers::{router, web_router};
-pub use service::{DomainConfig, DomainService};
+pub use service::{normalize_domain, DomainConfig, DomainService};

@@ -52,7 +52,7 @@ pub fn is_websocket<B>(req: &Request<B>) -> bool {
 const HANDSHAKE: &[&str] = &["upgrade", "connection", "sec-websocket-accept", "sec-websocket-protocol", "sec-websocket-extensions"];
 
 pub async fn handle(node: &Arc<Node>, ctx: &ConnCtx, mut req: Request<Incoming>, rl: &mut ReqLog) -> Result<(String, Response<Full<Bytes>>), Fail> {
-    let Some(name) = app_name(&req, || node.is_local()).map(str::to_string) else {
+    let Some(name) = app_name(&req, || node.is_local(), |h| node.apps.catalog.by_domain(h)) else {
         return Err(("-".into(), text(StatusCode::BAD_REQUEST, "no app selected\n")));
     };
     if !valid_name(&name) {

@@ -143,6 +143,9 @@ enum Cmd {
         #[arg(long, short)]
         errors: bool,
     },
+    /// Domains of an app's own, like www.example.com.
+    #[command(subcommand)]
+    Domain(DomainCmd),
     /// An app's env variables and secrets. Values are encrypted and can't be
     /// read back; the app restarts with them.
     #[command(subcommand)]
@@ -156,6 +159,41 @@ enum Cmd {
     /// Runtime nodes that may fetch app secrets (admins only).
     #[command(subcommand)]
     Node(NodeCmd),
+}
+
+#[derive(Subcommand)]
+enum DomainCmd {
+    /// List an app's own domains and the DNS records they need.
+    List {
+        /// Default: the Dart project in this folder.
+        #[arg(long, short)]
+        app: Option<String>,
+    },
+    /// Add a domain, like www.example.com. Prints the DNS records to make.
+    Add {
+        domain: String,
+        #[arg(long, short)]
+        app: Option<String>,
+    },
+    /// Look for its DNS records; with them, the app is served there.
+    Check {
+        domain: String,
+        #[arg(long, short)]
+        app: Option<String>,
+    },
+    /// Make a domain the main address: the app's others lead there. Without
+    /// one, each address serves the app.
+    Main {
+        domain: Option<String>,
+        #[arg(long, short)]
+        app: Option<String>,
+    },
+    /// Take a domain from the app.
+    Remove {
+        domain: String,
+        #[arg(long, short)]
+        app: Option<String>,
+    },
 }
 
 #[derive(Subcommand)]
@@ -388,6 +426,7 @@ fn run(cmd: Cmd, env_dir: Option<&Path>) -> Result<(), String> {
             println!("permissions: {}", if me.scopes.is_empty() { "your account only".into() } else { me.scopes.join(", ") });
             Ok(())
         }
+        Cmd::Domain(cmd) => domain(&client()?, cmd),
         Cmd::Env(cmd) => env(&client()?, cmd),
         Cmd::Node(cmd) => nodes(&client()?, cmd),
         Cmd::Token(cmd) => tokens(&client()?, cmd),
@@ -738,6 +777,58 @@ fn output_line(l: &remote::OutputLine) -> String {
 fn app_name(app: Option<String>) -> Result<String, String> {
     app.or_else(|| build::project_name(Path::new(".")))
         .ok_or_else(|| "which app? pass --app <name>, or run this in the app's project folder".into())
+}
+
+fn domain(c: &Client, cmd: DomainCmd) -> Result<(), String> {
+    let show = |d: &remote::AppDomain| {
+        let state = match (d.checked, d.main) {
+            (true, true) => "main address",
+            (true, false) => "serves the app",
+            (false, _) => "not checked yet",
+        };
+        println!("{:<40} {state}", d.domain);
+        if !d.checked {
+            for r in &d.records {
+                println!("  {:<6} {:<40} {}", r.kind, r.name, r.value);
+            }
+        }
+    };
+    match cmd {
+        DomainCmd::List { app } => {
+            let app = app_name(app)?;
+            let all = c.domains(&app)?;
+            if all.is_empty() {
+                println!("{app} has no domains of its own: dod domain add www.example.com");
+            }
+            all.iter().for_each(show);
+        }
+        DomainCmd::Add { domain, app } => {
+            let d = c.add_domain(&app_name(app)?, &domain)?;
+            show(&d);
+            if !d.checked {
+                println!("Make these DNS records, then: dod domain check {}", d.domain);
+            }
+        }
+        DomainCmd::Check { domain, app } => {
+            let app = app_name(app)?;
+            let d = c.check_domain(&app, &domain)?;
+            println!("{app} is served at {}", d.url);
+        }
+        DomainCmd::Main { domain, app } => {
+            let app = app_name(app)?;
+            c.main_domain(&app, domain.as_deref())?;
+            match domain {
+                Some(d) => println!("{app}: its other addresses lead to {d} now"),
+                None => println!("{app}: no main address; each address serves it"),
+            }
+        }
+        DomainCmd::Remove { domain, app } => {
+            let app = app_name(app)?;
+            c.remove_domain(&app, &domain)?;
+            println!("{app} isn't served at {domain} any more");
+        }
+    }
+    Ok(())
 }
 
 fn env(c: &Client, cmd: EnvCmd) -> Result<(), String> {

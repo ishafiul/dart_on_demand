@@ -7,7 +7,7 @@ pub struct Migrator;
 #[async_trait::async_trait]
 impl MigratorTrait for Migrator {
     fn migrations() -> Vec<Box<dyn MigrationTrait>> {
-        vec![Box::new(M0001Accounts), Box::new(M0002Secrets), Box::new(M0003BrowserLogin), Box::new(M0004AppMinutes), Box::new(M0005RequestLogs), Box::new(M0006AppUsage), Box::new(M0007AssetBundles), Box::new(M0008LibBundles), Box::new(M0009NodePause), Box::new(M0010NodeMain), Box::new(M0011Settings), Box::new(M0012AppLabels), Box::new(M0013FirstTokens), Box::new(M0014Makers), Box::new(M0015ReportOnce), Box::new(M0016AppOutput), Box::new(M0017UnusedFiles)]
+        vec![Box::new(M0001Accounts), Box::new(M0002Secrets), Box::new(M0003BrowserLogin), Box::new(M0004AppMinutes), Box::new(M0005RequestLogs), Box::new(M0006AppUsage), Box::new(M0007AssetBundles), Box::new(M0008LibBundles), Box::new(M0009NodePause), Box::new(M0010NodeMain), Box::new(M0011Settings), Box::new(M0012AppLabels), Box::new(M0013FirstTokens), Box::new(M0014Makers), Box::new(M0015ReportOnce), Box::new(M0016AppOutput), Box::new(M0017UnusedFiles), Box::new(M0018AppDomains)]
     }
 }
 
@@ -692,5 +692,42 @@ impl MigrationTrait for M0017UnusedFiles {
 
     async fn down(&self, m: &SchemaManager) -> Result<(), DbErr> {
         m.drop_table(Table::drop().table("unused_files").to_owned()).await
+    }
+}
+
+/// Apps' own domains.
+pub struct M0018AppDomains;
+
+impl MigrationName for M0018AppDomains {
+    fn name(&self) -> &str {
+        "m0018_app_domains"
+    }
+}
+
+#[async_trait::async_trait]
+impl MigrationTrait for M0018AppDomains {
+    async fn up(&self, m: &SchemaManager) -> Result<(), DbErr> {
+        m.create_table(
+            Table::create()
+                .table("app_domains")
+                .col(big_pk_auto("id"))
+                .col(big_integer("app_id"))
+                .col(string("domain"))
+                .col(string("code"))
+                .col(boolean("checked").default(false))
+                .col(boolean("main").default(false))
+                .col(timestamp_with_time_zone("created_at"))
+                .foreign_key(&mut fk("app_domains", "app_id", "apps"))
+                .to_owned(),
+        )
+        .await?;
+        m.create_index(Index::create().name("app_domains_app").table("app_domains").col("app_id").col("domain").unique().to_owned()).await?;
+        // Several apps may ask for a domain, one can have it.
+        let once = "CREATE UNIQUE INDEX app_domains_once ON app_domains (domain) WHERE checked = 1";
+        m.get_connection().execute_unprepared(once).await.map(|_| ())
+    }
+
+    async fn down(&self, m: &SchemaManager) -> Result<(), DbErr> {
+        m.drop_table(Table::drop().table("app_domains").to_owned()).await
     }
 }
