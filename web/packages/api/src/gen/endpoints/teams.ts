@@ -31,12 +31,14 @@ import type {
 import {
   InvitationDto,
   MemberDto,
-  TeamDto
+  TeamDto,
+  TeamOverview
 } from '../model';
 import type {
   AddMember,
   CreateTeam,
-  ErrorBody
+  ErrorBody,
+  RenameTeam
 } from '../model';
 
 import * as zod from 'zod';
@@ -84,6 +86,162 @@ const withQueryKey = <T extends object, K>(query: T, queryKey: K): T & { queryKe
   }
   return result;
 };
+
+export const getListAllTeamsUrl = () => {
+
+
+
+
+  return `/v1/all-teams`
+}
+
+/**
+ * @summary Every team on the server with its apps (admins only).
+ */
+export const listAllTeams = async ( options?: Parameters<typeof apiFetch>[1]): Promise<TeamOverview[]> => {
+
+  return apiFetch<TeamOverview[]>(getListAllTeamsUrl(),
+  {
+    ...options,
+    method: 'GET'
+
+    ,
+    schema: zod.array(TeamOverview)
+  }
+);}
+
+
+
+
+
+export const getListAllTeamsQueryKey = () => {
+    return [
+    `/v1/all-teams`
+    ] as const;
+    }
+
+
+export const getListAllTeamsQueryOptions = <TData = Awaited<ReturnType<typeof listAllTeams>>, TError = ErrorType<ErrorBody>>( options?: { query?:Partial<UseQueryOptions<Awaited<ReturnType<typeof listAllTeams>>, TError, TData>>, request?: SecondParameter<typeof apiFetch>}
+) => {
+
+const {query: queryOptions, request: requestOptions} = options ?? {};
+
+  const queryKey =  queryOptions?.queryKey ?? getListAllTeamsQueryKey();
+
+
+
+    const queryFn: QueryFunction<Awaited<ReturnType<typeof listAllTeams>>> = ({ signal }) => listAllTeams({ signal, ...requestOptions });
+
+
+
+
+
+   return  { queryKey, queryFn, ...queryOptions} as UseQueryOptions<Awaited<ReturnType<typeof listAllTeams>>, TError, TData> & { queryKey: DataTag<QueryKey, TData, TError> }
+}
+
+export type ListAllTeamsQueryResult = NonNullable<Awaited<ReturnType<typeof listAllTeams>>>
+export type ListAllTeamsQueryError = ErrorType<ErrorBody>
+
+
+/** @summary Every team on the server with its apps (admins only). */
+export function useListAllTeams<TData = Awaited<ReturnType<typeof listAllTeams>>, TError = ErrorType<ErrorBody>>(
+  options: { query:Partial<UseQueryOptions<Awaited<ReturnType<typeof listAllTeams>>, TError, TData>> & Pick<
+        DefinedInitialDataOptions<
+          Awaited<ReturnType<typeof listAllTeams>>,
+          TError,
+          Awaited<ReturnType<typeof listAllTeams>>
+        > , 'initialData'
+      >, request?: SecondParameter<typeof apiFetch>}
+ , queryClient?: QueryClient
+  ):  DefinedUseQueryResult<TData, TError> & { queryKey: DataTag<QueryKey, TData, TError> }
+/** @summary Every team on the server with its apps (admins only). */
+export function useListAllTeams<TData = Awaited<ReturnType<typeof listAllTeams>>, TError = ErrorType<ErrorBody>>(
+  options?: { query?:Partial<UseQueryOptions<Awaited<ReturnType<typeof listAllTeams>>, TError, TData>> & Pick<
+        UndefinedInitialDataOptions<
+          Awaited<ReturnType<typeof listAllTeams>>,
+          TError,
+          Awaited<ReturnType<typeof listAllTeams>>
+        > , 'initialData'
+      >, request?: SecondParameter<typeof apiFetch>}
+ , queryClient?: QueryClient
+  ):  UseQueryResult<TData, TError> & { queryKey: DataTag<QueryKey, TData, TError> }
+/** @summary Every team on the server with its apps (admins only). */
+export function useListAllTeams<TData = Awaited<ReturnType<typeof listAllTeams>>, TError = ErrorType<ErrorBody>>(
+  options?: { query?:Partial<UseQueryOptions<Awaited<ReturnType<typeof listAllTeams>>, TError, TData>>, request?: SecondParameter<typeof apiFetch>}
+ , queryClient?: QueryClient
+  ):  UseQueryResult<TData, TError> & { queryKey: DataTag<QueryKey, TData, TError> }
+/** @summary Every team on the server with its apps (admins only). */
+export function useListAllTeams<TData = Awaited<ReturnType<typeof listAllTeams>>, TError = ErrorType<ErrorBody>>(
+  options?: { query?:Partial<UseQueryOptions<Awaited<ReturnType<typeof listAllTeams>>, TError, TData>>, request?: SecondParameter<typeof apiFetch>}
+ , queryClient?: QueryClient
+ ):  UseQueryResult<TData, TError> & { queryKey: DataTag<QueryKey, TData, TError> } {
+
+  const queryOptions = getListAllTeamsQueryOptions(options)
+
+  const query = useQuery(queryOptions, queryClient) as  UseQueryResult<TData, TError> & { queryKey: DataTag<QueryKey, TData, TError> };
+
+  return withQueryKey(query, queryOptions.queryKey);
+}
+
+
+
+
+
+
+export const getListAllTeamsSuspenseQueryOptions = <TData = Awaited<ReturnType<typeof listAllTeams>>, TError = ErrorType<ErrorBody>>( options?: { query?:Partial<UseSuspenseQueryOptions<Awaited<ReturnType<typeof listAllTeams>>, TError, TData>>, request?: SecondParameter<typeof apiFetch>}
+) => {
+
+const {query: queryOptions, request: requestOptions} = options ?? {};
+
+  const queryKey =  queryOptions?.queryKey ?? getListAllTeamsQueryKey();
+
+
+
+    const queryFn: QueryFunction<Awaited<ReturnType<typeof listAllTeams>>> = ({ signal }) => listAllTeams({ signal, ...requestOptions });
+
+
+
+
+
+   return  queryOptionsBuilder({ queryKey, ...queryOptions, queryFn: queryOptions?.queryFn ?? queryFn}) as UseSuspenseQueryOptions<Awaited<ReturnType<typeof listAllTeams>>, TError, TData> & { queryKey: DataTag<QueryKey, TData, TError> } & { throwOnError?: ((this: never, error: TError) => boolean) & { readonly __inferenceOnly: never } }
+}
+
+export type ListAllTeamsSuspenseQueryResult = NonNullable<Awaited<ReturnType<typeof listAllTeams>>>
+export type ListAllTeamsSuspenseQueryError = ErrorType<ErrorBody>
+
+
+/** @summary Every team on the server with its apps (admins only). */
+export function useListAllTeamsSuspense<TData = Awaited<ReturnType<typeof listAllTeams>>, TError = ErrorType<ErrorBody>>(
+  options: { query:Partial<UseSuspenseQueryOptions<Awaited<ReturnType<typeof listAllTeams>>, TError, TData>>, request?: SecondParameter<typeof apiFetch>}
+ , queryClient?: QueryClient
+  ):  UseSuspenseQueryResult<TData, TError> & { queryKey: DataTag<QueryKey, TData, TError> }
+/** @summary Every team on the server with its apps (admins only). */
+export function useListAllTeamsSuspense<TData = Awaited<ReturnType<typeof listAllTeams>>, TError = ErrorType<ErrorBody>>(
+  options?: { query?:Partial<UseSuspenseQueryOptions<Awaited<ReturnType<typeof listAllTeams>>, TError, TData>>, request?: SecondParameter<typeof apiFetch>}
+ , queryClient?: QueryClient
+  ):  UseSuspenseQueryResult<TData, TError> & { queryKey: DataTag<QueryKey, TData, TError> }
+/** @summary Every team on the server with its apps (admins only). */
+export function useListAllTeamsSuspense<TData = Awaited<ReturnType<typeof listAllTeams>>, TError = ErrorType<ErrorBody>>(
+  options?: { query?:Partial<UseSuspenseQueryOptions<Awaited<ReturnType<typeof listAllTeams>>, TError, TData>>, request?: SecondParameter<typeof apiFetch>}
+ , queryClient?: QueryClient
+  ):  UseSuspenseQueryResult<TData, TError> & { queryKey: DataTag<QueryKey, TData, TError> }
+/** @summary Every team on the server with its apps (admins only). */
+export function useListAllTeamsSuspense<TData = Awaited<ReturnType<typeof listAllTeams>>, TError = ErrorType<ErrorBody>>(
+  options?: { query?:Partial<UseSuspenseQueryOptions<Awaited<ReturnType<typeof listAllTeams>>, TError, TData>>, request?: SecondParameter<typeof apiFetch>}
+ , queryClient?: QueryClient
+ ):  UseSuspenseQueryResult<TData, TError> & { queryKey: DataTag<QueryKey, TData, TError> } {
+
+  const queryOptions = getListAllTeamsSuspenseQueryOptions(options)
+
+  const query = useSuspenseQuery(queryOptions, queryClient) as  UseSuspenseQueryResult<TData, TError> & { queryKey: DataTag<QueryKey, TData, TError> };
+
+  return withQueryKey(query, queryOptions.queryKey);
+}
+
+
+
+
+
 
 export const getListInvitationsUrl = () => {
 
@@ -611,6 +769,150 @@ export const useCreateTeam = <TError = ErrorType<ErrorBody>,
         TContext
       > => {
       return useMutation(getCreateTeamMutationOptions(options), queryClient);
+    }
+    export const getDeleteTeamUrl = (team: string,) => {
+
+
+
+
+  return `/v1/teams/${team}`
+}
+
+/**
+ * @summary Delete a team without apps (owners only). Tokens for it stop working.
+ */
+export const deleteTeam = async (team: string, options?: Parameters<typeof apiFetch>[1]): Promise<void> => {
+
+  return apiFetch<void>(getDeleteTeamUrl(team),
+  {
+    ...options,
+    method: 'DELETE'
+
+
+  }
+);}
+
+
+
+
+
+export const getDeleteTeamMutationKey = () => ['deleteTeam'] as const;
+
+export const getDeleteTeamMutationOptions = <TError = ErrorType<ErrorBody>,
+    TContext = unknown>(options?: { mutation?:UseMutationOptions<Awaited<ReturnType<typeof deleteTeam>>, TError,DeleteTeamMutationVariables, TContext>, request?: SecondParameter<typeof apiFetch>}
+): UseMutationOptions<Awaited<ReturnType<typeof deleteTeam>>, TError,DeleteTeamMutationVariables, TContext> => {
+
+const mutationKey = getDeleteTeamMutationKey();
+const {mutation: mutationOptions, request: requestOptions} = options ?
+      options.mutation && 'mutationKey' in options.mutation && options.mutation.mutationKey ?
+      options
+      : {...options, mutation: {...options.mutation, mutationKey}}
+      : {mutation: { mutationKey, }, request: undefined};
+
+
+
+
+      const mutationFn: MutationFunction<Awaited<ReturnType<typeof deleteTeam>>, DeleteTeamMutationVariables> = (props) => {
+          const {team} = props ?? {};
+
+          return  deleteTeam(team,requestOptions)
+        }
+
+
+
+
+
+
+  return  { mutationFn, ...mutationOptions }}
+
+    export type DeleteTeamMutationResult = NonNullable<Awaited<ReturnType<typeof deleteTeam>>>
+
+    export type DeleteTeamMutationError = ErrorType<ErrorBody>
+    export type DeleteTeamMutationVariables = {team: string}
+
+    /** @summary Delete a team without apps (owners only). Tokens for it stop working. */
+export const useDeleteTeam = <TError = ErrorType<ErrorBody>,
+    TContext = unknown>(options?: { mutation?:UseMutationOptions<Awaited<ReturnType<typeof deleteTeam>>, TError,DeleteTeamMutationVariables, TContext>, request?: SecondParameter<typeof apiFetch>}
+ , queryClient?: QueryClient): UseMutationResult<
+        Awaited<ReturnType<typeof deleteTeam>>,
+        TError,
+        DeleteTeamMutationVariables,
+        TContext
+      > => {
+      return useMutation(getDeleteTeamMutationOptions(options), queryClient);
+    }
+    export const getRenameTeamUrl = (team: string,) => {
+
+
+
+
+  return `/v1/teams/${team}`
+}
+
+/**
+ * @summary Rename a team (owners only). Its apps keep their addresses.
+ */
+export const renameTeam = async (team: string,
+    renameTeamBody: RenameTeam, options?: Parameters<typeof apiFetch>[1]): Promise<TeamDto> => {
+
+  return apiFetch<TeamDto>(getRenameTeamUrl(team),
+  {
+    ...options,
+    method: 'PATCH',
+    headers: getHeaders({ 'Content-Type': 'application/json' }, options?.headers),
+    body: JSON.stringify(renameTeamBody),
+    schema: TeamDto
+  }
+);}
+
+
+
+
+
+export const getRenameTeamMutationKey = () => ['renameTeam'] as const;
+
+export const getRenameTeamMutationOptions = <TError = ErrorType<ErrorBody>,
+    TContext = unknown>(options?: { mutation?:UseMutationOptions<Awaited<ReturnType<typeof renameTeam>>, TError,RenameTeamMutationVariables, TContext>, request?: SecondParameter<typeof apiFetch>}
+): UseMutationOptions<Awaited<ReturnType<typeof renameTeam>>, TError,RenameTeamMutationVariables, TContext> => {
+
+const mutationKey = getRenameTeamMutationKey();
+const {mutation: mutationOptions, request: requestOptions} = options ?
+      options.mutation && 'mutationKey' in options.mutation && options.mutation.mutationKey ?
+      options
+      : {...options, mutation: {...options.mutation, mutationKey}}
+      : {mutation: { mutationKey, }, request: undefined};
+
+
+
+
+      const mutationFn: MutationFunction<Awaited<ReturnType<typeof renameTeam>>, RenameTeamMutationVariables> = (props) => {
+          const {team,data} = props ?? {};
+
+          return  renameTeam(team,data,requestOptions)
+        }
+
+
+
+
+
+
+  return  { mutationFn, ...mutationOptions }}
+
+    export type RenameTeamMutationResult = NonNullable<Awaited<ReturnType<typeof renameTeam>>>
+    export type RenameTeamMutationBody = RenameTeam
+    export type RenameTeamMutationError = ErrorType<ErrorBody>
+    export type RenameTeamMutationVariables = {team: string;data: RenameTeam}
+
+    /** @summary Rename a team (owners only). Its apps keep their addresses. */
+export const useRenameTeam = <TError = ErrorType<ErrorBody>,
+    TContext = unknown>(options?: { mutation?:UseMutationOptions<Awaited<ReturnType<typeof renameTeam>>, TError,RenameTeamMutationVariables, TContext>, request?: SecondParameter<typeof apiFetch>}
+ , queryClient?: QueryClient): UseMutationResult<
+        Awaited<ReturnType<typeof renameTeam>>,
+        TError,
+        RenameTeamMutationVariables,
+        TContext
+      > => {
+      return useMutation(getRenameTeamMutationOptions(options), queryClient);
     }
     export const getListMembersUrl = (team: string,) => {
 

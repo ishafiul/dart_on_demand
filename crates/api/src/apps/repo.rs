@@ -1,6 +1,6 @@
 use chrono::Utc;
 use sea_orm::sea_query::OnConflict;
-use sea_orm::{ActiveModelTrait, ColumnTrait, ConnectionTrait, DbErr, EntityTrait, QueryFilter, QueryOrder, Set};
+use sea_orm::{ActiveModelTrait, ColumnTrait, ConnectionTrait, DbErr, EntityTrait, QueryFilter, QueryOrder, Set, Unchanged};
 
 use crate::entity::{app, asset_bundle, build, lib_bundle};
 
@@ -29,6 +29,12 @@ pub async fn insert<C: ConnectionTrait>(db: &C, name: &str, label: &str, team_id
 
 pub async fn delete<C: ConnectionTrait>(db: &C, id: i64) -> Result<(), DbErr> {
     app::Entity::delete_by_id(id).exec(db).await.map(|_| ())
+}
+
+/// Its new team, and what that calls it.
+pub async fn change<C: ConnectionTrait>(db: &C, id: i64, label: &str, team_id: i64) -> Result<(), DbErr> {
+    let a = app::ActiveModel { id: Unchanged(id), label: Set(label.to_string()), team_id: Set(team_id), ..Default::default() };
+    a.update(db).await.map(|_| ())
 }
 
 /// The apps of these teams, by name.

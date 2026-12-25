@@ -51,6 +51,45 @@
         }
       }
     },
+    "/v1/all-teams": {
+      "get": {
+        "tags": [
+          "teams"
+        ],
+        "summary": "Every team on the server with its apps (admins only).",
+        "operationId": "list_all_teams",
+        "responses": {
+          "200": {
+            "description": "OK",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "array",
+                  "items": {
+                    "$ref": "#/components/schemas/TeamOverview"
+                  }
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Not an admin",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "token": []
+          }
+        ]
+      }
+    },
     "/v1/apps": {
       "get": {
         "tags": [
@@ -176,6 +215,90 @@
           },
           "409": {
             "description": "The app is live",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "token": []
+          }
+        ]
+      },
+      "patch": {
+        "tags": [
+          "apps"
+        ],
+        "summary": "Rename an app, or move it to another of your teams (owners of its team\nonly). Its id, address, versions, secrets and data stay.",
+        "operationId": "change_app",
+        "parameters": [
+          {
+            "name": "name",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/ChangeApp"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "description": "OK",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/AppDto"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "The request is invalid",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Not an owner of the team",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "Not found",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "The team has an app of that name, or no room for this one",
             "content": {
               "application/json": {
                 "schema": {
@@ -4071,6 +4194,149 @@
         ]
       }
     },
+    "/v1/teams/{team}": {
+      "delete": {
+        "tags": [
+          "teams"
+        ],
+        "summary": "Delete a team without apps (owners only). Tokens for it stop working.",
+        "operationId": "delete_team",
+        "parameters": [
+          {
+            "name": "team",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "204": {
+            "description": "Done, no content"
+          },
+          "403": {
+            "description": "Not allowed",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "Not found",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "It still has apps",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "token": []
+          }
+        ]
+      },
+      "patch": {
+        "tags": [
+          "teams"
+        ],
+        "summary": "Rename a team (owners only). Its apps keep their addresses.",
+        "operationId": "rename_team",
+        "parameters": [
+          {
+            "name": "team",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/RenameTeam"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "description": "OK",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/TeamDto"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "The request is invalid",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Not allowed",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "Not found",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "The name is taken",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "token": []
+          }
+        ]
+      }
+    },
     "/v1/teams/{team}/assets/{sha256}": {
       "get": {
         "tags": [
@@ -6271,6 +6537,26 @@
           }
         }
       },
+      "ChangeApp": {
+        "type": "object",
+        "description": "What to change; what's left out stays.",
+        "properties": {
+          "label": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "What its team calls it. Its id and address stay."
+          },
+          "team": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "The team it goes to, with its versions, secrets, domains and data."
+          }
+        }
+      },
       "ChangeEmail": {
         "type": "object",
         "description": "`POST /v1/me/email`: your new address.",
@@ -8363,6 +8649,18 @@
           }
         }
       },
+      "RenameTeam": {
+        "type": "object",
+        "required": [
+          "name"
+        ],
+        "properties": {
+          "name": {
+            "type": "string",
+            "description": "Letters, digits, - and _."
+          }
+        }
+      },
       "ReplaceToken": {
         "type": "object",
         "description": "`POST /v1/nodes/{name}/token`.",
@@ -9050,6 +9348,31 @@
           }
         }
       },
+      "TeamApp": {
+        "type": "object",
+        "required": [
+          "name",
+          "label"
+        ],
+        "properties": {
+          "label": {
+            "type": "string",
+            "description": "What the team calls it: `shop`."
+          },
+          "live_since": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "format": "date-time",
+            "description": "When what's serving now was deployed; none if it's offline."
+          },
+          "name": {
+            "type": "string",
+            "description": "Its id: `shop-k3f9x2`."
+          }
+        }
+      },
       "TeamDto": {
         "type": "object",
         "required": [
@@ -9063,6 +9386,44 @@
           "role": {
             "$ref": "#/components/schemas/Role",
             "description": "Your role in it."
+          }
+        }
+      },
+      "TeamOverview": {
+        "type": "object",
+        "description": "A team as admins see it, whether they're in it or not.",
+        "required": [
+          "name",
+          "created_at",
+          "owners",
+          "members",
+          "apps"
+        ],
+        "properties": {
+          "apps": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/TeamApp"
+            }
+          },
+          "created_at": {
+            "type": "string",
+            "format": "date-time"
+          },
+          "members": {
+            "type": "integer",
+            "format": "int64",
+            "description": "How many people are in it, owners too.",
+            "minimum": 0
+          },
+          "name": {
+            "type": "string"
+          },
+          "owners": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            }
           }
         }
       },

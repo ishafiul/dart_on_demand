@@ -45,6 +45,7 @@ import type {
   AppLogHistoryParams,
   AppOutputParams,
   AppStatsParams,
+  ChangeApp,
   DeployRequest,
   ErrorBody,
   RollbackRequest,
@@ -472,6 +473,83 @@ export const useDeleteApp = <TError = ErrorType<ErrorBody>,
         TContext
       > => {
       return useMutation(getDeleteAppMutationOptions(options), queryClient);
+    }
+    export const getChangeAppUrl = (name: string,) => {
+
+
+
+
+  return `/v1/apps/${name}`
+}
+
+/**
+ * @summary Rename an app, or move it to another of your teams (owners of its team
+only). Its id, address, versions, secrets and data stay.
+ */
+export const changeApp = async (name: string,
+    changeAppBody: ChangeApp, options?: Parameters<typeof apiFetch>[1]): Promise<AppDto> => {
+
+  return apiFetch<AppDto>(getChangeAppUrl(name),
+  {
+    ...options,
+    method: 'PATCH',
+    headers: getHeaders({ 'Content-Type': 'application/json' }, options?.headers),
+    body: JSON.stringify(changeAppBody),
+    schema: AppDto
+  }
+);}
+
+
+
+
+
+export const getChangeAppMutationKey = () => ['changeApp'] as const;
+
+export const getChangeAppMutationOptions = <TError = ErrorType<ErrorBody>,
+    TContext = unknown>(options?: { mutation?:UseMutationOptions<Awaited<ReturnType<typeof changeApp>>, TError,ChangeAppMutationVariables, TContext>, request?: SecondParameter<typeof apiFetch>}
+): UseMutationOptions<Awaited<ReturnType<typeof changeApp>>, TError,ChangeAppMutationVariables, TContext> => {
+
+const mutationKey = getChangeAppMutationKey();
+const {mutation: mutationOptions, request: requestOptions} = options ?
+      options.mutation && 'mutationKey' in options.mutation && options.mutation.mutationKey ?
+      options
+      : {...options, mutation: {...options.mutation, mutationKey}}
+      : {mutation: { mutationKey, }, request: undefined};
+
+
+
+
+      const mutationFn: MutationFunction<Awaited<ReturnType<typeof changeApp>>, ChangeAppMutationVariables> = (props) => {
+          const {name,data} = props ?? {};
+
+          return  changeApp(name,data,requestOptions)
+        }
+
+
+
+
+
+
+  return  { mutationFn, ...mutationOptions }}
+
+    export type ChangeAppMutationResult = NonNullable<Awaited<ReturnType<typeof changeApp>>>
+    export type ChangeAppMutationBody = ChangeApp
+    export type ChangeAppMutationError = ErrorType<ErrorBody>
+    export type ChangeAppMutationVariables = {name: string;data: ChangeApp}
+
+    /**
+ * @summary Rename an app, or move it to another of your teams (owners of its team
+only). Its id, address, versions, secrets and data stay.
+ */
+export const useChangeApp = <TError = ErrorType<ErrorBody>,
+    TContext = unknown>(options?: { mutation?:UseMutationOptions<Awaited<ReturnType<typeof changeApp>>, TError,ChangeAppMutationVariables, TContext>, request?: SecondParameter<typeof apiFetch>}
+ , queryClient?: QueryClient): UseMutationResult<
+        Awaited<ReturnType<typeof changeApp>>,
+        TError,
+        ChangeAppMutationVariables,
+        TContext
+      > => {
+      return useMutation(getChangeAppMutationOptions(options), queryClient);
     }
     export const getEraseDataUrl = (name: string,) => {
 

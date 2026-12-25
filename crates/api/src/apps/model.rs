@@ -180,6 +180,17 @@ pub struct DeployRequest {
     pub libs: Option<String>,
 }
 
+/// What to change; what's left out stays.
+#[derive(Deserialize, ToSchema)]
+pub struct ChangeApp {
+    /// What its team calls it. Its id and address stay.
+    #[serde(default)]
+    pub label: Option<String>,
+    /// The team it goes to, with its versions, secrets, domains and data.
+    #[serde(default)]
+    pub team: Option<String>,
+}
+
 #[derive(Serialize, ToSchema)]
 pub struct DeployResult {
     /// The app's id: `shop-k3f9x2`.

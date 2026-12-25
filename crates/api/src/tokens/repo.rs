@@ -79,6 +79,13 @@ pub async fn delete<C: ConnectionTrait>(db: &C, user_id: i64, id: i64) -> Result
     Ok(r.rows_affected)
 }
 
+/// Tokens for one app follow it to its new team; those of people who aren't
+/// in that team reach nothing there.
+pub async fn move_app<C: ConnectionTrait>(db: &C, app: &str, team_id: i64) -> Result<(), DbErr> {
+    let theirs = token::Entity::update_many().filter(token::Column::App.eq(app));
+    theirs.col_expr(token::Column::TeamId, team_id.into()).exec(db).await.map(|_| ())
+}
+
 /// Deletes the tokens for one app, which is gone.
 pub async fn delete_for_app<C: ConnectionTrait>(db: &C, app: &str) -> Result<(), DbErr> {
     token::Entity::delete_many().filter(token::Column::App.eq(app)).exec(db).await.map(|_| ())
