@@ -122,8 +122,15 @@ pub fn may_have_reached(e: &ureq::Error) -> bool {
 /// `objects`, durable objects (`/do/...`).
 pub async fn serve(listener: TcpListener, kv: Arc<Kv>, objects: Option<Arc<crate::objects::Objects>>, token: String) {
     let token = Arc::new(format!("Bearer {token}"));
+    let mut errors = nodelog::AcceptErrors::default();
     loop {
-        let Ok((stream, _)) = listener.accept().await else { continue };
+        let (stream, _) = match listener.accept().await {
+            Ok(c) => c,
+            Err(e) => {
+                tokio::time::sleep(errors.pause("the port for other nodes", &e)).await;
+                continue;
+            }
+        };
         let (kv, objects, token) = (kv.clone(), objects.clone(), token.clone());
         tokio::spawn(async move {
             let svc = service_fn(move |req: hyper::Request<hyper::body::Incoming>| {
