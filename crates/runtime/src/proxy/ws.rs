@@ -116,6 +116,7 @@ pub async fn handle(node: &Arc<Node>, ctx: &ConnCtx, mut req: Request<Incoming>,
         return Ok((name, Response::from_parts(parts, Full::new(body))));
     };
     let get = |n: &str| resp.headers().get(n).and_then(|v| v.to_str().ok()).map(str::to_string);
+    let app_protocol = get("sec-websocket-protocol");
     let (obj_name, obj_id) = (get("x-dod-websocket-name"), get("x-dod-websocket-id"));
     drop(resp);
     // The app is done with it: it may sleep while the socket stays open.
@@ -132,6 +133,7 @@ pub async fn handle(node: &Arc<Node>, ctx: &ConnCtx, mut req: Request<Incoming>,
         (None, Some(id)) if valid_id(&id) => Target { binding, id, name: None },
         _ => return Err((name, text(StatusCode::INTERNAL_SERVER_ERROR, "x-dod-websocket needs x-dod-websocket-name or -id\n"))),
     };
+    let offered = offered(&headers);
     let objects = node.supervisor.platform.objects.clone();
     let ask = ObjReq {
         method: "GET".into(),
@@ -148,6 +150,9 @@ pub async fn handle(node: &Arc<Node>, ctx: &ConnCtx, mut req: Request<Incoming>,
     };
     let owner = r.header("x-dod-ws-node").unwrap_or_default().to_string();
     let addr = r.header("x-dod-ws-addr").map(str::to_string);
+    // The object's pick, else the app's.
+    let picks = [r.header("x-dod-ws-protocol"), app_protocol.as_deref()];
+    let protocol = picks.into_iter().flatten().find(|p| offered.iter().any(|o| o == p)).map(str::to_string);
     let here = owner == node.supervisor.platform.kv.node();
     let label = name.clone();
     tokio::spawn(async move {
@@ -162,14 +167,23 @@ pub async fn handle(node: &Arc<Node>, ctx: &ConnCtx, mut req: Request<Incoming>,
         }
     });
     let accept = derive_accept_key(&key);
-    let out = Response::builder()
+    let mut out = Response::builder()
         .status(StatusCode::SWITCHING_PROTOCOLS)
         .header("connection", "upgrade")
         .header("upgrade", "websocket")
-        .header("sec-websocket-accept", accept)
-        .body(Full::new(Bytes::new()))
-        .unwrap();
-    Ok((name, out))
+        .header("sec-websocket-accept", accept);
+    // Browsers close a socket whose answer names none of those they offered.
+    if let Some(p) = protocol {
+        out = out.header("sec-websocket-protocol", p);
+    }
+    Ok((name, out.body(Full::new(Bytes::new())).unwrap()))
+}
+
+/// The subprotocols the client offered (`Sec-WebSocket-Protocol`, which may
+/// come more than once).
+fn offered(headers: &[(String, String)]) -> Vec<String> {
+    let all = headers.iter().filter(|(k, _)| k == "sec-websocket-protocol");
+    all.flat_map(|(_, v)| v.split(',')).map(|p| p.trim().to_string()).filter(|p| !p.is_empty()).collect()
 }
 
 /// Sends the handshake to the app on a connection of its own (it may become

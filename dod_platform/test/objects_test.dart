@@ -110,6 +110,26 @@ class Reminder extends DurableObject {
   }
 }
 
+/// Accepts a made-up WebSocket: only a node can open one.
+class Protocols extends DurableObject {
+  Protocols(super.state);
+
+  @override
+  ObjectResponse fetch(ObjectRequest request) {
+    final ws = ObjectRequest('GET', Uri.parse('/'),
+        headers: {'sec-websocket-protocol': 'chat.v2, chat.v1'}, isWebSocket: true);
+    final picked = state.acceptWebSocket(ws, protocol: ws.webSocketProtocols.first).headers['x-dod-ws-protocol'];
+    String other;
+    try {
+      state.acceptWebSocket(ws, protocol: 'chat.v3');
+      other = 'accepted';
+    } on ArgumentError {
+      other = 'refused';
+    }
+    return ObjectResponse('${ws.webSocketProtocols.first} $picked $other');
+  }
+}
+
 void alarmTests() {
   test('alarms fire once, then clear', () async {
     DurableObjects.register('REMINDERS', Reminder.new);
@@ -124,5 +144,12 @@ void alarmTests() {
     expect(ns.getByName('a b').webSocketHandoff(), {'x-dod-websocket': 'ROOMS', 'x-dod-websocket-name': 'a%20b'});
     final id = ns.newUniqueId();
     expect(ns.get(id).webSocketHandoff(), {'x-dod-websocket': 'ROOMS', 'x-dod-websocket-id': id});
+    expect(ns.get(id).webSocketHandoff(protocol: 'chat.v2')['sec-websocket-protocol'], 'chat.v2');
+  });
+
+  test('an object picks one of the offered subprotocols', () async {
+    DurableObjects.register('PROTOCOLS', Protocols.new);
+    final stub = DurableObjectNamespace('PROTOCOLS').getByName('p');
+    expect((await stub.fetch('/')).text, 'chat.v2 chat.v2 refused');
   });
 }
