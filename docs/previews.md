@@ -14,6 +14,8 @@ dod preview promote pr-12             # make that version live for the app, with
 dod preview delete pr-12              # delete it now
 ```
 
+In the console, an app's **Previews** tab lists them, makes one live, deletes one, and holds the variables they get.
+
 The app must be deployed once before it can have previews. A folder goes before the option: `dod deploy ./site --preview`.
 
 ## Which data it uses

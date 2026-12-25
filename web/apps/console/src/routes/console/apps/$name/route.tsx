@@ -6,6 +6,7 @@ import { ExternalLink } from "lucide-react"
 
 import { ApiErrorAlert } from "@/components/api-error"
 import { AppState } from "@/components/console/app-state"
+import { PreviewNotice } from "@/components/console/previews"
 
 export const Route = createFileRoute("/console/apps/$name")({
   head: ({ params }) => ({
@@ -45,6 +46,9 @@ function AppLayout() {
           )}
         </div>
       </div>
+      {app.data.preview && (
+        <PreviewNotice of={app.data.preview} live={Boolean(app.data.live)} />
+      )}
       <nav className="flex gap-1 overflow-x-auto border-b">
         {(
           [
@@ -52,9 +56,10 @@ function AppLayout() {
             { to: "/console/apps/$name/analytics", label: "Analytics", exact: false },
             { to: "/console/apps/$name/logs", label: "Logs", exact: false },
             { to: "/console/apps/$name/resources", label: "Resources", exact: false },
+            { to: "/console/apps/$name/previews", label: "Previews", exact: false },
             { to: "/console/apps/$name/settings", label: "Settings", exact: false },
           ] as const
-        ).map((t) => (
+        ).filter((t) => t.label !== "Previews" || !app.data.preview).map((t) => (
           <Link
             key={t.to}
             to={t.to}
