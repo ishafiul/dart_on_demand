@@ -20,6 +20,7 @@ struct Api {
     router: Router,
     bucket: Bucket,
     tokens: api::tokens::TokenService,
+    apps: api::apps::AppService,
     _dir: tempfile::TempDir,
 }
 
@@ -37,7 +38,7 @@ async fn setup(max_build: u64) -> (Api, String) {
     let master = api::secrets::crypto::MasterKey::from_hex(&"5e".repeat(32)).unwrap();
     let state = AppState::new(db, bucket.clone(), master, dir.path().to_path_buf(), max_build, "http://deploy.test", store::url::AppUrls::parse("https://{app}.apps.test").ok());
     let admin = first_admin(&state).await;
-    (Api { tokens: state.tokens.clone(), router: api::app::router(state), bucket, _dir: dir }, admin)
+    (Api { tokens: state.tokens.clone(), apps: state.apps.clone(), router: api::app::router(state), bucket, _dir: dir }, admin)
 }
 
 impl Api {
@@ -974,6 +975,89 @@ async fn data_outlives_going_offline_until_it_is_deleted() {
 }
 
 #[tokio::test]
+async fn an_app_is_deleted_for_good_by_an_owner() {
+    let (api, admin) = setup(1 << 20).await;
+    let bob = api.user(&admin, "bob@example.com").await;
+    let ann = api.user(&admin, "ann@example.com").await;
+    api.send(Method::POST, "/v1/teams/bob/members", &admin, json!({ "email": "ann@example.com" })).await;
+    let (data, sha) = snapshot("gone");
+    api.upload("bob", &bob, &sha, &data).await;
+    let (_, d) = api.send(Method::POST, "/v1/apps/shop/deploys", &bob, json!({ "build": sha })).await;
+    let shop = app_id(&d);
+    let (s, e) = api.send(Method::PATCH, &format!("/v1/apps/{shop}/env"), &bob, json!({ "set": { "KEY": "v" } })).await;
+    assert!(s.is_success(), "{e}");
+    let path = format!("/v1/apps/{shop}");
+    // Given a live app, then nobody can delete it
+    assert_eq!(api.send(Method::DELETE, &path, &bob, json!({})).await.0, StatusCode::CONFLICT);
+    // When it's offline, then an owner can, and a member can't
+    api.send(Method::DELETE, &format!("{path}/live"), &bob, json!({})).await;
+    let (s, e) = api.send(Method::DELETE, &path, &ann, json!({})).await;
+    assert_eq!(s, StatusCode::FORBIDDEN, "{e}");
+    let (s, e) = api.send(Method::DELETE, &path, &bob, json!({})).await;
+    assert_eq!(s, StatusCode::NO_CONTENT, "{e}");
+    // Then nothing of it is left, and nodes delete their copies
+    assert_eq!(api.get(&path, &bob).await.0, StatusCode::NOT_FOUND);
+    assert_eq!(api.get("/v1/apps", &bob).await.1, json!([]));
+    assert!(api.bucket.versions(&shop).unwrap().is_empty());
+    assert!(api.bucket.store.children(&format!("apps/{shop}/env/")).unwrap().is_empty());
+    assert!(api.bucket.erased(&shop).unwrap());
+    // And its name makes a new app
+    let (s, d) = api.send(Method::POST, "/v1/apps/shop/deploys", &bob, json!({ "build": sha })).await;
+    assert_eq!((s, d["created"].clone()), (StatusCode::CREATED, json!(true)), "{d}");
+    assert_ne!(app_id(&d), shop);
+}
+
+#[tokio::test]
+async fn old_versions_and_files_nobody_uses_go() {
+    let (api, admin) = setup(1 << 20).await;
+    let bob = api.user(&admin, "bob@example.com").await;
+    let mut builds = Vec::new();
+    let mut versions = Vec::new();
+    for n in 0..4 {
+        let (data, sha) = snapshot(&format!("build {n}"));
+        api.upload("bob", &bob, &sha, &data).await;
+        let (_, d) = api.send(Method::POST, "/v1/apps/shop/deploys", &bob, json!({ "build": sha })).await;
+        versions.push(d["version"].as_str().unwrap().to_string());
+        // Times are in seconds: make each a day older than the next.
+        let key = format!("apps/{}/versions/{}.json", app_id(&d), versions[n]);
+        let mut m: Value = serde_json::from_slice(&api.bucket.store.get(&key).unwrap().unwrap()).unwrap();
+        m["deployed_at"] = json!(1_000_000 + n * 86_400);
+        api.bucket.store.put(&key, m.to_string().as_bytes()).unwrap();
+        builds.push((format!("builds/{sha}.aot"), data, sha));
+    }
+    let has = |n: usize| api.bucket.store.exists(&builds[n].0).unwrap();
+    let list = || async { api.get("/v1/apps/shop/versions", &bob).await.1.as_array().unwrap().len() };
+    // Given the oldest version is live, when someone deletes versions, then
+    // the live one is refused and another one goes
+    api.send(Method::POST, "/v1/apps/shop/rollback", &bob, json!({ "version": versions[0] })).await;
+    assert_eq!(api.send(Method::DELETE, &format!("/v1/apps/shop/versions/{}", versions[0]), &bob, json!({})).await.0, StatusCode::CONFLICT);
+    assert_eq!(api.send(Method::DELETE, &format!("/v1/apps/shop/versions/{}", versions[3]), &bob, json!({})).await.0, StatusCode::NO_CONTENT);
+    assert_eq!(api.send(Method::DELETE, "/v1/apps/shop/versions/nope", &bob, json!({})).await.0, StatusCode::NOT_FOUND);
+    // When only the newest is to be kept, then the live one stays too, and
+    // the files still wait
+    let now = chrono::Utc::now();
+    let day = |n: i64| now + chrono::Duration::days(n);
+    let t = api.apps.tidy(now, Some(1)).await.unwrap();
+    assert_eq!((t.versions, t.files), (1, 0));
+    assert_eq!(list().await, 2);
+    // Given the team is about to deploy one of them again
+    assert_eq!(api.get(&format!("/v1/teams/bob/builds/{}", builds[3].2), &bob).await.0, StatusCode::OK);
+    // When the time is over, then only the other one goes
+    assert_eq!(api.apps.tidy(day(6), None).await.unwrap().files, 0);
+    assert_eq!(api.apps.tidy(day(8), None).await.unwrap().files, 1);
+    assert_eq!([has(0), has(1), has(2), has(3)], [true, false, true, true]);
+    // And it has to be uploaded again before a deploy
+    let deploy = json!({ "build": builds[1].2 });
+    assert_eq!(api.send(Method::POST, "/v1/apps/shop/deploys", &bob, deploy.clone()).await.0, StatusCode::NOT_FOUND);
+    api.upload("bob", &bob, &builds[1].2, &builds[1].1).await;
+    assert_eq!(api.send(Method::POST, "/v1/apps/shop/deploys", &bob, deploy).await.0, StatusCode::CREATED);
+    // Given a version that can't be read, then no file is deleted
+    api.bucket.store.put("apps/other/versions/bad.json", b"{").unwrap();
+    assert!(api.apps.tidy(day(30), None).await.is_err());
+    assert!(has(3));
+}
+
+#[tokio::test]
 async fn a_minute_sent_again_counts_once() {
     let (api, admin) = setup(1 << 20).await;
     let bob = api.user(&admin, "bob@example.com").await;
@@ -1338,7 +1422,7 @@ async fn setup_mail_sites(notify: Vec<String>, sites: Vec<String>) -> (Api, Stri
     let state = AppState::new(db, bucket.clone(), master, dir.path().to_path_buf(), 1 << 20, "http://deploy.test", None).with_mailer(mailer).with_site_origins(sites);
     let admin = first_admin(&state).await;
     sent.lock().unwrap().clear();
-    (Api { tokens: state.tokens.clone(), router: api::app::router(state), bucket, _dir: dir }, admin, sent)
+    (Api { tokens: state.tokens.clone(), apps: state.apps.clone(), router: api::app::router(state), bucket, _dir: dir }, admin, sent)
 }
 
 async fn request_invite(api: &Api, body: Value) -> (StatusCode, Value) {
@@ -1474,7 +1558,7 @@ async fn fresh() -> (Api, AppState) {
     let db = api::db::open("sqlite::memory:").await.unwrap();
     let master = api::secrets::crypto::MasterKey::from_hex(&"5e".repeat(32)).unwrap();
     let state = AppState::new(db, bucket.clone(), master, dir.path().to_path_buf(), 1 << 20, "http://deploy.test", None);
-    (Api { tokens: state.tokens.clone(), router: api::app::router(state.clone()), bucket, _dir: dir }, state)
+    (Api { tokens: state.tokens.clone(), apps: state.apps.clone(), router: api::app::router(state.clone()), bucket, _dir: dir }, state)
 }
 
 #[tokio::test]
@@ -1618,7 +1702,7 @@ async fn the_main_node_is_never_paused_or_removed() {
     let state = AppState::new(db, bucket.clone(), master, dir.path().to_path_buf(), 1 << 20, "http://deploy.test", None);
     let admin = first_admin(&state).await;
     let main = state.nodes.create(None, api::nodes::model::CreateNode { name: "home".into(), allow_http: true }).await.unwrap();
-    let api = Api { tokens: state.tokens.clone(), router: api::app::router(state.clone()), bucket, _dir: dir };
+    let api = Api { tokens: state.tokens.clone(), apps: state.apps.clone(), router: api::app::router(state.clone()), bucket, _dir: dir };
     assert_eq!(api.send(Method::POST, "/v1/nodes", &admin, json!({ "name": "eu-1", "allow_http": true })).await.0, StatusCode::CREATED);
 
     // Paused before it was marked: marking it main resumes it.
@@ -1860,7 +1944,7 @@ async fn every_machine_updates_with_the_main_one_last() {
     let (_, state) = fresh().await;
     let state = state.with_updates(api::updates::UpdateConfig { repo: None, current: "v0.3.0".into() });
     let dir = tempfile::tempdir().unwrap();
-    let api = Api { tokens: state.tokens.clone(), router: api::app::router(state.clone()), bucket: Bucket::new(Arc::new(FsStore::open(dir.path()).unwrap())), _dir: dir };
+    let api = Api { tokens: state.tokens.clone(), apps: state.apps.clone(), router: api::app::router(state.clone()), bucket: Bucket::new(Arc::new(FsStore::open(dir.path()).unwrap())), _dir: dir };
     let admin = first_admin(&state).await;
     let bob = api.user(&admin, "bob@example.com").await;
     let mut tokens = Vec::new();

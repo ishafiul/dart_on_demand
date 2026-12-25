@@ -19,4 +19,5 @@ pub mod session;
 pub mod setting;
 pub mod team;
 pub mod token;
+pub mod unused_file;
 pub mod user;

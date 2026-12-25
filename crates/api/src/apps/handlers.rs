@@ -17,8 +17,9 @@ use crate::state::AppState;
 pub fn router() -> OpenApiRouter<AppState> {
     OpenApiRouter::new()
         .routes(routes!(list_apps))
-        .routes(routes!(get_app))
+        .routes(routes!(get_app, delete_app))
         .routes(routes!(list_versions))
+        .routes(routes!(delete_version))
         .routes(routes!(deploy))
         .routes(routes!(rollback))
         .routes(routes!(remove))
@@ -99,6 +100,31 @@ async fn rollback(
 async fn erase_data(me: AuthUser, State(s): State<AppState>, Path(name): Path<String>) -> ApiResult<StatusCode> {
     me.require(Scope::AppsDeploy)?;
     s.apps.erase(&me, &name).await?;
+    Ok(StatusCode::NO_CONTENT)
+}
+
+/// Delete a version that isn't live, by its id or the start of it.
+#[utoipa::path(delete, path = "/apps/{name}/versions/{version}", tag = "apps", security(("token" = [])),
+    params(("name" = String, Path), ("version" = String, Path)),
+    responses((status = 204, description = "Done, no content"), (status = 404, description = "Not found", body = ErrorBody), (status = 409, description = "The version is live", body = ErrorBody)))]
+async fn delete_version(
+    me: AuthUser,
+    State(s): State<AppState>,
+    Path((name, version)): Path<(String, String)>,
+) -> ApiResult<StatusCode> {
+    me.require(Scope::AppsDeploy)?;
+    s.apps.delete_version(&me, &name, &version).await?;
+    Ok(StatusCode::NO_CONTENT)
+}
+
+/// Delete an offline app for good: its versions, secrets, logs and
+/// everything it stored. For an owner of its team. This can't be undone.
+#[utoipa::path(delete, path = "/apps/{name}", tag = "apps", security(("token" = [])),
+    params(("name" = String, Path)),
+    responses((status = 204, description = "Done, no content"), (status = 403, description = "Not an owner of the team", body = ErrorBody), (status = 404, description = "Not found", body = ErrorBody), (status = 409, description = "The app is live", body = ErrorBody)))]
+async fn delete_app(me: AuthUser, State(s): State<AppState>, Path(name): Path<String>) -> ApiResult<StatusCode> {
+    me.require(Scope::AppsDeploy)?;
+    s.apps.delete(&me, &name).await?;
     Ok(StatusCode::NO_CONTENT)
 }
 

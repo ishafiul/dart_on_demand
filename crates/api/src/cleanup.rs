@@ -1,12 +1,14 @@
 //! Deletes what nobody needs any more, once a day: ended sessions, old
-//! password links and sign-in codes, and old entries of the audit log. (The
-//! request log and per-minute counts go with `live`, after 7 days.)
+//! password links and sign-in codes, old entries of the audit log, apps' old
+//! versions and files in the bucket that no version uses. (The request log
+//! and per-minute counts go with `live`.)
 
 use std::time::Duration;
 
 use chrono::{DateTime, Utc};
 use sea_orm::{ColumnTrait, Condition, DatabaseConnection, DbErr, EntityTrait, QueryFilter};
 
+use crate::apps::AppService;
 use crate::entity::{event, invite, oauth_code, session};
 use crate::kv::KvService;
 
@@ -32,7 +34,7 @@ pub async fn run(db: &DatabaseConnection, now: DateTime<Utc>, keep_events: Optio
 
 /// Cleans up now and then once a day, and every hour lets go of stores in
 /// memory that nobody looks at.
-pub fn watch(db: DatabaseConnection, kv: KvService, keep_events: Option<u32>) {
+pub fn watch(db: DatabaseConnection, apps: AppService, kv: KvService, keep_events: Option<u32>, keep_versions: Option<usize>) {
     tokio::spawn(async move {
         let mut hour = 0;
         loop {
@@ -41,6 +43,11 @@ pub fn watch(db: DatabaseConnection, kv: KvService, keep_events: Option<u32>) {
                     Ok(0) => {}
                     Ok(n) => tracing::info!("cleanup: deleted {n} old sessions, links, codes and audit log entries"),
                     Err(e) => tracing::warn!("cleanup: {e}; trying again tomorrow"),
+                }
+                match apps.tidy(Utc::now(), keep_versions).await {
+                    Ok(t) if t == Default::default() => {}
+                    Ok(t) => tracing::info!("cleanup: deleted {} old versions and {} files no version used", t.versions, t.files),
+                    Err(e) => tracing::warn!("cleanup of old versions: {e}; trying again tomorrow"),
                 }
             }
             hour = (hour + 1) % 24;

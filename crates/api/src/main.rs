@@ -173,7 +173,7 @@ async fn run(cmd: Cmd) -> Result<(), String> {
             let setup_code = state.setup.prepare(code_file.as_deref()).await.map_err(|e| e.to_string())?;
             state.domains.load().await.map_err(|e| e.to_string())?;
             state.updates.watch();
-            api::cleanup::watch(database, state.kv.clone(), cfg.keep_events);
+            api::cleanup::watch(database, state.apps.clone(), state.kv.clone(), cfg.keep_events, cfg.keep_versions);
             let listener = tokio::net::TcpListener::bind(cfg.addr).await.map_err(|e| format!("{}: {e}", cfg.addr))?;
             // The saved domains: the addresses everyone uses now, and Caddy's
             // configuration once this service answers its questions.
