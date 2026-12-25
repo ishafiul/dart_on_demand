@@ -16,6 +16,7 @@ const topics = {
   queues: { repo: "queues.md" },
   cron: { repo: "cron.md" },
   objects: { page: "/docs/objects", repo: "durable-objects.md" },
+  quotas: { repo: "accounts.md#team-quotas" },
   backups: { repo: "install.md#restore" },
 } satisfies Record<string, Topic>
 

@@ -3,11 +3,12 @@ export function megabytes(n: number) {
   return `${(n / 1024 / 1024).toFixed(1)} MB`
 }
 
-/** `512 B`, `4.2 KB`, `1.6 MB` */
+/** `512 B`, `4.2 KB`, `1.6 MB`, `2.0 GB` */
 export function bytes(n: number) {
   if (n < 1024) return `${n} B`
   if (n < 1024 * 1024) return `${(n / 1024).toFixed(1)} KB`
-  return megabytes(n)
+  if (n < 1024 * 1024 * 1024) return megabytes(n)
+  return `${(n / 1024 / 1024 / 1024).toFixed(1)} GB`
 }
 
 /** `30,000` */

@@ -7,6 +7,7 @@ test("sizes and counts", () => {
   assert.equal(bytes(1023), "1023 B")
   assert.equal(bytes(4300), "4.2 KB")
   assert.equal(bytes(1.6 * 1024 * 1024), "1.6 MB")
+  assert.equal(bytes(2 * 1024 * 1024 * 1024), "2.0 GB")
   assert.equal(counted(1, "key"), "1 key")
   assert.equal(counted(30_000, "key"), "30,000 keys")
 })

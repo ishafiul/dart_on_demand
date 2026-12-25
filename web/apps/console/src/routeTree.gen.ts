@@ -22,6 +22,7 @@ import { Route as ConsoleCronRouteImport } from './routes/console/cron'
 import { Route as ConsoleDomainsRouteImport } from './routes/console/domains'
 import { Route as ConsoleFleetRouteImport } from './routes/console/fleet'
 import { Route as ConsoleObjectsRouteImport } from './routes/console/objects'
+import { Route as ConsoleQuotasRouteImport } from './routes/console/quotas'
 import { Route as ConsoleTeamsRouteImport } from './routes/console/teams'
 import { Route as ConsoleTokensRouteImport } from './routes/console/tokens'
 import { Route as ConsoleUsersRouteImport } from './routes/console/users'
@@ -99,6 +100,11 @@ const ConsoleFleetRoute = ConsoleFleetRouteImport.update({
 const ConsoleObjectsRoute = ConsoleObjectsRouteImport.update({
   id: '/objects',
   path: '/objects',
+  getParentRoute: () => ConsoleRouteRoute,
+} as any)
+const ConsoleQuotasRoute = ConsoleQuotasRouteImport.update({
+  id: '/quotas',
+  path: '/quotas',
   getParentRoute: () => ConsoleRouteRoute,
 } as any)
 const ConsoleTeamsRoute = ConsoleTeamsRouteImport.update({
@@ -182,6 +188,7 @@ export interface FileRoutesByFullPath {
   '/console/domains': typeof ConsoleDomainsRoute
   '/console/fleet': typeof ConsoleFleetRoute
   '/console/objects': typeof ConsoleObjectsRoute
+  '/console/quotas': typeof ConsoleQuotasRoute
   '/console/teams': typeof ConsoleTeamsRoute
   '/console/tokens': typeof ConsoleTokensRoute
   '/console/users': typeof ConsoleUsersRoute
@@ -209,6 +216,7 @@ export interface FileRoutesByTo {
   '/console/domains': typeof ConsoleDomainsRoute
   '/console/fleet': typeof ConsoleFleetRoute
   '/console/objects': typeof ConsoleObjectsRoute
+  '/console/quotas': typeof ConsoleQuotasRoute
   '/console/teams': typeof ConsoleTeamsRoute
   '/console/tokens': typeof ConsoleTokensRoute
   '/console/users': typeof ConsoleUsersRoute
@@ -237,6 +245,7 @@ export interface FileRoutesById {
   '/console/domains': typeof ConsoleDomainsRoute
   '/console/fleet': typeof ConsoleFleetRoute
   '/console/objects': typeof ConsoleObjectsRoute
+  '/console/quotas': typeof ConsoleQuotasRoute
   '/console/teams': typeof ConsoleTeamsRoute
   '/console/tokens': typeof ConsoleTokensRoute
   '/console/users': typeof ConsoleUsersRoute
@@ -267,6 +276,7 @@ export interface FileRouteTypes {
     | '/console/domains'
     | '/console/fleet'
     | '/console/objects'
+    | '/console/quotas'
     | '/console/teams'
     | '/console/tokens'
     | '/console/users'
@@ -294,6 +304,7 @@ export interface FileRouteTypes {
     | '/console/domains'
     | '/console/fleet'
     | '/console/objects'
+    | '/console/quotas'
     | '/console/teams'
     | '/console/tokens'
     | '/console/users'
@@ -321,6 +332,7 @@ export interface FileRouteTypes {
     | '/console/domains'
     | '/console/fleet'
     | '/console/objects'
+    | '/console/quotas'
     | '/console/teams'
     | '/console/tokens'
     | '/console/users'
@@ -437,6 +449,13 @@ declare module '@tanstack/react-router' {
       path: '/objects'
       fullPath: '/console/objects'
       preLoaderRoute: typeof ConsoleObjectsRouteImport
+      parentRoute: typeof ConsoleRouteRoute
+    }
+    '/console/quotas': {
+      id: '/console/quotas'
+      path: '/quotas'
+      fullPath: '/console/quotas'
+      preLoaderRoute: typeof ConsoleQuotasRouteImport
       parentRoute: typeof ConsoleRouteRoute
     }
     '/console/teams': {
@@ -559,6 +578,7 @@ interface ConsoleRouteRouteChildren {
   ConsoleDomainsRoute: typeof ConsoleDomainsRoute
   ConsoleFleetRoute: typeof ConsoleFleetRoute
   ConsoleObjectsRoute: typeof ConsoleObjectsRoute
+  ConsoleQuotasRoute: typeof ConsoleQuotasRoute
   ConsoleTeamsRoute: typeof ConsoleTeamsRoute
   ConsoleTokensRoute: typeof ConsoleTokensRoute
   ConsoleUsersRoute: typeof ConsoleUsersRoute
@@ -577,6 +597,7 @@ const ConsoleRouteRouteChildren: ConsoleRouteRouteChildren = {
   ConsoleDomainsRoute: ConsoleDomainsRoute,
   ConsoleFleetRoute: ConsoleFleetRoute,
   ConsoleObjectsRoute: ConsoleObjectsRoute,
+  ConsoleQuotasRoute: ConsoleQuotasRoute,
   ConsoleTeamsRoute: ConsoleTeamsRoute,
   ConsoleTokensRoute: ConsoleTokensRoute,
   ConsoleUsersRoute: ConsoleUsersRoute,
