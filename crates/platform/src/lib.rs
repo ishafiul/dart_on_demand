@@ -280,13 +280,7 @@ async fn kv_request(
         (Method::PUT, Some(k)) => {
             kv::check_key(&k)?;
             let ttl = match param(&query, "ttl")? {
-                Some(t) => Some(
-                    t.parse::<f64>()
-                        .ok()
-                        .filter(|s| s.is_finite() && *s > 0.0)
-                        .map(Duration::from_secs_f64)
-                        .ok_or_else(|| KvError::bad(format!("ttl {t:?} is not a positive number of seconds")))?,
-                ),
+                Some(t) => Some(ttl(&t)?),
                 None => None,
             };
             let body = Limited::new(req.into_body(), kv::MAX_VALUE).collect().await.map_err(|_| KvError {
@@ -336,6 +330,13 @@ fn decode(s: &str) -> Result<String, KvError> {
     percent_decode_str(s).decode_utf8().map(|c| c.into_owned()).map_err(|_| KvError::bad("key is not valid UTF-8"))
 }
 
+/// A key's `ttl`: seconds, above 0 and up to [`kv::MAX_TTL`].
+fn ttl(text: &str) -> Result<Duration, KvError> {
+    let secs = text.parse::<f64>().ok().filter(|s| *s > 0.0).and_then(|s| Duration::try_from_secs_f64(s).ok());
+    secs.filter(|t| *t <= kv::MAX_TTL)
+        .ok_or_else(|| KvError::bad(format!("ttl {text:?} is not a number of seconds above 0 and up to {}", kv::MAX_TTL.as_secs())))
+}
+
 /// A query parameter, percent-decoded (`+` is a space).
 fn param(query: &str, name: &str) -> Result<Option<String>, KvError> {
     for pair in query.split('&') {
@@ -365,7 +366,16 @@ fn json(status: StatusCode, v: &impl serde::Serialize) -> Response<Full<Bytes>> 
 
 #[cfg(test)]
 mod error_tests {
-    use super::error_in;
+    use super::{error_in, ttl};
+
+    #[test]
+    fn times_to_live_are_checked() {
+        assert_eq!(ttl("0.5").unwrap().as_millis(), 500);
+        assert_eq!(ttl("60").unwrap().as_secs(), 60);
+        for bad in ["1e300", "1e19", "1e10", "inf", "NaN", "0", "-1", "soon", ""] {
+            assert_eq!(ttl(bad).unwrap_err().status, 400, "{bad}");
+        }
+    }
 
     #[test]
     fn reads_only_the_error_message() {

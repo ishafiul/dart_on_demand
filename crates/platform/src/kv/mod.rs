@@ -43,6 +43,8 @@ pub const MAX_VALUE: usize = 1 << 20;
 pub const MAX_LIST: usize = 1000;
 /// Shortest expiry.
 pub const MIN_TTL: Duration = Duration::from_secs(1);
+/// Longest time to live taken: 100 years.
+pub const MAX_TTL: Duration = Duration::from_secs(100 * 365 * 24 * 3600);
 
 pub fn now_ms() -> u64 {
     SystemTime::now().duration_since(UNIX_EPOCH).map(|d| d.as_millis() as u64).unwrap_or(0)
