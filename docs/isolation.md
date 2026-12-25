@@ -78,9 +78,27 @@ So the installer adds a firewall rule (nftables) for the apps' cgroup only; the 
 
 - **Refused:** every address of this machine (loopback, and its public and private addresses too), link-local and cloud metadata addresses.
 - **Allowed on this machine:** DNS (port 53), the node's Postgres pool (`RUNTIME_PG_LISTEN`, 8090), and ports you list in `RUNTIME_APPS_LOCAL_PORTS` (`6379,9000`). Answers on connections the app didn't open pass too: that's the node reaching an app that serves a TCP port (`listen = "port"`).
-- Everything else outside is allowed, as before.
+- **Other machines on private networks:** refused on new installs, see [below](#private-networks).
+- Everything else outside is allowed: the internet, on any port.
 
 The rule names the apps' cgroup, which is new each time the node starts, so systemd reloads it then (`/usr/local/lib/dod/apps-firewall`). The node starts no app until that script has said the rule is in place for it (`RUNTIME_APPS_FIREWALL`), and logs `apps firewall in place` when it has. A database on the same machine is best reached through the [Postgres pool](postgres.md), with `RUNTIME_PG_ALLOW_PRIVATE=true`.
+
+#### Private networks
+
+An app can also be kept from the other machines your server shares a network with: the storage server, other nodes, a database, an admin page on an office network. This is in `/etc/dod/dod.env`:
+
+```sh
+RUNTIME_APPS_PRIVATE_NETWORK=off
+RUNTIME_APPS_PRIVATE_ALLOW=10.0.0.5,10.1.0.0/16,shop-k3f9x2=10.0.0.6:5432
+```
+
+- **`off`** refuses private addresses (`10.x`, `172.16.x` to `172.31.x`, `192.168.x`, `100.64.x` to `100.127.x`, `198.18.x`, `198.19.x`, and `fc00::/7` for IPv6), so a connection fails with "connection refused". New installs have it. A server installed before this setting existed doesn't, and its apps reach those machines as before: add the line to close them off.
+- **`RUNTIME_APPS_PRIVATE_ALLOW`** lists what apps may reach all the same: an address, a network, or one port of an address (`10.0.0.6:5432`, `[fd00::6]:5432`). With an app's id before it (`shop-k3f9x2=`), only for that app; an app with several has several entries. Addresses only, not names. The operator decides this, so it isn't in `app.toml`.
+- **DNS keeps working:** the DNS servers in `/etc/resolv.conf` can be reached on port 53.
+- The node itself isn't limited: it reaches the bucket and other nodes, and [Postgres](postgres.md) databases for apps through its pool (with `RUNTIME_PG_ALLOW_PRIVATE=true`), without an entry here.
+- Each machine has its own settings; after a change, `sudo systemctl restart dod-node`. If the list has a mistake, the service says what is wrong (`journalctl -u dod-node`) and starts no apps.
+
+This doesn't limit the internet. An app that should connect to nothing outside has `network = false`.
 
 ### When there's no sandbox
 

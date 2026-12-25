@@ -390,7 +390,7 @@ fn detect(cfg: &Config, notes: &mut Vec<String>) -> (Sandbox, Option<cgroup::Cgr
         if bwrap.is_none() {
             notes.push("bubblewrap (bwrap) not found; install it to confine files and network".into());
         }
-        let cgroups = match cgroup::Cgroups::setup(cfg.cgroup_root.clone()) {
+        let cgroups = match cgroup::Cgroups::setup(cfg.cgroup_root.clone(), &cfg.net_apps) {
             Ok(c) => Some(c),
             Err(e) => {
                 notes.push(format!("cgroup limits unavailable ({e}); memory by watchdog, cpu not limited"));
