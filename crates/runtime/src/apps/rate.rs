@@ -35,6 +35,21 @@ struct Visitors {
     next: u64,
 }
 
+/// `bandwidth`: the bytes an app sends to visitors, all its answers together.
+#[derive(Default)]
+pub struct Pace(AtomicU64);
+
+impl Pace {
+    /// Counts `bytes` sent at `now`, and says how long to wait before sending
+    /// more. A second's worth may go at once.
+    pub fn sent(&self, bytes: usize, per_second: u64, now: u64) -> Duration {
+        let takes = (bytes as u128 * u128::from(SECOND) / u128::from(per_second.max(1))) as u64;
+        let until = |done: u64| done.max(now) + takes;
+        let before = self.0.update(Ordering::Relaxed, Ordering::Relaxed, until);
+        Duration::from_nanos(until(before).saturating_sub(now + SECOND))
+    }
+}
+
 /// Which limit a request is over, and when to try again.
 #[derive(Debug, PartialEq)]
 pub struct Over {
@@ -137,6 +152,17 @@ mod tests {
         assert_eq!(ok("10.0.0.3"), Err("app"));
         // Nothing set: no limit.
         assert!((0..9).all(|_| r.take(&RateLimit::default(), ip("10.0.0.1"), 0).is_ok()));
+    }
+
+    #[test]
+    fn answers_share_the_bandwidth() {
+        let (p, rate) = (Pace::default(), 1_000_000);
+        assert_eq!(p.sent(1_000_000, rate, 0), Duration::ZERO);
+        assert_eq!(p.sent(500_000, rate, 0), Duration::from_millis(500));
+        assert_eq!(p.sent(500_000, rate, 0), Duration::from_secs(1));
+        // Two seconds' worth went out; quiet time isn't saved up past one.
+        assert_eq!(p.sent(1_000_000, rate, 9 * SECOND), Duration::ZERO);
+        assert_eq!(p.sent(100_000, rate, 9 * SECOND), Duration::from_millis(100));
     }
 
     #[test]

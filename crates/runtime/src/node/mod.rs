@@ -366,11 +366,12 @@ fn banner(node: &Node) {
     let l = &cfg.default_limits;
     let opt = |v: Option<String>| v.unwrap_or_else(|| "none".into());
     cont(format!(
-        "limits   mem {}, cpu {}, open files {}, processes {}, network {}, subprocess {} (per app: {})",
+        "limits   mem {}, cpu {}, open files {}, processes {}, disk {}, network {}, subprocess {} (per app: {})",
         opt(l.memory.map(crate::telemetry::format::mb)),
         opt(l.cpu.map(|c| c.to_string())),
         opt(l.open_files.map(|c| c.to_string())),
         opt(l.processes.map(|c| c.to_string())),
+        opt(l.disk.map(crate::telemetry::format::mb)),
         if l.network { "on" } else { "off" },
         if l.subprocess { "on" } else { "off" },
         if cfg.bucket.is_some() { "dod deploy --settings" } else { "apps/<name>.toml" },
@@ -378,11 +379,13 @@ fn banner(node: &Node) {
     if cfg.maximums != Default::default() {
         let m = &cfg.maximums;
         cont(format!(
-            "maximum  mem {}, cpu {}, open files {}, processes {}, whatever an app's settings say",
+            "maximum  mem {}, cpu {}, open files {}, processes {}, disk {}, bandwidth {} a second, whatever an app's settings say",
             opt(m.memory.map(crate::telemetry::format::mb)),
             opt(m.cpu.map(|c| c.to_string())),
             opt(m.open_files.map(|c| c.to_string())),
             opt(m.processes.map(|c| c.to_string())),
+            opt(m.disk.map(crate::telemetry::format::mb)),
+            opt(m.bandwidth.map(crate::telemetry::format::mb)),
         ));
     }
     cont(format!(

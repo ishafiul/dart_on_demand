@@ -226,7 +226,12 @@ impl Config {
             Ok(v) => parse_size(&v).map_err(|e| format!("RUNTIME_MEMORY: {e}"))?,
             Err(_) => Some(512 << 20),
         };
+        let disk = match std::env::var("RUNTIME_DISK") {
+            Ok(v) => parse_size(&v).map_err(|e| format!("RUNTIME_DISK: {e}"))?,
+            Err(_) => Some(1 << 30),
+        };
         let default_limits = Limits {
+            disk,
             memory,
             cpu: env_opt("RUNTIME_CPU", None)?,
             open_files: env_opt("RUNTIME_OPEN_FILES", Some(4096))?,

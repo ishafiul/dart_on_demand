@@ -430,6 +430,7 @@ impl Supervisor {
             return;
         }
         self.check_copies(app, procs);
+        self.check_disk(app, procs).await;
         let Some(spec) = procs.running().next().map(|r| r.instance.spec.clone()) else { return };
         match self.catalog.revision(app.name()) {
             Revision::Is(v) if spec.version.as_deref() != Some(v.as_str()) => {
@@ -589,6 +590,31 @@ impl Supervisor {
                     app.counters.limit_kills.fetch_add(1, Ordering::Relaxed);
                     Self::crashed(app, procs, k);
                 }
+            }
+        }
+    }
+
+    /// Kills copies whose private folder is over their `disk` limit. In the
+    /// Linux sandbox their home has its own size, so little is left to count.
+    async fn check_disk(&self, app: &App, procs: &mut Procs) {
+        for k in 0..procs.copies.len() {
+            let Some(r) = procs.copies[k].as_mut() else { continue };
+            let Some(limit) = r.instance.spec.limits.disk else { continue };
+            let now = super::app::now_ms();
+            if now.saturating_sub(r.instance.disk_at.load(Ordering::Relaxed)) < DISK_EVERY_MS {
+                continue;
+            }
+            let dir = r.instance.dir.clone();
+            let used = tokio::task::spawn_blocking(move || super::disk::used(&dir, limit)).await.unwrap_or(0);
+            r.instance.disk_at.store(super::app::now_ms(), Ordering::Relaxed);
+            if used > limit {
+                let pid = r.instance.pid;
+                let what = format!("{}pid {pid} keeps more files than its {} disk limit: killed (restarts on next request)", copy_note(k), mb(limit));
+                log(Event::Limit, app.name(), what);
+                unsafe { libc::kill(pid as i32, libc::SIGKILL) };
+                let _ = r.child.start_kill();
+                app.counters.limit_kills.fetch_add(1, Ordering::Relaxed);
+                Self::crashed(app, procs, k);
             }
         }
     }
@@ -775,6 +801,9 @@ impl Supervisor {
         let _ = std::fs::remove_dir_all(&self.socket_dir);
     }
 }
+
+/// How often an app's files are counted.
+const DISK_EVERY_MS: u64 = 2000;
 
 /// `copy 2, ` in log lines about a copy other than the first.
 fn copy_note(k: usize) -> String {

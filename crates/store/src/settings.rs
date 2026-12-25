@@ -75,6 +75,8 @@ pub struct Limits {
     pub open_files: Option<u64>,
     /// Processes and threads (Linux).
     pub processes: Option<u64>,
+    /// Bytes of files it keeps while it runs.
+    pub disk: Option<u64>,
     /// Outbound network (databases, APIs).
     pub network: bool,
     /// Running other programs.
@@ -83,7 +85,7 @@ pub struct Limits {
 
 impl Default for Limits {
     fn default() -> Self {
-        Limits { memory: None, cpu: None, open_files: None, processes: None, network: true, subprocess: false }
+        Limits { memory: None, cpu: None, open_files: None, processes: None, disk: None, network: true, subprocess: false }
     }
 }
 
@@ -103,6 +105,10 @@ impl Limits {
             cpu: f.cpu.or(self.cpu),
             open_files: f.open_files.or(self.open_files),
             processes: f.processes.or(self.processes),
+            disk: match &f.disk {
+                Some(s) => s.bytes()?,
+                None => self.disk,
+            },
             network: f.network.unwrap_or(self.network),
             subprocess: f.subprocess.unwrap_or(self.subprocess),
         })
@@ -117,10 +123,13 @@ pub struct Maximums {
     pub cpu: Option<f64>,
     pub open_files: Option<u64>,
     pub processes: Option<u64>,
+    pub disk: Option<u64>,
+    /// Bytes a second it sends to visitors, on each node.
+    pub bandwidth: Option<u64>,
 }
 
 /// The lower of the two, where None is no limit.
-fn lower<T: PartialOrd + Copy>(limit: Option<T>, max: Option<T>) -> Option<T> {
+pub fn lower<T: PartialOrd + Copy>(limit: Option<T>, max: Option<T>) -> Option<T> {
     match (limit, max) {
         (Some(l), Some(m)) => Some(if l > m { m } else { l }),
         (l, m) => l.or(m),
@@ -128,8 +137,9 @@ fn lower<T: PartialOrd + Copy>(limit: Option<T>, max: Option<T>) -> Option<T> {
 }
 
 impl Maximums {
-    /// From `RUNTIME_MAX_MEMORY`, `RUNTIME_MAX_CPU`, `RUNTIME_MAX_OPEN_FILES`
-    /// and `RUNTIME_MAX_PROCESSES`, read by nodes and the deploy service.
+    /// From `RUNTIME_MAX_MEMORY`, `RUNTIME_MAX_CPU`, `RUNTIME_MAX_OPEN_FILES`,
+    /// `RUNTIME_MAX_PROCESSES`, `RUNTIME_MAX_DISK` and
+    /// `RUNTIME_MAX_BANDWIDTH`, read by nodes and the deploy service.
     pub fn from_env() -> Result<Maximums, String> {
         Maximums::read(|name| std::env::var(name).ok())
     }
@@ -141,11 +151,16 @@ impl Maximums {
             var(name).map(|v| v.parse::<u64>().ok().filter(|n| *n > 0).ok_or_else(|| wrong(name, &v))).transpose()
         };
         let cpu = "RUNTIME_MAX_CPU";
+        let bytes = |name: &str| match var(name) {
+            Some(v) => parse_size(&v).map_err(|e| format!("{name}: {e}")),
+            None => Ok(None),
+        };
+        let bandwidth = bytes("RUNTIME_MAX_BANDWIDTH")?;
+        check_bandwidth(bandwidth).map_err(|e| format!("RUNTIME_MAX_BANDWIDTH: {e}"))?;
         Ok(Maximums {
-            memory: match var("RUNTIME_MAX_MEMORY") {
-                Some(v) => parse_size(&v).map_err(|e| format!("RUNTIME_MAX_MEMORY: {e}"))?,
-                None => None,
-            },
+            memory: bytes("RUNTIME_MAX_MEMORY")?,
+            disk: bytes("RUNTIME_MAX_DISK")?,
+            bandwidth,
             cpu: var(cpu)
                 .map(|v| v.parse::<f64>().ok().filter(|c| *c > 0.0 && c.is_finite()).ok_or_else(|| wrong(cpu, &v)))
                 .transpose()?,
@@ -161,6 +176,7 @@ impl Maximums {
         limits.cpu = lower(limits.cpu, self.cpu);
         limits.open_files = lower(limits.open_files, self.open_files);
         limits.processes = lower(limits.processes, self.processes);
+        limits.disk = lower(limits.disk, self.disk);
     }
 
     /// Refuses settings that ask for more. What they leave out is fine: the
@@ -171,9 +187,12 @@ impl Maximums {
             cpu: self.cpu,
             open_files: self.open_files,
             processes: self.processes,
+            disk: self.disk,
             ..Limits::default()
         };
-        let asked = parse_settings(settings, &ours)?.limits;
+        let asked = parse_settings(settings, &ours)?;
+        let bandwidth = asked.bandwidth;
+        let asked = asked.limits;
         let mut held = asked.clone();
         self.hold(&mut held);
         let over = |name: &str, max: String| Err(format!("{name} is more than this server allows an app: at most {max}"));
@@ -189,7 +208,23 @@ impl Maximums {
         if asked.processes != held.processes {
             return over("processes", held.processes.unwrap_or_default().to_string());
         }
+        if asked.disk != held.disk {
+            return over("disk", format!("\"{}\"", size(held.disk.unwrap_or_default())));
+        }
+        if bandwidth != lower(bandwidth, self.bandwidth) && bandwidth.is_some() {
+            return over("bandwidth", format!("\"{}\" a second", size(self.bandwidth.unwrap_or_default())));
+        }
         Ok(())
+    }
+}
+
+/// Less would take minutes for a page.
+const MIN_BANDWIDTH: u64 = 10 << 10;
+
+fn check_bandwidth(b: Option<u64>) -> Result<(), String> {
+    match b {
+        Some(b) if b < MIN_BANDWIDTH => Err(format!("bandwidth must be at least \"10KB\" a second, got {b} bytes")),
+        _ => Ok(()),
     }
 }
 
@@ -222,6 +257,9 @@ pub enum Listen {
 /// cpu = 0.5            # cores (Linux cgroups)
 /// open_files = 1024
 /// processes = 32       # Linux cgroups
+/// disk = "200MB"       # files it keeps while it runs (default: the node's, 1 GB)
+/// bandwidth = "10MB"   # most it sends to visitors a second, on each node
+///                      # (default: no limit; not its own outgoing connections)
 /// network = true       # outbound network
 /// subprocess = false   # may the app run other programs
 /// listen = "socket"    # or "port": the app serves on 127.0.0.1:$PORT
@@ -288,6 +326,8 @@ pub struct AppFile {
     pub cpu: Option<f64>,
     pub open_files: Option<u64>,
     pub processes: Option<u64>,
+    pub disk: Option<Size>,
+    pub bandwidth: Option<Size>,
     pub network: Option<bool>,
     pub subprocess: Option<bool>,
     pub listen: Option<Listen>,
@@ -314,6 +354,14 @@ pub struct AppFile {
     pub log: LogRules,
     #[serde(default)]
     pub rate_limit: RateLimit,
+}
+
+impl AppFile {
+    fn bandwidth(&self) -> Result<Option<u64>, String> {
+        let b = self.bandwidth.as_ref().map_or(Ok(None), Size::bytes)?;
+        check_bandwidth(b)?;
+        Ok(b)
+    }
 }
 
 /// `[rate_limit]`: requests a minute the app takes on each node; None: no
@@ -381,12 +429,16 @@ impl LogRules {
 pub struct RequestRules {
     pub log: LogRules,
     pub rate_limit: RateLimit,
+    /// Bytes a second to visitors.
+    pub bandwidth: Option<u64>,
 }
 
 /// Only those sections of a settings file; the defaults if the file can't be
 /// read (then its app doesn't start either).
 pub fn request_rules(text: &str) -> RequestRules {
-    toml::from_str::<AppFile>(text).map(|f| RequestRules { log: f.log, rate_limit: f.rate_limit }).unwrap_or_default()
+    toml::from_str::<AppFile>(text)
+        .map(|f| RequestRules { bandwidth: f.bandwidth().unwrap_or_default(), log: f.log, rate_limit: f.rate_limit })
+        .unwrap_or_default()
 }
 
 /// `[[queue]]`: messages the app sends and handles later.
@@ -508,6 +560,8 @@ pub struct Settings {
     /// What the request log keeps.
     pub log: LogRules,
     pub rate_limit: RateLimit,
+    /// Bytes a second to visitors; None: no limit of its own.
+    pub bandwidth: Option<u64>,
 }
 
 /// Settings text (empty for none) over `defaults`.
@@ -519,6 +573,7 @@ pub fn parse_settings(text: &str, defaults: &Limits) -> Result<Settings, String>
         }
     }
     let limits = defaults.with(&file)?;
+    let bandwidth = file.bandwidth()?;
     let listen = file.listen.unwrap_or_default();
     // Without network, Linux gives the app its own network namespace, where
     // the runtime can't reach a TCP port.
@@ -602,7 +657,7 @@ pub fn parse_settings(text: &str, defaults: &Limits) -> Result<Settings, String>
     }
     let cron = cron_jobs(file.cron)?;
     let queue = queues(file.queue)?;
-    Ok(Settings { limits, env: file.env, listen, args: file.args, idle_timeout, max_copies: file.max_copies, max_in_flight: file.max_in_flight, kv, objects, postgres, cron, queue, assets: file.assets, spa: file.spa.unwrap_or(false), log: file.log, rate_limit: file.rate_limit })
+    Ok(Settings { limits, env: file.env, listen, args: file.args, idle_timeout, max_copies: file.max_copies, max_in_flight: file.max_in_flight, kv, objects, postgres, cron, queue, assets: file.assets, spa: file.spa.unwrap_or(false), log: file.log, rate_limit: file.rate_limit, bandwidth })
 }
 
 fn cron_jobs(entries: Vec<CronEntry>) -> Result<Vec<CronJob>, String> {
@@ -810,6 +865,22 @@ mod tests {
         }
         assert_eq!(request_rules("[log]\nquery = false\n").log, LogRules { query: false, ..Default::default() });
         assert_eq!(request_rules("not = [toml"), RequestRules::default());
+    }
+
+    #[test]
+    fn disk_and_bandwidth() {
+        let max = Maximums { disk: Some(100 << 20), bandwidth: Some(1 << 20), ..Default::default() };
+        let s = parse_settings("disk = \"50MB\"\nbandwidth = \"64KB\"\n", &Limits::default()).unwrap();
+        assert_eq!((s.limits.disk, s.bandwidth), (Some(50 << 20), Some(64 << 10)));
+        assert_eq!(request_rules("bandwidth = \"64KB\"\n").bandwidth, Some(64 << 10));
+        assert!(parse_settings("bandwidth = \"1KB\"\n", &Limits::default()).is_err());
+        for ok in ["", "disk = \"100MB\"", "bandwidth = \"1MB\"", "bandwidth = \"none\""] {
+            assert_eq!(max.check(ok), Ok(()), "{ok}");
+        }
+        let e = max.check("disk = \"none\"").unwrap_err();
+        assert!(e.contains("disk") && e.contains("100MB"), "{e}");
+        let e = max.check("bandwidth = \"2MB\"").unwrap_err();
+        assert!(e.contains("bandwidth") && e.contains("1MB"), "{e}");
     }
 
     #[test]

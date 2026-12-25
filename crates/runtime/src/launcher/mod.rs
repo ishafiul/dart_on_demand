@@ -114,7 +114,13 @@ pub enum Sandbox {
     SandboxExec,
     /// Linux bubblewrap, at this path. Inside it the `node`'s own binary
     /// installs a seccomp filter (with `seccomp`), then runs the app.
-    Bubblewrap { bwrap: PathBuf, node: PathBuf, seccomp: bool },
+    Bubblewrap {
+        bwrap: PathBuf,
+        node: PathBuf,
+        seccomp: bool,
+        /// It can give a file system a size (0.7 and later).
+        sized: bool,
+    },
 }
 
 /// Starts the name of each of the app's variables until the app itself
@@ -199,7 +205,8 @@ impl DartAot {
         set("HOME", &ctx.dir.join("home"));
         set("DOD_PLATFORM_SOCKET", &ctx.dir.join(PLATFORM_SOCKET));
         set("DOD_OBJECT_SOCKET", &ctx.dir.join(OBJECT_SOCKET));
-        set("TMPDIR", &ctx.dir.join("tmp"));
+        let sized = matches!(self.sandbox, Sandbox::Bubblewrap { sized: true, .. }) && ctx.spec.limits.disk.is_some();
+        set("TMPDIR", &ctx.dir.join(if sized { "home/tmp" } else { "tmp" }));
         if let Some(lib) = &self.rust_http_lib {
             set("RUST_HTTP_LIB", lib);
         }
@@ -244,11 +251,11 @@ impl Launcher for DartAot {
                 c.arg("-p").arg(profile).arg(&self.aot_runtime);
                 c
             }
-            Sandbox::Bubblewrap { bwrap, node, .. } => {
+            Sandbox::Bubblewrap { bwrap, node, sized, .. } => {
                 let mut reads = self.read_paths(ctx.spec);
                 reads.push(node.clone());
                 let mut c = Command::new(bwrap);
-                c.args(linux::bwrap_args(ctx.dir, &reads, limits)).arg("--");
+                c.args(linux::bwrap_args(ctx.dir, &reads, limits, *sized)).arg("--");
                 #[cfg(target_os = "linux")]
                 {
                     c.arg(node).arg(seccomp::CONFINE_ARG);
@@ -398,7 +405,14 @@ fn detect(cfg: &Config, notes: &mut Vec<String>) -> (Sandbox, Option<cgroup::Cgr
             notes.push(format!("no sandbox: can't find the node's own binary ({e})"));
         }
         let sandbox = match (bwrap, node) {
-            (Some(bwrap), Ok(node)) => Sandbox::Bubblewrap { bwrap, node, seccomp: cfg.seccomp },
+            (Some(bwrap), Ok(node)) => {
+                let help = std::process::Command::new(&bwrap).arg("--help").output();
+                let sized = help.is_ok_and(|o| [o.stdout, o.stderr].iter().any(|t| String::from_utf8_lossy(t).contains("--size ")));
+                if !sized {
+                    notes.push("this bubblewrap can't limit the size of an app's files (0.7 can): one over its disk limit is killed instead".into());
+                }
+                Sandbox::Bubblewrap { bwrap, node, seccomp: cfg.seccomp, sized }
+            }
             _ => Sandbox::None,
         };
         return (sandbox, cgroups);
