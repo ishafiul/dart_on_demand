@@ -75,6 +75,10 @@ pub const LATENCY_BUCKETS_MS: [f64; 13] =
 /// One app's requests in one minute, from a node.
 #[derive(Deserialize, ToSchema)]
 pub struct MinuteReport {
+    /// Unique per app and minute. A node sends it again if it missed the
+    /// answer; empty from older nodes.
+    #[serde(default)]
+    pub id: String,
     pub app: String,
     /// Unix time of the minute's start, in seconds.
     pub minute: i64,

@@ -957,6 +957,40 @@ async fn data_outlives_going_offline_until_it_is_deleted() {
 }
 
 #[tokio::test]
+async fn a_minute_sent_again_counts_once() {
+    let (api, admin) = setup(1 << 20).await;
+    let bob = api.user(&admin, "bob@example.com").await;
+    let (data, sha) = snapshot("minutes");
+    api.upload("bob", &bob, &sha, &data).await;
+    let (_, d) = api.send(Method::POST, "/v1/apps/shop/deploys", &bob, json!({ "build": sha })).await;
+    let shop = app_id(&d);
+    let (_, n) = api.send(Method::POST, "/v1/nodes", &admin, json!({ "name": "node-1", "allow_http": true })).await;
+    let node = n["token"].as_str().unwrap().to_string();
+    let now = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).unwrap().as_secs();
+    let minute = |id: Option<&str>| {
+        let mut m = json!({ "app": shop, "minute": now / 60 * 60, "requests": 10, "s2xx": 10, "s3xx": 0, "s4xx": 0, "s5xx": 0,
+                            "cold_starts": 0, "cpu_micros": 0, "cpu_samples": 0, "latency": vec![0; 14] });
+        if let Some(id) = id {
+            m["id"] = json!(id);
+        }
+        m
+    };
+    let report = |minutes: Vec<Value>| json!({ "cores": 1, "idle_timeout_secs": 20, "apps": [], "minutes": minutes });
+    // Given a report whose answer got lost, when its minute comes again beside a new one
+    for minutes in [vec![minute(Some("m1"))], vec![minute(Some("m1")), minute(Some("m2"))]] {
+        assert_eq!(api.send(Method::POST, "/v1/node/report", &node, report(minutes)).await.0, StatusCode::OK);
+    }
+    // Then each counts once
+    let requests = || async { api.get("/v1/apps/shop/stats", &bob).await.1["totals"]["requests"].clone() };
+    assert_eq!(requests().await, 20);
+    // And older nodes, whose minutes have no id, still count
+    for _ in 0..2 {
+        api.send(Method::POST, "/v1/node/report", &node, report(vec![minute(None)])).await;
+    }
+    assert_eq!(requests().await, 40);
+}
+
+#[tokio::test]
 async fn every_request_is_logged_and_searchable() {
     let (api, admin) = setup(1 << 20).await;
     let bob = api.user(&admin, "bob@example.com").await;
@@ -978,6 +1012,8 @@ async fn every_request_is_logged_and_searchable() {
         req("r1", "GET", "/orders?page=2", 200), req("r2", "POST", "/orders", 201),
         req("r3", "GET", "/nope", 404), req("r4", "GET", "/pay", 503)
     ] });
+    assert_eq!(api.send(Method::POST, "/v1/node/report", &node, report.clone()).await.0, StatusCode::OK);
+    // A node that missed the answer sends them again: nothing is stored twice.
     assert_eq!(api.send(Method::POST, "/v1/node/report", &node, report).await.0, StatusCode::OK);
 
     let ids = |v: &Value| v["logs"].as_array().unwrap().iter().map(|l| l["id"].as_str().unwrap().to_string()).collect::<Vec<_>>();

@@ -21,6 +21,8 @@ const MAX_PATH: usize = 120;
 /// One app's requests in one minute.
 #[derive(Serialize, Clone, Debug, Default, PartialEq)]
 pub struct Minute {
+    /// Sent again after a report that failed, it's stored only once.
+    pub id: String,
     pub app: String,
     /// Unix time of the minute's start, in seconds.
     pub minute: u64,
@@ -71,6 +73,7 @@ fn current<'a>(s: &'a mut State, app: &str) -> &'a mut Minute {
         s.done.push(old);
     }
     s.open.entry(app.to_string()).or_insert_with(|| Minute {
+        id: crate::proxy::reqlog::unique_id(),
         app: app.to_string(),
         minute,
         latency: vec![0; BUCKETS_US.len() + 1],
@@ -180,6 +183,7 @@ mod tests {
         drop(s);
         let done: Vec<Minute> = take_finished(usize::MAX).into_iter().filter(|m| m.app == "t_app").collect();
         let m = &done[0];
+        assert!(!m.id.is_empty());
         assert_eq!((m.requests, m.s2xx, m.s5xx, m.cold_starts), (3, 2, 1, 1));
         assert_eq!((m.cpu_micros, m.cpu_samples), (400, 2));
         assert_eq!(m.paths.get("/orders"), Some(&2), "the query doesn't count");

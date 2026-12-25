@@ -7,7 +7,7 @@ pub struct Migrator;
 #[async_trait::async_trait]
 impl MigratorTrait for Migrator {
     fn migrations() -> Vec<Box<dyn MigrationTrait>> {
-        vec![Box::new(M0001Accounts), Box::new(M0002Secrets), Box::new(M0003BrowserLogin), Box::new(M0004AppMinutes), Box::new(M0005RequestLogs), Box::new(M0006AppUsage), Box::new(M0007AssetBundles), Box::new(M0008LibBundles), Box::new(M0009NodePause), Box::new(M0010NodeMain), Box::new(M0011Settings), Box::new(M0012AppLabels), Box::new(M0013FirstTokens), Box::new(M0014Makers)]
+        vec![Box::new(M0001Accounts), Box::new(M0002Secrets), Box::new(M0003BrowserLogin), Box::new(M0004AppMinutes), Box::new(M0005RequestLogs), Box::new(M0006AppUsage), Box::new(M0007AssetBundles), Box::new(M0008LibBundles), Box::new(M0009NodePause), Box::new(M0010NodeMain), Box::new(M0011Settings), Box::new(M0012AppLabels), Box::new(M0013FirstTokens), Box::new(M0014Makers), Box::new(M0015ReportOnce)]
     }
 }
 
@@ -599,5 +599,40 @@ impl MigrationTrait for M0014Makers {
             m.alter_table(Table::alter().table(table).drop_column(column).to_owned()).await?;
         }
         Ok(())
+    }
+}
+
+/// Request log rows and per-minute summaries are stored once, even if a node
+/// sends them again. Rows from before that were stored twice go; summaries
+/// from before have no id to tell.
+pub struct M0015ReportOnce;
+
+impl MigrationName for M0015ReportOnce {
+    fn name(&self) -> &str {
+        "m0015_report_once"
+    }
+}
+
+#[async_trait::async_trait]
+impl MigrationTrait for M0015ReportOnce {
+    async fn up(&self, m: &SchemaManager) -> Result<(), DbErr> {
+        m.alter_table(Table::alter().table("app_minutes").add_column(string("report_id").default("")).to_owned()).await?;
+        let db = m.get_connection();
+        for sql in [
+            "DELETE FROM request_logs WHERE request_id <> '' AND id NOT IN \
+             (SELECT MIN(id) FROM request_logs GROUP BY node, request_id)",
+            "CREATE UNIQUE INDEX request_logs_once ON request_logs (request_id, node) WHERE request_id <> ''",
+            "CREATE UNIQUE INDEX app_minutes_once ON app_minutes (report_id, node) WHERE report_id <> ''",
+        ] {
+            db.execute_unprepared(sql).await?;
+        }
+        Ok(())
+    }
+
+    async fn down(&self, m: &SchemaManager) -> Result<(), DbErr> {
+        for sql in ["DROP INDEX request_logs_once", "DROP INDEX app_minutes_once"] {
+            m.get_connection().execute_unprepared(sql).await?;
+        }
+        m.alter_table(Table::alter().table("app_minutes").drop_column("report_id").to_owned()).await
     }
 }

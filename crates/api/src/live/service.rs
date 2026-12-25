@@ -2,7 +2,8 @@ use std::collections::{HashMap, HashSet};
 use std::sync::{Arc, Mutex, RwLock};
 
 use chrono::{DateTime, Utc};
-use sea_orm::{ActiveModelTrait, ColumnTrait, Condition, DatabaseConnection, EntityTrait, QueryFilter, QueryOrder, QuerySelect, Set};
+use sea_orm::sea_query::OnConflict;
+use sea_orm::{ColumnTrait, Condition, DatabaseConnection, EntityTrait, QueryFilter, QueryOrder, QuerySelect, Set};
 use tokio::sync::broadcast;
 
 use super::model::{
@@ -199,7 +200,8 @@ impl LiveService {
     }
 
     async fn store_minute(&self, node: &str, m: MinuteReport) -> ApiResult<()> {
-        app_minute::ActiveModel {
+        let row = app_minute::ActiveModel {
+            report_id: Set(m.id),
             app: Set(m.app),
             node: Set(node.to_string()),
             minute: Set(m.minute),
@@ -220,9 +222,8 @@ impl LiveService {
             mem_sum: Set(m.mem_sum),
             mem_max: Set(m.mem_max),
             ..Default::default()
-        }
-        .insert(&self.db)
-        .await?;
+        };
+        app_minute::Entity::insert(row).on_conflict(once()).exec_without_returning(&self.db).await?;
         Ok(())
     }
 
@@ -258,7 +259,7 @@ impl LiveService {
         // batches of 1000 stay well under it.
         let rows: Vec<request_log::ActiveModel> = rows.collect();
         for chunk in rows.chunks(1000) {
-            request_log::Entity::insert_many(chunk.to_vec()).exec(&self.db).await?;
+            request_log::Entity::insert_many(chunk.to_vec()).on_conflict(once()).exec_without_returning(&self.db).await?;
         }
         Ok(())
     }
@@ -412,6 +413,12 @@ impl LiveService {
                 .collect(),
         }
     }
+}
+
+/// Leaves out what's stored already: a node whose report timed out sends the
+/// same rows again.
+fn once() -> OnConflict {
+    OnConflict::new().do_nothing().to_owned()
 }
 
 /// Filters for [`LiveService::logs`].
