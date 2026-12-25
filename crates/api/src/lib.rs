@@ -3,6 +3,7 @@
 //! poll. Each feature (users, tokens, teams, apps) has its handlers (HTTP),
 //! service (rules and permissions) and repo (database).
 
+pub mod alerts;
 pub mod app;
 pub mod app_domains;
 pub mod apps;

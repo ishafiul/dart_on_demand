@@ -23,6 +23,7 @@ getrandom = "0.4.3"
 hmac = "0.13.0"
 lettre = { version = "0.11.24", default-features = false, features = ["builder", "smtp-transport", "tokio1", "tokio1-rustls", "webpki-roots", "ring", "hostname"] }
 qrcodegen = "1.8.0"
+rustls = { version = "0.23.46", default-features = false, features = ["ring", "std", "tls12"] }
 sea-orm = { version = "2.0.4", features = ["sqlx-sqlite", "runtime-tokio-rustls", "macros", "with-chrono"] }
 sea-orm-migration = { version = "2.0.4", features = ["sqlx-sqlite", "runtime-tokio-rustls"] }
 serde = { version = "1.0.229", features = ["derive"] }
@@ -42,6 +43,7 @@ ureq = "3.5.2"
 utoipa = { version = "6.0.0", features = ["axum_extras", "chrono"] }
 utoipa-axum = "0.3.0"
 utoipa-scalar = { version = "0.4.0", features = ["axum"] }
+webpki-roots = "1.0.12"
 
 [dev-dependencies]
 base64 = "0.23.1"

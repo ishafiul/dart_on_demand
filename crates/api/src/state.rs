@@ -46,6 +46,8 @@ pub struct AppState {
     pub updates: crate::updates::UpdateService,
     /// Backups of the database and the master key.
     pub backups: crate::backup::BackupService,
+    /// Telling people about problems.
+    pub alerts: crate::alerts::AlertService,
 }
 
 impl AppState {
@@ -80,6 +82,7 @@ impl AppState {
         AppState {
             app_domains: crate::app_domains::AppDomainService::new(db.clone(), apps.clone(), domains.clone(), site.clone()),
             updates,
+            alerts: crate::alerts::AlertService::new(db.clone(), teams.clone(), site.clone(), master.clone()),
             backups: crate::backup::BackupService::new(db.clone(), master.clone()),
             setup: crate::setup::SetupService::new(users.clone()),
             users,
@@ -159,8 +162,9 @@ impl AppState {
         self
     }
 
-    /// Sends invite links and invite requests by email.
+    /// Sends invite links, invite requests and alerts by email.
     pub fn with_mailer(mut self, mailer: crate::mail::Mailer) -> AppState {
+        self.alerts = self.alerts.with_mailer(mailer.clone());
         self.users = self.users.with_mailer(mailer);
         self.setup = crate::setup::SetupService::new(self.users.clone());
         self

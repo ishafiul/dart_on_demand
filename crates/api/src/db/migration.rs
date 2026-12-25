@@ -7,7 +7,7 @@ pub struct Migrator;
 #[async_trait::async_trait]
 impl MigratorTrait for Migrator {
     fn migrations() -> Vec<Box<dyn MigrationTrait>> {
-        vec![Box::new(M0001Accounts), Box::new(M0002Secrets), Box::new(M0003BrowserLogin), Box::new(M0004AppMinutes), Box::new(M0005RequestLogs), Box::new(M0006AppUsage), Box::new(M0007AssetBundles), Box::new(M0008LibBundles), Box::new(M0009NodePause), Box::new(M0010NodeMain), Box::new(M0011Settings), Box::new(M0012AppLabels), Box::new(M0013FirstTokens), Box::new(M0014Makers), Box::new(M0015ReportOnce), Box::new(M0016AppOutput), Box::new(M0017UnusedFiles), Box::new(M0018AppDomains), Box::new(M0019TeamQuotas), Box::new(M0020TokenReach), Box::new(M0021SessionDevices), Box::new(M0022TwoStep), Box::new(M0023EmailChanges), Box::new(M0024Identities), Box::new(M0025TeamEvents)]
+        vec![Box::new(M0001Accounts), Box::new(M0002Secrets), Box::new(M0003BrowserLogin), Box::new(M0004AppMinutes), Box::new(M0005RequestLogs), Box::new(M0006AppUsage), Box::new(M0007AssetBundles), Box::new(M0008LibBundles), Box::new(M0009NodePause), Box::new(M0010NodeMain), Box::new(M0011Settings), Box::new(M0012AppLabels), Box::new(M0013FirstTokens), Box::new(M0014Makers), Box::new(M0015ReportOnce), Box::new(M0016AppOutput), Box::new(M0017UnusedFiles), Box::new(M0018AppDomains), Box::new(M0019TeamQuotas), Box::new(M0020TokenReach), Box::new(M0021SessionDevices), Box::new(M0022TwoStep), Box::new(M0023EmailChanges), Box::new(M0024Identities), Box::new(M0025TeamEvents), Box::new(M0026Alerts)]
     }
 }
 
@@ -942,5 +942,57 @@ impl MigrationTrait for M0025TeamEvents {
 
     async fn down(&self, m: &SchemaManager) -> Result<(), DbErr> {
         m.drop_index(Index::drop().name("events_team").table("events").to_owned()).await
+    }
+}
+
+/// Problems people are told about, and where.
+pub struct M0026Alerts;
+
+impl MigrationName for M0026Alerts {
+    fn name(&self) -> &str {
+        "m0026_alerts"
+    }
+}
+
+#[async_trait::async_trait]
+impl MigrationTrait for M0026Alerts {
+    async fn up(&self, m: &SchemaManager) -> Result<(), DbErr> {
+        m.create_table(
+            Table::create()
+                .table("alerts")
+                .col(big_pk_auto("id"))
+                .col(string("problem"))
+                .col(big_integer_null("team_id"))
+                .col(string("kind"))
+                .col(string_null("app"))
+                .col(string("title"))
+                .col(string("detail"))
+                .col(timestamp_with_time_zone("started_at"))
+                .col(timestamp_with_time_zone("seen_at"))
+                .col(timestamp_with_time_zone_null("ended_at"))
+                .foreign_key(&mut fk("alerts", "team_id", "teams"))
+                .to_owned(),
+        )
+        .await?;
+        m.create_index(Index::create().name("alerts_team").table("alerts").col("team_id").col("id").to_owned()).await?;
+        m.create_index(Index::create().name("alerts_ended").table("alerts").col("ended_at").to_owned()).await?;
+        m.create_table(
+            Table::create()
+                .table("alert_webhooks")
+                .col(big_pk_auto("id"))
+                .col(big_integer_null("team_id"))
+                .col(binary("url"))
+                .col(timestamp_with_time_zone("created_at"))
+                .col(timestamp_with_time_zone_null("last_at"))
+                .col(string_null("last_error"))
+                .foreign_key(&mut fk("alert_webhooks", "team_id", "teams"))
+                .to_owned(),
+        )
+        .await
+    }
+
+    async fn down(&self, m: &SchemaManager) -> Result<(), DbErr> {
+        m.drop_table(Table::drop().table("alert_webhooks").to_owned()).await?;
+        m.drop_table(Table::drop().table("alerts").to_owned()).await
     }
 }

@@ -254,6 +254,11 @@ enum Ended {
 }
 
 impl Objects {
+    /// Messages `app` sent this month (UTC) to the queues this node has.
+    pub fn queue_sent(&self, app: &str) -> u64 {
+        self.queues.sent(app, &month(now_ms()))
+    }
+
     /// The most messages an app may send in a calendar month; None: no limit.
     pub fn set_queue_limit(&self, limit: Option<u64>) {
         self.queues.limit.store(limit.unwrap_or(0), Ordering::Relaxed);

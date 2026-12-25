@@ -261,6 +261,9 @@ pub struct AppReport {
     /// kv and durable object writes this month in the cells the node knows.
     #[serde(default)]
     pub kv_writes: u64,
+    /// Messages it sent this month to the queues the node has.
+    #[serde(default)]
+    pub queue_sent: u64,
     /// Bytes its KV stores, durable objects and queues take, in the cells
     /// the node knows.
     #[serde(default)]

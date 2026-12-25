@@ -3233,3 +3233,197 @@ async fn a_team_keeps_within_its_quotas() {
     let (_, all) = api.get("/v1/quotas", &admin).await;
     assert_eq!((&all["default"]["kv_writes"], all["teams"].as_array().unwrap().len()), (&json!(11), 2));
 }
+
+/// A server that sends email, its state too, to look for problems by hand.
+async fn setup_alerts() -> (Api, String, AppState, Arc<std::sync::Mutex<Vec<api::mail::Email>>>, sea_orm::DatabaseConnection) {
+    let dir = tempfile::tempdir().unwrap();
+    let store: Arc<dyn BlobStore> = Arc::new(FsStore::open(&dir.path().join("bucket")).unwrap());
+    let bucket = Bucket::new(store);
+    let db = api::db::open("sqlite::memory:").await.unwrap();
+    let master = api::secrets::crypto::MasterKey::from_hex(&"5e".repeat(32)).unwrap();
+    let (mailer, sent) = api::mail::Mailer::memory(vec![]);
+    let state = AppState::new(db.clone(), bucket.clone(), master, dir.path().to_path_buf(), 1 << 20, "http://deploy.test", None).with_mailer(mailer);
+    let admin = first_admin(&state).await;
+    let api = Api { tokens: state.tokens.clone(), apps: state.apps.clone(), router: api::app::router(state.clone()), bucket, _dir: dir };
+    (api, admin, state, sent, db)
+}
+
+#[tokio::test]
+async fn people_are_told_about_problems_once_and_when_they_are_over() {
+    use chrono::{Duration, Utc};
+    use sea_orm::ConnectionTrait;
+    // Given bob's app on a node, and an address that takes the server's alerts
+    let (api, admin, state, sent, db) = setup_alerts().await;
+    let bob = api.user(&admin, "bob@example.com").await;
+    let (build, sha) = snapshot("shop");
+    assert_eq!(api.upload("bob", &bob, &sha, &build).await.0, StatusCode::OK);
+    let (_, shop) = api.send(Method::POST, "/v1/apps/shop/deploys", &bob, json!({ "build": sha })).await;
+    let app = app_id(&shop);
+    let (_, n) = api.send(Method::POST, "/v1/nodes", &admin, json!({ "name": "eu-1", "allow_http": true })).await;
+    let node = n["token"].as_str().unwrap().to_string();
+    let report = |crashing: Value, minutes: Value| {
+        let apps = json!([{ "name": app, "state": "stopped", "in_flight": 0, "idle_secs": 1, "requests": 0, "starts": 0, "crashes": 0, "crashing": crashing }]);
+        json!({ "cores": 8, "idle_timeout_secs": 60, "apps": apps, "minutes": minutes })
+    };
+    let hook = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let url = format!("http://{}/hook/s3cret", hook.local_addr().unwrap());
+    let got: Arc<std::sync::Mutex<Vec<Value>>> = Default::default();
+    let keep = got.clone();
+    let take = axum::routing::post(move |axum::Json(v): axum::Json<Value>| async move { keep.lock().unwrap().push(v) });
+    tokio::spawn(async move { axum::serve(hook, axum::Router::new().route("/hook/s3cret", take)).await });
+    assert_eq!(api.send(Method::POST, "/v1/alerts/webhooks", &bob, json!({ "url": url })).await.0, StatusCode::FORBIDDEN);
+    assert_eq!(api.send(Method::POST, "/v1/alerts/webhooks", &admin, json!({ "url": url })).await.0, StatusCode::CREATED);
+    sent.lock().unwrap().clear();
+    let look = |at: chrono::DateTime<Utc>| {
+        let state = state.clone();
+        async move {
+            let mut telling = tokio::task::JoinSet::new();
+            state.alerts.look(&state, at, &mut telling).await.unwrap();
+            telling.join_all().await;
+        }
+    };
+    let mails = || std::mem::take(&mut *sent.lock().unwrap());
+    // The service has been up for an hour.
+    let later = Utc::now() + Duration::hours(1);
+
+    // When all is well, nobody hears anything
+    assert_eq!(api.send(Method::POST, "/v1/node/report", &node, report(Value::Null, json!([]))).await.0, StatusCode::OK);
+    look(Utc::now()).await;
+    assert!(mails().is_empty());
+
+    // When it keeps crashing
+    let crashing = json!({ "in_a_row": 4, "why": "exited with code 7", "wait_secs": 2 });
+    assert_eq!(api.send(Method::POST, "/v1/node/report", &node, report(crashing, json!([]))).await.0, StatusCode::OK);
+    look(Utc::now()).await;
+    look(Utc::now()).await;
+    // Then its owner hears it once, and the admin doesn't
+    let m = mails();
+    assert_eq!(m.iter().map(|m| (m.to.as_str(), m.subject.as_str())).collect::<Vec<_>>(), [("bob@example.com", "shop keeps crashing")]);
+    assert!(m[0].text.contains("exited with code 7") && m[0].text.contains("http://deploy.test/console/alerts"), "{}", m[0].text);
+    let (_, a) = api.get("/v1/alerts", &bob).await;
+    assert_eq!((&a["now"][0]["kind"], &a["now"][0]["app"], &a["now"][0]["team"]), (&json!("crash"), &json!(app), &json!("bob")), "{a}");
+    assert_eq!(api.get("/v1/alerts", &admin).await.1["now"], json!([]));
+
+    // When the node goes away too
+    look(later).await;
+    // Then the admin hears that, by email and webhook, and the crash isn't over: nobody knows
+    let m = mails();
+    assert_eq!(m.iter().map(|m| (m.to.as_str(), m.subject.as_str())).collect::<Vec<_>>(), [("admin@example.com", "The node eu-1 is offline")]);
+    let posted = got.lock().unwrap().clone();
+    assert_eq!(posted.len(), 1);
+    assert_eq!((&posted[0]["alerts"][0]["event"], &posted[0]["alerts"][0]["kind"]), (&json!("started"), &json!("node")));
+    assert_eq!(api.get("/v1/alerts?team=bob", &bob).await.1["now"].as_array().unwrap().len(), 1);
+
+    // When it's back, the app runs, and ten minutes pass
+    let minute = Utc::now().timestamp() / 60 * 60 - 60;
+    let bad = json!([{ "id": "m1", "app": app, "minute": minute, "requests": 100, "s2xx": 70, "s3xx": 0, "s4xx": 0,
+        "s5xx": 30, "cold_starts": 0, "cpu_micros": 0, "cpu_samples": 0, "latency": [], "paths": {}, "other_paths": 0,
+        "samples": 0, "cpu_centi_sum": 0, "cpu_centi_max": 0, "mem_sum": 0, "mem_max": 0 }]);
+    let (s, v) = api.send(Method::POST, "/v1/node/report", &node, report(Value::Null, bad)).await;
+    assert_eq!(s, StatusCode::OK, "{v}");
+    db.execute_unprepared("UPDATE alerts SET seen_at = '2026-01-01T00:00:00+00:00', started_at = '2025-12-31T22:00:00+00:00'").await.unwrap();
+    // The service was just started: nothing is over before everyone reported.
+    look(Utc::now()).await;
+    let m = mails();
+    assert_eq!(m.iter().map(|m| m.subject.as_str()).collect::<Vec<_>>(), ["shop answers many requests with an error"]);
+    assert!(m[0].text.contains("30 of 100 requests"), "{}", m[0].text);
+}
+
+#[tokio::test]
+async fn an_alert_is_over_after_ten_quiet_minutes() {
+    use chrono::{Duration, Utc};
+    // Given a team that reached its quota
+    let (api, admin, state, sent, _db) = setup_alerts().await;
+    let bob = api.user(&admin, "bob@example.com").await;
+    let (build, sha) = snapshot("shop");
+    assert_eq!(api.upload("bob", &bob, &sha, &build).await.0, StatusCode::OK);
+    let (_, shop) = api.send(Method::POST, "/v1/apps/shop/deploys", &bob, json!({ "build": sha })).await;
+    let app = app_id(&shop);
+    let (_, n) = api.send(Method::POST, "/v1/nodes", &admin, json!({ "name": "eu-1", "allow_http": true })).await;
+    let node = n["token"].as_str().unwrap().to_string();
+    let store = |bytes: u64| {
+        let apps = json!([{ "name": app, "state": "stopped", "in_flight": 0, "idle_secs": 1, "requests": 0, "starts": 0, "crashes": 0, "stored_bytes": bytes }]);
+        let (api, node) = (&api, &node);
+        async move { assert_eq!(api.send(Method::POST, "/v1/node/report", node, json!({ "cores": 8, "idle_timeout_secs": 60, "apps": apps })).await.0, StatusCode::OK) }
+    };
+    let put = |path: &'static str, v: Value| api.call(Method::PUT, path, Some(&admin), Body::from(v.to_string()), "application/json");
+    assert_eq!(put("/v1/quotas", json!({ "stored_mb": 1 })).await.0, StatusCode::OK);
+    store(2 << 20).await;
+    sent.lock().unwrap().clear();
+    let look = |at: chrono::DateTime<Utc>| {
+        let state = state.clone();
+        async move {
+            let mut telling = tokio::task::JoinSet::new();
+            state.alerts.look(&state, at, &mut telling).await.unwrap();
+            telling.join_all().await;
+        }
+    };
+    let bobs = || -> Vec<String> { sent.lock().unwrap().drain(..).filter(|m| m.to == "bob@example.com").map(|m| m.subject).collect() };
+    let hour = Utc::now() + Duration::hours(1);
+    look(hour).await;
+    assert_eq!(bobs(), ["A team quota is used up"]);
+    // When it stores less, it's over ten minutes later, not at once
+    store(0).await;
+    look(hour + Duration::minutes(5)).await;
+    assert!(bobs().is_empty());
+    look(hour + Duration::minutes(11)).await;
+    assert_eq!(bobs(), ["Solved: A team quota is used up"]);
+    let (_, a) = api.get("/v1/alerts?team=bob", &bob).await;
+    assert_eq!((a["now"].as_array().unwrap().len(), a["earlier"].as_array().unwrap().len()), (0, 1), "{a}");
+
+    // When emails are off, it's only in the list
+    assert_eq!(api.patch("/v1/alerts/settings?team=bob", &bob, json!({ "email": false })).await.0, StatusCode::OK);
+    store(2 << 20).await;
+    look(hour + Duration::minutes(12)).await;
+    assert!(bobs().is_empty());
+    assert_eq!(api.get("/v1/alerts", &bob).await.1["now"].as_array().unwrap().len(), 1);
+    // And a deleted app's or node's alerts end without a word
+    look(hour + Duration::minutes(13)).await;
+    assert_eq!(api.get("/v1/alerts", &admin).await.1["now"].as_array().unwrap().len(), 1);
+    assert_eq!(api.send(Method::DELETE, "/v1/nodes/eu-1", &admin, json!({})).await.0, StatusCode::NO_CONTENT);
+    sent.lock().unwrap().clear();
+    look(hour + Duration::minutes(14)).await;
+    assert_eq!(api.get("/v1/alerts", &admin).await.1["now"], json!([]));
+    assert!(sent.lock().unwrap().is_empty());
+}
+
+#[tokio::test]
+async fn webhooks_are_for_owners_and_keep_their_address_to_themselves() {
+    let (api, admin) = setup(1 << 20).await;
+    let bob = api.user(&admin, "bob@example.com").await;
+    let eve = api.user(&admin, "eve@example.com").await;
+    let add = |who: &str, url: &str| {
+        let (api, who, body) = (&api, who.to_string(), json!({ "url": url }));
+        async move { api.send(Method::POST, "/v1/alerts/webhooks?team=bob", &who, body).await }
+    };
+    // Given a webhook of bob's team, at a public address
+    let (s, w) = add(&bob, "https://hooks.slack.com/services/T0/B0/verysecret").await;
+    assert_eq!(s, StatusCode::CREATED, "{w}");
+    assert_eq!((&w["host"], &w["ending"]), (&json!("hooks.slack.com"), &json!("cret")));
+    // Then it's shown without its secret, and only to owners
+    let (_, settings) = api.get("/v1/alerts/settings?team=bob", &bob).await;
+    assert!(!settings.to_string().contains("verysecret"), "{settings}");
+    assert_eq!((&settings["email"], &settings["can_email"], &settings["to"]), (&json!(true), &json!(false), &json!(["bob@example.com"])));
+    assert_eq!(api.get("/v1/alerts/settings?team=bob", &eve).await.0, StatusCode::NOT_FOUND);
+    assert_eq!(api.get("/v1/alerts/settings", &bob).await.0, StatusCode::FORBIDDEN);
+    // And nobody else can send to it or remove it
+    let path = format!("/v1/alerts/webhooks/{}", w["id"]);
+    assert_eq!(api.send(Method::POST, &format!("{path}/test"), &eve, json!({})).await.0, StatusCode::NOT_FOUND);
+    assert_eq!(api.send(Method::DELETE, &path, &eve, json!({})).await.0, StatusCode::NOT_FOUND);
+    // And a team can't make the server talk to its own network
+    for url in ["http://example.com/", "https://127.0.0.1/", "https://169.254.169.254/latest/meta-data", "https://localhost/", "nonsense"] {
+        assert_eq!(add(&bob, url).await.0, StatusCode::BAD_REQUEST, "{url}");
+    }
+    // A name can lead there too: that shows when it's used.
+    let (_, w) = add(&bob, "https://localhost.:9/").await;
+    let (s, t) = api.send(Method::POST, &format!("/v1/alerts/webhooks/{}/test", w["id"]), &bob, json!({})).await;
+    assert_eq!((s, &t["last_error"]), (StatusCode::OK, &json!("it leads to a private address")), "{t}");
+    for _ in 0..3 {
+        assert_eq!(add(&bob, "https://example.com/hook").await.0, StatusCode::CREATED);
+    }
+    assert_eq!(add(&bob, "https://example.com/hook").await.0, StatusCode::CONFLICT);
+    assert_eq!(api.send(Method::DELETE, &path, &bob, json!({})).await.0, StatusCode::NO_CONTENT);
+    // And the audit log has it, without the address
+    let (_, log) = api.get("/v1/teams/bob/audit-log?about=teams", &bob).await;
+    assert!(log.to_string().contains("alerts.webhook.remove") && !log.to_string().contains("verysecret"), "{log}");
+}

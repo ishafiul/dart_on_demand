@@ -232,6 +232,34 @@ impl QuotaService {
         Ok(())
     }
 
+    /// Teams that reached a quota for stored data or KV writes: the team's
+    /// id, which one, and what that means.
+    pub async fn reached(&self) -> ApiResult<Vec<(i64, &'static str, String)>> {
+        let quotas = team_quota::Entity::find().all(&self.db).await?;
+        if quotas.iter().all(|q| q.stored_mb.is_none() && q.kv_writes.is_none()) {
+            return Ok(Vec::new());
+        }
+        let quotas: HashMap<i64, Quota> = quotas.into_iter().map(|q| (q.team_id, q.into())).collect();
+        let none = Quota::default();
+        let default = quotas.get(&DEFAULT).unwrap_or(&none);
+        let mut out = Vec::new();
+        for t in crate::teams::repo::all(&self.db).await? {
+            let limits = quotas.get(&t.id).unwrap_or(&none).over(default);
+            if limits.stored_mb.is_none() && limits.kv_writes.is_none() {
+                continue;
+            }
+            let (stored, writes) = self.stored(&crate::apps::repo::list(&self.db, vec![t.id]).await?).await?;
+            // A quota of 0 is a way to say no, not something to run out of.
+            if let Some(max) = limits.stored_mb.filter(|max| *max > 0 && stored >= max * MB) {
+                out.push((t.id, "stored", format!("{} stores {} of {}: its apps can't store more.", t.name, size(stored), size(max * MB))));
+            }
+            if let Some(max) = limits.kv_writes.filter(|max| *max > 0 && writes >= *max) {
+                out.push((t.id, "kv", format!("{} made its {max} KV writes for {} (UTC): its apps can't write until next month.", t.name, month())));
+            }
+        }
+        Ok(out)
+    }
+
     /// Keeps what a node said its apps use, and answers which of them must
     /// stop storing or writing.
     pub async fn held(&self, said: Vec<Said>) -> ApiResult<Held> {

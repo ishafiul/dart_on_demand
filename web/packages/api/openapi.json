@@ -51,6 +51,309 @@
         }
       }
     },
+    "/v1/alerts": {
+      "get": {
+        "tags": [
+          "alerts"
+        ],
+        "summary": "Problems with your apps, and for admins with the server.",
+        "operationId": "list_alerts",
+        "parameters": [
+          {
+            "name": "team",
+            "in": "query",
+            "description": "Only this team's. Without it: every team's you're in, and for admins\nthe server's.",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "OK",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/AlertsDto"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "No such team",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "token": []
+          }
+        ]
+      }
+    },
+    "/v1/alerts/settings": {
+      "get": {
+        "tags": [
+          "alerts"
+        ],
+        "summary": "Who is told about a team's problems (its owners), or the server's\n(admins).",
+        "operationId": "alert_settings",
+        "parameters": [
+          {
+            "name": "team",
+            "in": "query",
+            "description": "The team's, for its owners. Without it: the server's, for admins.",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "OK",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/AlertSettings"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Not an owner or admin",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "token": []
+          }
+        ]
+      },
+      "patch": {
+        "tags": [
+          "alerts"
+        ],
+        "summary": "Turn alerts by email on or off.",
+        "operationId": "change_alert_settings",
+        "parameters": [
+          {
+            "name": "team",
+            "in": "query",
+            "description": "The team's, for its owners. Without it: the server's, for admins.",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/ChangeAlerts"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "description": "Changed",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/AlertSettings"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Not an owner or admin",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "token": []
+          }
+        ]
+      }
+    },
+    "/v1/alerts/webhooks": {
+      "post": {
+        "tags": [
+          "alerts"
+        ],
+        "summary": "Send alerts to an address too: Slack's, Discord's or your own.",
+        "operationId": "add_alert_webhook",
+        "parameters": [
+          {
+            "name": "team",
+            "in": "query",
+            "description": "The team's, for its owners. Without it: the server's, for admins.",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/NewWebhook"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "201": {
+            "description": "Added",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/AlertWebhook"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "Not an address it can send to",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Not an owner or admin",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "token": []
+          }
+        ]
+      }
+    },
+    "/v1/alerts/webhooks/{id}": {
+      "delete": {
+        "tags": [
+          "alerts"
+        ],
+        "summary": "Send no more alerts there.",
+        "operationId": "remove_alert_webhook",
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "integer",
+              "format": "int64"
+            }
+          }
+        ],
+        "responses": {
+          "204": {
+            "description": "Removed"
+          },
+          "404": {
+            "description": "Not found",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "token": []
+          }
+        ]
+      }
+    },
+    "/v1/alerts/webhooks/{id}/test": {
+      "post": {
+        "tags": [
+          "alerts"
+        ],
+        "summary": "Send a test message there. The answer says whether it arrived\n(`last_error`).",
+        "operationId": "test_alert_webhook",
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "integer",
+              "format": "int64"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Sent, or not: see last_error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/AlertWebhook"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "Not found",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "token": []
+          }
+        ]
+      }
+    },
     "/v1/all-teams": {
       "get": {
         "tags": [
@@ -6971,6 +7274,177 @@
           }
         }
       },
+      "AlertDto": {
+        "type": "object",
+        "description": "A problem that started, and may be over.",
+        "required": [
+          "id",
+          "kind",
+          "title",
+          "detail",
+          "started_at",
+          "seen_at"
+        ],
+        "properties": {
+          "app": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "The app's id."
+          },
+          "detail": {
+            "type": "string",
+            "description": "What is known about it, from when it started."
+          },
+          "ended_at": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "format": "date-time",
+            "description": "None: it isn't over."
+          },
+          "id": {
+            "type": "integer",
+            "format": "int64",
+            "description": "Higher is newer."
+          },
+          "kind": {
+            "$ref": "#/components/schemas/AlertKind"
+          },
+          "seen_at": {
+            "type": "string",
+            "format": "date-time",
+            "description": "When it was last found: some minutes ago, it may be over."
+          },
+          "started_at": {
+            "type": "string",
+            "format": "date-time"
+          },
+          "team": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "None: the server's, for its admins."
+          },
+          "title": {
+            "type": "string",
+            "description": "`shop keeps crashing`."
+          }
+        }
+      },
+      "AlertKind": {
+        "type": "string",
+        "description": "What kind of problem it is.",
+        "enum": [
+          "node",
+          "crash",
+          "errors",
+          "limit",
+          "https",
+          "backup"
+        ]
+      },
+      "AlertSettings": {
+        "type": "object",
+        "description": "Who is told about alerts.",
+        "required": [
+          "email",
+          "can_email",
+          "to",
+          "webhooks"
+        ],
+        "properties": {
+          "can_email": {
+            "type": "boolean",
+            "description": "The server can send email (`API_SMTP_HOST`)."
+          },
+          "email": {
+            "type": "boolean",
+            "description": "They are emailed to `to`."
+          },
+          "to": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            }
+          },
+          "webhooks": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/AlertWebhook"
+            }
+          }
+        }
+      },
+      "AlertWebhook": {
+        "type": "object",
+        "description": "An address that gets a message for each alert.",
+        "required": [
+          "id",
+          "host",
+          "ending",
+          "created_at"
+        ],
+        "properties": {
+          "created_at": {
+            "type": "string",
+            "format": "date-time"
+          },
+          "ending": {
+            "type": "string",
+            "description": "The end of the address, to tell two apart."
+          },
+          "host": {
+            "type": "string",
+            "description": "Where it leads: the rest of the address isn't shown again, since who\nhas it can post there."
+          },
+          "id": {
+            "type": "integer",
+            "format": "int64"
+          },
+          "last_at": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "format": "date-time",
+            "description": "When a message was last sent there."
+          },
+          "last_error": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "Why that one didn't arrive."
+          }
+        }
+      },
+      "AlertsDto": {
+        "type": "object",
+        "required": [
+          "now",
+          "earlier"
+        ],
+        "properties": {
+          "earlier": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/AlertDto"
+            },
+            "description": "Over: the last 100 of the past 30 days."
+          },
+          "now": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/AlertDto"
+            },
+            "description": "Newest first."
+          }
+        }
+      },
       "AppCronJob": {
         "type": "object",
         "description": "A `[[cron]]` job in the live version's settings.",
@@ -7463,6 +7937,12 @@
             "format": "int32",
             "minimum": 0
           },
+          "queue_sent": {
+            "type": "integer",
+            "format": "int64",
+            "description": "Messages it sent this month to the queues the node has.",
+            "minimum": 0
+          },
           "requests": {
             "type": "integer",
             "format": "int64",
@@ -7736,6 +8216,18 @@
             "format": "date-time"
           }
         }
+      },
+      "ChangeAlerts": {
+        "type": "object",
+        "required": [
+          "email"
+        ],
+        "properties": {
+          "email": {
+            "type": "boolean"
+          }
+        },
+        "additionalProperties": false
       },
       "ChangeApp": {
         "type": "object",
@@ -9249,6 +9741,19 @@
             "description": "The process sampled while it ran: how many times, the sums and peaks\nof CPU (hundredths of a percent of one core) and memory (bytes)."
           }
         }
+      },
+      "NewWebhook": {
+        "type": "object",
+        "required": [
+          "url"
+        ],
+        "properties": {
+          "url": {
+            "type": "string",
+            "description": "Slack's and Discord's get messages in their format, others JSON."
+          }
+        },
+        "additionalProperties": false
       },
       "NodeApp": {
         "allOf": [
@@ -11406,6 +11911,10 @@
     {
       "name": "audit",
       "description": "Who did what"
+    },
+    {
+      "name": "alerts",
+      "description": "Problems, and who is told about them"
     },
     {
       "name": "quotas",

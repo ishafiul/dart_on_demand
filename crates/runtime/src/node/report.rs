@@ -139,6 +139,8 @@ struct AppReport {
     /// kv and durable object writes this month (UTC) in the cells this node
     /// knows, against the monthly limit.
     kv_writes: u64,
+    /// Messages it sent this month (UTC) to the queues this node has.
+    queue_sent: u64,
     /// Bytes its kv stores, durable objects and queues take in those cells.
     stored_bytes: u64,
     /// WebSockets the app serves itself, open now.
@@ -240,6 +242,7 @@ pub async fn run(node: Arc<Node>, api: Service, token: String) {
                         crashing: a.crashed.lock().unwrap().report(Instant::now(), i.as_ref().map(|i| i.started.elapsed())),
                         early_stops: a.counters.early_stops.load(Ordering::Relaxed),
                         kv_writes: kept.get(a.name()).map_or(0, |k| k.0),
+                        queue_sent: node.supervisor.platform.objects.queue_sent(a.name()),
                         stored_bytes: kept.get(a.name()).map_or(0, |k| k.1),
                         ws_open: a.counters.ws_open.load(Ordering::Relaxed),
                         shed: a.counters.shed.load(Ordering::Relaxed),
