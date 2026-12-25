@@ -395,7 +395,82 @@ export function useGetAppSuspense<TData = Awaited<ReturnType<typeof getApp>>, TE
 
 
 
-export const getEraseDataUrl = (name: string,) => {
+export const getDeleteAppUrl = (name: string,) => {
+
+
+
+
+  return `/v1/apps/${name}`
+}
+
+/**
+ * @summary Delete an offline app for good: its versions, secrets, logs and
+everything it stored. For an owner of its team. This can't be undone.
+ */
+export const deleteApp = async (name: string, options?: Parameters<typeof apiFetch>[1]): Promise<void> => {
+
+  return apiFetch<void>(getDeleteAppUrl(name),
+  {
+    ...options,
+    method: 'DELETE'
+
+
+  }
+);}
+
+
+
+
+
+export const getDeleteAppMutationKey = () => ['deleteApp'] as const;
+
+export const getDeleteAppMutationOptions = <TError = ErrorType<ErrorBody>,
+    TContext = unknown>(options?: { mutation?:UseMutationOptions<Awaited<ReturnType<typeof deleteApp>>, TError,DeleteAppMutationVariables, TContext>, request?: SecondParameter<typeof apiFetch>}
+): UseMutationOptions<Awaited<ReturnType<typeof deleteApp>>, TError,DeleteAppMutationVariables, TContext> => {
+
+const mutationKey = getDeleteAppMutationKey();
+const {mutation: mutationOptions, request: requestOptions} = options ?
+      options.mutation && 'mutationKey' in options.mutation && options.mutation.mutationKey ?
+      options
+      : {...options, mutation: {...options.mutation, mutationKey}}
+      : {mutation: { mutationKey, }, request: undefined};
+
+
+
+
+      const mutationFn: MutationFunction<Awaited<ReturnType<typeof deleteApp>>, DeleteAppMutationVariables> = (props) => {
+          const {name} = props ?? {};
+
+          return  deleteApp(name,requestOptions)
+        }
+
+
+
+
+
+
+  return  { mutationFn, ...mutationOptions }}
+
+    export type DeleteAppMutationResult = NonNullable<Awaited<ReturnType<typeof deleteApp>>>
+
+    export type DeleteAppMutationError = ErrorType<ErrorBody>
+    export type DeleteAppMutationVariables = {name: string}
+
+    /**
+ * @summary Delete an offline app for good: its versions, secrets, logs and
+everything it stored. For an owner of its team. This can't be undone.
+ */
+export const useDeleteApp = <TError = ErrorType<ErrorBody>,
+    TContext = unknown>(options?: { mutation?:UseMutationOptions<Awaited<ReturnType<typeof deleteApp>>, TError,DeleteAppMutationVariables, TContext>, request?: SecondParameter<typeof apiFetch>}
+ , queryClient?: QueryClient): UseMutationResult<
+        Awaited<ReturnType<typeof deleteApp>>,
+        TError,
+        DeleteAppMutationVariables,
+        TContext
+      > => {
+      return useMutation(getDeleteAppMutationOptions(options), queryClient);
+    }
+    export const getEraseDataUrl = (name: string,) => {
 
 
 
@@ -1980,3 +2055,76 @@ export function useListVersionsSuspense<TData = Awaited<ReturnType<typeof listVe
 
 
 
+export const getDeleteVersionUrl = (name: string,
+    version: string,) => {
+
+
+
+
+  return `/v1/apps/${name}/versions/${version}`
+}
+
+/**
+ * @summary Delete a version that isn't live, by its id or the start of it.
+ */
+export const deleteVersion = async (name: string,
+    version: string, options?: Parameters<typeof apiFetch>[1]): Promise<void> => {
+
+  return apiFetch<void>(getDeleteVersionUrl(name,version),
+  {
+    ...options,
+    method: 'DELETE'
+
+
+  }
+);}
+
+
+
+
+
+export const getDeleteVersionMutationKey = () => ['deleteVersion'] as const;
+
+export const getDeleteVersionMutationOptions = <TError = ErrorType<ErrorBody>,
+    TContext = unknown>(options?: { mutation?:UseMutationOptions<Awaited<ReturnType<typeof deleteVersion>>, TError,DeleteVersionMutationVariables, TContext>, request?: SecondParameter<typeof apiFetch>}
+): UseMutationOptions<Awaited<ReturnType<typeof deleteVersion>>, TError,DeleteVersionMutationVariables, TContext> => {
+
+const mutationKey = getDeleteVersionMutationKey();
+const {mutation: mutationOptions, request: requestOptions} = options ?
+      options.mutation && 'mutationKey' in options.mutation && options.mutation.mutationKey ?
+      options
+      : {...options, mutation: {...options.mutation, mutationKey}}
+      : {mutation: { mutationKey, }, request: undefined};
+
+
+
+
+      const mutationFn: MutationFunction<Awaited<ReturnType<typeof deleteVersion>>, DeleteVersionMutationVariables> = (props) => {
+          const {name,version} = props ?? {};
+
+          return  deleteVersion(name,version,requestOptions)
+        }
+
+
+
+
+
+
+  return  { mutationFn, ...mutationOptions }}
+
+    export type DeleteVersionMutationResult = NonNullable<Awaited<ReturnType<typeof deleteVersion>>>
+
+    export type DeleteVersionMutationError = ErrorType<ErrorBody>
+    export type DeleteVersionMutationVariables = {name: string;version: string}
+
+    /** @summary Delete a version that isn't live, by its id or the start of it. */
+export const useDeleteVersion = <TError = ErrorType<ErrorBody>,
+    TContext = unknown>(options?: { mutation?:UseMutationOptions<Awaited<ReturnType<typeof deleteVersion>>, TError,DeleteVersionMutationVariables, TContext>, request?: SecondParameter<typeof apiFetch>}
+ , queryClient?: QueryClient): UseMutationResult<
+        Awaited<ReturnType<typeof deleteVersion>>,
+        TError,
+        DeleteVersionMutationVariables,
+        TContext
+      > => {
+      return useMutation(getDeleteVersionMutationOptions(options), queryClient);
+    }

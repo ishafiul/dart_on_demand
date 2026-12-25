@@ -1,10 +1,23 @@
+import { useQueryClient } from "@tanstack/react-query"
 import { createFileRoute } from "@tanstack/react-router"
 import {
   useAppLive,
+  useDeleteVersion,
   useGetApp,
   useListEvents,
   useListVersions,
 } from "@workspace/api/endpoints/apps"
+import {
+  AlertDialog,
+  AlertDialogAction,
+  AlertDialogCancel,
+  AlertDialogContent,
+  AlertDialogDescription,
+  AlertDialogFooter,
+  AlertDialogHeader,
+  AlertDialogTitle,
+  AlertDialogTrigger,
+} from "@workspace/ui/components/alert-dialog"
 import { Badge } from "@workspace/ui/components/badge"
 import { Button } from "@workspace/ui/components/button"
 import {
@@ -29,7 +42,7 @@ import {
   TableHeader,
   TableRow,
 } from "@workspace/ui/components/table"
-import { Undo2 } from "lucide-react"
+import { Trash2, Undo2 } from "lucide-react"
 
 import { ApiErrorAlert } from "@/components/api-error"
 import { RollbackDialog } from "@/components/console/rollback-dialog"
@@ -52,7 +65,7 @@ function Overview() {
         <Card className="lg:col-span-3">
           <CardHeader>
             <CardTitle>Versions</CardTitle>
-            <CardDescription>Every deploy is kept, newest first.</CardDescription>
+            <CardDescription>Newest first. Old ones are deleted by themselves, except the live one.</CardDescription>
           </CardHeader>
           <CardContent>
             {versions.isError ? (
@@ -89,16 +102,19 @@ function Overview() {
                       <TableCell>{megabytes(v.size)}</TableCell>
                       <TableCell className="text-right">
                         {!v.live && (
-                          <RollbackDialog
-                            app={name}
-                            version={v.version}
-                            trigger={
-                              <Button variant="outline" size="sm">
-                                <Undo2 />
-                                Roll back
-                              </Button>
-                            }
-                          />
+                          <div className="flex justify-end gap-1">
+                            <RollbackDialog
+                              app={name}
+                              version={v.version}
+                              trigger={
+                                <Button variant="outline" size="sm">
+                                  <Undo2 />
+                                  Roll back
+                                </Button>
+                              }
+                            />
+                            <DeleteVersion app={name} version={v.version} />
+                          </div>
                         )}
                       </TableCell>
                     </TableRow>
@@ -140,6 +156,38 @@ function Overview() {
         </Card>
       </div>
     </div>
+  )
+}
+
+function DeleteVersion({ app, version }: { app: string; version: string }) {
+  const remove = useDeleteVersion()
+  const queryClient = useQueryClient()
+  return (
+    <AlertDialog>
+      <AlertDialogTrigger asChild>
+        <Button variant="ghost" size="sm" aria-label={`Delete version ${version}`}>
+          <Trash2 />
+        </Button>
+      </AlertDialogTrigger>
+      <AlertDialogContent>
+        <AlertDialogHeader>
+          <AlertDialogTitle>Delete version {version}?</AlertDialogTitle>
+          <AlertDialogDescription>
+            You can't roll back to it any more. The live version isn't touched.
+          </AlertDialogDescription>
+        </AlertDialogHeader>
+        <AlertDialogFooter>
+          <AlertDialogCancel>Cancel</AlertDialogCancel>
+          <AlertDialogAction
+            onClick={() =>
+              remove.mutate({ name: app, version }, { onSettled: () => void queryClient.invalidateQueries() })
+            }
+          >
+            Delete version
+          </AlertDialogAction>
+        </AlertDialogFooter>
+      </AlertDialogContent>
+    </AlertDialog>
   )
 }
 

@@ -1,7 +1,7 @@
-import { useState } from "react"
+import { useId, useState } from "react"
 import { useQueryClient } from "@tanstack/react-query"
 import { createFileRoute, useNavigate } from "@tanstack/react-router"
-import { useEraseData, useGetApp, useRemove } from "@workspace/api/endpoints/apps"
+import { useDeleteApp, useEraseData, useGetApp, useRemove } from "@workspace/api/endpoints/apps"
 import { useChangeEnv, useListEnv } from "@workspace/api/endpoints/env"
 import { Alert, AlertDescription, AlertTitle } from "@workspace/ui/components/alert"
 import {
@@ -102,6 +102,14 @@ function Settings() {
                   text="Delete everything the app stored: KV stores, durable objects and queues. Its versions stay."
                 >
                   <DeleteData app={name} />
+                </Action>
+              )}
+              {app.data && !app.data.live && (
+                <Action
+                  title="Delete app"
+                  text="Delete the app for good, with its versions, secrets, logs and data. For owners of its team."
+                >
+                  <DeleteApp app={name} />
                 </Action>
               )}
             </div>
@@ -397,6 +405,80 @@ function TakeOffline({ app }: { app: string }) {
 function DeleteData({ app }: { app: string }) {
   const erase = useEraseData()
   const queryClient = useQueryClient()
+  return (
+    <ByName
+      app={app}
+      action="Delete data"
+      title={`Delete what ${app} stored?`}
+      text="This deletes its KV stores, durable objects and queues for good. A roll back starts it with nothing stored."
+      pending={erase.isPending}
+      error={erase.error}
+      reset={erase.reset}
+      run={(done) =>
+        erase.mutate(
+          { name: app },
+          {
+            onSuccess: () => {
+              void queryClient.invalidateQueries()
+              done()
+            },
+          }
+        )
+      }
+    />
+  )
+}
+
+function DeleteApp({ app }: { app: string }) {
+  const remove = useDeleteApp()
+  const queryClient = useQueryClient()
+  const navigate = useNavigate()
+  return (
+    <ByName
+      app={app}
+      action="Delete app"
+      title={`Delete ${app}?`}
+      text="This deletes its versions, secrets, logs and everything it stored for good. Its address stops working, and a new deploy gets a new one."
+      pending={remove.isPending}
+      error={remove.error}
+      reset={remove.reset}
+      run={() =>
+        remove.mutate(
+          { name: app },
+          {
+            // Leave its pages first: nothing there can be loaded any more.
+            onSuccess: async () => {
+              await navigate({ to: "/console" })
+              void queryClient.invalidateQueries()
+            },
+          }
+        )
+      }
+    />
+  )
+}
+
+/** Something that can't be undone, after typing the app's name. */
+function ByName({
+  app,
+  action,
+  title,
+  text,
+  pending,
+  error,
+  reset,
+  run,
+}: {
+  app: string
+  action: string
+  title: string
+  text: string
+  pending: boolean
+  error: unknown
+  reset: () => void
+  run: (done: () => void) => void
+}) {
+  const id = useId()
   const [open, setOpen] = useState(false)
   const [typed, setTyped] = useState("")
   return (
@@ -405,49 +487,37 @@ function DeleteData({ app }: { app: string }) {
       onOpenChange={(o) => {
         setOpen(o)
         setTyped("")
-        erase.reset()
+        reset()
       }}
     >
       <DialogTrigger asChild>
-        <Button variant="outline">Delete data</Button>
+        <Button variant="outline">{action}</Button>
       </DialogTrigger>
       <DialogContent>
         <DialogHeader>
-          <DialogTitle>Delete what {app} stored?</DialogTitle>
-          <DialogDescription>
-            This deletes its KV stores, durable objects and queues for good. A roll back starts it
-            with nothing stored.
-          </DialogDescription>
+          <DialogTitle>{title}</DialogTitle>
+          <DialogDescription>{text}</DialogDescription>
         </DialogHeader>
         <form
           className="flex flex-col gap-4"
           onSubmit={(e) => {
             e.preventDefault()
-            erase.mutate(
-              { name: app },
-              {
-                onSuccess: () => {
-                  void queryClient.invalidateQueries()
-                  setOpen(false)
-                  setTyped("")
-                },
-              }
-            )
+            run(() => setOpen(false))
           }}
         >
           <Field>
-            <FieldLabel htmlFor="erase-name">Type {app} to go on</FieldLabel>
+            <FieldLabel htmlFor={id}>Type {app} to go on</FieldLabel>
             <Input
-              id="erase-name"
+              id={id}
               autoComplete="off"
               value={typed}
               onChange={(e) => setTyped(e.target.value)}
             />
           </Field>
-          {erase.isError && <ApiErrorAlert error={erase.error} />}
+          {error != null && <ApiErrorAlert error={error} />}
           <DialogFooter>
-            <Button type="submit" variant="destructive" disabled={typed !== app || erase.isPending}>
-              Delete data
+            <Button type="submit" variant="destructive" disabled={typed !== app || pending}>
+              {action}
             </Button>
           </DialogFooter>
         </form>
