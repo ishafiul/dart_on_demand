@@ -128,13 +128,14 @@ impl TokenService {
     /// made one to keep.
     pub async fn revoke(&self, me: &AuthUser, id: i64) -> ApiResult<()> {
         let tx = self.db.begin().await?;
+        let team_id = repo::by_id(&tx, id).await?.and_then(|t| t.team_id);
         let n = repo::delete(&tx, me.id(), id).await?;
         let detail = match n {
             0 => return Err(ApiError::NotFound(format!("you have no token {id}"))),
             1 => id.to_string(),
             n => format!("{id}, and {} made with it", n - 1),
         };
-        audit::record(&tx, Event { user_id: Some(me.id()), team_id: None, app: None, action: "token.revoke", detail })
+        audit::record(&tx, Event { user_id: Some(me.id()), team_id, app: None, action: "token.revoke", detail })
             .await?;
         tx.commit().await?;
         Ok(())

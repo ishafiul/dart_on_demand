@@ -29,6 +29,8 @@ const MAX_KEYS: usize = 100_000;
 struct Count {
     failures: u32,
     since: Instant,
+    /// Reaching the limit was told to [`Throttle::reached`]'s caller.
+    told: bool,
 }
 
 pub struct Throttle {
@@ -80,13 +82,25 @@ impl Throttle {
             }
         }
         for (key, _) in keys {
-            let c = counts.entry(key).or_insert(Count { failures: 0, since: Instant::now() });
+            let c = counts.entry(key).or_insert(Count { failures: 0, since: Instant::now(), told: false });
             if c.since.elapsed() >= WINDOW {
-                *c = Count { failures: 0, since: Instant::now() };
+                *c = Count { failures: 0, since: Instant::now(), told: false };
             }
             c.failures += 1;
         }
         Ok(())
+    }
+
+    /// After a failure: whether the account, and the client, are now locked
+    /// out. Says so once each time that happens, for the audit log.
+    pub fn reached(&self, email: &str, client: Option<IpAddr>) -> (bool, bool) {
+        let mut counts = self.counts.lock().unwrap();
+        let mut hit = keys(email, client).into_iter().map(|(key, limit)| {
+            let Some(c) = counts.get_mut(&key).filter(|c| c.failures >= limit && !c.told) else { return false };
+            c.told = true;
+            true
+        });
+        (hit.next().unwrap_or(false), hit.next().unwrap_or(false))
     }
 
     /// A turn to check a password, or None if none came within `WAIT_TURN`.
@@ -143,11 +157,14 @@ mod tests {
         for _ in 0..PER_ACCOUNT {
             assert!(t.start("a@x", ip).is_ok());
         }
+        assert_eq!(t.reached("a@x", ip), (true, false));
+        assert_eq!(t.reached("a@x", ip), (false, false), "told once");
         assert!(t.start("a@x", None).is_err(), "the account is locked from anywhere");
         // Spraying other accounts from the same address.
         for i in 0..(PER_CLIENT - PER_ACCOUNT) {
             assert!(t.start(&format!("u{i}@x"), ip).is_ok());
         }
+        assert_eq!(t.reached("u1@x", ip), (false, true));
         assert!(t.start("c@x", ip).is_err(), "the client is locked");
         assert!(t.start("c@x", Some("198.51.100.1".parse().unwrap())).is_ok());
         t.succeeded("a@x", ip);
