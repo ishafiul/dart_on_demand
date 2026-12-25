@@ -10,7 +10,7 @@ export function ResourceHeader({
   declared,
   paused,
 }: {
-  list: { to: "/console/kv" | "/console/queues"; label: string }
+  list: { to: "/console/kv" | "/console/queues" | "/console/cron"; label: string }
   app: string
   name: string
   /** In the live version's settings. */

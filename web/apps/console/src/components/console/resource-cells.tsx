@@ -50,6 +50,14 @@ export function Waiting({ n, when }: { n: number; when?: number | null }) {
   )
 }
 
+export function CronJobLink({ app, job }: { app: string; job: AppCronJob }) {
+  return (
+    <Link to="/console/cron/$app/$job" params={{ app, job: job.name }} className={link}>
+      {job.name}
+    </Link>
+  )
+}
+
 /** When a job runs next; a time that has come is a run going on. */
 export function NextRun({ job }: { job: AppCronJob }) {
   if (job.next_run == null) return <span className="text-muted-foreground">-</span>

@@ -1,12 +1,13 @@
 import { createFileRoute } from "@tanstack/react-router"
 import { getListAppsQueryOptions } from "@workspace/api/endpoints/apps"
 import { getListCronJobsQueryOptions } from "@workspace/api/endpoints/cron"
+import { Badge } from "@workspace/ui/components/badge"
 
-import { LastRun, NextRun } from "@/components/console/resource-cells"
+import { CronJobLink, LastRun, NextRun } from "@/components/console/resource-cells"
 import { ResourceList } from "@/components/console/resource-list"
 import { routeStates } from "@/components/console/route-states"
 
-export const Route = createFileRoute("/console/cron")({
+export const Route = createFileRoute("/console/cron/")({
   head: () => ({ meta: [{ title: "Cron jobs · Dart on Demand" }] }),
   loader: ({ context }) => {
     void context.queryClient.prefetchQuery(getListAppsQueryOptions())
@@ -23,10 +24,15 @@ function CronJobs() {
       kind="cron"
       options={(app) => getListCronJobsQueryOptions(app)}
       columns={["Schedule", "Next run", "Last run", "Handled by"]}
-      rows={(jobs) =>
+      rows={(jobs, app) =>
         jobs.map((j) => ({
           name: j.name,
-          title: <span className="font-mono font-medium">{j.name}</span>,
+          title: (
+            <span className="flex items-center gap-2">
+              <CronJobLink app={app} job={j} />
+              {j.paused && <Badge variant="secondary">paused</Badge>}
+            </span>
+          ),
           urgent: j.last_run?.error != null,
           cells: [
             <code className="font-mono">{j.schedule}</code>,

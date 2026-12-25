@@ -26,6 +26,7 @@ import {
 
 import { LimitAlert, NO_MESSAGES, NO_WRITES } from "@/components/console/limit-alert"
 import {
+  CronJobLink,
   LastRun,
   NextRun,
   NotDeclared,
@@ -102,12 +103,13 @@ function Resources() {
     ...cron.map((j) => ({
       type: "Cron job",
       name: j.name,
-      title: <ListLink to="/console/cron">{j.name}</ListLink>,
+      title: <CronJobLink app={name} job={j} />,
       declared: true,
       now: (
         <div className="flex flex-col gap-1">
           <span>
-            <code className="font-mono">{j.schedule}</code> · next <NextRun job={j} />
+            <code className="font-mono">{j.schedule}</code> ·{" "}
+            {j.next_run == null ? "paused" : <>next <NextRun job={j} /></>}
           </span>
           <LastRun job={j} />
         </div>
@@ -217,7 +219,7 @@ function ListLink({
   to,
   children,
 }: {
-  to: "/console/objects" | "/console/cron"
+  to: "/console/objects"
   children: string
 }) {
   return (
