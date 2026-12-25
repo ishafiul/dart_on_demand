@@ -25,7 +25,7 @@ pub mod peer;
 
 use std::collections::{HashMap, HashSet};
 use std::path::PathBuf;
-use std::sync::{Arc, Mutex};
+use std::sync::{Arc, Mutex, RwLock};
 use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
 use store::blob::BlobStore;
@@ -242,6 +242,9 @@ pub struct Kv {
     counted_files: Mutex<HashSet<String>>,
     /// Each app's bindings, from its settings, for counting its writes.
     declared: Mutex<HashMap<String, Vec<String>>>,
+    /// Apps whose team is over a quota, as the deploy service last said:
+    /// those that can store no more, and those that can't write this month.
+    held: RwLock<(HashSet<String>, HashSet<String>)>,
 }
 
 /// What a closed cell had when it was last open here.
@@ -278,6 +281,7 @@ impl Kv {
             counts: Mutex::new(HashMap::new()),
             counted_files: Mutex::new(HashSet::new()),
             declared: Mutex::new(HashMap::new()),
+            held: RwLock::default(),
         });
         let k = kv.clone();
         std::thread::Builder::new().name("kv-upkeep".into()).spawn(move || k.upkeep()).map_err(|e| e.to_string())?;
@@ -478,8 +482,20 @@ impl Kv {
         total + counts.iter().filter(|((a, b), _)| a == app && !open.contains(b.as_str())).map(|(_, s)| s.bytes).sum::<u64>()
     }
 
-    /// Writes what `app` stores in `cell`, unless it or its app is full.
+    /// Apps that may store no more (`full`) or write no more this month,
+    /// because their team is over its quota; replaces those said before.
+    pub fn hold(&self, full: Vec<String>, no_writes: Vec<String>) {
+        *self.held.write().unwrap() = (full.into_iter().collect(), no_writes.into_iter().collect());
+    }
+
+    /// Writes what `app` stores in `cell`, unless it, its app or its team is
+    /// full.
     pub fn store_in(&self, app: &str, cell: &Cell, ops: Vec<Op>) -> Result<(), KvError> {
+        if self.held.read().unwrap().0.contains(app) && cell::added(&ops) > 0 && cell.growth(&ops)? > 0 {
+            return Err(KvError::full(format!(
+                "{app}'s team stores as much as it can. Delete some to make room; reads and deletes still work."
+            )));
+        }
         if let Some(max) = self.cfg.app_limit {
             let more = cell::added(&ops);
             let used = if more > 0 { self.stored(app) } else { 0 };
@@ -495,9 +511,16 @@ impl Kv {
         cell.write_limited(ops)
     }
 
-    /// Refuses a write once `app` has used its writes for the month.
     /// Refuses `n` more writes once `app` would go over its month's limit.
     pub fn check_limit(&self, app: &str, n: u64) -> Result<(), KvError> {
+        if self.held.read().unwrap().1.contains(app) {
+            let now = now_ms();
+            return Err(KvError::limited(format!(
+                "{app}'s team has used its kv writes for {} (UTC). Writes work again on {}. Reads still work.",
+                month(now),
+                next_month(now)
+            )));
+        }
         let Some(limit) = self.cfg.write_limit else { return Ok(()) };
         let now = now_ms();
         let used = self.writes(app, &month(now));

@@ -87,6 +87,12 @@ struct Answer {
     /// An admin paused this node (in the console).
     #[serde(default)]
     paused: bool,
+    /// Apps whose team can store no more, and those whose team used its kv
+    /// writes for the month.
+    #[serde(default)]
+    full: Vec<String>,
+    #[serde(default)]
+    no_writes: Vec<String>,
     /// Where apps are reached now, with `{app}`.
     #[serde(default)]
     apps_url: Option<String>,
@@ -130,6 +136,8 @@ struct AppReport {
     /// kv and durable object writes this month (UTC) in the cells this node
     /// knows, against the monthly limit.
     kv_writes: u64,
+    /// Bytes its kv stores, durable objects and queues take in those cells.
+    stored_bytes: u64,
     /// WebSockets the app serves itself, open now.
     ws_open: u64,
     /// Requests answered 503 because every copy was at `max_in_flight`.
@@ -166,11 +174,18 @@ pub async fn run(node: Arc<Node>, api: Service, token: String) {
         .await;
         let apps = node.apps.all();
         // Reads the cells' counts from disk: off the async threads.
-        let kv_writes: std::collections::HashMap<String, u64> = {
+        let kept: std::collections::HashMap<String, (u64, u64)> = {
             let (kv, names) = (node.supervisor.platform.kv.clone(), apps.iter().map(|a| a.name().to_string()).collect::<Vec<_>>());
             tokio::task::spawn_blocking(move || {
                 let month = crate::platform::kv::month(crate::platform::kv::now_ms());
-                names.into_iter().map(|n| (kv.known_writes(&n, &month, true), n)).map(|(w, n)| (n, w)).collect()
+                names
+                    .into_iter()
+                    .map(|n| {
+                        let writes = kv.known_writes(&n, &month, true);
+                        let bytes = kv.stored(&n);
+                        (n, (writes, bytes))
+                    })
+                    .collect()
             })
             .await
             .unwrap_or_default()
@@ -220,7 +235,8 @@ pub async fn run(node: Arc<Node>, api: Service, token: String) {
                         starts: a.counters.starts.load(Ordering::Relaxed),
                         crashes: a.counters.crashes.load(Ordering::Relaxed),
                         early_stops: a.counters.early_stops.load(Ordering::Relaxed),
-                        kv_writes: kv_writes.get(a.name()).copied().unwrap_or(0),
+                        kv_writes: kept.get(a.name()).map_or(0, |k| k.0),
+                        stored_bytes: kept.get(a.name()).map_or(0, |k| k.1),
                         ws_open: a.counters.ws_open.load(Ordering::Relaxed),
                         shed: a.counters.shed.load(Ordering::Relaxed),
                         object_sockets: node.supervisor.platform.objects.sockets.by_binding(a.name()),
@@ -257,6 +273,7 @@ pub async fn run(node: Arc<Node>, api: Service, token: String) {
         let sent = match sent {
             Ok(answer) => {
                 recent::set_watched(answer.watch);
+                node.supervisor.platform.kv.hold(answer.full, answer.no_writes);
                 if let Some(u) = &answer.apps_url {
                     node.set_apps_url(u);
                 }
