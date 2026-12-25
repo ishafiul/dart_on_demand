@@ -26,6 +26,16 @@ use serde::{Deserialize, Serialize};
 pub const OWED: &[u8] = b"owed";
 /// Where it keeps its [`LastRun`].
 pub const LAST: &[u8] = b"last";
+/// Where it keeps the last [`RUNS_KEPT`] of them, by [`run_key`].
+pub const RUNS: &str = "run/";
+pub const RUNS_KEPT: usize = 20;
+/// There while the job is paused from outside the app.
+pub const PAUSED: &[u8] = b"paused";
+
+/// Where the run that started at `started` is kept: in the order of time.
+pub fn run_key(started: u64) -> String {
+    format!("{RUNS}{started:015}")
+}
 
 /// A failed run to try again.
 #[derive(Serialize, Deserialize, Debug, Clone, PartialEq)]
@@ -36,6 +46,9 @@ pub struct Owed {
     pub due: u64,
     /// Times it was tried.
     pub tried: u32,
+    /// Somebody asked for it, not the schedule or the app.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub manual: bool,
 }
 
 /// The last attempt at a run, times in ms.
@@ -50,6 +63,9 @@ pub struct LastRun {
     /// Why it failed.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub error: Option<String>,
+    /// As in [`Owed`].
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub manual: bool,
 }
 
 /// The id of the cell of the job called `name`.

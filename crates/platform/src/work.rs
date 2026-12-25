@@ -29,6 +29,7 @@ impl Platform {
                 return answered(self.objects.send_queue(app, &queue, messages.to_string().as_bytes()).await);
             }
             Ok(Task::QueueEdit { queue, edit }) => return answered(self.objects.change_queue(app, &queue, &edit).await),
+            Ok(Task::CronEdit { job, edit }) => return answered(self.objects.change_cron(app, &job, edit).await),
             Err(_) => return Done::error(UNKNOWN, "this node doesn't know how to do that: update it"),
         };
         match done {
