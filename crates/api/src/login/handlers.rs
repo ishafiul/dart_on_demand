@@ -120,7 +120,7 @@ async fn accept_invite(State(st): State<AppState>, b: Browser, Path(code): Path<
 }
 
 /// Only paths on this site, so `next` can't send people elsewhere.
-fn safe_next(next: &str) -> &str {
+pub(crate) fn safe_next(next: &str) -> &str {
     if next.starts_with('/') && !next.starts_with("//") && !next.starts_with("/\\") {
         next
     } else {
@@ -128,7 +128,7 @@ fn safe_next(next: &str) -> &str {
     }
 }
 
-fn with_cookie(mut r: Response, value: HeaderValue) -> Response {
+pub(crate) fn with_cookie(mut r: Response, value: HeaderValue) -> Response {
     r.headers_mut().append(header::SET_COOKIE, value);
     r
 }

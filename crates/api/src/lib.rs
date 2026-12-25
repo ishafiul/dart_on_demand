@@ -29,6 +29,7 @@ pub mod secrets;
 pub mod settings;
 pub mod setup;
 pub mod site;
+pub mod sso;
 pub mod state;
 pub mod teams;
 pub mod tokens;

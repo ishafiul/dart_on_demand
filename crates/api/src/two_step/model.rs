@@ -10,6 +10,8 @@ pub struct TwoStepDto {
     pub on_since: Option<DateTime<Utc>>,
     /// Recovery codes you haven't used yet.
     pub recovery_codes: u64,
+    /// Your account has a password, which changing this takes.
+    pub password: bool,
     /// An admin requires it for your account, so you can't turn it off.
     pub required: bool,
 }
@@ -17,6 +19,8 @@ pub struct TwoStepDto {
 /// `POST /v1/me/two-step`: your password, to start setting it up.
 #[derive(Deserialize, ToSchema)]
 pub struct StartTwoStep {
+    /// Ignored for an account without one.
+    #[serde(default)]
     pub password: String,
 }
 
@@ -48,6 +52,8 @@ pub struct RecoveryCodes {
 /// That it's you: your password, and a code from the app or a recovery code.
 #[derive(Deserialize, ToSchema)]
 pub struct TwoStepProof {
+    /// Ignored for an account without one.
+    #[serde(default)]
     pub password: String,
     pub code: String,
 }

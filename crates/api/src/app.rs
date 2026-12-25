@@ -75,6 +75,7 @@ fn routes() -> OpenApiRouter<AppState> {
         .merge(crate::backup::router())
         .merge(login::console_router())
         .merge(crate::two_step::router())
+        .merge(crate::sso::router())
         .merge(setup::router())
         .merge(live::router())
         .merge(kv::router())
@@ -100,7 +101,8 @@ pub fn with_console(state: AppState, console: Option<&Path>) -> Router {
         .route("/health", get(|| async { "ok" }))
         .route("/openapi.json", get(move || async move { Json(spec) }))
         .merge(Scalar::with_url("/docs", api).title("Deploy API").custom_html(browser::docs_html()))
-        .merge(crate::domains::web_router());
+        .merge(crate::domains::web_router())
+        .merge(crate::sso::web_router());
     let router = match console {
         None => router.merge(login::web_router().merge(setup::web_router()).layer(from_fn(browser::own_forms))),
         Some(dir) => {

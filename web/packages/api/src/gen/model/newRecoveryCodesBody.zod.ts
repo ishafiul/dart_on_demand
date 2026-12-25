@@ -9,7 +9,7 @@ import * as zod from 'zod';
 
 export const NewRecoveryCodesBody = zod.object({
   "code": zod.string(),
-  "password": zod.string()
+  "password": zod.string().optional().describe('Ignored for an account without one.')
 }).describe('That it\'s you: your password, and a code from the app or a recovery code.')
 
 export type NewRecoveryCodesBody = zod.input<typeof NewRecoveryCodesBody>;

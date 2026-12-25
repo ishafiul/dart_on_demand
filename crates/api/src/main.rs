@@ -171,6 +171,7 @@ async fn run(cmd: Cmd) -> Result<(), String> {
     let describe = bucket.store.describe();
     let (master, key_from) = cfg.master_key()?;
     let mail = api::mail::MailConfig::from_env()?;
+    let sso = api::sso::SsoConfig::from_env()?;
     let fleet = api::nodes::Fleet {
         bucket: cfg.bucket.clone(),
         s3: match cfg.bucket.starts_with("s3://") {
@@ -207,6 +208,7 @@ async fn run(cmd: Cmd) -> Result<(), String> {
             https_port: cfg.caddy_https_port,
         })
         .with_mailer(api::mail::Mailer::new(&mail)?)
+        .with_sso(sso.clone())
         .with_site_origins(cfg.site_origins.clone());
 
     match cmd {
@@ -288,6 +290,7 @@ async fn run(cmd: Cmd) -> Result<(), String> {
             println!("  database {}", cfg.database_url);
             println!("  secrets  key from {key_from}");
             println!("  email    {}", mail.describe());
+            println!("  sign-in  {}", sso.describe());
             if !cfg.site_origins.is_empty() {
                 println!("  sites    {} may send invite requests (API_SITE_ORIGINS)", cfg.site_origins.join(", "));
             }

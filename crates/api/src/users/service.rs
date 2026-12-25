@@ -16,7 +16,7 @@ use crate::login::throttle::client_key;
 use crate::login::{Keep, LoginService, Tokens};
 use crate::mail::{self, Mailer};
 use crate::teams::{self, Role};
-use crate::{login, nodes, two_step};
+use crate::{login, nodes, sso, two_step};
 
 /// Emails people can cause, per hour: enough for them, too few to flood an
 /// inbox. Invite requests per client address, and from everyone.
@@ -45,6 +45,8 @@ pub struct UserService {
     /// `API_SITE_ORIGINS`: other sites whose pages may send invite requests
     /// (`https://example.com`), such as a landing page on another domain.
     site_origins: Arc<Vec<String>>,
+    /// The services people can sign in with: issuer and name.
+    providers: Arc<Vec<(String, String)>>,
 }
 
 /// Whoever opens an admin's password link is signed in as them, with every
@@ -55,6 +57,16 @@ fn require_full(me: &AuthUser) -> ApiResult<()> {
     }
     Err(ApiError::Forbidden(
         "making an admin, or a password link for one, needs the console, or a token with every scope that doesn't expire".into(),
+    ))
+}
+
+/// Someone who only ever signed in with another service has none to enter.
+fn require_password(me: &AuthUser) -> ApiResult<()> {
+    if me.user.password_hash.is_some() {
+        return Ok(());
+    }
+    Err(ApiError::BadRequest(
+        "your account has no password yet: set one first, with \"Forgot your password?\" on the sign-in page or a link from an admin".into(),
     ))
 }
 
@@ -80,6 +92,7 @@ impl UserService {
             mailer: Mailer::off(),
             requests: Default::default(),
             site_origins: Default::default(),
+            providers: Default::default(),
         }
     }
 
@@ -92,6 +105,11 @@ impl UserService {
     /// `origin`, if it's one of `API_SITE_ORIGINS`.
     pub fn site_origin<'a>(&self, origin: Option<&'a str>) -> Option<&'a str> {
         origin.filter(|o| self.site_origins.iter().any(|s| s == o))
+    }
+
+    pub fn with_providers(mut self, cfg: &sso::SsoConfig) -> UserService {
+        self.providers = Arc::new(cfg.providers.iter().map(|p| (p.issuer().to_string(), p.name.clone())).collect());
+        self
     }
 
     /// Emails invite links and invite requests with this.
@@ -214,9 +232,8 @@ impl UserService {
     /// Starts changing your address: a link goes to the new one, and nothing
     /// changes until it's opened. Takes your password.
     pub async fn change_email(&self, me: &AuthUser, email: &str, pw: &str, client: Option<IpAddr>) -> ApiResult<()> {
-        if !me.is_full() {
-            return Err(ApiError::Forbidden("this needs the console, or a token with every scope that doesn't expire".into()));
-        }
+        me.require_own()?;
+        require_password(me)?;
         let email = normalize_email(email)?;
         if !self.mailer.enabled() {
             return Err(ApiError::Unavailable("this server doesn't send email: ask an admin to change your address".into()));
@@ -275,6 +292,7 @@ impl UserService {
     /// wrong guesses count as failed sign-ins). Every other session ends;
     /// `session` is the cookie of this one.
     pub async fn change_password(&self, me: &AuthUser, req: ChangePassword, session: Option<&str>, client: Option<IpAddr>) -> ApiResult<()> {
+        require_password(me)?;
         password::check(&req.new).map_err(ApiError::BadRequest)?;
         let u = match self.login.password_login(&me.user.email, &req.current, client).await {
             Err(ApiError::Unauthorized) => return Err(ApiError::BadRequest("your current password isn't right".into())),
@@ -297,17 +315,24 @@ impl UserService {
         let teams = teams::repo::all_memberships(&self.db).await?;
         let nodes = nodes::repo::all(&self.db).await?;
         let two_step = two_step::repo::users(&self.db).await?;
+        let identities = sso::repo::all(&self.db).await?;
         Ok(repo::all(&self.db)
             .await?
             .into_iter()
             .map(|u| Account {
                 has_password: u.password_hash.is_some(),
                 two_step: two_step.contains(&u.id),
+                signs_in_with: identities.iter().filter(|i| i.user_id == u.id).map(|i| self.issuer_name(&i.issuer)).collect(),
                 teams: teams.iter().filter(|(id, _)| *id == u.id).map(|(_, t)| t.clone()).collect(),
                 nodes: nodes.iter().filter(|n| n.created_by == Some(u.id)).map(|n| n.name.clone()).collect(),
                 user: u.into(),
             })
             .collect())
+    }
+
+    /// The service's name, or its address when it's no longer set up.
+    fn issuer_name(&self, issuer: &str) -> String {
+        self.providers.iter().find(|p| p.0 == issuer).map_or_else(|| issuer.to_string(), |p| p.1.clone())
     }
 
     async fn find(&self, email: &str) -> ApiResult<user::Model> {

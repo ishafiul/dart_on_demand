@@ -8,7 +8,7 @@
 import * as zod from 'zod';
 
 export const StartTwoStepBody = zod.object({
-  "password": zod.string()
+  "password": zod.string().optional().describe('Ignored for an account without one.')
 }).describe('`POST /v1/me/two-step`: your password, to start setting it up.')
 
 export type StartTwoStepBody = zod.input<typeof StartTwoStepBody>;

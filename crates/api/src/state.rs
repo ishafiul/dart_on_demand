@@ -27,6 +27,9 @@ pub struct AppState {
     pub quotas: crate::quotas::QuotaService,
     pub secrets: SecretService,
     pub login: LoginService,
+    /// Signing in with GitHub, Google or another provider.
+    pub sso: crate::sso::SsoService,
+    db: DatabaseConnection,
     /// The first admin, on a server with no accounts yet.
     pub setup: crate::setup::SetupService,
     pub live: crate::live::LiveService,
@@ -78,6 +81,8 @@ impl AppState {
             backups: crate::backup::BackupService::new(db.clone(), master.clone()),
             setup: crate::setup::SetupService::new(users.clone()),
             users,
+            sso: crate::sso::SsoService::new(db.clone(), login.clone(), Default::default()),
+            db: db.clone(),
             login,
             tokens: TokenService::new(db.clone()),
             nodes: NodeService::new(db.clone(), site.clone()),
@@ -140,6 +145,14 @@ impl AppState {
     pub fn with_domains(mut self, cfg: crate::domains::DomainConfig) -> AppState {
         self.domains = self.domains.with_config(cfg);
         self.app_domains = self.app_domains.with_domains(self.domains.clone());
+        self
+    }
+
+    /// The services people may sign in with, besides a password.
+    pub fn with_sso(mut self, cfg: crate::sso::SsoConfig) -> AppState {
+        self.users = self.users.with_providers(&cfg);
+        self.setup = crate::setup::SetupService::new(self.users.clone());
+        self.sso = crate::sso::SsoService::new(self.db.clone(), self.login.clone(), cfg);
         self
     }
 

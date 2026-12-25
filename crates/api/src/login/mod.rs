@@ -21,6 +21,7 @@ mod service;
 pub mod throttle;
 pub(crate) mod session;
 
+pub(crate) use handlers::{safe_next, with_cookie};
 pub use handlers::{consent_router, console_router, oauth_router, web_router};
 pub(crate) use service::random_hex;
 pub use service::{Keep, LoginService, Tokens, CLIENT_ID};

@@ -2222,6 +2222,168 @@
         ]
       }
     },
+    "/v1/me/connections": {
+      "get": {
+        "tags": [
+          "session"
+        ],
+        "summary": "The services you can sign in with, and which you connected.",
+        "operationId": "list_connections",
+        "responses": {
+          "200": {
+            "description": "OK",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "array",
+                  "items": {
+                    "$ref": "#/components/schemas/ConnectionDto"
+                  }
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "The token is narrower than signing in",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "token": []
+          }
+        ]
+      }
+    },
+    "/v1/me/connections/{provider}": {
+      "post": {
+        "tags": [
+          "session"
+        ],
+        "summary": "Connect a service to your account: send the browser to the answer's `url`.",
+        "operationId": "connect",
+        "parameters": [
+          {
+            "name": "provider",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "OK",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ConnectAt"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "The token is narrower than signing in",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "Not set up on this server",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
+          "503": {
+            "description": "The service can't be reached",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "token": []
+          }
+        ]
+      },
+      "delete": {
+        "tags": [
+          "session"
+        ],
+        "summary": "Disconnect a service. Refused when it's your only way to sign in.",
+        "operationId": "disconnect",
+        "parameters": [
+          {
+            "name": "provider",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "204": {
+            "description": "Disconnected"
+          },
+          "403": {
+            "description": "The token is narrower than signing in",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "Not connected",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "It's your only way to sign in",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "token": []
+          }
+        ]
+      }
+    },
     "/v1/me/email": {
       "post": {
         "tags": [
@@ -3517,6 +3679,50 @@
         }
       }
     },
+    "/v1/session/code": {
+      "post": {
+        "tags": [
+          "session"
+        ],
+        "summary": "The second step after signing in with another service, on an account with\ntwo-step sign-in. The browser's cookie says whose.",
+        "operationId": "second_step",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/SecondStep"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "204": {
+            "description": "Signed in"
+          },
+          "401": {
+            "description": "`two_step`: the code is wrong; else sign in again",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
+          "429": {
+            "description": "Too many failed attempts; see Retry-After",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
     "/v1/setup": {
       "get": {
         "tags": [
@@ -3583,6 +3789,30 @@
               "application/json": {
                 "schema": {
                   "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/v1/sign-in-options": {
+      "get": {
+        "tags": [
+          "session"
+        ],
+        "summary": "The services people can sign in with, besides a password.",
+        "operationId": "sign_in_options",
+        "responses": {
+          "200": {
+            "description": "OK",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "array",
+                  "items": {
+                    "$ref": "#/components/schemas/SignInOption"
+                  }
                 }
               }
             }
@@ -5293,6 +5523,7 @@
             "type": "object",
             "required": [
               "has_password",
+              "signs_in_with",
               "two_step",
               "teams",
               "nodes"
@@ -5308,6 +5539,13 @@
                   "type": "string"
                 },
                 "description": "The nodes they added, whose tokens they saw: replace those when they\nstop being an admin."
+              },
+              "signs_in_with": {
+                "type": "array",
+                "items": {
+                  "type": "string"
+                },
+                "description": "The services they connected to sign in with (`GitHub`)."
               },
               "teams": {
                 "type": "array",
@@ -6123,6 +6361,61 @@
         ],
         "properties": {
           "code": {
+            "type": "string"
+          }
+        }
+      },
+      "ConnectAt": {
+        "type": "object",
+        "description": "Where to send the browser to connect it.",
+        "required": [
+          "url"
+        ],
+        "properties": {
+          "url": {
+            "type": "string"
+          }
+        }
+      },
+      "Connected": {
+        "type": "object",
+        "required": [
+          "label",
+          "since"
+        ],
+        "properties": {
+          "label": {
+            "type": "string",
+            "description": "Your name or address there when you connected it."
+          },
+          "since": {
+            "type": "string",
+            "format": "date-time"
+          }
+        }
+      },
+      "ConnectionDto": {
+        "type": "object",
+        "description": "A service you can sign in with, and yours there once it's connected.",
+        "required": [
+          "id",
+          "name"
+        ],
+        "properties": {
+          "connected": {
+            "oneOf": [
+              {
+                "$ref": "#/components/schemas/Connected"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "id": {
+            "type": "string"
+          },
+          "name": {
             "type": "string"
           }
         }
@@ -8355,6 +8648,19 @@
           }
         }
       },
+      "SecondStep": {
+        "type": "object",
+        "description": "`POST /v1/session/code`: the second step, after signing in with another\nservice.",
+        "required": [
+          "code"
+        ],
+        "properties": {
+          "code": {
+            "type": "string",
+            "description": "From the authenticator app, or a recovery code."
+          }
+        }
+      },
       "SessionDto": {
         "type": "object",
         "description": "A browser signed in to the console.",
@@ -8506,15 +8812,31 @@
           }
         }
       },
+      "SignInOption": {
+        "type": "object",
+        "description": "A service people can sign in with here.",
+        "required": [
+          "id",
+          "name"
+        ],
+        "properties": {
+          "id": {
+            "type": "string",
+            "description": "`github`, `google` or `oidc`: `/oauth/start/{id}` starts signing in."
+          },
+          "name": {
+            "type": "string",
+            "description": "What its button says."
+          }
+        }
+      },
       "StartTwoStep": {
         "type": "object",
         "description": "`POST /v1/me/two-step`: your password, to start setting it up.",
-        "required": [
-          "password"
-        ],
         "properties": {
           "password": {
-            "type": "string"
+            "type": "string",
+            "description": "Ignored for an account without one."
           }
         }
       },
@@ -8909,6 +9231,7 @@
         "required": [
           "on",
           "recovery_codes",
+          "password",
           "required"
         ],
         "properties": {
@@ -8922,6 +9245,10 @@
               "null"
             ],
             "format": "date-time"
+          },
+          "password": {
+            "type": "boolean",
+            "description": "Your account has a password, which changing this takes."
           },
           "recovery_codes": {
             "type": "integer",
@@ -8939,7 +9266,6 @@
         "type": "object",
         "description": "That it's you: your password, and a code from the app or a recovery code.",
         "required": [
-          "password",
           "code"
         ],
         "properties": {
@@ -8947,7 +9273,8 @@
             "type": "string"
           },
           "password": {
-            "type": "string"
+            "type": "string",
+            "description": "Ignored for an account without one."
           }
         }
       },
