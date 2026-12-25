@@ -1,5 +1,5 @@
 import { useQueryClient } from "@tanstack/react-query"
-import { createFileRoute } from "@tanstack/react-router"
+import { Link, createFileRoute } from "@tanstack/react-router"
 import {
   useAppLive,
   useDeleteVersion,
@@ -18,6 +18,7 @@ import {
   AlertDialogTitle,
   AlertDialogTrigger,
 } from "@workspace/ui/components/alert-dialog"
+import { Alert, AlertDescription, AlertTitle } from "@workspace/ui/components/alert"
 import { Badge } from "@workspace/ui/components/badge"
 import { Button } from "@workspace/ui/components/button"
 import {
@@ -42,7 +43,7 @@ import {
   TableHeader,
   TableRow,
 } from "@workspace/ui/components/table"
-import { Trash2, Undo2 } from "lucide-react"
+import { CircleAlert, Trash2, Undo2 } from "lucide-react"
 
 import { ApiErrorAlert } from "@/components/api-error"
 import { RollbackDialog } from "@/components/console/rollback-dialog"
@@ -60,6 +61,7 @@ function Overview() {
 
   return (
     <div className="flex flex-col gap-6">
+      <KeepsCrashing name={name} />
       <LiveStats name={name} />
 
       <div className="grid gap-6 lg:grid-cols-5">
@@ -193,6 +195,30 @@ function DeleteVersion({ app, version }: { app: string; version: string }) {
 }
 
 /** State, CPU, memory and counts, from the nodes' reports (every 2 s). */
+/** Why the app doesn't stay up, and when it is tried again. */
+function KeepsCrashing({ name }: { name: string }) {
+  const crashing = useAppLive(name, { query: { refetchInterval: 2000 } }).data?.crashing
+  if (!crashing) return null
+  return (
+    <Alert variant="destructive">
+      <CircleAlert />
+      <AlertTitle>It crashed {crashing.in_a_row} times in a row</AlertTitle>
+      <AlertDescription>
+        <p>
+          The last time: <span className="break-all">{crashing.why}</span>.{" "}
+          {crashing.wait_secs > 0
+            ? `Requests get an error until it may start again, in ${seconds(crashing.wait_secs)}.`
+            : "The next request starts it again."}{" "}
+          A new version, or changed secrets, start at once.
+        </p>
+        <Link to="/console/apps/$name/logs" params={{ name }} className="underline underline-offset-4">
+          See what it printed
+        </Link>
+      </AlertDescription>
+    </Alert>
+  )
+}
+
 function LiveStats({ name }: { name: string }) {
   const app = useGetApp(name)
   const live = useAppLive(name, { query: { refetchInterval: 2000 } })

@@ -106,6 +106,8 @@ pub enum Ensured {
     Stopping,
     /// An admin paused the node; it starts nothing until resumed.
     Paused,
+    /// It keeps crashing: no start for this long. Why it last did.
+    Crashing(Duration, String),
     Failed(String),
 }
 
@@ -132,14 +134,22 @@ impl Supervisor {
         for k in 0..procs.copies.len() {
             if let Some(r) = procs.copies[k].as_mut() {
                 if let Ok(Some(status)) = r.child.try_wait() {
-                    let why = format!("{}, restarting", exit_reason(r, status));
-                    log(Event::Crash, app.name(), why);
-                    Self::crashed(app, procs, k);
+                    let why = exit_reason(r, status);
+                    log(Event::Crash, app.name(), &why);
+                    Self::crashed(app, procs, k, &why);
                 }
             }
         }
         let cold = procs.copies[0].is_none();
         if cold {
+            let live = match self.catalog.revision(app.name()) {
+                Revision::Is(v) => Some(v),
+                _ => None,
+            };
+            let waits = app.crashed.lock().unwrap().wait(Instant::now(), live.as_deref()).map(|(left, why)| (left, why.to_string()));
+            if let Some((left, why)) = waits {
+                return Ensured::Crashing(left, why);
+            }
             let spec = match self.load(app).await {
                 Ok(Some(s)) => s,
                 Ok(None) => return Ensured::Gone,
@@ -154,6 +164,7 @@ impl Supervisor {
                     log(Event::Warn, app.name(), format!("starting over the {} apps memory budget: no app is idle to stop", mb(budget)));
                 }
             }
+            let version = spec.version.clone();
             match self.start(app, 0, spec, "").await {
                 Ok(r) => {
                     let i = r.instance.clone();
@@ -162,6 +173,7 @@ impl Supervisor {
                 }
                 Err(e) => {
                     log(Event::Crash, app.name(), format!("start failed: {e}"));
+                    Self::count_crash(app, version.as_deref(), None, &e);
                     return Ensured::Failed(e);
                 }
             }
@@ -260,9 +272,19 @@ impl Supervisor {
         used + need <= budget
     }
 
-    fn crashed(app: &App, procs: &mut Procs, k: usize) {
+    /// Counts a crash, or a failed start (`lived`: none), and says when the
+    /// app has to wait for its next start.
+    fn count_crash(app: &App, version: Option<&str>, lived: Option<Duration>, why: &str) {
+        let waits = app.crashed.lock().unwrap().add(Instant::now(), version, lived, why);
+        if let Some((wait, n)) = waits {
+            log(Event::Warn, app.name(), format!("crashed {n} times in a row: not started again for {}s", wait.as_secs()));
+        }
+    }
+
+    fn crashed(app: &App, procs: &mut Procs, k: usize, why: &str) {
         app.counters.crashes.fetch_add(1, Ordering::Relaxed);
         if let Some(r) = procs.copies[k].take() {
+            Self::count_crash(app, r.instance.spec.version.as_deref(), Some(r.instance.started.elapsed()), why);
             r.instance.close();
             r.instance.pool.clear();
         }
@@ -485,6 +507,7 @@ impl Supervisor {
             }
         };
         procs.failed = None;
+        app.crashed.lock().unwrap().clear();
         let old: Vec<Running> = procs.copies.iter_mut().filter_map(Option::take).collect();
         for r in new {
             let i = r.instance.clone();
@@ -565,8 +588,9 @@ impl Supervisor {
         for k in 0..procs.copies.len() {
             let Some(r) = procs.copies[k].as_mut() else { continue };
             if let Ok(Some(status)) = r.child.try_wait() {
-                log(Event::Crash, app.name(), exit_reason(r, status));
-                Self::crashed(app, procs, k);
+                let why = exit_reason(r, status);
+                log(Event::Crash, app.name(), &why);
+                Self::crashed(app, procs, k, &why);
                 continue;
             }
             if self.launcher.enforces_memory() {
@@ -588,7 +612,7 @@ impl Supervisor {
                     unsafe { libc::kill(r.instance.pid as i32, libc::SIGKILL) };
                     let _ = r.child.start_kill();
                     app.counters.limit_kills.fetch_add(1, Ordering::Relaxed);
-                    Self::crashed(app, procs, k);
+                    Self::crashed(app, procs, k, "over its memory limit");
                 }
             }
         }
@@ -614,7 +638,7 @@ impl Supervisor {
                 unsafe { libc::kill(pid as i32, libc::SIGKILL) };
                 let _ = r.child.start_kill();
                 app.counters.limit_kills.fetch_add(1, Ordering::Relaxed);
-                Self::crashed(app, procs, k);
+                Self::crashed(app, procs, k, "over its disk limit");
             }
         }
     }
@@ -639,6 +663,9 @@ impl Supervisor {
                 Some(why) => {
                     let r = procs.copies[k].take().unwrap();
                     app.shrink(procs);
+                    if !procs.any() {
+                        app.crashed.lock().unwrap().clear();
+                    }
                     self.stop(app, r, &why).await;
                 }
                 None => higher = true,
@@ -660,6 +687,9 @@ impl Supervisor {
         match procs.scale.decide(busy, served, open.len(), per_copy, max) {
             Step::Hold => {}
             Step::Grow(n) => {
+                if app.crashed.lock().unwrap().wait(Instant::now(), spec.version.as_deref()).is_some() {
+                    return;
+                }
                 // Another app is growing: look again when still busy.
                 let Ok(_growing) = self.growing.try_lock() else { return };
                 let Some(n) = self.may_grow(app, procs, registry, spec, machine_cpu, n) else { return };

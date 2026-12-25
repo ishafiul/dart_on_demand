@@ -13,6 +13,7 @@ const statusVariants = cva(
         starting: "text-warning",
         running: "text-success",
         draining: "text-warning",
+        failing: "text-destructive",
       },
       size: {
         default: "min-w-24",

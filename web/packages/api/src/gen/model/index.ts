@@ -50,6 +50,7 @@ export * from './confirmTwoStepBody.zod';
 export * from './connectAt.zod';
 export * from './connected.zod';
 export * from './connectionDto.zod';
+export * from './crashing.zod';
 export * from './createAdminBody.zod';
 export * from './createNode.zod';
 export * from './createNodeBody.zod';

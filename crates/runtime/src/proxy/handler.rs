@@ -278,6 +278,12 @@ pub(super) async fn enter(node: &Node, app: &Arc<App>, force_check: bool, rl: &m
             resp.headers_mut().insert(hyper::header::RETRY_AFTER, hyper::header::HeaderValue::from_static("5"));
             Err((app.name().to_string(), resp))
         }
+        Ensured::Crashing(left, why) => {
+            let mut resp = failed(node, app.name(), "keeps crashing, try again later", &why, rl);
+            *resp.status_mut() = StatusCode::SERVICE_UNAVAILABLE;
+            resp.headers_mut().insert(hyper::header::RETRY_AFTER, (left.as_secs_f64().ceil() as u64).max(1).into());
+            Err((app.name().to_string(), resp))
+        }
         Ensured::Failed(e) => {
             Err((app.name().to_string(), failed(node, app.name(), "failed to start", &e.to_string(), rl)))
         }

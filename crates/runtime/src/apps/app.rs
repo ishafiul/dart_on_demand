@@ -10,6 +10,7 @@ use arc_swap::ArcSwapOption;
 use tokio::process::Child;
 use tokio::sync::Mutex;
 
+use super::crashes::Crashes;
 use super::gate::Gate;
 use super::rate::{Pace, Rate};
 use super::scale::Scale;
@@ -223,6 +224,8 @@ pub struct App {
     /// seen): what a start is expected to need.
     pub last_rss: AtomicU64,
     pub counters: Counters,
+    /// Its crashes in a row. Never held for long.
+    pub crashed: std::sync::Mutex<Crashes>,
     /// Its `[rate_limit]` counts.
     pub rate: Rate,
     /// Its `bandwidth` count.
@@ -255,6 +258,7 @@ impl App {
             copies_noted: AtomicBool::new(false),
             last_rss: AtomicU64::new(0),
             counters: Counters::default(),
+            crashed: Default::default(),
             rate: Rate::default(),
             pace: Pace::default(),
         }

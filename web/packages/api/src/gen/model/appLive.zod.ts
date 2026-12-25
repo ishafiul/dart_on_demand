@@ -11,6 +11,10 @@ export const appLiveCopiesMin = 0;
 
 export const appLiveCrashesMin = 0;
 
+export const appLiveCrashingOneInARowMin = 0;
+
+export const appLiveCrashingOneWaitSecsMin = 0;
+
 export const appLiveEarlyStopsMin = 0;
 
 export const appLiveIdleSecsMin = 0;
@@ -24,6 +28,10 @@ export const appLiveMemLimitBytesMin = 0;
 export const appLiveNodesItemOneCopiesMin = 0;
 
 export const appLiveNodesItemOneCrashesMin = 0;
+
+export const appLiveNodesItemOneCrashingOneInARowMin = 0;
+
+export const appLiveNodesItemOneCrashingOneWaitSecsMin = 0;
 
 export const appLiveNodesItemOneEarlyStopsMin = 0;
 
@@ -68,6 +76,11 @@ export const AppLive = zod.object({
   "copies": zod.int().min(appLiveCopiesMin).describe('Processes running it over all nodes: more than one per node while one\nisn\'t enough.'),
   "cpu_percent": zod.number().nullish().describe('CPU over all its processes; per core (100 = one core).'),
   "crashes": zod.int().min(appLiveCrashesMin),
+  "crashing": zod.union([zod.object({
+  "in_a_row": zod.int().min(appLiveCrashingOneInARowMin),
+  "wait_secs": zod.int().min(appLiveCrashingOneWaitSecsMin).describe('Until it may start again; 0: it runs, or the next request starts it.'),
+  "why": zod.string().describe('The last one\'s reason.')
+}).describe('Set while it keeps crashing on a node: the one with the most.'),zod.null()]).optional(),
   "early_stops": zod.int().min(appLiveEarlyStopsMin).describe('Stopped before the idle timeout to free memory for other apps.'),
   "idle_secs": zod.int().min(appLiveIdleSecsMin).nullish().describe('Seconds since its last request ended (the least over the nodes).'),
   "in_flight": zod.int().min(appLiveInFlightMin),
@@ -77,6 +90,11 @@ export const AppLive = zod.object({
   "copies": zod.int().min(appLiveNodesItemOneCopiesMin).optional().describe('Copies running: more than one while one isn\'t enough. CPU and memory\nare of all of them together.'),
   "cpu_percent": zod.number().nullish().describe('Per core: 100 = one full core.'),
   "crashes": zod.int().min(appLiveNodesItemOneCrashesMin),
+  "crashing": zod.union([zod.object({
+  "in_a_row": zod.int().min(appLiveNodesItemOneCrashingOneInARowMin),
+  "wait_secs": zod.int().min(appLiveNodesItemOneCrashingOneWaitSecsMin).describe('Until it may start again; 0: it runs, or the next request starts it.'),
+  "why": zod.string().describe('The last one\'s reason.')
+}).describe('Set while it keeps crashing; none from older nodes.'),zod.null()]).optional(),
   "early_stops": zod.int().min(appLiveNodesItemOneEarlyStopsMin).optional().describe('Stopped before the idle timeout to free memory for other apps.'),
   "idle_secs": zod.int().min(appLiveNodesItemOneIdleSecsMin).describe('Since its last request ended.'),
   "idle_timeout_secs": zod.int().min(appLiveNodesItemOneIdleTimeoutSecsMin).nullish().describe('Its own idle timeout, when running (else the node\'s applies).'),
