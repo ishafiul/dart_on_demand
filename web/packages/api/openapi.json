@@ -1798,6 +1798,86 @@
         ]
       }
     },
+    "/v1/backups": {
+      "get": {
+        "tags": [
+          "backups"
+        ],
+        "summary": "The backups of the deploy service's database and secrets key (admins).",
+        "operationId": "get_backups",
+        "responses": {
+          "200": {
+            "description": "OK",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/BackupsDto"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Not an admin",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "token": []
+          }
+        ]
+      },
+      "post": {
+        "tags": [
+          "backups"
+        ],
+        "summary": "Make a backup now (admins).",
+        "operationId": "back_up",
+        "responses": {
+          "200": {
+            "description": "Made",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/BackupsDto"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Not an admin",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
+          "503": {
+            "description": "It failed; the message says why",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "token": []
+          }
+        ]
+      }
+    },
     "/v1/domains": {
       "get": {
         "tags": [
@@ -4906,6 +4986,83 @@
           }
         }
       },
+      "BackupDto": {
+        "type": "object",
+        "required": [
+          "name",
+          "made_at",
+          "current_key"
+        ],
+        "properties": {
+          "current_key": {
+            "type": "boolean",
+            "description": "Made with the recovery key in use. Others need the key they were made with."
+          },
+          "made_at": {
+            "type": "string",
+            "format": "date-time"
+          },
+          "name": {
+            "type": "string",
+            "description": "For `dod-server restore <name>`."
+          }
+        }
+      },
+      "BackupsDto": {
+        "type": "object",
+        "description": "`GET /v1/backups`: how the deploy service's own data is backed up.",
+        "required": [
+          "daily",
+          "place",
+          "same_machine",
+          "late",
+          "key_saved",
+          "backups"
+        ],
+        "properties": {
+          "backups": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/BackupDto"
+            },
+            "description": "Newest first."
+          },
+          "daily": {
+            "type": "boolean",
+            "description": "A backup is made every day."
+          },
+          "key_saved": {
+            "type": "boolean",
+            "description": "Someone printed the recovery key (`dod-server backup key`), without\nwhich no backup can be opened."
+          },
+          "last_at": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "format": "date-time"
+          },
+          "last_error": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "Why the latest try failed."
+          },
+          "late": {
+            "type": "boolean",
+            "description": "They should be daily, but the last one is older than two days."
+          },
+          "place": {
+            "type": "string",
+            "description": "Where they go: `s3://apps at https://...`, or a folder."
+          },
+          "same_machine": {
+            "type": "boolean",
+            "description": "That is a folder on the deploy service's own machine: they're lost\nwith it."
+          }
+        }
+      },
       "BuildDto": {
         "type": "object",
         "required": [
@@ -7753,6 +7910,10 @@
     {
       "name": "cron",
       "description": "Apps' cron jobs: next and last runs (read-only)"
+    },
+    {
+      "name": "backups",
+      "description": "Backups of the deploy service's own data"
     },
     {
       "name": "nodes",

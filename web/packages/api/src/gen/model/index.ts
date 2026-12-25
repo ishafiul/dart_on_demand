@@ -24,6 +24,8 @@ export * from './appReport.zod';
 export * from './appStats.zod';
 export * from './appStatsParams.zod';
 export * from './assetsDto.zod';
+export * from './backupDto.zod';
+export * from './backupsDto.zod';
 export * from './buildDto.zod';
 export * from './changeEnvBody.zod';
 export * from './changePassword.zod';
