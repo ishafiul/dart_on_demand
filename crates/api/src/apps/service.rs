@@ -495,7 +495,24 @@ impl AppService {
         Ok(RollbackResult { app: name.into(), version, previous: cur })
     }
 
-    /// Takes the app offline; it keeps its name and versions.
+    /// Deletes everything an offline app stored: its KV stores, durable
+    /// objects and queues.
+    pub async fn erase(&self, me: &AuthUser, name: &str) -> ApiResult<()> {
+        let (app, team) = self.access(me, name).await?;
+        let name = app.name.as_str();
+        // No deploy meanwhile: what it stores after one is new.
+        let _guard = self.lock(name).await;
+        let (b, n) = (self.bucket.clone(), name.to_string());
+        if !blocking(move || b.erase(&n)).await? {
+            return Err(ApiError::Conflict(format!("{name} is live: take it offline first (`dod remove {}`)", app.label)));
+        }
+        self.changes.changed(name);
+        let e = Event { user_id: Some(me.id()), team_id: Some(team.id), app: Some(name), action: "erase", detail: String::new() };
+        audit::record(&self.db, e).await?;
+        Ok(())
+    }
+
+    /// Takes the app offline; it keeps its name, versions and data.
     pub async fn remove(&self, me: &AuthUser, name: &str) -> ApiResult<()> {
         let (app, team) = self.access(me, name).await?;
         let name = app.name.as_str();

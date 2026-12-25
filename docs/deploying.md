@@ -23,7 +23,8 @@ dod build                             # build only: .dart_tool/dod/<name>/ (bin/
 dod apps                              # live version of each app
 dod versions hello                    # every version, * = live
 dod rollback hello [VERSION]          # the previous version, or a given one (a prefix is enough)
-dod remove hello                      # take it offline; versions stay for rollback
+dod remove hello                      # take it offline; versions and stored data stay for rollback
+dod erase hello                       # delete what an offline app stored (it asks for the name)
 ```
 
 `.env` holds this machine's settings and credentials: `RUNTIME_BUCKET=s3://apps`, `S3_ENDPOINT`, `AWS_REGION`, `AWS_ACCESS_KEY_ID`, `AWS_SECRET_ACCESS_KEY`. The deploy service, the runtime and `docker compose` read it; `dod` takes only `DART_SDK` and `FLUTTER_ROOT` from it, never a server or a token, so a cloned project can't send your login elsewhere (compose gives the same key pair to RustFS as its admin login, which is also the console login). Variables set in the shell win. Apps never see any of it: their environment is cleared. The same settings work for Cloudflare R2, MinIO or AWS S3 by changing `S3_ENDPOINT` and the keys. `RUNTIME_BUCKET` can also be a directory (or `file://...`), for tests or offline use.
