@@ -364,6 +364,197 @@
         ]
       }
     },
+    "/v1/apps/{name}/cron/{job}": {
+      "patch": {
+        "tags": [
+          "cron"
+        ],
+        "summary": "Pause a job, or resume it. A run that is going on is left to end; one\nthat waits to be tried again is dropped. Deploys leave it paused.",
+        "operationId": "change_cron_job",
+        "parameters": [
+          {
+            "name": "name",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "job",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/ChangeCronJob"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "204": {
+            "description": "Done, no content"
+          },
+          "404": {
+            "description": "Not found",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
+          "503": {
+            "description": "No node can do it now",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "token": []
+          }
+        ]
+      }
+    },
+    "/v1/apps/{name}/cron/{job}/run": {
+      "post": {
+        "tags": [
+          "cron"
+        ],
+        "summary": "Start a run of a job now, paused or not. If a failed run waits to be\ntried again, this is its next try. The answer doesn't wait for its end.",
+        "operationId": "run_cron_job",
+        "parameters": [
+          {
+            "name": "name",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "job",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "204": {
+            "description": "Started, no content"
+          },
+          "404": {
+            "description": "Not found",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "It is running",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
+          "503": {
+            "description": "No node can do it now",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "token": []
+          }
+        ]
+      }
+    },
+    "/v1/apps/{name}/cron/{job}/runs": {
+      "get": {
+        "tags": [
+          "cron"
+        ],
+        "summary": "The last 20 runs of a job, the newest first. A run that was tried again\nis there once per try.",
+        "operationId": "cron_runs",
+        "parameters": [
+          {
+            "name": "name",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "job",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "OK",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "array",
+                  "items": {
+                    "$ref": "#/components/schemas/CronLastRun"
+                  }
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "Not found",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "token": []
+          }
+        ]
+      }
+    },
     "/v1/apps/{name}/data": {
       "delete": {
         "tags": [
@@ -6785,7 +6976,8 @@
         "description": "A `[[cron]]` job in the live version's settings.",
         "required": [
           "name",
-          "schedule"
+          "schedule",
+          "paused"
         ],
         "properties": {
           "last_run": {
@@ -6808,7 +7000,7 @@
               "null"
             ],
             "format": "int64",
-            "description": "When it runs next, ms since the epoch: by its schedule, a retry, or a\ntime the app asked for. In the past while it runs.",
+            "description": "When it runs next, ms since the epoch: by its schedule, a retry, or a\ntime the app asked for. In the past while it runs, none while paused.",
             "minimum": 0
           },
           "path": {
@@ -6817,6 +7009,10 @@
               "null"
             ],
             "description": "Where the app's web server takes it; none if its `CronJobs.on`\nhandler does."
+          },
+          "paused": {
+            "type": "boolean",
+            "description": "Paused from the console or with `dod`: it runs only when somebody\nstarts it."
           },
           "retry": {
             "oneOf": [
@@ -7539,6 +7735,18 @@
           }
         }
       },
+      "ChangeCronJob": {
+        "type": "object",
+        "required": [
+          "paused"
+        ],
+        "properties": {
+          "paused": {
+            "type": "boolean",
+            "description": "True: no runs by its schedule, or that the app asks for, until it is\nfalse again."
+          }
+        }
+      },
       "ChangeEmail": {
         "type": "object",
         "description": "`POST /v1/me/email`: your new address.",
@@ -7860,7 +8068,8 @@
           "scheduled_at",
           "started_at",
           "took_ms",
-          "attempt"
+          "attempt",
+          "manual"
         ],
         "properties": {
           "attempt": {
@@ -7875,6 +8084,10 @@
               "null"
             ],
             "description": "Why it failed; none if it worked."
+          },
+          "manual": {
+            "type": "boolean",
+            "description": "Somebody started it, not the schedule or the app."
           },
           "scheduled_at": {
             "type": "integer",
@@ -11172,7 +11385,7 @@
     },
     {
       "name": "cron",
-      "description": "Apps' cron jobs: next and last runs (read-only)"
+      "description": "Apps' cron jobs: next and last runs"
     },
     {
       "name": "backups",

@@ -45,7 +45,7 @@ impl Scope {
         match self {
             Scope::AppsRead => "See your teams' apps, versions, history and env variable names",
             Scope::DataRead => "Read what your teams' apps store (keys and values, queue messages), their request logs and what they print",
-            Scope::DataWrite => "Change what your teams' apps store: keys and queue messages",
+            Scope::DataWrite => "Change what your teams' apps store, and run or pause their cron jobs",
             Scope::AppsDeploy => "Upload builds, deploy, roll back, take apps offline and delete what they stored",
             Scope::EnvWrite => "Set and remove app env variables and secrets",
             Scope::TeamsWrite => "Create teams and manage their members",

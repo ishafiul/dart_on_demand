@@ -23,14 +23,19 @@
 //!   besides the schedule: work it keeps elsewhere, such as rows with a due
 //!   time in its database, is due then. One time per job, kept in the cell;
 //!   any run that starts after it covers it.
+//! - **A person can run or pause a job** from the console or with `dod`. A
+//!   run asked for is owed like a retry, so it survives its node. A paused
+//!   job has no alarm but for such a run; the cell says that it is paused,
+//!   so deploys don't bring it back.
 
 use std::collections::HashMap;
 use std::sync::{Arc, Mutex, RwLock};
 use std::time::{Duration, Instant};
 
-use store::cron::{cell_id, LastRun, Owed, LAST, OWED};
+use store::cron::{cell_id, run_key, LastRun, Owed, LAST, OWED, PAUSED, RUNS, RUNS_KEPT};
 use store::kv::CRON;
 use store::settings::CronJob;
+use store::work::{CronEdit, UNKNOWN};
 
 use super::kv::cell::Cell;
 use super::kv::log::Op;
@@ -54,6 +59,7 @@ const EARLY: u64 = 50;
 pub(crate) const RUN: &str = "cron";
 pub(crate) const ARM: &str = "cron-arm";
 pub(crate) const ASK: &str = "cron-ask";
+const EDIT: &str = "cron-edit";
 
 /// Set on the app's answer: don't try this run again.
 pub const NO_RETRY: &str = "x-dod-cron-no-retry";
@@ -86,6 +92,10 @@ fn owed(cell: &Cell) -> Option<Owed> {
 
 fn asked(cell: &Cell) -> Option<u64> {
     serde_json::from_slice(&cell.get(ASKED).ok()??.value).ok()
+}
+
+fn paused(cell: &Cell) -> bool {
+    matches!(cell.get(PAUSED), Ok(Some(_)))
 }
 
 /// The next run: by the schedule, or sooner if the app asked for it.
@@ -158,6 +168,16 @@ impl Objects {
         self.call(app, &target(&cell_id(name)), event(ASK, body), false).await
     }
 
+    /// Runs, pauses or resumes a job from outside the app.
+    pub(crate) async fn change_cron(self: &Arc<Self>, app: &str, name: &str, edit: CronEdit) -> ObjResp {
+        let r = self.call(app, &target(&cell_id(name)), event(EDIT, serde_json::json!(edit).to_string()), false).await;
+        match r.status {
+            // An older node took it for its alarm.
+            202 | 204 => node_error(UNKNOWN, "the node that has this job doesn't know how to do that: update it"),
+            _ => r,
+        }
+    }
+
     /// A job's alarm is due, as far as this node knows: asks the owner to
     /// run it (maybe this node).
     pub(crate) async fn fire_cron(self: &Arc<Self>, app: &str, id: &str) {
@@ -181,7 +201,14 @@ impl Objects {
             let _ = tokio::task::spawn_blocking(move || kv.let_go(&a, &c)).await;
             return node_error(MOVED, "this node starts no apps now");
         }
-        let Some(jobs) = self.crons.of(app) else { return ObjResp::empty(204) };
+        let jobs = self.crons.of(app);
+        if event == EDIT {
+            let job = jobs.and_then(|jobs| jobs.iter().find(|j| cell_id(&j.name) == t.id).cloned());
+            let Some(job) = job else { return node_error(503, "the node hasn't scheduled this job yet; try again in a few seconds") };
+            let Ok(edit) = serde_json::from_slice(body) else { return node_error(UNKNOWN, "unknown change") };
+            return self.edit_cron(app, t, job, edit).await;
+        }
+        let Some(jobs) = jobs else { return ObjResp::empty(204) };
         let Some(cell) = self.kv.open_cell(app, &t.cell()) else { return node_error(503, "the job moved; try again") };
         let job = jobs.iter().find(|j| cell_id(&j.name) == t.id).cloned();
         if event == ARM {
@@ -210,15 +237,71 @@ impl Objects {
             }
             None => return ObjResp::empty(204),
         };
-        let key = (app.to_string(), CRON.to_string(), t.id.clone());
-        if !self.alarms.started(&key) {
-            return ObjResp::empty(204); // running already
-        }
-        cell.pin();
-        let running = Running { objects: self.clone(), cell, key };
+        let Some(running) = self.claim(app, &t.id, cell) else { return ObjResp::empty(204) };
         let (me, app, id) = (self.clone(), app.to_string(), t.id.clone());
         tokio::spawn(async move { me.run_cron(&app, &id, job, due, running).await });
         ObjResp::empty(202)
+    }
+
+    /// None if the job runs already.
+    fn claim(self: &Arc<Self>, app: &str, id: &str, cell: Arc<Cell>) -> Option<Running> {
+        let key = (app.to_string(), CRON.to_string(), id.to_string());
+        if !self.alarms.started(&key) {
+            return None;
+        }
+        cell.pin();
+        Some(Running { objects: self.clone(), cell, key })
+    }
+
+    async fn edit_cron(self: &Arc<Self>, app: &str, t: &Target, job: CronJob, edit: CronEdit) -> ObjResp {
+        let Some(cell) = self.kv.open_cell(app, &t.cell()) else { return node_error(503, "the job moved; try again") };
+        let done = || ObjResp { status: 200, headers: vec![], body: "{}".into() };
+        let (me, a, id) = (self.clone(), app.to_string(), t.id.clone());
+        if edit != CronEdit::Run {
+            return match blocking(move || me.pause(&a, &id, &cell, &job, edit == CronEdit::Pause)).await {
+                Ok(()) => done(),
+                Err(e) => node_error(503, e),
+            };
+        }
+        let Some(running) = self.claim(app, &t.id, cell.clone()) else { return node_error(409, "it is running right now") };
+        let due = match blocking(move || me.owe_now(&a, &id, &cell)).await {
+            Ok(due) => due,
+            Err(e) => return node_error(503, e),
+        };
+        let (me, app, id) = (self.clone(), app.to_string(), t.id.clone());
+        tokio::spawn(async move { me.run_cron(&app, &id, Some(job), due, running).await });
+        done()
+    }
+
+    /// Saves that a run is due now, and since when. One that is late, or
+    /// waits to be tried again, is the one to run.
+    fn owe_now(&self, app: &str, id: &str, cell: &Cell) -> Result<u64, String> {
+        let saving = self.crons.saving(app, id);
+        let _held = saving.lock().unwrap();
+        let (now, before) = (now_ms(), cell.alarm());
+        let run = match owed(cell).filter(|o| before == Some(o.due)) {
+            Some(waits) => Owed { due: now, ..waits },
+            None => Owed { at: before.filter(|at| *at <= now).unwrap_or(now), due: now, tried: 0, manual: true },
+        };
+        let put = Op::Put(OWED.to_vec(), 0, serde_json::to_vec(&run).unwrap_or_default());
+        cell.write_all(vec![put, Op::Alarm(now)]).map_err(|e| e.msg)?;
+        self.alarm_moved(app, &target(id), before, now)?;
+        Ok(now)
+    }
+
+    /// Pauses the job, or schedules it again. A run that goes on is left to
+    /// end; one that waits to be tried again is dropped.
+    fn pause(&self, app: &str, id: &str, cell: &Cell, job: &CronJob, pause: bool) -> Result<(), String> {
+        let saving = self.crons.saving(app, id);
+        let _held = saving.lock().unwrap();
+        if pause {
+            let before = cell.alarm();
+            let ops = vec![Op::Put(PAUSED.to_vec(), 0, b"1".to_vec()), Op::Delete(OWED.to_vec()), Op::Alarm(0)];
+            cell.write_all(ops).map_err(|e| e.msg)?;
+            return self.alarm_moved(app, &target(id), before, 0);
+        }
+        cell.write_all(vec![Op::Delete(PAUSED.to_vec())]).map_err(|e| e.msg)?;
+        self.arm_held(app, id, cell, job)
     }
 
     /// Sets the job's alarm to its next run. One that is due already, or a
@@ -251,7 +334,7 @@ impl Objects {
         // The time it had is due and its run may not have started: that run
         // is owed, or its alarm would match nothing and be passed over.
         if let Some(old) = asked(cell).filter(|old| *old <= now_ms() + EARLY && cell.alarm() == Some(*old)) {
-            let run = Owed { at: old, due: old, tried: 0 };
+            let run = Owed { at: old, due: old, tried: 0, manual: false };
             ops.push(Op::Put(OWED.to_vec(), 0, serde_json::to_vec(&run).unwrap_or_default()));
         }
         cell.write_all(ops).map_err(|e| e.msg)?;
@@ -260,6 +343,9 @@ impl Objects {
     }
 
     fn arm_held(&self, app: &str, id: &str, cell: &Cell, job: &CronJob) -> Result<(), String> {
+        if paused(cell) {
+            return Ok(());
+        }
         let now = now_ms();
         let before = cell.alarm();
         let keep = before.filter(|at| *at <= now || owed(cell).is_some_and(|o| o.due == *at));
@@ -278,18 +364,18 @@ impl Objects {
         // In this order: `ask` replaces the time and marks it owed in one write.
         let wanted = asked(&cell) == Some(due);
         let owed = owed(&cell).filter(|o| o.due == due);
-        let (at, tried) = owed.as_ref().map_or((due, 0), |o| (o.at, o.tried));
+        let (at, tried, manual) = owed.as_ref().map_or((due, 0, false), |o| (o.at, o.tried, o.manual));
         let (mut retry, mut last) = (None, None);
         let started = now_ms();
         // A version since may have dropped the job, or moved its times.
-        if let Some(job) = job.as_ref().filter(|j| owed.is_some() || j.schedule.matches(due) || wanted) {
+        if let Some(job) = job.as_ref().filter(|j| owed.is_some() || !paused(&cell) && (j.schedule.matches(due) || wanted)) {
             let label = format!("cron {}", job.name);
             let outcome = self.deliver_cron(app, job, at, tried).await;
             let error = match &outcome {
                 Outcome::Failed { why, .. } => Some(why.clone()),
                 _ => None,
             };
-            last = Some(LastRun { at, started, took: now_ms().saturating_sub(started), attempt: tried + 1, error });
+            last = Some(LastRun { at, started, took: now_ms().saturating_sub(started), attempt: tried + 1, error, manual });
             match outcome {
                 Outcome::Ran => {
                     let late = started.saturating_sub(at) / 1000;
@@ -309,12 +395,14 @@ impl Objects {
                     let at_retry = now_ms() + wait;
                     let then = if !again {
                         "not tried again".to_string()
+                    } else if paused(&cell) {
+                        "not tried again, the job is paused".to_string()
                     } else if tried + 1 >= MAX_ATTEMPTS {
                         format!("failed {MAX_ATTEMPTS} times, given up")
                     } else if next.is_some_and(|n| n <= at_retry) {
                         "its next run comes first".to_string()
                     } else {
-                        retry = Some(Owed { at, due: at_retry, tried: tried + 1 });
+                        retry = Some(Owed { at, due: at_retry, tried: tried + 1, manual });
                         format!("trying again in {}s", wait / 1000)
                     };
                     log(Event::Warn, app, format!("{label}: failed: {why}; {then}"));
@@ -328,7 +416,10 @@ impl Objects {
             // Asked for while it ran: still to come. Before: this was it.
             let (old, ask) = (asked(&cell), asked(&cell).filter(|a| *a > started));
             // `due` too: this clock may be a moment behind the one it was set by.
-            let next = job.and_then(|j| next(&j, ask, now_ms().max(due)));
+            let (off, before) = (paused(&cell), cell.alarm().unwrap_or(due));
+            let next = job.filter(|_| !off).and_then(|j| next(&j, ask, now_ms().max(due)));
+            // Paused while it ran.
+            let retry = retry.filter(|_| !off);
             let alarm = retry.as_ref().map(|r| r.due).or(next).unwrap_or(0);
             let mut ops = vec![Op::Alarm(alarm)];
             match retry {
@@ -340,10 +431,20 @@ impl Objects {
                 ops.push(Op::Delete(ASKED.to_vec()));
             }
             if let Some(l) = last {
-                ops.push(Op::Put(LAST.to_vec(), 0, serde_json::to_vec(&l).unwrap_or_default()));
+                let run = serde_json::to_vec(&l).unwrap_or_default();
+                ops.push(Op::Put(LAST.to_vec(), 0, run.clone()));
+                ops.push(Op::Put(run_key(l.started).into_bytes(), 0, run));
+                let mut old = Vec::new();
+                cell.scan(RUNS.as_bytes(), |k, _| {
+                    old.push(k.to_vec());
+                    true
+                })
+                .map_err(|e| e.msg)?;
+                old.truncate((old.len() + 1).saturating_sub(RUNS_KEPT));
+                ops.extend(old.into_iter().map(Op::Delete));
             }
             cell.write_all(ops).map_err(|e| e.msg)?;
-            me.alarm_moved(&a, &target(&i), Some(due), alarm)
+            me.alarm_moved(&a, &target(&i), Some(before), alarm)
         })
         .await;
         drop(running);
@@ -668,6 +769,108 @@ mod tests {
         a.fire_cron("shop", &id()).await;
         idle(&a).await;
         assert_eq!((app.runs().len(), cell(&a).alarm(), owed(&cell(&a)).is_none()), (3, Some(later), true));
+    }
+
+    async fn change(o: &Arc<Objects>, edit: CronEdit) -> u16 {
+        o.change_cron("shop", "job", edit).await.status
+    }
+
+    fn past(o: &Objects) -> Vec<LastRun> {
+        let mut runs = Vec::new();
+        cell(o).scan(RUNS.as_bytes(), |_, v| {
+            runs.push(serde_json::from_slice(v).unwrap());
+            true
+        })
+        .unwrap();
+        runs
+    }
+
+    #[tokio::test(flavor = "multi_thread")]
+    async fn a_person_runs_a_job() {
+        let (bed, app) = (Bed::new("person"), App::new(200));
+        let (a, b) = (bed.node("a", &app).await, bed.node("b", &app).await);
+        assert_eq!(change(&a, CronEdit::Run).await, 503, "no such job yet");
+        let yearly = jobs("0 0 1 1 *");
+        a.set_crons("shop", yearly.clone()).await.unwrap();
+        b.set_crons("shop", yearly.clone()).await.unwrap();
+        let next = cell(&a).alarm().unwrap();
+        let asked_for = now_ms() + 60_000;
+        assert_eq!(a.ask_cron("shop", "job", Some(asked_for)).await.status, 204);
+
+        // From another node, once at a time.
+        assert_eq!((change(&b, CronEdit::Run).await, change(&b, CronEdit::Run).await), (200, 409));
+        idle(&a).await;
+        assert_eq!((app.runs().len(), cell(&a).alarm(), bed.wakes()), (1, Some(asked_for), 1), "the app's own time is kept");
+        assert!(past(&a)[0].manual && past(&a)[0].error.is_none());
+        a.crons.saving("shop", &id()).lock().unwrap().take();
+        a.ask_cron("shop", "job", None).await;
+
+        // It fails: tried again, and running it by hand is that next try.
+        app.status.store(500, Ordering::SeqCst);
+        change(&a, CronEdit::Run).await;
+        idle(&a).await;
+        app.status.store(200, Ordering::SeqCst);
+        change(&a, CronEdit::Run).await;
+        idle(&a).await;
+        let runs = app.runs();
+        assert_eq!((runs[1].0, runs[1].1, runs[2]), (runs[2].0, 1, (runs[1].0, 2)));
+        assert_eq!((cell(&a).alarm(), owed(&cell(&a)), bed.wakes()), (Some(next), None, 1));
+
+        // Only so many are kept, the latest.
+        for n in 0..RUNS_KEPT as u64 {
+            let c = cell(&a);
+            blocking(move || c.write_all(vec![Op::Put(run_key(n).into_bytes(), 0, b"{}".to_vec())]).map_err(|e| e.msg)).await.unwrap();
+        }
+        change(&a, CronEdit::Run).await;
+        idle(&a).await;
+        let mut keys = Vec::new();
+        cell(&a).scan(RUNS.as_bytes(), |k, _| {
+            keys.push(k.to_vec());
+            true
+        })
+        .unwrap();
+        assert_eq!((keys.len(), &keys[0]), (RUNS_KEPT, &run_key(4).into_bytes()));
+    }
+
+    #[tokio::test(flavor = "multi_thread")]
+    async fn a_paused_job_waits() {
+        let (bed, app) = (Bed::new("pause"), App::new(100));
+        let a = bed.node("a", &app).await;
+        a.set_crons("shop", jobs("* * * * *")).await.unwrap();
+        // Paused while it runs and fails: that run ends, and isn't tried again.
+        app.status.store(500, Ordering::SeqCst);
+        due(&a, this_minute() - MIN).await;
+        a.fire_cron("shop", &id()).await;
+        assert_eq!(change(&a, CronEdit::Pause).await, 200);
+        idle(&a).await;
+        let quiet = |n: usize| assert_eq!((app.runs().len(), cell(&a).alarm(), owed(&cell(&a)), bed.wakes()), (n, None, None, 0));
+        quiet(1);
+
+        // Neither a deploy nor the app starts it, nor an alarm a node of an
+        // older version sets.
+        a.set_crons("shop", jobs("*/2 * * * *")).await.unwrap();
+        assert_eq!(a.ask_cron("shop", "job", Some(5)).await.status, 204);
+        quiet(1);
+        due(&a, now_ms() - 1).await;
+        a.fire_cron("shop", &id()).await;
+        idle(&a).await;
+        quiet(1);
+
+        // By hand it runs, once.
+        assert_eq!(change(&a, CronEdit::Run).await, 200);
+        idle(&a).await;
+        quiet(2);
+
+        // The app asked for a time meanwhile: due once it is resumed.
+        tokio::time::sleep(ASK_EVERY).await;
+        a.ask_cron("shop", "job", Some(6)).await;
+        app.status.store(200, Ordering::SeqCst);
+        assert_eq!(change(&a, CronEdit::Resume).await, 200);
+        a.fire_cron("shop", &id()).await;
+        idle(&a).await;
+        assert_eq!(app.runs().len(), 3);
+        assert!(cell(&a).alarm().unwrap() > now_ms());
+        assert_eq!(bed.wakes(), 1);
     }
 
     #[tokio::test(flavor = "multi_thread")]

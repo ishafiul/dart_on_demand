@@ -26,13 +26,15 @@ export const AppCronJob = zod.object({
   "last_run": zod.union([zod.object({
   "attempt": zod.int().min(appCronJobLastRunOneAttemptMin).describe('1 for the first.'),
   "error": zod.string().nullish().describe('Why it failed; none if it worked.'),
+  "manual": zod.boolean().describe('Somebody started it, not the schedule or the app.'),
   "scheduled_at": zod.int().min(appCronJobLastRunOneScheduledAtMin).describe('The run\'s own time, ms since the epoch.'),
   "started_at": zod.int().min(appCronJobLastRunOneStartedAtMin).describe('When this attempt started, ms since the epoch.'),
   "took_ms": zod.int().min(appCronJobLastRunOneTookMsMin).describe('How long it took, in ms.')
 }).describe('None if it hasn\'t run yet, or only on nodes that didn\'t keep this.'),zod.null()]).optional(),
   "name": zod.string(),
-  "next_run": zod.int().min(appCronJobNextRunMin).nullish().describe('When it runs next, ms since the epoch: by its schedule, a retry, or a\ntime the app asked for. In the past while it runs.'),
+  "next_run": zod.int().min(appCronJobNextRunMin).nullish().describe('When it runs next, ms since the epoch: by its schedule, a retry, or a\ntime the app asked for. In the past while it runs, none while paused.'),
   "path": zod.string().nullish().describe('Where the app\'s web server takes it; none if its `CronJobs.on`\nhandler does.'),
+  "paused": zod.boolean().describe('Paused from the console or with `dod`: it runs only when somebody\nstarts it.'),
   "retry": zod.union([zod.object({
   "scheduled_at": zod.int().min(appCronJobRetryOneScheduledAtMin).describe('The run\'s own time, ms since the epoch.'),
   "tries": zod.int().min(appCronJobRetryOneTriesMin).describe('Attempts that failed.')

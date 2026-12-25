@@ -76,7 +76,7 @@ const SCOPES = [
     scope: "data:read",
     label: "Read what apps store (keys, queue messages), their request logs and output",
   },
-  { scope: "data:write", label: "Change what apps store: keys and queue messages" },
+  { scope: "data:write", label: "Change what apps store, and run or pause their cron jobs" },
   { scope: "apps:deploy", label: "Deploy, roll back and take apps offline" },
   { scope: "env:write", label: "Set and remove env variables" },
 ] as const

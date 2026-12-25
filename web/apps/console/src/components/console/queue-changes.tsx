@@ -156,7 +156,11 @@ export function PauseQueue({ app, queue }: Of) {
         {queue.paused ? <Play /> : <Pause />}
         {queue.paused ? "Resume" : "Pause"}
       </Button>
-      {change.isError && <ApiErrorAlert error={change.error} />}
+      {change.isError && (
+        <div className="order-last w-full">
+          <ApiErrorAlert error={change.error} />
+        </div>
+      )}
     </>
   )
 }
@@ -194,7 +198,11 @@ export function RetryMessages({
             ? "Retry now"
             : "Retry dead letters"}
       </Button>
-      {retry.isError && <ApiErrorAlert error={retry.error} />}
+      {retry.isError && (
+        <div className="order-last w-full">
+          <ApiErrorAlert error={retry.error} />
+        </div>
+      )}
       {retry.data?.changed === 0 && <NoneChanged />}
     </>
   )

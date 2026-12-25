@@ -73,9 +73,30 @@ Up to 100 jobs per app. Fields take numbers, names (`JAN`, `MON`), ranges (`1-5`
 - **Await your work.** The app may be stopped when the handler returns. For work you start but don't await, use `run.waitUntil(future)`.
 - **No KV writes are used up** by schedules and retries.
 
-In the console, the Cron jobs page lists the jobs of all your apps: when each runs next, and how its last run went, with the error if it failed.
+In the console, the Cron jobs page lists the jobs of all your apps: when each runs next, and how its last run went, with the error if it failed. Open a job for its last 20 runs, to [start it now or to pause it](#running-and-pausing-a-job).
 
 The app's log shows each run (`cron cleanup: ran in 1.2s`), and why one failed.
+
+## Running and pausing a job
+
+On the job's page in the console, or with `dod`:
+
+```sh
+dod cron list                # when each runs next, and how the last run went
+dod cron runs cleanup        # the last 20 runs
+dod cron run cleanup         # start it now
+dod cron pause cleanup
+dod cron resume cleanup
+```
+
+They work on the app of the project in this folder; `--app <name>` picks another. The last three need `dod login --data`.
+
+- **A run you start** is like any other, with now as its `scheduledTime`, and is tried again if it fails. The schedule stays as it is. If the job is running you get an error; if a failed run waits to be tried again, you start its next try.
+- **A paused job** runs only when you start it, and isn't tried again then. A deploy leaves it paused. Pausing doesn't stop a run that is going on. A time the app asks for with `runAt` is kept until you resume it.
+- **A node does the work,** so one must be online, and not paused. Update every node before you use this: one of an older version can't do it, and runs jobs you paused.
+- **Who may:** everyone in the app's team, in the console. A token needs the `data:write` scope to start or pause a job, `apps:read` to see its runs. The [audit log](accounts.md#audit-log) says who did it.
+
+In the API: `GET /v1/apps/{app}/cron` and `…/cron/{job}/runs`, `POST …/cron/{job}/run`, and `PATCH …/cron/{job}` with `{"paused": true}`.
 
 ## Locally
 

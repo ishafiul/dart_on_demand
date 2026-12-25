@@ -22,7 +22,6 @@ import { Route as ConsoleAccountRouteImport } from './routes/console/account'
 import { Route as ConsoleAllTeamsRouteImport } from './routes/console/all-teams'
 import { Route as ConsoleAuditLogRouteImport } from './routes/console/audit-log'
 import { Route as ConsoleBackupsRouteImport } from './routes/console/backups'
-import { Route as ConsoleCronRouteImport } from './routes/console/cron'
 import { Route as ConsoleDomainsRouteImport } from './routes/console/domains'
 import { Route as ConsoleFleetRouteImport } from './routes/console/fleet'
 import { Route as ConsoleObjectsRouteImport } from './routes/console/objects'
@@ -31,6 +30,7 @@ import { Route as ConsoleTeamsRouteImport } from './routes/console/teams'
 import { Route as ConsoleTokensRouteImport } from './routes/console/tokens'
 import { Route as ConsoleUsersRouteImport } from './routes/console/users'
 import { Route as ConsoleAppsNameRouteRouteImport } from './routes/console/apps/$name/route'
+import { Route as ConsoleCronIndexRouteImport } from './routes/console/cron/index'
 import { Route as ConsoleKvIndexRouteImport } from './routes/console/kv/index'
 import { Route as ConsoleQueuesIndexRouteImport } from './routes/console/queues/index'
 import { Route as ConsoleAppsNameIndexRouteImport } from './routes/console/apps/$name/index'
@@ -38,6 +38,7 @@ import { Route as ConsoleAppsNameAnalyticsRouteImport } from './routes/console/a
 import { Route as ConsoleAppsNameLogsRouteImport } from './routes/console/apps/$name/logs'
 import { Route as ConsoleAppsNameResourcesRouteImport } from './routes/console/apps/$name/resources'
 import { Route as ConsoleAppsNameSettingsRouteImport } from './routes/console/apps/$name/settings'
+import { Route as ConsoleCronAppJobRouteImport } from './routes/console/cron/$app.$job'
 import { Route as ConsoleKvAppStoreRouteImport } from './routes/console/kv/$app.$store'
 import { Route as ConsoleQueuesAppQueueRouteImport } from './routes/console/queues/$app.$queue'
 
@@ -106,11 +107,6 @@ const ConsoleBackupsRoute = ConsoleBackupsRouteImport.update({
   path: '/backups',
   getParentRoute: () => ConsoleRouteRoute,
 } as any)
-const ConsoleCronRoute = ConsoleCronRouteImport.update({
-  id: '/cron',
-  path: '/cron',
-  getParentRoute: () => ConsoleRouteRoute,
-} as any)
 const ConsoleDomainsRoute = ConsoleDomainsRouteImport.update({
   id: '/domains',
   path: '/domains',
@@ -151,6 +147,11 @@ const ConsoleAppsNameRouteRoute = ConsoleAppsNameRouteRouteImport.update({
   path: '/apps/$name',
   getParentRoute: () => ConsoleRouteRoute,
 } as any)
+const ConsoleCronIndexRoute = ConsoleCronIndexRouteImport.update({
+  id: '/cron/',
+  path: '/cron/',
+  getParentRoute: () => ConsoleRouteRoute,
+} as any)
 const ConsoleKvIndexRoute = ConsoleKvIndexRouteImport.update({
   id: '/kv/',
   path: '/kv/',
@@ -188,6 +189,11 @@ const ConsoleAppsNameSettingsRoute = ConsoleAppsNameSettingsRouteImport.update({
   path: '/settings',
   getParentRoute: () => ConsoleAppsNameRouteRoute,
 } as any)
+const ConsoleCronAppJobRoute = ConsoleCronAppJobRouteImport.update({
+  id: '/cron/$app/$job',
+  path: '/cron/$app/$job',
+  getParentRoute: () => ConsoleRouteRoute,
+} as any)
 const ConsoleKvAppStoreRoute = ConsoleKvAppStoreRouteImport.update({
   id: '/kv/$app/$store',
   path: '/kv/$app/$store',
@@ -212,7 +218,6 @@ export interface FileRoutesByFullPath {
   '/console/all-teams': typeof ConsoleAllTeamsRoute
   '/console/audit-log': typeof ConsoleAuditLogRoute
   '/console/backups': typeof ConsoleBackupsRoute
-  '/console/cron': typeof ConsoleCronRoute
   '/console/domains': typeof ConsoleDomainsRoute
   '/console/fleet': typeof ConsoleFleetRoute
   '/console/objects': typeof ConsoleObjectsRoute
@@ -222,12 +227,14 @@ export interface FileRoutesByFullPath {
   '/console/users': typeof ConsoleUsersRoute
   '/console/': typeof ConsoleIndexRoute
   '/console/apps/$name': typeof ConsoleAppsNameRouteRouteWithChildren
+  '/console/cron/': typeof ConsoleCronIndexRoute
   '/console/kv/': typeof ConsoleKvIndexRoute
   '/console/queues/': typeof ConsoleQueuesIndexRoute
   '/console/apps/$name/analytics': typeof ConsoleAppsNameAnalyticsRoute
   '/console/apps/$name/logs': typeof ConsoleAppsNameLogsRoute
   '/console/apps/$name/resources': typeof ConsoleAppsNameResourcesRoute
   '/console/apps/$name/settings': typeof ConsoleAppsNameSettingsRoute
+  '/console/cron/$app/$job': typeof ConsoleCronAppJobRoute
   '/console/kv/$app/$store': typeof ConsoleKvAppStoreRoute
   '/console/queues/$app/$queue': typeof ConsoleQueuesAppQueueRoute
   '/console/apps/$name/': typeof ConsoleAppsNameIndexRoute
@@ -244,7 +251,6 @@ export interface FileRoutesByTo {
   '/console/all-teams': typeof ConsoleAllTeamsRoute
   '/console/audit-log': typeof ConsoleAuditLogRoute
   '/console/backups': typeof ConsoleBackupsRoute
-  '/console/cron': typeof ConsoleCronRoute
   '/console/domains': typeof ConsoleDomainsRoute
   '/console/fleet': typeof ConsoleFleetRoute
   '/console/objects': typeof ConsoleObjectsRoute
@@ -253,12 +259,14 @@ export interface FileRoutesByTo {
   '/console/tokens': typeof ConsoleTokensRoute
   '/console/users': typeof ConsoleUsersRoute
   '/console': typeof ConsoleIndexRoute
+  '/console/cron': typeof ConsoleCronIndexRoute
   '/console/kv': typeof ConsoleKvIndexRoute
   '/console/queues': typeof ConsoleQueuesIndexRoute
   '/console/apps/$name/analytics': typeof ConsoleAppsNameAnalyticsRoute
   '/console/apps/$name/logs': typeof ConsoleAppsNameLogsRoute
   '/console/apps/$name/resources': typeof ConsoleAppsNameResourcesRoute
   '/console/apps/$name/settings': typeof ConsoleAppsNameSettingsRoute
+  '/console/cron/$app/$job': typeof ConsoleCronAppJobRoute
   '/console/kv/$app/$store': typeof ConsoleKvAppStoreRoute
   '/console/queues/$app/$queue': typeof ConsoleQueuesAppQueueRoute
   '/console/apps/$name': typeof ConsoleAppsNameIndexRoute
@@ -277,7 +285,6 @@ export interface FileRoutesById {
   '/console/all-teams': typeof ConsoleAllTeamsRoute
   '/console/audit-log': typeof ConsoleAuditLogRoute
   '/console/backups': typeof ConsoleBackupsRoute
-  '/console/cron': typeof ConsoleCronRoute
   '/console/domains': typeof ConsoleDomainsRoute
   '/console/fleet': typeof ConsoleFleetRoute
   '/console/objects': typeof ConsoleObjectsRoute
@@ -287,12 +294,14 @@ export interface FileRoutesById {
   '/console/users': typeof ConsoleUsersRoute
   '/console/': typeof ConsoleIndexRoute
   '/console/apps/$name': typeof ConsoleAppsNameRouteRouteWithChildren
+  '/console/cron/': typeof ConsoleCronIndexRoute
   '/console/kv/': typeof ConsoleKvIndexRoute
   '/console/queues/': typeof ConsoleQueuesIndexRoute
   '/console/apps/$name/analytics': typeof ConsoleAppsNameAnalyticsRoute
   '/console/apps/$name/logs': typeof ConsoleAppsNameLogsRoute
   '/console/apps/$name/resources': typeof ConsoleAppsNameResourcesRoute
   '/console/apps/$name/settings': typeof ConsoleAppsNameSettingsRoute
+  '/console/cron/$app/$job': typeof ConsoleCronAppJobRoute
   '/console/kv/$app/$store': typeof ConsoleKvAppStoreRoute
   '/console/queues/$app/$queue': typeof ConsoleQueuesAppQueueRoute
   '/console/apps/$name/': typeof ConsoleAppsNameIndexRoute
@@ -312,7 +321,6 @@ export interface FileRouteTypes {
     | '/console/all-teams'
     | '/console/audit-log'
     | '/console/backups'
-    | '/console/cron'
     | '/console/domains'
     | '/console/fleet'
     | '/console/objects'
@@ -322,12 +330,14 @@ export interface FileRouteTypes {
     | '/console/users'
     | '/console/'
     | '/console/apps/$name'
+    | '/console/cron/'
     | '/console/kv/'
     | '/console/queues/'
     | '/console/apps/$name/analytics'
     | '/console/apps/$name/logs'
     | '/console/apps/$name/resources'
     | '/console/apps/$name/settings'
+    | '/console/cron/$app/$job'
     | '/console/kv/$app/$store'
     | '/console/queues/$app/$queue'
     | '/console/apps/$name/'
@@ -344,7 +354,6 @@ export interface FileRouteTypes {
     | '/console/all-teams'
     | '/console/audit-log'
     | '/console/backups'
-    | '/console/cron'
     | '/console/domains'
     | '/console/fleet'
     | '/console/objects'
@@ -353,12 +362,14 @@ export interface FileRouteTypes {
     | '/console/tokens'
     | '/console/users'
     | '/console'
+    | '/console/cron'
     | '/console/kv'
     | '/console/queues'
     | '/console/apps/$name/analytics'
     | '/console/apps/$name/logs'
     | '/console/apps/$name/resources'
     | '/console/apps/$name/settings'
+    | '/console/cron/$app/$job'
     | '/console/kv/$app/$store'
     | '/console/queues/$app/$queue'
     | '/console/apps/$name'
@@ -376,7 +387,6 @@ export interface FileRouteTypes {
     | '/console/all-teams'
     | '/console/audit-log'
     | '/console/backups'
-    | '/console/cron'
     | '/console/domains'
     | '/console/fleet'
     | '/console/objects'
@@ -386,12 +396,14 @@ export interface FileRouteTypes {
     | '/console/users'
     | '/console/'
     | '/console/apps/$name'
+    | '/console/cron/'
     | '/console/kv/'
     | '/console/queues/'
     | '/console/apps/$name/analytics'
     | '/console/apps/$name/logs'
     | '/console/apps/$name/resources'
     | '/console/apps/$name/settings'
+    | '/console/cron/$app/$job'
     | '/console/kv/$app/$store'
     | '/console/queues/$app/$queue'
     | '/console/apps/$name/'
@@ -501,13 +513,6 @@ declare module '@tanstack/react-router' {
       preLoaderRoute: typeof ConsoleBackupsRouteImport
       parentRoute: typeof ConsoleRouteRoute
     }
-    '/console/cron': {
-      id: '/console/cron'
-      path: '/cron'
-      fullPath: '/console/cron'
-      preLoaderRoute: typeof ConsoleCronRouteImport
-      parentRoute: typeof ConsoleRouteRoute
-    }
     '/console/domains': {
       id: '/console/domains'
       path: '/domains'
@@ -564,6 +569,13 @@ declare module '@tanstack/react-router' {
       preLoaderRoute: typeof ConsoleAppsNameRouteRouteImport
       parentRoute: typeof ConsoleRouteRoute
     }
+    '/console/cron/': {
+      id: '/console/cron/'
+      path: '/cron'
+      fullPath: '/console/cron/'
+      preLoaderRoute: typeof ConsoleCronIndexRouteImport
+      parentRoute: typeof ConsoleRouteRoute
+    }
     '/console/kv/': {
       id: '/console/kv/'
       path: '/kv'
@@ -613,6 +625,13 @@ declare module '@tanstack/react-router' {
       preLoaderRoute: typeof ConsoleAppsNameSettingsRouteImport
       parentRoute: typeof ConsoleAppsNameRouteRoute
     }
+    '/console/cron/$app/$job': {
+      id: '/console/cron/$app/$job'
+      path: '/cron/$app/$job'
+      fullPath: '/console/cron/$app/$job'
+      preLoaderRoute: typeof ConsoleCronAppJobRouteImport
+      parentRoute: typeof ConsoleRouteRoute
+    }
     '/console/kv/$app/$store': {
       id: '/console/kv/$app/$store'
       path: '/kv/$app/$store'
@@ -654,7 +673,6 @@ interface ConsoleRouteRouteChildren {
   ConsoleAllTeamsRoute: typeof ConsoleAllTeamsRoute
   ConsoleAuditLogRoute: typeof ConsoleAuditLogRoute
   ConsoleBackupsRoute: typeof ConsoleBackupsRoute
-  ConsoleCronRoute: typeof ConsoleCronRoute
   ConsoleDomainsRoute: typeof ConsoleDomainsRoute
   ConsoleFleetRoute: typeof ConsoleFleetRoute
   ConsoleObjectsRoute: typeof ConsoleObjectsRoute
@@ -664,8 +682,10 @@ interface ConsoleRouteRouteChildren {
   ConsoleUsersRoute: typeof ConsoleUsersRoute
   ConsoleIndexRoute: typeof ConsoleIndexRoute
   ConsoleAppsNameRouteRoute: typeof ConsoleAppsNameRouteRouteWithChildren
+  ConsoleCronIndexRoute: typeof ConsoleCronIndexRoute
   ConsoleKvIndexRoute: typeof ConsoleKvIndexRoute
   ConsoleQueuesIndexRoute: typeof ConsoleQueuesIndexRoute
+  ConsoleCronAppJobRoute: typeof ConsoleCronAppJobRoute
   ConsoleKvAppStoreRoute: typeof ConsoleKvAppStoreRoute
   ConsoleQueuesAppQueueRoute: typeof ConsoleQueuesAppQueueRoute
 }
@@ -675,7 +695,6 @@ const ConsoleRouteRouteChildren: ConsoleRouteRouteChildren = {
   ConsoleAllTeamsRoute: ConsoleAllTeamsRoute,
   ConsoleAuditLogRoute: ConsoleAuditLogRoute,
   ConsoleBackupsRoute: ConsoleBackupsRoute,
-  ConsoleCronRoute: ConsoleCronRoute,
   ConsoleDomainsRoute: ConsoleDomainsRoute,
   ConsoleFleetRoute: ConsoleFleetRoute,
   ConsoleObjectsRoute: ConsoleObjectsRoute,
@@ -685,8 +704,10 @@ const ConsoleRouteRouteChildren: ConsoleRouteRouteChildren = {
   ConsoleUsersRoute: ConsoleUsersRoute,
   ConsoleIndexRoute: ConsoleIndexRoute,
   ConsoleAppsNameRouteRoute: ConsoleAppsNameRouteRouteWithChildren,
+  ConsoleCronIndexRoute: ConsoleCronIndexRoute,
   ConsoleKvIndexRoute: ConsoleKvIndexRoute,
   ConsoleQueuesIndexRoute: ConsoleQueuesIndexRoute,
+  ConsoleCronAppJobRoute: ConsoleCronAppJobRoute,
   ConsoleKvAppStoreRoute: ConsoleKvAppStoreRoute,
   ConsoleQueuesAppQueueRoute: ConsoleQueuesAppQueueRoute,
 }

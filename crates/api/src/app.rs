@@ -39,7 +39,7 @@ use crate::{apps, browser, cron, kv, live, login, nodes, queues, secrets, setup,
         (name = "env", description = "App secrets: write-only, encrypted"),
         (name = "kv", description = "Apps' key-value stores: usage, keys and values"),
         (name = "queues", description = "Apps' queues: usage and waiting messages"),
-        (name = "cron", description = "Apps' cron jobs: next and last runs (read-only)"),
+        (name = "cron", description = "Apps' cron jobs: next and last runs"),
         (name = "backups", description = "Backups of the deploy service's own data"),
         (name = "nodes", description = "Runtime nodes and what they fetch"),
     )

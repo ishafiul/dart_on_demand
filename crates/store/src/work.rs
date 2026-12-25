@@ -30,6 +30,8 @@ pub enum Task {
     /// Changes the queue with this cell id. Answers `{"changed": n, "more": bool}`:
     /// a call changes a part of what is asked, `more` says there is more.
     QueueEdit { queue: String, edit: QueueEdit },
+    /// Changes a `[[cron]]` job, by name. Answers `{}`.
+    CronEdit { job: String, edit: CronEdit },
 }
 
 #[derive(Serialize, Deserialize, Debug, Clone, PartialEq)]
@@ -41,6 +43,16 @@ pub enum QueueEdit {
     /// Dead letters go back to the queue they come from, others are due now.
     Retry(Which),
     Delete(Which),
+}
+
+#[derive(Serialize, Deserialize, Debug, Clone, Copy, PartialEq)]
+#[serde(rename_all = "snake_case")]
+pub enum CronEdit {
+    /// Starts a run, also of a paused job. 409 if one is going on.
+    Run,
+    /// No runs by the schedule or for the app until `Resume`.
+    Pause,
+    Resume,
 }
 
 /// Messages, but for those the app is handling right now.

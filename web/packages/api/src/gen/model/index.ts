@@ -32,6 +32,8 @@ export * from './backupsDto.zod';
 export * from './buildDto.zod';
 export * from './changeApp.zod';
 export * from './changeAppBody.zod';
+export * from './changeCronJob.zod';
+export * from './changeCronJobBody.zod';
 export * from './changeEmail.zod';
 export * from './changeEmailBody.zod';
 export * from './changeEnvBody.zod';

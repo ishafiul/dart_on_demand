@@ -46,7 +46,7 @@ enum Cmd {
         #[arg(long, conflicts_with = "token")]
         paste: bool,
         /// Also ask to read your apps' output, and to read and change what
-        /// they store: for `dod logs`, `dod kv` and `dod queue`.
+        /// they store: for `dod logs`, `dod kv`, `dod queue` and `dod cron run`.
         #[arg(long, conflicts_with_all = ["token", "paste"])]
         data: bool,
     },
@@ -168,6 +168,17 @@ enum Cmd {
     /// An app's queues. Needs a login with --data.
     #[command(subcommand)]
     Queue(QueueCmd),
+    /// An app's cron jobs: when they run, and how it went.
+    #[command(subcommand)]
+    Cron(CronCmd),
+    /// An app's requests, errors, speed, CPU and memory lately.
+    Stats {
+        /// Default: the Dart project in this folder.
+        app: Option<String>,
+        /// 1h, 24h or 7d.
+        #[arg(long, short, default_value = "24h", value_parser = ["1h", "24h", "7d"])]
+        range: String,
+    },
     /// An app's env variables and secrets. Values are encrypted and can't be
     /// read back; the app restarts with them.
     #[command(subcommand)]
@@ -335,6 +346,40 @@ struct MessagesArg {
     all: bool,
     #[arg(long, short)]
     app: Option<String>,
+}
+
+#[derive(Subcommand)]
+enum CronCmd {
+    /// List an app's jobs: when each runs next, and how its last run went.
+    List {
+        /// Default: the Dart project in this folder.
+        #[arg(long, short)]
+        app: Option<String>,
+    },
+    /// Show a job's last 20 runs.
+    Runs {
+        job: String,
+        #[arg(long, short)]
+        app: Option<String>,
+    },
+    /// Start a job now, paused or not. Needs a login with --data.
+    Run {
+        job: String,
+        #[arg(long, short)]
+        app: Option<String>,
+    },
+    /// Stop a job from running until it is resumed. Needs a login with --data.
+    Pause {
+        job: String,
+        #[arg(long, short)]
+        app: Option<String>,
+    },
+    /// Put a paused job back on its schedule. Needs a login with --data.
+    Resume {
+        job: String,
+        #[arg(long, short)]
+        app: Option<String>,
+    },
 }
 
 #[derive(Subcommand)]
@@ -589,6 +634,8 @@ fn run(cmd: Cmd, env_dir: Option<&Path>) -> Result<(), String> {
         Cmd::Domain(cmd) => domain(&client()?, cmd),
         Cmd::Kv(cmd) => data::kv(&client()?, cmd),
         Cmd::Queue(cmd) => data::queue(&client()?, cmd),
+        Cmd::Cron(cmd) => data::cron(&client()?, cmd),
+        Cmd::Stats { app, range } => stats(&client()?, &app_name(app)?, &range),
         Cmd::Env(cmd) => env(&client()?, cmd),
         Cmd::Node(cmd) => nodes(&client()?, cmd),
         Cmd::Token(cmd) => tokens(&client()?, cmd),
@@ -1212,6 +1259,29 @@ fn teams(c: &Client, cmd: TeamCmd) -> Result<(), String> {
         TeamCmd::Remove { team, email } => {
             c.remove_member(&team, &email)?;
             println!("{email} removed from {team}");
+        }
+    }
+    Ok(())
+}
+
+fn stats(c: &Client, app: &str, range: &str) -> Result<(), String> {
+    let s = c.stats(app, range)?;
+    let t = &s.totals;
+    println!("{app}, last {range}");
+    println!("requests     {}  ({} ok, {} redirects, {} client errors, {} server errors)", t.requests, t.s2xx, t.s3xx, t.s4xx, t.s5xx);
+    println!("cold starts  {}", t.cold_starts);
+    let ms = |v: Option<f64>| v.map_or("-".into(), |v| format!("{v:.0}ms"));
+    println!("latency      50% within {}, 95% within {}, 99% within {}", ms(t.p50_ms), ms(t.p95_ms), ms(t.p99_ms));
+    if let (Some(cpu), Some(peak)) = (t.cpu_percent, t.cpu_peak_percent) {
+        println!("CPU          {cpu:.1}% of a core while it ran, {peak:.1}% at most");
+    }
+    if let (Some(mem), Some(peak)) = (t.mem_bytes, t.mem_peak_bytes) {
+        println!("memory       {} while it ran, {} at most", mb(mem), mb(peak));
+    }
+    if !s.paths.is_empty() {
+        println!("busiest paths");
+        for p in s.paths.iter().take(10) {
+            println!("  {:>8}  {}", p.requests, data::shown(&p.path));
         }
     }
     Ok(())
