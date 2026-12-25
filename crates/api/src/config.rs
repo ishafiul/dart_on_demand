@@ -7,6 +7,7 @@
 //! | `DATABASE_URL` | `sqlite://.data/api.db?mode=rwc` | users, teams, tokens, audit log |
 //! | `RUNTIME_BUCKET` | `.data/bucket` | the bucket the nodes serve: a directory, or `s3://name` (see the store crate) |
 //! | `API_MAX_BUILD` | `256MB` | largest build upload |
+//! | `RUNTIME_MAX_MEMORY`, `_CPU`, `_OPEN_FILES`, `_PROCESSES` | none | the most an app's settings may ask for; nodes read them too |
 //! | `API_KEEP_LOGS` | `7` | days the request log and apps' output are kept (1 to 90) |
 //! | `API_KEEP_EVENTS` | `365` | days the audit log goes back; `forever` keeps all of it |
 //! | `API_TMP` | system temp dir | where uploads are staged |
@@ -33,6 +34,8 @@ pub struct Config {
     pub bucket: String,
     pub max_build: u64,
     pub tmp_dir: PathBuf,
+    /// `RUNTIME_MAX_*`, which the nodes read too.
+    pub maximums: store::settings::Maximums,
     /// `API_KEEP_LOGS`: days the request log and apps' output are kept.
     pub keep_logs: u32,
     /// `API_KEEP_VERSIONS`: versions kept of each app, besides the live one;
@@ -130,6 +133,7 @@ impl Config {
             // A directory beside the database: one machine needs nothing else.
             bucket: var("RUNTIME_BUCKET").unwrap_or_else(|| ".data/bucket".into()),
             max_build,
+            maximums: store::settings::Maximums::from_env()?,
             keep_logs: match var("API_KEEP_LOGS") {
                 None => 7,
                 Some(v) => v.parse().ok().filter(|d| (1..=90).contains(d)).ok_or_else(|| format!("API_KEEP_LOGS={v:?}: want 1 to 90 days"))?,

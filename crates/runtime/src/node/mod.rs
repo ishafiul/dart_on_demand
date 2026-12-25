@@ -85,6 +85,7 @@ impl Node {
             socket_dir: cfg.socket_dir.clone(),
             startup_timeout: cfg.startup_timeout,
             stop_grace: cfg.stop_grace,
+            maximums: cfg.maximums.clone(),
             idle_timeout: cfg.idle_timeout,
             apps_memory: cfg.apps_memory,
             drain_timeout: cfg.request_timeout,
@@ -374,6 +375,16 @@ fn banner(node: &Node) {
         if l.subprocess { "on" } else { "off" },
         if cfg.bucket.is_some() { "dod deploy --settings" } else { "apps/<name>.toml" },
     ));
+    if cfg.maximums != Default::default() {
+        let m = &cfg.maximums;
+        cont(format!(
+            "maximum  mem {}, cpu {}, open files {}, processes {}, whatever an app's settings say",
+            opt(m.memory.map(crate::telemetry::format::mb)),
+            opt(m.cpu.map(|c| c.to_string())),
+            opt(m.open_files.map(|c| c.to_string())),
+            opt(m.processes.map(|c| c.to_string())),
+        ));
+    }
     cont(format!(
         "timeouts idle {}s, startup {}s, request {}s; stats every {}s",
         cfg.idle_timeout.as_secs_f64(),

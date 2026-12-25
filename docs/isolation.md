@@ -48,6 +48,19 @@ The sandbox adds:
 
 On Linux, the runtime needs bubblewrap (`apt install bubblewrap`) and a cgroup it may manage. Running it under systemd with `Delegate=yes`, or in its own container cgroup, is enough. Without either, the banner says what's missing, and memory falls back to the watchdog.
 
+### Maximums
+
+An app sets its own limits in `app.toml`, and may set `memory = "none"`. To cap what any app can take, set maximums in `/etc/dod/dod.env`, then `sudo systemctl restart dod-api dod-node`:
+
+```sh
+RUNTIME_MAX_MEMORY=2GB
+RUNTIME_MAX_CPU=2
+RUNTIME_MAX_OPEN_FILES=8192
+RUNTIME_MAX_PROCESSES=1024
+```
+
+A deploy that asks for more is refused, with the maximum in the message. Apps deployed before keep running, held to the maximum from their next start, and so are the node's own defaults. Memory and CPU are per copy: how many copies run is up to [`RUNTIME_MAX_COPIES` and `RUNTIME_EXTRA_COPIES`](settings.md). Each machine reads its own `dod.env`, so set them on machines that joined too.
+
 ### The apps firewall (servers installed with `install.sh`)
 
 An app with `network = true` shares the server's network, so without more it could reach things that aren't meant for it: the deploy service on `127.0.0.1:8100`, other apps' ports (skipping the node's limits and logs), a database or Redis on the same machine, and the cloud's metadata service (`169.254.169.254`), which hands out the server's cloud credentials.
