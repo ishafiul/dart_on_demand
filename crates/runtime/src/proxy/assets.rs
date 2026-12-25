@@ -108,6 +108,10 @@ fn apply_headers<B>(rules: &Rules, req: &Request<B>, resp: &mut Response<Full<By
 pub(super) async fn serve<B>(node: &Node, app: &str, site: &Site, req: &Request<B>, rl: &mut ReqLog) -> Option<Response<Full<Bytes>>> {
     let files = folder(node, app, &site.assets).await?;
     let reads = req.method() == Method::GET || req.method() == Method::HEAD;
+    if files.rules.too_long(req.uri().path()) {
+        rl.note = "path too long for the header and redirect rules".into();
+        return Response::builder().status(StatusCode::URI_TOO_LONG).body(Full::new(Bytes::new())).ok();
+    }
     let shown = match files.rules.redirect(req.uri().path(), req.uri().query()) {
         Some(Move::To { status, location }) => {
             rl.note = "static file: redirect rule".into();

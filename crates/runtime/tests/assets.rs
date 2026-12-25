@@ -231,5 +231,7 @@ fn applies_headers_and_redirects_without_starting_the_app() {
     assert_eq!(get("full", "/_redirects").status().as_u16(), 502, "the app is asked");
     let r = get("blog", "/static/gone.js");
     assert_eq!((r.status().as_u16(), h(&r, "cache-control")), (404, None));
+    // A path too long to check against the rules is refused, not let past them
+    assert_eq!(get("blog", &format!("/{}", "a".repeat(5000))).status().as_u16(), 414);
     let _ = std::fs::remove_dir_all(&dir);
 }

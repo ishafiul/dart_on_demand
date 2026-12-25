@@ -18,7 +18,6 @@ use std::collections::{BTreeMap, HashMap};
 use std::path::Path;
 
 use percent_encoding::{percent_decode_str, utf8_percent_encode, AsciiSet, NON_ALPHANUMERIC};
-use regex::Regex;
 
 pub const HEADERS: &str = "_headers";
 pub const REDIRECTS: &str = "_redirects";
@@ -29,6 +28,18 @@ const MAX_STATIC: usize = 2000;
 const MAX_DYNAMIC: usize = 100;
 const MAX_REDIRECT_LINE: usize = 1000;
 const MAX_FILE: u64 = 1 << 20;
+
+// The node applies rules outside the app's own limits, so what one request
+// can cost is bounded here.
+const MAX_HEADERS_PER_RULE: usize = 50;
+/// `:name`s and `*` in one pattern.
+const MAX_NAMES: usize = 10;
+/// A path, decoded. No file has a longer one; see [`Rules::too_long`].
+const MAX_PATH: usize = 4096;
+/// A header's value or a new address, once filled in.
+const MAX_FILLED: usize = 16 << 10;
+/// Names and values of all the headers for one answer.
+const MAX_HEADERS: usize = 32 << 10;
 
 /// Headers the node must set itself for the answer to be read right.
 const NOT_OURS: &[&str] = &["connection", "content-length", "keep-alive", "te", "trailer", "transfer-encoding", "upgrade"];
@@ -86,10 +97,18 @@ type Captures = HashMap<String, String>;
 
 #[derive(Debug)]
 struct Pattern {
-    /// None: `text` is matched as it is.
-    regex: Option<Regex>,
-    text: String,
-    names: Vec<String>,
+    parts: Vec<Part>,
+    /// The pattern, decoded, when it has no `:name` or `*`.
+    text: Option<String>,
+}
+
+#[derive(Debug)]
+enum Part {
+    Text(String),
+    /// One or more bytes, none of them these.
+    Name(String, &'static [u8]),
+    /// Anything, or nothing: `:splat`.
+    Star,
 }
 
 /// A piece of a pattern, an address or a header's value.
@@ -129,48 +148,116 @@ fn decode(s: &str) -> Option<String> {
 }
 
 impl Pattern {
-    /// `part`: what a `:name` matches.
-    fn parse(s: &str, part: &str, names: &mut Vec<String>) -> Result<Pattern, String> {
-        let (mut re, mut text, mut dynamic) = (String::from("(?s)^"), String::new(), false);
-        let mut own = Vec::new();
+    /// `not`: what a `:name` can't match.
+    fn parse(s: &str, not: &'static [u8], names: &mut Vec<String>) -> Result<Pattern, String> {
+        let mut parts: Vec<Part> = Vec::new();
         for p in pieces(s, true) {
-            let (name, matches) = match p {
+            let (name, part) = match p {
                 Piece::Text(t) => {
                     let t = decode(t).ok_or_else(|| format!("{t:?} isn't valid UTF-8 once decoded"))?;
-                    re.push_str(&regex::escape(&t));
-                    text.push_str(&t);
+                    parts.push(Part::Text(t));
                     continue;
                 }
-                Piece::Star => ("splat", ".*"),
-                Piece::Name(n) => (n, part),
+                Piece::Star => ("splat", Part::Star),
+                Piece::Name(n) => (n, Part::Name(n.to_string(), not)),
             };
             if names.iter().any(|n| n == name) {
                 return Err(if name == "splat" { "only one * can be in a pattern".into() } else { format!("two parts are called :{name}") });
             }
+            if matches!(parts.last(), Some(Part::Name(..) | Part::Star)) {
+                return Err(format!("{s:?}: put something between two :names, or a :name and *"));
+            }
+            if names.len() == MAX_NAMES {
+                return Err(format!("at most {MAX_NAMES} :names in a pattern"));
+            }
             names.push(name.to_string());
-            own.push(name.to_string());
-            dynamic = true;
-            re.push_str(&format!("({matches})"));
+            parts.push(part);
         }
-        re.push('$');
-        let regex = dynamic.then(|| Regex::new(&re)).transpose().map_err(|e| e.to_string())?;
-        Ok(Pattern { regex, text, names: own })
+        let text = match &parts[..] {
+            [] => Some(String::new()),
+            [Part::Text(t)] => Some(t.clone()),
+            _ => None,
+        };
+        Ok(Pattern { parts, text })
     }
 
+    /// Whether all of `s` matches; the first names take as much as they can.
+    ///
+    /// Takes time in proportion to `s` times the parts, whatever they are: a
+    /// site's author writes the pattern and any visitor the path.
     fn matches(&self, s: &str, found: &mut Captures) -> bool {
-        let Some(re) = &self.regex else { return self.text == s };
-        let Some(c) = re.captures(s) else { return false };
-        for (i, n) in self.names.iter().enumerate() {
-            found.insert(n.clone(), utf8_percent_encode(&c[i + 1], KEEP).to_string());
+        if let Some(t) = &self.text {
+            return t == s;
+        }
+        let b = s.as_bytes();
+        if matches!(self.parts.first(), Some(Part::Text(t)) if !s.starts_with(t.as_str()))
+            || matches!(self.parts.last(), Some(Part::Text(t)) if !s.ends_with(t.as_str()))
+        {
+            return false;
+        }
+        // fits[i][at]: the parts from `i` on match `s` from `at` on.
+        let mut fits = vec![vec![false; b.len() + 1]; self.parts.len() + 1];
+        fits[self.parts.len()][b.len()] = true;
+        for (i, part) in self.parts.iter().enumerate().rev() {
+            let (here, next) = fits.split_at_mut(i + 1);
+            let (here, next) = (&mut here[i], &next[0]);
+            let mut any = false;
+            match part {
+                Part::Text(t) => {
+                    for at in 0..(b.len() + 1).saturating_sub(t.len()) {
+                        here[at] = next[at + t.len()] && b[at..].starts_with(t.as_bytes());
+                        any |= here[at];
+                    }
+                }
+                Part::Name(_, not) => {
+                    for at in (0..b.len()).rev() {
+                        here[at] = !not.contains(&b[at]) && (next[at + 1] || here[at + 1]);
+                        any |= here[at];
+                    }
+                }
+                Part::Star => {
+                    let mut later = false;
+                    for at in (0..=b.len()).rev() {
+                        later |= next[at];
+                        here[at] = later;
+                    }
+                    any = later;
+                }
+            }
+            if !any {
+                return false;
+            }
+        }
+        if !fits[0][0] {
+            return false;
+        }
+        let mut at = 0;
+        for (i, part) in self.parts.iter().enumerate() {
+            let (name, end) = match part {
+                Part::Text(t) => {
+                    at += t.len();
+                    continue;
+                }
+                Part::Name(n, not) => (n.as_str(), at + b[at..].iter().take_while(|c| !not.contains(c)).count()),
+                Part::Star => ("splat", b.len()),
+            };
+            let from = at;
+            at = (from..=end).rev().find(|e| fits[i + 1][*e]).expect("the rest fits somewhere");
+            // Names end where a text starts or the path does: at a character.
+            found.insert(name.to_string(), utf8_percent_encode(&s[from..at], KEEP).to_string());
         }
         true
     }
 }
 
-/// `s` with what the pattern matched in place of each `:name`.
-fn fill(s: &str, found: &Captures) -> String {
+/// `s` with what the pattern matched in place of each `:name`; None if that
+/// makes it over [`MAX_FILLED`].
+fn fill(s: &str, found: &Captures) -> Option<String> {
     let mut out = String::new();
     for p in pieces(s, false) {
+        if out.len() > MAX_FILLED {
+            return None;
+        }
         match p {
             Piece::Text(t) => out.push_str(t),
             Piece::Name(n) => match found.get(n) {
@@ -183,7 +270,7 @@ fn fill(s: &str, found: &Captures) -> String {
             Piece::Star => {}
         }
     }
-    out
+    (out.len() <= MAX_FILLED).then_some(out)
 }
 
 fn is_header_name(s: &str) -> bool {
@@ -218,14 +305,14 @@ fn header_rule(pattern: &str) -> Result<HeaderRule, String> {
                     Piece::Star => "*".into(),
                 })
                 .collect();
-            (Some(Pattern::parse(&lower, "[^./]+", &mut names)?), if path.is_empty() { "/" } else { path })
+            (Some(Pattern::parse(&lower, b"./", &mut names)?), if path.is_empty() { "/" } else { path })
         }
         None => (None, pattern),
     };
     if !path.starts_with('/') {
         return Err("a rule starts with a path (/static/*) or https://; the headers under it are indented".into());
     }
-    let path = Pattern::parse(path, "[^/]+", &mut names)?;
+    let path = Pattern::parse(path, b"/", &mut names)?;
     Ok(HeaderRule { host, path, remove: vec![], set: vec![] })
 }
 
@@ -258,6 +345,9 @@ fn parse_headers(text: &str, problems: &mut Vec<String>) -> Vec<HeaderRule> {
             let Some(rule) = current.as_ref().and_then(|c| rules.get_mut(c)) else {
                 return Err("a header needs a valid path above it".into());
             };
+            if rule.remove.len() + rule.set.len() == MAX_HEADERS_PER_RULE {
+                return Err(format!("at most {MAX_HEADERS_PER_RULE} headers for one path"));
+            }
             if let Some(name) = line.strip_prefix("! ") {
                 rule.remove.push(header_name(name)?);
                 return Ok(());
@@ -305,7 +395,7 @@ fn redirect(line: &str) -> Result<Redirect, String> {
         _ => return Err(format!("status {code:?}: want 301, 302, 303, 307 or 308, or 200 to show another page at this address")),
     };
     let mut names = Vec::new();
-    let pattern = Pattern::parse(from, "[^/]+", &mut names)?;
+    let pattern = Pattern::parse(from, b"/", &mut names)?;
     if !to.is_ascii() {
         return Err(format!("{to:?}: percent-encode what isn't plain ASCII"));
     }
@@ -356,7 +446,7 @@ impl Rules {
             }
             let added = redirect(line).and_then(|r| {
                 let at = rules.redirects.len();
-                if r.from.regex.is_some() {
+                if r.from.text.is_none() {
                     if rules.dynamic.len() == MAX_DYNAMIC {
                         return Err(format!("at most {MAX_DYNAMIC} redirects can have a * or :name"));
                     }
@@ -365,7 +455,7 @@ impl Rules {
                     if at - rules.dynamic.len() == MAX_STATIC {
                         return Err(format!("at most {MAX_STATIC} redirects, besides those with a * or :name"));
                     }
-                    rules.fixed.entry(r.from.text.clone()).or_insert(at); // the first one counts
+                    rules.fixed.entry(r.from.text.clone().unwrap_or_default()).or_insert(at); // the first one counts
                 }
                 rules.redirects.push(r);
                 Ok(())
@@ -401,11 +491,19 @@ impl Rules {
         (rules, problems)
     }
 
+    /// Whether `path` (as in the URL) is too long to look up in the rules.
+    /// Such a request must be refused, not answered without them: the page
+    /// it shows may count on its headers.
+    pub fn too_long(&self, path: &str) -> bool {
+        let any = !(self.headers.is_empty() && self.redirects.is_empty());
+        any && path.len() > MAX_PATH && percent_decode_str(path).count() > MAX_PATH
+    }
+
     /// Where a request for `path` (as in the URL) goes: the first redirect
     /// that matches. One that leads to `path` itself is passed over, so
     /// `/* /closed.html` still shows `/closed.html`.
     pub fn redirect(&self, path: &str, query: Option<&str>) -> Option<Move> {
-        if self.redirects.is_empty() {
+        if self.redirects.is_empty() || self.too_long(path) {
             return None;
         }
         let path = decode(path)?;
@@ -419,9 +517,10 @@ impl Rules {
     /// in order.
     pub fn headers(&self, host: &str, path: &str) -> Vec<HeaderOp> {
         let mut out = Vec::new();
-        if self.headers.is_empty() {
+        if self.headers.is_empty() || self.too_long(path) {
             return out;
         }
+        let mut size = 0;
         let Some(path) = decode(path) else { return out };
         let host = host.rsplit_once(':').filter(|(_, port)| port.bytes().all(|b| b.is_ascii_digit())).map_or(host, |(h, _)| h).to_ascii_lowercase();
         for r in &self.headers {
@@ -430,7 +529,14 @@ impl Rules {
                 continue;
             }
             out.extend(r.remove.iter().cloned().map(HeaderOp::Remove));
-            out.extend(r.set.iter().map(|(n, v)| HeaderOp::Set(n.clone(), fill(v, &found))));
+            for (n, v) in &r.set {
+                let Some(v) = fill(v, &found) else { continue };
+                if size + n.len() + v.len() > MAX_HEADERS {
+                    continue;
+                }
+                size += n.len() + v.len();
+                out.push(HeaderOp::Set(n.clone(), v));
+            }
         }
         out
     }
@@ -442,7 +548,7 @@ impl Redirect {
         if !self.from.matches(path, &mut found) {
             return None;
         }
-        let mut to = fill(&self.to, &found);
+        let mut to = fill(&self.to, &found)?;
         if self.to.starts_with('/') {
             // `/old/* /:splat` asked for `/old//evil.com`: `//evil.com` would
             // be another site.
@@ -571,6 +677,8 @@ mod tests {
             ("  X-A: 3\n", "needs a valid path"),
             ("/*/*\n  X-A: 3\n", "only one *"),
             ("https://a.dev:80/*\n", "without a port"),
+            ("/:a:b\n  X-A: 3\n", "something between"),
+            ("/:a*\n  X-A: 3\n", "something between"),
         ];
         for (text, want) in bad_headers {
             let (_, p) = Rules::parse(text, "");
@@ -596,7 +704,38 @@ mod tests {
             assert!(p.len() == 1 && p[0].contains(want), "{text:?}: {p:?}");
             assert_eq!(to(&r, "/ok").as_deref(), Some("302 /fine"));
         }
+        let names = |n: usize| (0..n).map(|i| format!("/:n{i}")).collect::<String>();
+        assert_eq!(Rules::parse(&names(10), "").1, Vec::<String>::new());
+        assert!(Rules::parse(&names(11), "").1[0].contains("at most 10 :names"));
+        let many = format!("/a\n{}", "  X-A: b\n".repeat(51));
+        assert!(Rules::parse(&many, "").1[0].contains("line 52: at most 50 headers"));
         let many: String = (0..101).map(|i| format!("/{i}/* /x\n")).collect();
         assert_eq!(Rules::parse("", &many).1.len(), 1);
+    }
+
+    #[test]
+    fn one_request_has_a_bounded_cost() {
+        let size = |ops: &[HeaderOp]| -> usize {
+            ops.iter()
+                .map(|o| match o {
+                    HeaderOp::Set(n, v) => n.len() + v.len(),
+                    HeaderOp::Remove(_) => 0,
+                })
+                .sum()
+        };
+        // Given headers and an address that repeat what a long path matched
+        let again = ":a".repeat(400);
+        let (r, p) = Rules::parse(&format!("/:a\n{}  x-last: ok\n", format!("  x-b: {again}\n").repeat(40)), &format!("/r/:a /{again}\n"));
+        assert_eq!(p, Vec::<String>::new());
+        // When the path is long, then what would be too big is left out
+        let long = "x".repeat(4000);
+        assert_eq!(r.headers("a.dev", &format!("/{long}")), [set("x-last", "ok")]);
+        assert_eq!(to(&r, &format!("/r/{long}")), None);
+        // And many that each fit are bounded together
+        let ops = r.headers("a.dev", &format!("/{}", "x".repeat(30)));
+        assert!(ops.len() < 5 && size(&ops) <= MAX_HEADERS, "{}", size(&ops));
+        // And a path no file can have isn't looked up at all
+        assert!(r.too_long(&format!("/{}", "x".repeat(4096))) && !r.too_long(&format!("/{}", "%61".repeat(4095))));
+        assert!(!Rules::default().too_long(&"x".repeat(9000)));
     }
 }

@@ -118,7 +118,7 @@ A file called `_redirects`, also at the top of the folder, moves addresses. Each
 - For a single-page app, use [`spa = true`](#single-page-apps), not `/* /index.html 200`, which would answer scripts and images with the page too.
 - Matching by query, country, language or cookie isn't supported.
 
-A mistake in either file stops the deploy and names the line. At most 100 header rules, 2,000 redirects, and 100 more with a `*` or `:name`.
+A mistake in either file stops the deploy and names the line. At most 100 header rules with 50 headers each, 2,000 redirects, and 100 more with a `*` or `:name`. A pattern has at most 10 `:name`s, with something between them (`/:a-:b`, not `/:a:b`). A header or address that a request makes longer than 16 KB is left out, as are headers past 32 KB in all. A site with rules answers 414 to a path over 4,096 characters.
 
 ## Swagger and Scalar
 
