@@ -22,9 +22,11 @@ const READY: &str = "console_https";
 
 /// How long a domain check's token is good for.
 const CHECK_FOR: Duration = Duration::from_secs(60);
-/// After a console domain is set: how long to wait for its certificate.
-const VERIFY_FOR: Duration = Duration::from_secs(300);
+/// After a console domain is set: how often its certificate is checked.
 const VERIFY_EVERY: Duration = Duration::from_secs(5);
+/// After [`VERIFY_FOR`]: less often, until it works or the domain changes.
+const VERIFY_FOR: Duration = Duration::from_secs(300);
+const VERIFY_SLOWLY: Duration = Duration::from_secs(60);
 
 /// How this server's ports 80 and 443 are served: by the installer's
 /// settings.
@@ -51,8 +53,9 @@ pub struct DomainConfig {
 
 #[derive(Default)]
 struct Https {
-    /// Waiting for the console's certificate.
-    checking: bool,
+    /// Which check of the console's certificate runs: a newer one ends the
+    /// one before.
+    check: u64,
     error: Option<String>,
 }
 
@@ -279,7 +282,7 @@ impl DomainService {
         repo::set(&self.db, EMAIL, email.as_deref()).await?;
         repo::set(&self.db, READY, ready.then_some("1")).await?;
         if !ready {
-            *self.https.lock().unwrap() = Https::default();
+            self.https.lock().unwrap().error = None;
         }
         self.apply().await?;
         if let (Some(c), false) = (&console, ready) {
@@ -367,18 +370,27 @@ impl DomainService {
     }
 
     /// Checks `https://<domain>/health` until it works, then serves the
-    /// console there (and sends the server's IP there too).
+    /// console there (and sends the server's IP there too). A certificate can
+    /// take hours, when DNS is slow or Let's Encrypt says to wait.
     fn verify_later(&self, domain: String) {
         let me = self.clone();
-        self.https.lock().unwrap().checking = true;
+        let check = {
+            let mut h = self.https.lock().unwrap();
+            h.check += 1;
+            h.check
+        };
         tokio::spawn(async move {
             let started = Instant::now();
             loop {
-                tokio::time::sleep(VERIFY_EVERY).await;
+                tokio::time::sleep(if started.elapsed() < VERIFY_FOR { VERIFY_EVERY } else { VERIFY_SLOWLY }).await;
                 // Changed meanwhile: that change checks its own.
+                if me.https.lock().unwrap().check != check {
+                    return;
+                }
                 match me.saved().await {
                     Ok(s) if s.console.as_deref() == Some(domain.as_str()) && !s.ready => {}
-                    _ => return,
+                    Ok(_) => return,
+                    Err(_) => continue,
                 }
                 match me.https_works(&domain).await {
                     Ok(()) => {
@@ -386,19 +398,12 @@ impl DomainService {
                             repo::set(&me.db, READY, Some("1")).await?;
                             me.apply().await
                         };
-                        let mut h = Https::default();
-                        if let Err(e) = done.await {
-                            h.error = Some(e.to_string());
-                        }
-                        *me.https.lock().unwrap() = h;
+                        let error = done.await.err().map(|e| e.to_string());
+                        me.https.lock().unwrap().error = error;
                         tracing::info!("HTTPS works for {domain}: the console is at https://{domain}");
                         return;
                     }
                     Err(e) => me.https.lock().unwrap().error = Some(e),
-                }
-                if started.elapsed() > VERIFY_FOR {
-                    me.https.lock().unwrap().checking = false;
-                    return;
                 }
             }
         });

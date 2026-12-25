@@ -68,7 +68,7 @@ Until you add a domain, everything is plain HTTP at the server's IP:
    | A | `*.example.com` | the server's IP |
 
 2. Add them at your DNS provider, wait a minute, and press **Save domains**. Each new name is checked first: the server asks for a one-time page through it, so a name that doesn't point here yet is refused with what it points to instead, and nothing changes.
-3. Caddy gets a certificate for the console from [Let's Encrypt](https://letsencrypt.org), usually within a minute. The page shows *Getting certificate…* meanwhile, with the last error if a try failed.
+3. Caddy gets a certificate for the console from [Let's Encrypt](https://letsencrypt.org), usually within a minute. The page shows *Getting certificate…* meanwhile, with the last error if a try failed. The deploy service keeps checking until it works, so a certificate that takes longer needs nothing from you.
 4. Once HTTPS works, the console moves to `https://deploy.example.com`: invite links, `dod login`, the Fleet page's join command and cookies (now `Secure`) use it, and the server's IP sends visitors there. Sign in again at the new address, and run `dod login --api https://deploy.example.com` on your computer once.
 
 Apps get their certificate the first time someone visits them, so a new app's first request takes a second or two longer. Before getting one, Caddy asks the deploy service whether that app exists, so nobody can make your server request certificates for made-up names. Certificates renew on their own, 30 days before they expire. To be told if one can't be renewed, give an email on the same page.

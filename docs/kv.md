@@ -20,7 +20,7 @@ await cache.list(prefix: 'user:');            // a page of keys; .cursor for the
 await cache.delete('user:1');
 ```
 
-- **Limits:** keys are 1 to 512 bytes, values up to 1 MB, and expiry (`ttl`) is at least 1 second. Up to 1,000 keys per list page.
+- **Limits:** keys are 1 to 512 bytes, values up to 1 MB, and expiry (`ttl`) is 1 second to 100 years. Up to 1,000 keys per list page.
 - **In the console:** the KV page lists the stores of all your apps (keys, size, writes, which node serves each); open one to browse its keys and read values. The Durable objects page lists the namespaces, with their open WebSockets (reported by the nodes) and waiting alarms (from the wake entries). An app's Resources tab shows its writes this month against the limit, what it uses, and how many sockets it serves itself, which keep it awake. The deploy service reads them from the bucket, read-only, so it works while the app is asleep.
 - **Writes per month:** each app may make 30,000 writes (puts and deletes, over all its stores) per calendar month, UTC. After that, writes get 429 until the 1st, and reads keep working. Writes are what cost bucket requests; reads come from the node's disk and are free. `RUNTIME_KV_WRITE_LIMIT` changes it (`none`: no limit). The count is kept with each store, so it survives restarts and moves between nodes.
 - **Stored data:** a store holds up to 256 MB of keys and values, and an app up to 1 GB over all its stores, objects and queues (counted by the node that runs it). A write that goes over gets 507; deletes and reads keep working. `RUNTIME_KV_STORE_MAX_MB` and `RUNTIME_KV_APP_MAX_MB` change it. A node has a whole store in memory for a moment when it makes a snapshot or takes the store over, so allow no more than its memory can take.

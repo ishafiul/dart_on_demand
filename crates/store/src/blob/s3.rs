@@ -26,11 +26,29 @@ use super::{check_key, BlobStore};
 /// How long a signed URL is valid; requests are sent right away.
 const SIGN_FOR: Duration = Duration::from_secs(300);
 
+/// How long the bucket may say nothing before a request fails.
+const IDLE: Duration = Duration::from_secs(60);
+/// The longest any request may take.
+const LONGEST: Duration = Duration::from_secs(3600);
+
 pub struct S3Store {
     bucket: Bucket,
     creds: Credentials,
     agent: Agent,
     endpoint: String,
+}
+
+/// A big file may take long on a slow connection, as long as it moves: what
+/// ends a request is silence for `idle`.
+fn agent(idle: Duration) -> Agent {
+    Agent::config_builder()
+        .http_status_as_error(false)
+        .timeout_connect(Some(idle))
+        .timeout_per_read(Some(idle))
+        .timeout_per_write(Some(idle))
+        .timeout_global(Some(LONGEST))
+        .build()
+        .into()
 }
 
 fn env(name: &str) -> Option<String> {
@@ -78,11 +96,7 @@ impl S3Store {
         let url = endpoint.parse().map_err(|e| format!("S3_ENDPOINT={endpoint:?}: {e}"))?;
         let bucket = Bucket::new(url, UrlStyle::Path, name.to_string(), region)
             .map_err(|e| format!("bucket s3://{name} at {endpoint}: {e}"))?;
-        let agent: Agent = Agent::config_builder()
-            .http_status_as_error(false)
-            .timeout_global(Some(Duration::from_secs(60)))
-            .build()
-            .into();
+        let agent = agent(IDLE);
         Ok(S3Store { bucket, creds: Credentials::new(key, secret), agent, endpoint })
     }
 
@@ -292,5 +306,40 @@ impl BlobStore for S3Store {
 
     fn describe(&self) -> String {
         format!("s3://{} at {}", self.bucket.name(), self.endpoint)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use std::io::{Read, Write};
+
+    use super::*;
+
+    /// Reads a file of 10 bytes from a server that sends `sent` of them, one
+    /// every 60 ms, with 300 ms of silence allowed.
+    fn read_slowly(sent: usize) -> Result<Vec<u8>, ureq::Error> {
+        let l = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+        let url = format!("http://{}/", l.local_addr().unwrap());
+        let (done, wait) = std::sync::mpsc::channel::<()>();
+        let server = std::thread::spawn(move || {
+            let (mut s, _) = l.accept().unwrap();
+            let _ = s.read(&mut [0u8; 4096]);
+            s.write_all(b"HTTP/1.1 200 OK\r\ncontent-length: 10\r\n\r\n").unwrap();
+            for _ in 0..sent {
+                std::thread::sleep(Duration::from_millis(60));
+                s.write_all(b"x").unwrap();
+            }
+            let _ = wait.recv();
+        });
+        let got = agent(Duration::from_millis(300)).get(&url).call().and_then(|mut r| r.body_mut().read_to_vec());
+        drop(done);
+        server.join().unwrap();
+        got
+    }
+
+    #[test]
+    fn a_slow_file_is_fine_a_silent_one_is_not() {
+        assert_eq!(read_slowly(10).unwrap(), b"xxxxxxxxxx", "600 ms in all");
+        assert!(read_slowly(2).is_err());
     }
 }

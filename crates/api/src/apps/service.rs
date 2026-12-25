@@ -491,9 +491,8 @@ impl AppService {
         let (versions, current) = blocking(move || Ok((b.versions(&n)?, b.current(&n)?))).await?;
         let cur = current.as_ref().map(|m| m.version.clone());
         let target = match &to {
-            Some(v) => versions
-                .iter()
-                .find(|m| m.version.starts_with(v.as_str()))
+            Some(v) => store::bucket::pick_version(&versions, v)
+                .map_err(ApiError::BadRequest)?
                 .ok_or_else(|| ApiError::NotFound(format!("{name} has no version {v}")))?,
             None => versions
                 .iter()
