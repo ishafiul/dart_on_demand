@@ -38,6 +38,7 @@ import { Route as ConsoleQueuesIndexRouteImport } from './routes/console/queues/
 import { Route as ConsoleAppsNameIndexRouteImport } from './routes/console/apps/$name/index'
 import { Route as ConsoleAppsNameAnalyticsRouteImport } from './routes/console/apps/$name/analytics'
 import { Route as ConsoleAppsNameLogsRouteImport } from './routes/console/apps/$name/logs'
+import { Route as ConsoleAppsNamePreviewsRouteImport } from './routes/console/apps/$name/previews'
 import { Route as ConsoleAppsNameResourcesRouteImport } from './routes/console/apps/$name/resources'
 import { Route as ConsoleAppsNameSettingsRouteImport } from './routes/console/apps/$name/settings'
 import { Route as ConsoleCronAppJobRouteImport } from './routes/console/cron/$app.$job'
@@ -190,6 +191,11 @@ const ConsoleAppsNameLogsRoute = ConsoleAppsNameLogsRouteImport.update({
   path: '/logs',
   getParentRoute: () => ConsoleAppsNameRouteRoute,
 } as any)
+const ConsoleAppsNamePreviewsRoute = ConsoleAppsNamePreviewsRouteImport.update({
+  id: '/previews',
+  path: '/previews',
+  getParentRoute: () => ConsoleAppsNameRouteRoute,
+} as any)
 const ConsoleAppsNameResourcesRoute =
   ConsoleAppsNameResourcesRouteImport.update({
     id: '/resources',
@@ -246,6 +252,7 @@ export interface FileRoutesByFullPath {
   '/console/queues/': typeof ConsoleQueuesIndexRoute
   '/console/apps/$name/analytics': typeof ConsoleAppsNameAnalyticsRoute
   '/console/apps/$name/logs': typeof ConsoleAppsNameLogsRoute
+  '/console/apps/$name/previews': typeof ConsoleAppsNamePreviewsRoute
   '/console/apps/$name/resources': typeof ConsoleAppsNameResourcesRoute
   '/console/apps/$name/settings': typeof ConsoleAppsNameSettingsRoute
   '/console/cron/$app/$job': typeof ConsoleCronAppJobRoute
@@ -280,6 +287,7 @@ export interface FileRoutesByTo {
   '/console/queues': typeof ConsoleQueuesIndexRoute
   '/console/apps/$name/analytics': typeof ConsoleAppsNameAnalyticsRoute
   '/console/apps/$name/logs': typeof ConsoleAppsNameLogsRoute
+  '/console/apps/$name/previews': typeof ConsoleAppsNamePreviewsRoute
   '/console/apps/$name/resources': typeof ConsoleAppsNameResourcesRoute
   '/console/apps/$name/settings': typeof ConsoleAppsNameSettingsRoute
   '/console/cron/$app/$job': typeof ConsoleCronAppJobRoute
@@ -317,6 +325,7 @@ export interface FileRoutesById {
   '/console/queues/': typeof ConsoleQueuesIndexRoute
   '/console/apps/$name/analytics': typeof ConsoleAppsNameAnalyticsRoute
   '/console/apps/$name/logs': typeof ConsoleAppsNameLogsRoute
+  '/console/apps/$name/previews': typeof ConsoleAppsNamePreviewsRoute
   '/console/apps/$name/resources': typeof ConsoleAppsNameResourcesRoute
   '/console/apps/$name/settings': typeof ConsoleAppsNameSettingsRoute
   '/console/cron/$app/$job': typeof ConsoleCronAppJobRoute
@@ -355,6 +364,7 @@ export interface FileRouteTypes {
     | '/console/queues/'
     | '/console/apps/$name/analytics'
     | '/console/apps/$name/logs'
+    | '/console/apps/$name/previews'
     | '/console/apps/$name/resources'
     | '/console/apps/$name/settings'
     | '/console/cron/$app/$job'
@@ -389,6 +399,7 @@ export interface FileRouteTypes {
     | '/console/queues'
     | '/console/apps/$name/analytics'
     | '/console/apps/$name/logs'
+    | '/console/apps/$name/previews'
     | '/console/apps/$name/resources'
     | '/console/apps/$name/settings'
     | '/console/cron/$app/$job'
@@ -425,6 +436,7 @@ export interface FileRouteTypes {
     | '/console/queues/'
     | '/console/apps/$name/analytics'
     | '/console/apps/$name/logs'
+    | '/console/apps/$name/previews'
     | '/console/apps/$name/resources'
     | '/console/apps/$name/settings'
     | '/console/cron/$app/$job'
@@ -649,6 +661,13 @@ declare module '@tanstack/react-router' {
       preLoaderRoute: typeof ConsoleAppsNameLogsRouteImport
       parentRoute: typeof ConsoleAppsNameRouteRoute
     }
+    '/console/apps/$name/previews': {
+      id: '/console/apps/$name/previews'
+      path: '/previews'
+      fullPath: '/console/apps/$name/previews'
+      preLoaderRoute: typeof ConsoleAppsNamePreviewsRouteImport
+      parentRoute: typeof ConsoleAppsNameRouteRoute
+    }
     '/console/apps/$name/resources': {
       id: '/console/apps/$name/resources'
       path: '/resources'
@@ -690,6 +709,7 @@ declare module '@tanstack/react-router' {
 interface ConsoleAppsNameRouteRouteChildren {
   ConsoleAppsNameAnalyticsRoute: typeof ConsoleAppsNameAnalyticsRoute
   ConsoleAppsNameLogsRoute: typeof ConsoleAppsNameLogsRoute
+  ConsoleAppsNamePreviewsRoute: typeof ConsoleAppsNamePreviewsRoute
   ConsoleAppsNameResourcesRoute: typeof ConsoleAppsNameResourcesRoute
   ConsoleAppsNameSettingsRoute: typeof ConsoleAppsNameSettingsRoute
   ConsoleAppsNameIndexRoute: typeof ConsoleAppsNameIndexRoute
@@ -698,6 +718,7 @@ interface ConsoleAppsNameRouteRouteChildren {
 const ConsoleAppsNameRouteRouteChildren: ConsoleAppsNameRouteRouteChildren = {
   ConsoleAppsNameAnalyticsRoute: ConsoleAppsNameAnalyticsRoute,
   ConsoleAppsNameLogsRoute: ConsoleAppsNameLogsRoute,
+  ConsoleAppsNamePreviewsRoute: ConsoleAppsNamePreviewsRoute,
   ConsoleAppsNameResourcesRoute: ConsoleAppsNameResourcesRoute,
   ConsoleAppsNameSettingsRoute: ConsoleAppsNameSettingsRoute,
   ConsoleAppsNameIndexRoute: ConsoleAppsNameIndexRoute,

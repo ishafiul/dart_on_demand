@@ -182,7 +182,9 @@ function NewToken() {
   // "all", "team:<name>" or "app:<id>".
   const [reach, setReach] = useState("all")
   const teams = useListTeams({ query: { enabled: open } })
-  const apps = useListApps({ query: { enabled: open } })
+  const listed = useListApps({ query: { enabled: open } })
+  // A token for an app reaches its previews.
+  const apps = (listed.data ?? []).filter((a) => !a.preview)
   const create = useCreateToken()
   const queryClient = useQueryClient()
 
@@ -284,10 +286,10 @@ function NewToken() {
                         ))}
                       </SelectGroup>
                     )}
-                    {apps.data && apps.data.length > 0 && (
+                    {apps.length > 0 && (
                       <SelectGroup>
                         <SelectLabel>One app</SelectLabel>
-                        {apps.data.map((a) => (
+                        {apps.map((a) => (
                           <SelectItem key={a.name} value={`app:${a.name}`}>
                             {a.name}
                           </SelectItem>

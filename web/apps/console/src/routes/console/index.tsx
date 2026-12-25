@@ -22,7 +22,7 @@ import { CircleCheck } from "lucide-react"
 
 import { ApiErrorAlert } from "@/components/api-error"
 import { AppState } from "@/components/console/app-state"
-import { ago, cpu, megabytes } from "@/lib/format"
+import { ago, counted, cpu, megabytes } from "@/lib/format"
 import { useTeam } from "@/lib/team"
 
 export const Route = createFileRoute("/console/")({
@@ -36,7 +36,9 @@ function Apps() {
   // Live state changes by the second; nodes report every 2 s.
   const apps = useListApps({ query: { refetchInterval: 3000 } })
   const { team, mixed } = useTeam()
-  const shown = (apps.data ?? []).filter((a) => !team || a.team === team)
+  const mine = (apps.data ?? []).filter((a) => !team || a.team === team)
+  // Previews are listed with their app.
+  const shown = mine.filter((a) => !a.preview)
 
   return (
     <div className="flex flex-col gap-6">
@@ -134,6 +136,7 @@ function Apps() {
             {shown.length} app{shown.length === 1 ? "" : "s"} ·{" "}
             {shown.filter((a) => a.runtime?.state === "serving" || a.runtime?.state === "idle").length}{" "}
             running now
+            {mine.length > shown.length && ` · ${counted(mine.length - shown.length, "preview")}`}
           </p>
         </>
       )}
