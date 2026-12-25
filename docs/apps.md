@@ -117,3 +117,11 @@ SERVERPOD_API_SERVER_PUBLIC_SCHEME = "${APP_SCHEME}"
 Or let the node keep its database connections warm, so a woken server doesn't log in again: see [Postgres](postgres.md) (the `[[postgres]]` binding and the `SERVERPOD_DATABASE_*` lines).
 
 Leave the Insights and web server ports unset: only the API port is served. Run database migrations separately (`--apply-migrations`), not on every cold start. Future calls run only while the app is awake, unless you add the `dod_serverpod` package: then the node wakes the app for them (see [Serverpod future calls](cron.md#serverpod-future-calls)). Serverpod is tested here with Postgres; SQLite needs a native library, which `dod deploy` now ships (see [Native libraries](#native-libraries)), but it isn't tested with Serverpod yet. A working project is in `examples/serverpod_hello`.
+
+## When an app crashes
+
+The node starts a crashed app again for the next request. If it crashes, or doesn't start, more than twice in a row, each start waits longer than the one before: 1 second, then 2, 4 and so on up to 30. Requests get a `503` with `Retry-After` meanwhile, and cron jobs and queues try again later.
+
+- A process that ran for 10 seconds was fine: its crash is the first in a row again.
+- A new version, or changed secrets, start at once.
+- The console shows the app as **Crashing**, with the reason, and its output has what it printed: `dod logs --errors`.
