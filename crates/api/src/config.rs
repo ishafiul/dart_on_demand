@@ -7,6 +7,7 @@
 //! | `DATABASE_URL` | `sqlite://.data/api.db?mode=rwc` | users, teams, tokens, audit log |
 //! | `RUNTIME_BUCKET` | `.data/bucket` | the bucket the nodes serve: a directory, or `s3://name` (see the store crate) |
 //! | `API_MAX_BUILD` | `256MB` | largest build upload |
+//! | `API_KEEP_EVENTS` | `365` | days the audit log goes back; `forever` keeps all of it |
 //! | `API_TMP` | system temp dir | where uploads are staged |
 //! | `API_SECRET_KEY` | from `API_SECRET_KEY_FILE` | 64 hex digits: the master key for app secrets |
 //! | `API_SECRET_KEY_FILE` | `.data/secret.key` | made on first start if `API_SECRET_KEY` isn't set; back it up |
@@ -26,6 +27,8 @@ pub struct Config {
     pub bucket: String,
     pub max_build: u64,
     pub tmp_dir: PathBuf,
+    /// `API_KEEP_EVENTS`: days the audit log goes back; None: forever.
+    pub keep_events: Option<u32>,
     /// `API_SECRET_KEY`, if set.
     pub secret_key: Option<String>,
     pub secret_key_file: PathBuf,
@@ -96,6 +99,13 @@ impl Config {
             // A directory beside the database: one machine needs nothing else.
             bucket: var("RUNTIME_BUCKET").unwrap_or_else(|| ".data/bucket".into()),
             max_build,
+            keep_events: match var("API_KEEP_EVENTS").as_deref() {
+                None => Some(365),
+                Some("forever") => None,
+                Some(v) => Some(
+                    v.parse().ok().filter(|d| *d > 0).ok_or_else(|| format!("API_KEEP_EVENTS={v:?}: want a number of days, or forever"))?,
+                ),
+            },
             tmp_dir: var("API_TMP").map(PathBuf::from).unwrap_or_else(std::env::temp_dir),
             secret_key: var("API_SECRET_KEY"),
             secret_key_file: var("API_SECRET_KEY_FILE").unwrap_or_else(|| ".data/secret.key".into()).into(),

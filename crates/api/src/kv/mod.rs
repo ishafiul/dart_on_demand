@@ -6,6 +6,7 @@
 //! the app is asleep and needs no connection to the nodes. A write made in
 //! the last moments may show a second or so later.
 
+mod cache;
 mod handlers;
 pub mod model;
 mod service;

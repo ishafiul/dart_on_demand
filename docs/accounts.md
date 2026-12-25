@@ -143,6 +143,7 @@ How it works:
 | `DATABASE_URL` | `sqlite://.data/api.db?mode=rwc` | accounts, teams, tokens, audit log |
 | `RUNTIME_BUCKET` and the S3 settings | `.data/bucket` | the bucket the nodes serve: a directory, or `s3://name` with the S3 settings |
 | `API_MAX_BUILD` | `256MB` | largest build upload |
+| `API_KEEP_EVENTS` | `365` | days the audit log (who deployed, changed secrets, added people, ...) goes back; older entries are deleted once a day. `forever` keeps all of it |
 | `API_TMP` | system temp dir | where uploads are staged |
 | `API_SECRET_KEY` | none | the master key for secrets, 64 hex digits (`openssl rand -hex 32`) |
 | `API_SECRET_KEY_FILE` | `.data/secret.key` | used when `API_SECRET_KEY` isn't set; created on first start (back it up) |
