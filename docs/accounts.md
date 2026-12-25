@@ -55,6 +55,7 @@ Everything about accounts and teams is in the console. There are no CLI commands
 - **Account, two-step sign-in:** set it up, make new recovery codes, or turn it off.
 - **Account, email address:** change the address you sign in with. A link goes to the new one, and nothing changes until you open it (within a day). The old address is told, and unused password links stop working. It needs a server that [sends email](#email).
 - **Account, password:** change your password. That signs you out everywhere else and cancels unused password links; tick **Also revoke my API tokens** if someone else may know the old one.
+- **Account, other ways to sign in:** connect your account at GitHub, Google or your company's sign-in service, or disconnect it (see [Signing in with another service](#signing-in-with-another-service)).
 - **Tokens:** tokens for CI and other machines, for all your teams' apps, one team's or one app.
 
 ## Team quotas
@@ -115,6 +116,26 @@ With it, signing in takes your password and a code from an authenticator app (an
 - **A lost phone:** use a recovery code. Without one, an admin resets it on the **Users** page. An admin nobody else can help runs `sudo dod-server user recover <email>` on the server: it turns two-step sign-in off for that account and prints a link to set a new password.
 - **How it's stored:** the app's secret is sealed with the master key, and recovery codes are stored as hashes.
 - **In the API:** `/v1/me/two-step`, `/v1/two-step` (the rule) and `DELETE /v1/users/{email}/two-step`. `POST /v1/session` takes a `code`; without a needed one, it answers `401` with the code `two_step`.
+
+### Signing in with another service
+
+People can sign in with GitHub, Google, or any service that speaks OpenID Connect (Keycloak, Authentik, Okta, Entra ID and others). You register this server there as an app, once. As the callback address, give your console's address and:
+
+| Service | Callback address | Settings |
+|---|---|---|
+| GitHub (Settings, Developer settings, OAuth Apps) | `https://deploy.example.com/oauth/callback/github` | `API_GITHUB_CLIENT_ID`, `API_GITHUB_CLIENT_SECRET` |
+| Google (Cloud Console, an OAuth client for a web application) | `https://deploy.example.com/oauth/callback/google` | `API_GOOGLE_CLIENT_ID`, `API_GOOGLE_CLIENT_SECRET` |
+| Any other | `https://deploy.example.com/oauth/callback/oidc` | `API_OIDC_ISSUER`, `API_OIDC_CLIENT_ID`, `API_OIDC_CLIENT_SECRET`, `API_OIDC_NAME` |
+
+Put the settings in `/etc/dod/dod.env` and restart the deploy service. The sign-in page then has a button for each service. If your console's address changes, change the callback address there too.
+
+- **It makes no accounts.** People still need an invite. The first time, someone is matched to the account with the same email address, if the service says that address is checked. After that they're known by their id at the service, so a changed address there or here doesn't matter.
+- **Someone invited needs no password:** they can use the service instead of the invite link.
+- **A different address there?** Sign in with your password and connect the service on the **Account** page. You can also disconnect it there, unless it's your only way in.
+- **Two-step sign-in** still asks for its code.
+- **Passwords keep working** next to it.
+- **Setting a new password from a link disconnects them all**, so whoever got in through one is out. Connect yours again after.
+- **Someone who left:** closing their account at the service stops new sign-ins with it, but not their password, their open sessions or their tokens here. Remove them on the **Users** page.
 
 **Scopes:** every token has scopes, and every route checks the one it needs. A token that lacks one gets a clear error naming it.
 
@@ -193,6 +214,11 @@ How it works:
 | `API_SMTP_USERNAME` | `resend` | |
 | `API_SMTP_PASSWORD` | none | for Resend, the API key (`re_...`) |
 | `API_MAIL_FROM` | required with a host | `"Dart on Demand <noreply@example.com>"`, on a domain your provider verified. Quote it in `dod.env` |
+| `API_GITHUB_CLIENT_ID`, `API_GITHUB_CLIENT_SECRET` | none | [sign in with GitHub](#signing-in-with-another-service) |
+| `API_GOOGLE_CLIENT_ID`, `API_GOOGLE_CLIENT_SECRET` | none | sign in with Google |
+| `API_OIDC_ISSUER` | none | sign in with another OpenID Connect service: its address, exactly as in its `/.well-known/openid-configuration` |
+| `API_OIDC_CLIENT_ID`, `API_OIDC_CLIENT_SECRET` | required with an issuer | |
+| `API_OIDC_NAME` | `SSO` | what its button says: "Sign in with ..." |
 | `API_NOTIFY_EMAIL` | every admin | who gets invite requests, comma-separated |
 | `API_SITE_ORIGINS` | none | other sites whose pages may send invite requests from the browser, comma-separated (`https://example.com`, no path) |
 
