@@ -96,6 +96,39 @@ fn secret(name: &str) -> bool {
         || ["token", "secret", "password", "api-key", "apikey", "session", "signature"].iter().any(|w| name.contains(w))
 }
 
+/// Query parameters whose values are never logged: whoever reads them could
+/// use them (reset links, login codes, signed URLs).
+fn secret_param(name: &str) -> bool {
+    let name = percent_encoding::percent_decode_str(name).decode_utf8_lossy().to_ascii_lowercase();
+    let name = name.split(['[', ']']).rfind(|p| !p.is_empty()).unwrap_or_default().replace(['-', '.'], "_");
+    matches!(name.as_str(), "code" | "key" | "sig" | "auth" | "pass" | "pwd" | "otp" | "pin" | "sid" | "jwt" | "ticket" | "nonce" | "state")
+        || ["token", "secret", "passw", "api_key", "apikey", "access_key", "session", "signature", "credential", "invite", "authorization"]
+            .iter()
+            .any(|w| name.contains(w))
+}
+
+/// A path or address with the values of secret query parameters hidden.
+pub fn mask_query(url: &str) -> std::borrow::Cow<'_, str> {
+    let Some((path, query)) = url.split_once('?') else { return url.into() };
+    let hide = |pair: &str| pair.split_once('=').is_some_and(|(k, v)| !v.is_empty() && secret_param(k));
+    if !query.split(['&', ';', '#', '?']).any(hide) {
+        return url.into();
+    }
+    let mut out = format!("{path}?");
+    for pair in query.split_inclusive(['&', ';', '#', '?']) {
+        let (body, end) = match pair.strip_suffix(['&', ';', '#', '?']) {
+            Some(b) => (b, &pair[b.len()..]),
+            None => (pair, ""),
+        };
+        match body.split_once('=') {
+            Some((k, _)) if hide(body) => out.push_str(&format!("{k}=[hidden]")),
+            _ => out.push_str(body),
+        }
+        out.push_str(end);
+    }
+    out.into()
+}
+
 /// Headers for the console: names lowercased, secret values masked (only
 /// their length shows), long values cut.
 pub fn headers(map: &hyper::HeaderMap) -> Vec<[String; 2]> {
@@ -107,6 +140,9 @@ pub fn headers(map: &hyper::HeaderMap) -> Vec<[String; 2]> {
                 format!("[hidden, {} characters]", v.len())
             } else {
                 let mut s = String::from_utf8_lossy(v.as_bytes()).into_owned();
+                if matches!(name.as_str(), "referer" | "location" | "content-location" | "refresh" | "link") || name.ends_with("-url") || name.ends_with("-uri") {
+                    s = mask_query(&s).into_owned();
+                }
                 cut(&mut s, MAX_VALUE);
                 s
             };
@@ -194,6 +230,23 @@ pub fn since(seq: u64, max_bytes: usize) -> HashMap<String, Vec<Request>> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn hides_secret_query_values() {
+        for (url, want) in [
+            ("/", "/"),
+            ("/reset?token=abc&page=2", "/reset?token=[hidden]&page=2"),
+            ("/cb?code=1&state=2", "/cb?code=[hidden]&state=[hidden]"),
+            ("/a?X-Amz-Signature=ff&x=1", "/a?X-Amz-Signature=[hidden]&x=1"),
+            ("/a?user%5Bpassw%6Frd%5D=x", "/a?user%5Bpassw%6Frd%5D=[hidden]"),
+            ("/a?reset_token=a=b;c=d", "/a?reset_token=[hidden];c=d"),
+            ("https://a.dev/x?q=1&api-key=k#access_token=z", "https://a.dev/x?q=1&api-key=[hidden]#access_token=[hidden]"),
+            ("/a?u=/b?token=x", "/a?u=/b?token=[hidden]"),
+            ("/search?q=token&country=no&token=", "/search?q=token&country=no&token="),
+        ] {
+            assert_eq!(mask_query(url), want);
+        }
+    }
 
     fn req(path: &str) -> Request {
         Request {

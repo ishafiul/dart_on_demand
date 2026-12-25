@@ -34,7 +34,7 @@ async fn queue_messages(
     Path((name, id)): Path<(String, String)>,
     Query(q): Query<MessagesQuery>,
 ) -> ApiResult<Json<QueueMessagePage>> {
-    me.require(Scope::AppsRead)?;
+    me.require(Scope::DataRead)?;
     let name = s.apps.access(&me, &name).await?.0.name;
     Ok(Json(s.queues.messages(&name, &id, q).await?))
 }

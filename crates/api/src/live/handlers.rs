@@ -136,7 +136,7 @@ async fn app_log_history(
     Path(name): Path<String>,
     Query(p): Query<LogParams>,
 ) -> ApiResult<Json<LogPage>> {
-    me.require(Scope::AppsRead)?;
+    me.require(Scope::DataRead)?;
     let q = LogQuery { before: p.before, limit: p.limit.unwrap_or(50), status: p.status, method: p.method, search: p.search };
     Ok(Json(s.live.logs(&me, &name, q).await?))
 }
@@ -152,7 +152,7 @@ async fn app_logs(
     State(s): State<AppState>,
     Path(name): Path<String>,
 ) -> ApiResult<Sse<impl Stream<Item = Result<Event, Infallible>>>> {
-    me.require(Scope::AppsRead)?;
+    me.require(Scope::DataRead)?;
     let watching = s.live.watch(&me, &name).await?;
     // The stream owns `watching`: when the client goes, it's dropped, and
     // the nodes stop sending this app's requests.

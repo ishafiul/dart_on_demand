@@ -92,7 +92,12 @@ impl ReqLog {
             http_version: format!("{:?}", req.version()),
             host: header(req, "host", 200),
             user_agent: header(req, "user-agent", 300),
-            referer: header(req, "referer", 300),
+            // Masked before it's cut: a name cut off would hide what follows.
+            referer: header(req, "referer", 8192).map(|r| {
+                let mut r = crate::telemetry::recent::mask_query(&r).into_owned();
+                crate::telemetry::recent::cut(&mut r, 300);
+                r
+            }),
             country: header(req, "cf-ipcountry", 8),
             request_bytes: header(req, "content-length", 20).and_then(|v| v.parse().ok()),
         };
@@ -127,6 +132,7 @@ impl ReqLog {
         use std::fmt::Write;
         let wall = self.t0.elapsed();
         let path = self.path.as_ref().map(|p| p.as_str()).unwrap_or("/");
+        let path = &*crate::telemetry::recent::mask_query(path);
         let measured = self.proc.as_ref().and_then(|p| {
             let alone = p.app.counters.started_reqs.load(Ordering::SeqCst) == p.seq && p.app.in_flight() <= 1;
             alone.then(|| sample(p.pid).map(|after| (p.before, after))).flatten()

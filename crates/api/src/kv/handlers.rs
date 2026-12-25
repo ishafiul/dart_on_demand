@@ -33,7 +33,7 @@ async fn kv_keys(
     Path((name, binding)): Path<(String, String)>,
     Query(q): Query<KeysQuery>,
 ) -> ApiResult<Json<KvKeyPage>> {
-    me.require(Scope::AppsRead)?;
+    me.require(Scope::DataRead)?;
     let name = s.apps.access(&me, &name).await?.0.name;
     Ok(Json(s.kv.keys(&name, &binding, q).await?))
 }
@@ -48,7 +48,7 @@ async fn kv_value(
     Path((name, binding)): Path<(String, String)>,
     Query(q): Query<ValueQuery>,
 ) -> ApiResult<Json<KvValue>> {
-    me.require(Scope::AppsRead)?;
+    me.require(Scope::DataRead)?;
     let name = s.apps.access(&me, &name).await?.0.name;
     Ok(Json(s.kv.value(&name, &binding, &q.key).await?))
 }

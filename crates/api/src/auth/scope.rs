@@ -10,6 +10,7 @@ use std::fmt;
 #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord)]
 pub enum Scope {
     AppsRead,
+    DataRead,
     AppsDeploy,
     EnvWrite,
     TeamsWrite,
@@ -17,13 +18,14 @@ pub enum Scope {
     Admin,
 }
 
-pub const ALL: [Scope; 6] =
-    [Scope::AppsRead, Scope::AppsDeploy, Scope::EnvWrite, Scope::TeamsWrite, Scope::TokensWrite, Scope::Admin];
+pub const ALL: [Scope; 7] =
+    [Scope::AppsRead, Scope::DataRead, Scope::AppsDeploy, Scope::EnvWrite, Scope::TeamsWrite, Scope::TokensWrite, Scope::Admin];
 
 impl Scope {
     pub fn as_str(self) -> &'static str {
         match self {
             Scope::AppsRead => "apps:read",
+            Scope::DataRead => "data:read",
             Scope::AppsDeploy => "apps:deploy",
             Scope::EnvWrite => "env:write",
             Scope::TeamsWrite => "teams:write",
@@ -40,6 +42,7 @@ impl Scope {
     pub fn describe(self) -> &'static str {
         match self {
             Scope::AppsRead => "See your teams' apps, versions, history and env variable names",
+            Scope::DataRead => "Read what your teams' apps store (keys and values, queue messages) and their request logs",
             Scope::AppsDeploy => "Upload builds, deploy, roll back and take apps offline",
             Scope::EnvWrite => "Set and remove app env variables and secrets",
             Scope::TeamsWrite => "Create teams and manage their members",
