@@ -13,6 +13,10 @@ pub struct BackupsDto {
     /// with it.
     pub same_machine: bool,
     pub last_at: Option<DateTime<Utc>>,
+    /// When the copy of the latest changes was made, which `restore latest`
+    /// takes when it's newer. It's made within a minute of a change, unless
+    /// backups are on the same machine.
+    pub latest_at: Option<DateTime<Utc>>,
     /// Why the latest try failed.
     pub last_error: Option<String>,
     /// They should be daily, but the last one is older than two days.

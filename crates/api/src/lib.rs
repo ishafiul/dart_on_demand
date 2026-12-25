@@ -24,6 +24,7 @@ pub mod kv;
 pub mod live;
 pub mod login;
 pub mod mail;
+pub mod main_server;
 pub mod metrics;
 pub mod nodes;
 pub mod outbound;

@@ -38,6 +38,11 @@ pub async fn record<C: ConnectionTrait>(db: &C, e: Event<'_>) -> Result<(), DbEr
     .map(|_| ())
 }
 
+/// The last entry's id.
+pub async fn last_id<C: ConnectionTrait>(db: &C) -> Result<Option<i64>, DbErr> {
+    Ok(event::Entity::find().order_by_desc(event::Column::Id).one(db).await?.map(|e| e.id))
+}
+
 /// Newest first.
 pub async fn for_app<C: ConnectionTrait>(db: &C, app: &str, limit: u64) -> Result<Vec<event::Model>, DbErr> {
     event::Entity::find()

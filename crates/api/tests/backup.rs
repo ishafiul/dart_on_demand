@@ -168,3 +168,84 @@ async fn a_new_server_takes_over_from_a_backup() {
     assert!(new.restore(&data, &key).run().await.unwrap_err().contains("--replace"));
     Restore { replace: true, ..new.restore(&data, &key) }.run().await.unwrap();
 }
+
+#[tokio::test]
+async fn what_changed_since_the_daily_backup_is_restored_too() {
+    let (dir, new_dir, bucket) = (tempfile::tempdir().unwrap(), tempfile::tempdir().unwrap(), tempfile::tempdir().unwrap());
+    // Given a server with a daily backup
+    let s = server(dir.path(), bucket.path()).await;
+    let backups = &s.state.backups;
+    assert_eq!(backups.copy_changes(None).await.unwrap(), None, "a server without accounts copies nothing");
+    s.user("admin@example.com", true).await;
+    backups.run().await.unwrap();
+    // (Only the right key opens the copy, and that's what is said)
+    let wrong = BackupKey::load_or_create(&new_dir.path().join("other.key")).unwrap().0;
+    let refused = |n: usize| api::backup::fetch(&FsStore::open(bucket.path()).unwrap(), "latest", &wrong).unwrap_err().contains(&format!("none of the {n} backups"));
+    assert!(refused(1));
+    // When something changes after it
+    let copied = backups.copy_changes(None).await.unwrap();
+    assert!(copied.is_some() && refused(2));
+    s.user("bob@example.com", false).await;
+    let next = backups.copy_changes(copied).await.unwrap();
+    assert!(next > copied);
+    let file = bucket.path().join("backups").join(format!("latest-{}.backup", key_of(&s).await.id()));
+    let made = std::fs::read(&file).unwrap();
+    assert_eq!(backups.copy_changes(next).await.unwrap(), next);
+    assert_eq!(std::fs::read(&file).unwrap(), made, "nothing new, no new copy");
+    // Then `latest` is that copy, and the list has only the daily one
+    let (store, key) = (FsStore::open(bucket.path()).unwrap(), key_of(&s).await);
+    assert_eq!(api::backup::list(&store).unwrap().len(), 1);
+    let (name, data) = api::backup::fetch(&store, "latest", &key).unwrap();
+    assert!(name.starts_with("latest-"), "{name}");
+    let new = server(new_dir.path(), bucket.path()).await;
+    new.db.clone().close().await.unwrap();
+    assert_eq!(new.restore(&data, &key).run().await.unwrap().users, 2);
+    // And a damaged copy, or one older than the daily backup, isn't used
+    std::fs::write(&file, &made[..made.len() - 1]).unwrap();
+    assert!(!api::backup::fetch(&store, "latest", &key).unwrap().0.starts_with("latest-"));
+    std::fs::write(&file, &made).unwrap();
+    tokio::time::sleep(std::time::Duration::from_millis(1100)).await; // names are by the second
+    let daily = backups.run().await.unwrap();
+    assert_eq!(api::backup::fetch(&store, "latest", &key).unwrap().0, daily);
+}
+
+async fn key_of(s: &Server) -> BackupKey {
+    BackupKey::from_hex(&s.state.backups.show_key().await.unwrap()).unwrap()
+}
+
+#[tokio::test]
+async fn a_server_that_takes_over_stops_the_one_before() {
+    use api::main_server::{claim, MainServer, Place};
+    let (old_dir, new_dir, bucket) = (tempfile::tempdir().unwrap(), tempfile::tempdir().unwrap(), tempfile::tempdir().unwrap());
+    let place = |s: &Server, url: &str| MainServer::new(s.db.clone(), Arc::new(FsStore::open(bucket.path()).unwrap()), url);
+    // Given a server that has the bucket since it has accounts
+    let old = server(old_dir.path(), bucket.path()).await;
+    let old_place = place(&old, "https://old.test");
+    assert_eq!(old_place.look().await.unwrap(), Place::Main);
+    assert!(!bucket.path().join("deploy-service.json").exists(), "not before it's in use");
+    old.user("admin@example.com", true).await;
+    assert_eq!(old_place.look().await.unwrap(), Place::Main);
+    old.state.backups.run().await.unwrap();
+    // When another is installed on its bucket, then the old one goes on
+    let new = server(new_dir.path(), bucket.path()).await;
+    assert!(matches!(place(&new, "https://new.test").look().await.unwrap(), Place::New { other } if other.contains("https://old.test")));
+    assert_eq!(old_place.look().await.unwrap(), Place::Main);
+    // When its backup is restored there
+    new.db.clone().close().await.unwrap();
+    let key = key_of(&old).await;
+    let (_, data) = api::backup::fetch(&FsStore::open(bucket.path()).unwrap(), "latest", &key).unwrap();
+    new.restore(&data, &key).run().await.unwrap();
+    assert_eq!(old_place.look().await.unwrap(), Place::Main, "until the new one starts");
+    let new = server(new_dir.path(), bucket.path()).await;
+    let new_place = place(&new, "https://new.test");
+    assert_eq!(new_place.look().await.unwrap(), Place::Main);
+    // Then the old one is replaced, also after a restart, and the new one stays
+    for _ in 0..2 {
+        assert!(matches!(old_place.look().await.unwrap(), Place::Replaced { by } if by.contains("https://new.test")));
+        assert_eq!(new_place.look().await.unwrap(), Place::Main);
+    }
+    // And it can take the bucket back
+    claim(&old.db).await.unwrap();
+    assert_eq!(old_place.look().await.unwrap(), Place::Main);
+    assert!(matches!(new_place.look().await.unwrap(), Place::Replaced { .. }));
+}
