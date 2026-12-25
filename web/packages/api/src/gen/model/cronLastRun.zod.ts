@@ -19,6 +19,7 @@ export const cronLastRunTookMsMin = 0;
 export const CronLastRun = zod.object({
   "attempt": zod.int().min(cronLastRunAttemptMin).describe('1 for the first.'),
   "error": zod.string().nullish().describe('Why it failed; none if it worked.'),
+  "manual": zod.boolean().describe('Somebody started it, not the schedule or the app.'),
   "scheduled_at": zod.int().min(cronLastRunScheduledAtMin).describe('The run\'s own time, ms since the epoch.'),
   "started_at": zod.int().min(cronLastRunStartedAtMin).describe('When this attempt started, ms since the epoch.'),
   "took_ms": zod.int().min(cronLastRunTookMsMin).describe('How long it took, in ms.')

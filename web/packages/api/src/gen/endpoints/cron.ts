@@ -7,6 +7,7 @@
  */
 import {
   queryOptions as queryOptionsBuilder,
+  useMutation,
   useQuery,
   useSuspenseQuery
 } from '@tanstack/react-query';
@@ -14,10 +15,13 @@ import type {
   DataTag,
   DefinedInitialDataOptions,
   DefinedUseQueryResult,
+  MutationFunction,
   QueryClient,
   QueryFunction,
   QueryKey,
   UndefinedInitialDataOptions,
+  UseMutationOptions,
+  UseMutationResult,
   UseQueryOptions,
   UseQueryResult,
   UseSuspenseQueryOptions,
@@ -25,9 +29,11 @@ import type {
 } from '@tanstack/react-query';
 
 import {
-  AppCronJob
+  AppCronJob,
+  CronLastRun
 } from '../model';
 import type {
+  ChangeCronJob,
   ErrorBody
 } from '../model';
 
@@ -40,6 +46,26 @@ import type { ErrorType } from '../../fetcher';
 
 type SecondParameter<T extends (...args: never) => unknown> = Parameters<T>[1];
 
+
+const getHeaders = (...sources: (RequestInit['headers'] | Record<string, string | number | boolean | bigint | readonly string[] | undefined>)[]) => {
+  const seen = new Set<string>();
+  const layers: [string, string | readonly string[]][][] = [];
+  for (const source of sources.reverse()) {
+    if (!source) continue;
+    const entries = source instanceof Headers
+      ? source.entries()
+      : Symbol.iterator in source
+        ? Array.from(source as Iterable<Iterable<string>>, (entry) => Array.from(entry) as [string, string])
+        : Object.entries<string | number | boolean | bigint | readonly string[] | undefined>(source);
+    const layer: [string, string | readonly string[]][] = [];
+    for (const [name, value] of entries) {
+      if (value !== undefined && !seen.has(name.toLowerCase())) layer.push([name, typeof value === 'object' ? value : String(value)]);
+    }
+    for (const [name] of layer) seen.add(name.toLowerCase());
+    layers.push(layer);
+  }
+  return Object.fromEntries(layers.reverse().flat()) as Extract<RequestInit['headers'], Record<string, unknown>>;
+};
 
 
 const withQueryKey = <T extends object, K>(query: T, queryKey: K): T & { queryKey: K } => {
@@ -202,6 +228,355 @@ export function useListCronJobsSuspense<TData = Awaited<ReturnType<typeof listCr
  ):  UseSuspenseQueryResult<TData, TError> & { queryKey: DataTag<QueryKey, TData, TError> } {
 
   const queryOptions = getListCronJobsSuspenseQueryOptions(name,options)
+
+  const query = useSuspenseQuery(queryOptions, queryClient) as  UseSuspenseQueryResult<TData, TError> & { queryKey: DataTag<QueryKey, TData, TError> };
+
+  return withQueryKey(query, queryOptions.queryKey);
+}
+
+
+
+
+
+
+export const getChangeCronJobUrl = (name: string,
+    job: string,) => {
+
+
+
+
+  return `/v1/apps/${name}/cron/${job}`
+}
+
+/**
+ * @summary Pause a job, or resume it. A run that is going on is left to end; one
+that waits to be tried again is dropped. Deploys leave it paused.
+ */
+export const changeCronJob = async (name: string,
+    job: string,
+    changeCronJobBody: ChangeCronJob, options?: Parameters<typeof apiFetch>[1]): Promise<void> => {
+
+  return apiFetch<void>(getChangeCronJobUrl(name,job),
+  {
+    ...options,
+    method: 'PATCH',
+    headers: getHeaders({ 'Content-Type': 'application/json' }, options?.headers),
+    body: JSON.stringify(changeCronJobBody)
+  }
+);}
+
+
+
+
+
+export const getChangeCronJobMutationKey = () => ['changeCronJob'] as const;
+
+export const getChangeCronJobMutationOptions = <TError = ErrorType<ErrorBody>,
+    TContext = unknown>(options?: { mutation?:UseMutationOptions<Awaited<ReturnType<typeof changeCronJob>>, TError,ChangeCronJobMutationVariables, TContext>, request?: SecondParameter<typeof apiFetch>}
+): UseMutationOptions<Awaited<ReturnType<typeof changeCronJob>>, TError,ChangeCronJobMutationVariables, TContext> => {
+
+const mutationKey = getChangeCronJobMutationKey();
+const {mutation: mutationOptions, request: requestOptions} = options ?
+      options.mutation && 'mutationKey' in options.mutation && options.mutation.mutationKey ?
+      options
+      : {...options, mutation: {...options.mutation, mutationKey}}
+      : {mutation: { mutationKey, }, request: undefined};
+
+
+
+
+      const mutationFn: MutationFunction<Awaited<ReturnType<typeof changeCronJob>>, ChangeCronJobMutationVariables> = (props) => {
+          const {name,job,data} = props ?? {};
+
+          return  changeCronJob(name,job,data,requestOptions)
+        }
+
+
+
+
+
+
+  return  { mutationFn, ...mutationOptions }}
+
+    export type ChangeCronJobMutationResult = NonNullable<Awaited<ReturnType<typeof changeCronJob>>>
+    export type ChangeCronJobMutationBody = ChangeCronJob
+    export type ChangeCronJobMutationError = ErrorType<ErrorBody>
+    export type ChangeCronJobMutationVariables = {name: string;job: string;data: ChangeCronJob}
+
+    /**
+ * @summary Pause a job, or resume it. A run that is going on is left to end; one
+that waits to be tried again is dropped. Deploys leave it paused.
+ */
+export const useChangeCronJob = <TError = ErrorType<ErrorBody>,
+    TContext = unknown>(options?: { mutation?:UseMutationOptions<Awaited<ReturnType<typeof changeCronJob>>, TError,ChangeCronJobMutationVariables, TContext>, request?: SecondParameter<typeof apiFetch>}
+ , queryClient?: QueryClient): UseMutationResult<
+        Awaited<ReturnType<typeof changeCronJob>>,
+        TError,
+        ChangeCronJobMutationVariables,
+        TContext
+      > => {
+      return useMutation(getChangeCronJobMutationOptions(options), queryClient);
+    }
+    export const getRunCronJobUrl = (name: string,
+    job: string,) => {
+
+
+
+
+  return `/v1/apps/${name}/cron/${job}/run`
+}
+
+/**
+ * @summary Start a run of a job now, paused or not. If a failed run waits to be
+tried again, this is its next try. The answer doesn't wait for its end.
+ */
+export const runCronJob = async (name: string,
+    job: string, options?: Parameters<typeof apiFetch>[1]): Promise<void> => {
+
+  return apiFetch<void>(getRunCronJobUrl(name,job),
+  {
+    ...options,
+    method: 'POST'
+
+
+  }
+);}
+
+
+
+
+
+export const getRunCronJobMutationKey = () => ['runCronJob'] as const;
+
+export const getRunCronJobMutationOptions = <TError = ErrorType<ErrorBody>,
+    TContext = unknown>(options?: { mutation?:UseMutationOptions<Awaited<ReturnType<typeof runCronJob>>, TError,RunCronJobMutationVariables, TContext>, request?: SecondParameter<typeof apiFetch>}
+): UseMutationOptions<Awaited<ReturnType<typeof runCronJob>>, TError,RunCronJobMutationVariables, TContext> => {
+
+const mutationKey = getRunCronJobMutationKey();
+const {mutation: mutationOptions, request: requestOptions} = options ?
+      options.mutation && 'mutationKey' in options.mutation && options.mutation.mutationKey ?
+      options
+      : {...options, mutation: {...options.mutation, mutationKey}}
+      : {mutation: { mutationKey, }, request: undefined};
+
+
+
+
+      const mutationFn: MutationFunction<Awaited<ReturnType<typeof runCronJob>>, RunCronJobMutationVariables> = (props) => {
+          const {name,job} = props ?? {};
+
+          return  runCronJob(name,job,requestOptions)
+        }
+
+
+
+
+
+
+  return  { mutationFn, ...mutationOptions }}
+
+    export type RunCronJobMutationResult = NonNullable<Awaited<ReturnType<typeof runCronJob>>>
+
+    export type RunCronJobMutationError = ErrorType<ErrorBody>
+    export type RunCronJobMutationVariables = {name: string;job: string}
+
+    /**
+ * @summary Start a run of a job now, paused or not. If a failed run waits to be
+tried again, this is its next try. The answer doesn't wait for its end.
+ */
+export const useRunCronJob = <TError = ErrorType<ErrorBody>,
+    TContext = unknown>(options?: { mutation?:UseMutationOptions<Awaited<ReturnType<typeof runCronJob>>, TError,RunCronJobMutationVariables, TContext>, request?: SecondParameter<typeof apiFetch>}
+ , queryClient?: QueryClient): UseMutationResult<
+        Awaited<ReturnType<typeof runCronJob>>,
+        TError,
+        RunCronJobMutationVariables,
+        TContext
+      > => {
+      return useMutation(getRunCronJobMutationOptions(options), queryClient);
+    }
+    export const getCronRunsUrl = (name: string,
+    job: string,) => {
+
+
+
+
+  return `/v1/apps/${name}/cron/${job}/runs`
+}
+
+/**
+ * @summary The last 20 runs of a job, the newest first. A run that was tried again
+is there once per try.
+ */
+export const cronRuns = async (name: string,
+    job: string, options?: Parameters<typeof apiFetch>[1]): Promise<CronLastRun[]> => {
+
+  return apiFetch<CronLastRun[]>(getCronRunsUrl(name,job),
+  {
+    ...options,
+    method: 'GET'
+
+    ,
+    schema: zod.array(CronLastRun)
+  }
+);}
+
+
+
+
+
+export const getCronRunsQueryKey = (name: string,
+    job: string,) => {
+    return [
+    `/v1/apps/${name}/cron/${job}/runs`
+    ] as const;
+    }
+
+
+export const getCronRunsQueryOptions = <TData = Awaited<ReturnType<typeof cronRuns>>, TError = ErrorType<ErrorBody>>(name: string,
+    job: string, options?: { query?:Partial<UseQueryOptions<Awaited<ReturnType<typeof cronRuns>>, TError, TData>>, request?: SecondParameter<typeof apiFetch>}
+) => {
+
+const {query: queryOptions, request: requestOptions} = options ?? {};
+
+  const queryKey =  queryOptions?.queryKey ?? getCronRunsQueryKey(name,job);
+
+
+
+    const queryFn: QueryFunction<Awaited<ReturnType<typeof cronRuns>>> = ({ signal }) => cronRuns(name,job, { signal, ...requestOptions });
+
+
+
+
+
+   return  { queryKey, queryFn, enabled: name !== null && name !== undefined && job !== null && job !== undefined, ...queryOptions} as UseQueryOptions<Awaited<ReturnType<typeof cronRuns>>, TError, TData> & { queryKey: DataTag<QueryKey, TData, TError> }
+}
+
+export type CronRunsQueryResult = NonNullable<Awaited<ReturnType<typeof cronRuns>>>
+export type CronRunsQueryError = ErrorType<ErrorBody>
+
+
+/**
+ * @summary The last 20 runs of a job, the newest first. A run that was tried again
+is there once per try.
+ */
+export function useCronRuns<TData = Awaited<ReturnType<typeof cronRuns>>, TError = ErrorType<ErrorBody>>(
+ name: string,
+    job: string, options: { query:Partial<UseQueryOptions<Awaited<ReturnType<typeof cronRuns>>, TError, TData>> & Pick<
+        DefinedInitialDataOptions<
+          Awaited<ReturnType<typeof cronRuns>>,
+          TError,
+          Awaited<ReturnType<typeof cronRuns>>
+        > , 'initialData'
+      >, request?: SecondParameter<typeof apiFetch>}
+ , queryClient?: QueryClient
+  ):  DefinedUseQueryResult<TData, TError> & { queryKey: DataTag<QueryKey, TData, TError> }
+/**
+ * @summary The last 20 runs of a job, the newest first. A run that was tried again
+is there once per try.
+ */
+export function useCronRuns<TData = Awaited<ReturnType<typeof cronRuns>>, TError = ErrorType<ErrorBody>>(
+ name: string,
+    job: string, options?: { query?:Partial<UseQueryOptions<Awaited<ReturnType<typeof cronRuns>>, TError, TData>> & Pick<
+        UndefinedInitialDataOptions<
+          Awaited<ReturnType<typeof cronRuns>>,
+          TError,
+          Awaited<ReturnType<typeof cronRuns>>
+        > , 'initialData'
+      >, request?: SecondParameter<typeof apiFetch>}
+ , queryClient?: QueryClient
+  ):  UseQueryResult<TData, TError> & { queryKey: DataTag<QueryKey, TData, TError> }
+/**
+ * @summary The last 20 runs of a job, the newest first. A run that was tried again
+is there once per try.
+ */
+export function useCronRuns<TData = Awaited<ReturnType<typeof cronRuns>>, TError = ErrorType<ErrorBody>>(
+ name: string,
+    job: string, options?: { query?:Partial<UseQueryOptions<Awaited<ReturnType<typeof cronRuns>>, TError, TData>>, request?: SecondParameter<typeof apiFetch>}
+ , queryClient?: QueryClient
+  ):  UseQueryResult<TData, TError> & { queryKey: DataTag<QueryKey, TData, TError> }
+/**
+ * @summary The last 20 runs of a job, the newest first. A run that was tried again
+is there once per try.
+ */
+export function useCronRuns<TData = Awaited<ReturnType<typeof cronRuns>>, TError = ErrorType<ErrorBody>>(
+ name: string,
+    job: string, options?: { query?:Partial<UseQueryOptions<Awaited<ReturnType<typeof cronRuns>>, TError, TData>>, request?: SecondParameter<typeof apiFetch>}
+ , queryClient?: QueryClient
+ ):  UseQueryResult<TData, TError> & { queryKey: DataTag<QueryKey, TData, TError> } {
+
+  const queryOptions = getCronRunsQueryOptions(name,job,options)
+
+  const query = useQuery(queryOptions, queryClient) as  UseQueryResult<TData, TError> & { queryKey: DataTag<QueryKey, TData, TError> };
+
+  return withQueryKey(query, queryOptions.queryKey);
+}
+
+
+
+
+
+
+export const getCronRunsSuspenseQueryOptions = <TData = Awaited<ReturnType<typeof cronRuns>>, TError = ErrorType<ErrorBody>>(name: string,
+    job: string, options?: { query?:Partial<UseSuspenseQueryOptions<Awaited<ReturnType<typeof cronRuns>>, TError, TData>>, request?: SecondParameter<typeof apiFetch>}
+) => {
+
+const {query: queryOptions, request: requestOptions} = options ?? {};
+
+  const queryKey =  queryOptions?.queryKey ?? getCronRunsQueryKey(name,job);
+
+
+
+    const queryFn: QueryFunction<Awaited<ReturnType<typeof cronRuns>>> = ({ signal }) => cronRuns(name,job, { signal, ...requestOptions });
+
+
+
+
+
+   return  queryOptionsBuilder({ queryKey, ...queryOptions, queryFn: queryOptions?.queryFn ?? queryFn}) as UseSuspenseQueryOptions<Awaited<ReturnType<typeof cronRuns>>, TError, TData> & { queryKey: DataTag<QueryKey, TData, TError> } & { throwOnError?: ((this: never, error: TError) => boolean) & { readonly __inferenceOnly: never } }
+}
+
+export type CronRunsSuspenseQueryResult = NonNullable<Awaited<ReturnType<typeof cronRuns>>>
+export type CronRunsSuspenseQueryError = ErrorType<ErrorBody>
+
+
+/**
+ * @summary The last 20 runs of a job, the newest first. A run that was tried again
+is there once per try.
+ */
+export function useCronRunsSuspense<TData = Awaited<ReturnType<typeof cronRuns>>, TError = ErrorType<ErrorBody>>(
+ name: string,
+    job: string, options: { query:Partial<UseSuspenseQueryOptions<Awaited<ReturnType<typeof cronRuns>>, TError, TData>>, request?: SecondParameter<typeof apiFetch>}
+ , queryClient?: QueryClient
+  ):  UseSuspenseQueryResult<TData, TError> & { queryKey: DataTag<QueryKey, TData, TError> }
+/**
+ * @summary The last 20 runs of a job, the newest first. A run that was tried again
+is there once per try.
+ */
+export function useCronRunsSuspense<TData = Awaited<ReturnType<typeof cronRuns>>, TError = ErrorType<ErrorBody>>(
+ name: string,
+    job: string, options?: { query?:Partial<UseSuspenseQueryOptions<Awaited<ReturnType<typeof cronRuns>>, TError, TData>>, request?: SecondParameter<typeof apiFetch>}
+ , queryClient?: QueryClient
+  ):  UseSuspenseQueryResult<TData, TError> & { queryKey: DataTag<QueryKey, TData, TError> }
+/**
+ * @summary The last 20 runs of a job, the newest first. A run that was tried again
+is there once per try.
+ */
+export function useCronRunsSuspense<TData = Awaited<ReturnType<typeof cronRuns>>, TError = ErrorType<ErrorBody>>(
+ name: string,
+    job: string, options?: { query?:Partial<UseSuspenseQueryOptions<Awaited<ReturnType<typeof cronRuns>>, TError, TData>>, request?: SecondParameter<typeof apiFetch>}
+ , queryClient?: QueryClient
+  ):  UseSuspenseQueryResult<TData, TError> & { queryKey: DataTag<QueryKey, TData, TError> }
+/**
+ * @summary The last 20 runs of a job, the newest first. A run that was tried again
+is there once per try.
+ */
+export function useCronRunsSuspense<TData = Awaited<ReturnType<typeof cronRuns>>, TError = ErrorType<ErrorBody>>(
+ name: string,
+    job: string, options?: { query?:Partial<UseSuspenseQueryOptions<Awaited<ReturnType<typeof cronRuns>>, TError, TData>>, request?: SecondParameter<typeof apiFetch>}
+ , queryClient?: QueryClient
+ ):  UseSuspenseQueryResult<TData, TError> & { queryKey: DataTag<QueryKey, TData, TError> } {
+
+  const queryOptions = getCronRunsSuspenseQueryOptions(name,job,options)
 
   const query = useSuspenseQuery(queryOptions, queryClient) as  UseSuspenseQueryResult<TData, TError> & { queryKey: DataTag<QueryKey, TData, TError> };
 

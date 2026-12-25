@@ -1714,7 +1714,7 @@ async fn queues_are_changed_by_a_node() {
 
 #[tokio::test]
 async fn cron_jobs_next_and_last_runs() {
-    use store::cron::{cell_id, LastRun, Owed, LAST, OWED};
+    use store::cron::{cell_id, run_key, LastRun, Owed, LAST, OWED, PAUSED};
     use store::kv::{cell_prefix, encode_ops, Epoch, LogName, Op, Owner, Segment};
     let (api, admin) = setup(1 << 20).await;
     let bob = api.user(&admin, "bob@example.com").await;
@@ -1736,9 +1736,9 @@ async fn cron_jobs_next_and_last_runs() {
     let st = api.bucket.store.clone();
     let owner = Owner { node: "node-1".into(), epoch: 1, history: vec![Epoch { epoch: 1, from: 1 }] };
     st.put(&format!("{prefix}owner.json"), &serde_json::to_vec(&owner).unwrap()).unwrap();
-    let last = LastRun { at: 1_000, started: 2_000, took: 30, attempt: 2, error: Some("500 boom".into()) };
+    let last = LastRun { at: 1_000, started: 2_000, took: 30, attempt: 2, error: Some("500 boom".into()), manual: false };
     let write = |txid: u64, alarm: u64| {
-        let owed = Owed { at: 1_000, due: 9_000, tried: 2 };
+        let owed = Owed { at: 1_000, due: 9_000, tried: 2, manual: false };
         let ops = [Op::Alarm(alarm), Op::Put(OWED.to_vec(), 0, serde_json::to_vec(&owed).unwrap()), Op::Put(LAST.to_vec(), 0, serde_json::to_vec(&last).unwrap())];
         let mut enc = Vec::new();
         encode_ops(&ops, &mut enc);
@@ -1749,8 +1749,8 @@ async fn cron_jobs_next_and_last_runs() {
     assert_eq!(s, StatusCode::OK, "{jobs}");
     assert_eq!(
         jobs[0],
-        json!({ "name": "cleanup", "schedule": "0 3 * * *", "path": null, "next_run": 9_000, "retry": { "scheduled_at": 1_000, "tries": 2 },
-                "last_run": { "scheduled_at": 1_000, "started_at": 2_000, "took_ms": 30, "attempt": 2, "error": "500 boom" } })
+        json!({ "name": "cleanup", "schedule": "0 3 * * *", "path": null, "paused": false, "next_run": 9_000, "retry": { "scheduled_at": 1_000, "tries": 2 },
+                "last_run": { "scheduled_at": 1_000, "started_at": 2_000, "took_ms": 30, "attempt": 2, "error": "500 boom", "manual": false } })
     );
     assert_eq!((jobs[1]["path"].as_str(), &jobs[1]["last_run"], &jobs[1]["retry"]), (Some("/report"), &Value::Null, &Value::Null));
     assert!(jobs[1]["next_run"].as_u64().unwrap() > 1_790_000_000_000, "by its schedule");
@@ -1759,7 +1759,55 @@ async fn cron_jobs_next_and_last_runs() {
     let (_, jobs) = api.get("/v1/apps/shop/cron", &bob).await;
     assert_eq!((jobs[0]["next_run"].as_u64(), &jobs[0]["retry"]), (Some(10_000), &Value::Null));
 
-    assert_eq!(api.get("/v1/apps/shop/cron", &carol).await.0, StatusCode::NOT_FOUND);
+    // Its runs: only the last from an older node, else those it kept.
+    let runs = "/v1/apps/shop/cron/cleanup/runs";
+    let (_, r) = api.get(runs, &bob).await;
+    assert_eq!((r.as_array().unwrap().len(), r[0]["error"].as_str()), (1, Some("500 boom")));
+    let put = |started: u64| {
+        let run = LastRun { at: 1_000, started, took: 5, attempt: 1, error: None, manual: true };
+        Op::Put(run_key(started).into_bytes(), 0, serde_json::to_vec(&run).unwrap())
+    };
+    let mut enc = Vec::new();
+    encode_ops(&[put(900), put(12_000), Op::Put(PAUSED.to_vec(), 0, b"1".to_vec()), Op::Alarm(0)], &mut enc);
+    st.put(&LogName { first: 3, last: 3, epoch: 1 }.key(&prefix), &Segment::encode(false, 1, 3, 3, &enc)).unwrap();
+    let (_, r) = api.get(runs, &bob).await;
+    let started: Vec<_> = r.as_array().unwrap().iter().map(|r| (r["started_at"].as_u64().unwrap(), r["manual"].as_bool().unwrap())).collect();
+    assert_eq!(started, [(12_000, true), (900, true)]);
+    let (_, jobs) = api.get("/v1/apps/shop/cron", &bob).await;
+    assert_eq!((&jobs[0]["paused"], &jobs[0]["next_run"]), (&json!(true), &Value::Null));
+    assert_eq!(api.get("/v1/apps/shop/cron/nope/runs", &bob).await.0, StatusCode::NOT_FOUND);
+
+    // Changes go to a node.
+    let (_, n) = api.send(Method::POST, "/v1/nodes", &admin, json!({ "name": "node-1", "allow_http": true })).await;
+    let node = n["token"].as_str().unwrap().to_string();
+    let (job, run) = ("/v1/apps/shop/cron/cleanup", "/v1/apps/shop/cron/cleanup/run");
+    assert_eq!(api.send(Method::POST, run, &bob, json!({})).await.0, StatusCode::SERVICE_UNAVAILABLE, "no node");
+    api.get("/v1/node/work?node=node-1&wait=0", &node).await;
+    let answers = |status: u16| {
+        let (api, node) = (&api, &node);
+        async move {
+            let (_, w) = api.get("/v1/node/work?node=node-1&wait=10", node).await;
+            let done = format!("/v1/node/work/{}", w["id"].as_str().unwrap());
+            api.send(Method::POST, &done, node, json!({ "status": status, "body": { "error": "it is running right now" } })).await;
+            w["task"].clone()
+        }
+    };
+    let ((s, _), t) = tokio::join!(api.send(Method::POST, run, &bob, json!({})), answers(200));
+    assert_eq!((s, t), (StatusCode::NO_CONTENT, json!({ "do": "cron_edit", "job": "cleanup", "edit": "run" })));
+    let ((s, _), _) = tokio::join!(api.send(Method::POST, run, &bob, json!({})), answers(409));
+    assert_eq!(s, StatusCode::CONFLICT);
+    let ((s, _), t) = tokio::join!(api.send(Method::PATCH, job, &bob, json!({ "paused": false })), answers(200));
+    assert_eq!((s, &t["edit"]), (StatusCode::NO_CONTENT, &json!("resume")));
+    let (_, log) = api.get("/v1/audit-log?about=data", &admin).await;
+    assert_eq!((log[0]["action"].as_str(), log[0]["detail"].as_str(), log[2]["detail"].as_str()), (Some("data.cron.resume"), Some("cleanup: resumed"), Some("cleanup: started by hand")));
+
+    let (reads, _) = token(&api, &bob, json!({ "name": "reads", "scopes": "apps:read data:read" })).await;
+    assert_eq!(api.send(Method::POST, run, &reads, json!({})).await.0, StatusCode::FORBIDDEN);
+    assert_eq!(api.send(Method::PATCH, "/v1/apps/shop/cron/nope", &bob, json!({ "paused": true })).await.0, StatusCode::NOT_FOUND);
+    for path in ["/v1/apps/shop/cron", runs] {
+        assert_eq!(api.get(path, &carol).await.0, StatusCode::NOT_FOUND);
+    }
+    assert_eq!(api.send(Method::POST, run, &carol, json!({})).await.0, StatusCode::NOT_FOUND);
 }
 
 #[tokio::test]

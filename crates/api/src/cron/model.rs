@@ -1,4 +1,4 @@
-use serde::Serialize;
+use serde::{Deserialize, Serialize};
 use utoipa::ToSchema;
 
 /// A `[[cron]]` job in the live version's settings.
@@ -10,13 +10,23 @@ pub struct AppCronJob {
     /// Where the app's web server takes it; none if its `CronJobs.on`
     /// handler does.
     pub path: Option<String>,
+    /// Paused from the console or with `dod`: it runs only when somebody
+    /// starts it.
+    pub paused: bool,
     /// When it runs next, ms since the epoch: by its schedule, a retry, or a
-    /// time the app asked for. In the past while it runs.
+    /// time the app asked for. In the past while it runs, none while paused.
     pub next_run: Option<u64>,
     /// Set while a failed run waits to be tried again.
     pub retry: Option<CronRetry>,
     /// None if it hasn't run yet, or only on nodes that didn't keep this.
     pub last_run: Option<CronLastRun>,
+}
+
+#[derive(Deserialize, ToSchema)]
+pub struct ChangeCronJob {
+    /// True: no runs by its schedule, or that the app asks for, until it is
+    /// false again.
+    pub paused: bool,
 }
 
 #[derive(Serialize, ToSchema)]
@@ -40,4 +50,12 @@ pub struct CronLastRun {
     pub attempt: u32,
     /// Why it failed; none if it worked.
     pub error: Option<String>,
+    /// Somebody started it, not the schedule or the app.
+    pub manual: bool,
+}
+
+impl From<store::cron::LastRun> for CronLastRun {
+    fn from(l: store::cron::LastRun) -> CronLastRun {
+        CronLastRun { scheduled_at: l.at, started_at: l.started, took_ms: l.took, attempt: l.attempt, error: l.error, manual: l.manual }
+    }
 }
