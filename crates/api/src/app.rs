@@ -36,6 +36,7 @@ use crate::{apps, browser, cron, kv, live, login, nodes, queues, secrets, setup,
         (name = "kv", description = "Apps' key-value stores: usage, keys and values (read-only)"),
         (name = "queues", description = "Apps' queues: usage and waiting messages (read-only)"),
         (name = "cron", description = "Apps' cron jobs: next and last runs (read-only)"),
+        (name = "backups", description = "Backups of the deploy service's own data"),
         (name = "nodes", description = "Runtime nodes and what they fetch"),
     )
 )]
@@ -68,6 +69,7 @@ fn routes() -> OpenApiRouter<AppState> {
         .merge(nodes::router())
         .merge(crate::domains::router())
         .merge(crate::updates::router())
+        .merge(crate::backup::router())
         .merge(login::console_router())
         .merge(setup::router())
         .merge(live::router())

@@ -16,6 +16,7 @@ const topics = {
   queues: { repo: "queues.md" },
   cron: { repo: "cron.md" },
   objects: { page: "/docs/objects", repo: "durable-objects.md" },
+  backups: { repo: "install.md#restore" },
 } satisfies Record<string, Topic>
 
 export function docsUrl(topic: keyof typeof topics) {
