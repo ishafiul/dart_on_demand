@@ -5,6 +5,7 @@
 - [Settings](settings.md): every setting, as environment variables
 - [Accounts, teams and the console](accounts.md): signing in, adding people, tokens
 - [Alerts](alerts.md): who hears about crashes, offline nodes, limits, certificates and backups
+- [Metrics](metrics.md): numbers for Prometheus and Grafana
 - [Isolation and limits](isolation.md): the sandbox, memory and CPU limits, and more copies of busy apps
 - [Log format](logs.md): what the node prints
 

@@ -48,6 +48,9 @@ pub struct AppState {
     pub backups: crate::backup::BackupService,
     /// Telling people about problems.
     pub alerts: crate::alerts::AlertService,
+    /// `API_METRICS_TOKEN`: opens `/metrics`. None: it's off.
+    pub metrics_token: Option<Arc<str>>,
+    pub(crate) answers: crate::metrics::Answers,
 }
 
 impl AppState {
@@ -82,6 +85,8 @@ impl AppState {
         AppState {
             app_domains: crate::app_domains::AppDomainService::new(db.clone(), apps.clone(), domains.clone(), site.clone()),
             updates,
+            metrics_token: None,
+            answers: Default::default(),
             alerts: crate::alerts::AlertService::new(db.clone(), teams.clone(), site.clone(), master.clone()),
             backups: crate::backup::BackupService::new(db.clone(), master.clone()),
             setup: crate::setup::SetupService::new(users.clone()),
@@ -151,6 +156,12 @@ impl AppState {
     pub fn with_domains(mut self, cfg: crate::domains::DomainConfig) -> AppState {
         self.domains = self.domains.with_config(cfg);
         self.app_domains = self.app_domains.with_domains(self.domains.clone());
+        self
+    }
+
+    /// Serves `/metrics` to who has `token`.
+    pub fn with_metrics(mut self, token: Option<String>) -> AppState {
+        self.metrics_token = token.map(Into::into);
         self
     }
 

@@ -3427,3 +3427,25 @@ async fn webhooks_are_for_owners_and_keep_their_address_to_themselves() {
     let (_, log) = api.get("/v1/teams/bob/audit-log?about=teams", &bob).await;
     assert!(log.to_string().contains("alerts.webhook.remove") && !log.to_string().contains("verysecret"), "{log}");
 }
+
+#[tokio::test]
+async fn metrics_need_their_own_token() {
+    let (_, admin, state, _, _) = setup_alerts().await;
+    let router = |token: Option<&str>| api::app::router(state.clone().with_metrics(token.map(str::to_string)));
+    let get = |router: Router, bearer: String| async move {
+        let req = Request::builder().uri("/metrics").header("authorization", format!("Bearer {bearer}")).body(Body::empty()).unwrap();
+        let r = router.oneshot(req).await.unwrap();
+        let status = r.status();
+        (status, String::from_utf8(r.into_body().collect().await.unwrap().to_bytes().to_vec()).unwrap())
+    };
+    // Given a server without a token for them, there are none
+    assert_eq!(get(router(None), admin.clone()).await.0, StatusCode::NOT_FOUND);
+    // With one, nothing else opens them, not even an admin's token
+    let on = router(Some("0123456789abcdef"));
+    assert_eq!(get(on.clone(), admin).await.0, StatusCode::UNAUTHORIZED);
+    let (s, text) = get(on, "0123456789abcdef".into()).await;
+    assert_eq!(s, StatusCode::OK);
+    for line in ["dod_users 1", "dod_alerts{kind=\"node\"} 0", "dod_api_requests_total{status=\"4xx\"} 2"] {
+        assert!(text.lines().any(|l| l == line), "{line} in {text}");
+    }
+}

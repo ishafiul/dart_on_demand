@@ -50,8 +50,18 @@ pub struct Minute {
     pub mem_max: u64,
 }
 
+/// One app's requests since the node started, for `/metrics`.
+#[derive(Clone, Default, Debug)]
+pub struct Total {
+    /// 2xx, 3xx, 4xx and 5xx.
+    pub by_status: [u64; 4],
+    pub latency: [u64; BUCKETS_US.len() + 1],
+    pub micros: u64,
+}
+
 #[derive(Default)]
 struct State {
+    totals: HashMap<String, Total>,
     open: HashMap<String, Minute>,
     done: Vec<Minute>,
 }
@@ -116,6 +126,16 @@ pub fn record(app: &str, path: Option<&str>, status: u16, micros: u64, cold: boo
     }
     let b = BUCKETS_US.iter().position(|&up| micros <= up).unwrap_or(BUCKETS_US.len());
     m.latency[b] += 1;
+    let State { totals, open, .. } = &mut *s;
+    // Not `entry`: that would copy the name for every request.
+    let t = match totals.get_mut(app) {
+        Some(t) => t,
+        None => totals.entry(app.to_string()).or_default(),
+    };
+    t.by_status[usize::from(status / 100).clamp(2, 5) - 2] += 1;
+    t.latency[b] += 1;
+    t.micros += micros;
+    let Some(m) = open.get_mut(app) else { return };
     let Some(path) = path else {
         m.other_paths += 1;
         return;
@@ -142,6 +162,11 @@ impl Minute {
     fn size(&self) -> usize {
         1024 + 2 * self.app.len() + self.paths.keys().map(|p| 2 * p.len() + 24).sum::<usize>()
     }
+}
+
+/// Each app's requests since the node started.
+pub fn totals() -> HashMap<String, Total> {
+    state().lock().unwrap().totals.clone()
 }
 
 /// Minutes that are over, oldest first, at most `max_bytes` of JSON; the
@@ -190,6 +215,8 @@ mod tests {
         let done: Vec<Minute> = take_finished(usize::MAX).into_iter().filter(|m| m.app == "t_app").collect();
         let m = &done[0];
         assert!(!m.id.is_empty());
+        let t = totals().remove("t_app").unwrap();
+        assert_eq!((t.by_status, t.micros, t.latency[5]), ([2, 0, 0, 1], 3_030_800, 1), "these stay");
         assert_eq!((m.requests, m.s2xx, m.s5xx, m.cold_starts), (3, 2, 1, 1));
         assert_eq!((m.cpu_micros, m.cpu_samples), (400, 2));
         assert_eq!(m.paths.get("/orders"), Some(&2), "the query doesn't count");

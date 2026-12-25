@@ -23,6 +23,7 @@ pub mod kv;
 pub mod live;
 pub mod login;
 pub mod mail;
+pub mod metrics;
 pub mod nodes;
 pub mod queues;
 pub mod quotas;

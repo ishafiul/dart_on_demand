@@ -236,6 +236,7 @@ How it works:
 | `API_OIDC_CLIENT_ID`, `API_OIDC_CLIENT_SECRET` | required with an issuer | |
 | `API_OIDC_NAME` | `SSO` | what its button says: "Sign in with ..." |
 | `API_NOTIFY_EMAIL` | every admin | who gets invite requests and the server's [alerts](alerts.md), comma-separated |
+| `API_METRICS_TOKEN` | none | opens `/metrics` for Prometheus, at least 16 characters (see [Metrics](metrics.md)); unset, there is none |
 | `API_SITE_ORIGINS` | none | other sites whose pages may send invite requests from the browser, comma-separated (`https://example.com`, no path) |
 
 ## Email

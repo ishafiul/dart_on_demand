@@ -21,6 +21,9 @@ pub enum AlertKind {
 }
 
 impl AlertKind {
+    pub const ALL: [AlertKind; 6] =
+        [AlertKind::Node, AlertKind::Crash, AlertKind::Errors, AlertKind::Limit, AlertKind::Https, AlertKind::Backup];
+
     pub fn as_str(self) -> &'static str {
         match self {
             AlertKind::Node => "node",
@@ -33,8 +36,7 @@ impl AlertKind {
     }
 
     pub fn parse(s: &str) -> Option<AlertKind> {
-        use AlertKind::*;
-        [Node, Crash, Errors, Limit, Https, Backup].into_iter().find(|k| k.as_str() == s)
+        AlertKind::ALL.into_iter().find(|k| k.as_str() == s)
     }
 }
 

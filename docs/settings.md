@@ -29,6 +29,8 @@ Every setting is an environment variable. On a server installed with `install.sh
 | `RUNTIME_REQUEST_TIMEOUT` | 30 s |
 | `RUNTIME_STOP_GRACE` | 5 s (SIGTERM, then SIGKILL) |
 | `RUNTIME_STATS_INTERVAL` | 5 s |
+| `RUNTIME_METRICS_LISTEN` | none: an address for Prometheus, like `127.0.0.1:9464` (see [Metrics](metrics.md)) |
+| `RUNTIME_METRICS_TOKEN` | none: what Prometheus must send to read them; needed when the address can be reached from other machines |
 | `RUNTIME_REQ_LOG` | `all`; or `errors` (status >= 400 only), `off` |
 | `RUNTIME_TRUSTED_PROXIES` | none: addresses and networks of proxies in front of the node, like `10.0.0.5,192.168.0.0/16`. The request log takes the visitor's address from their `X-Forwarded-For`, as it always does from a proxy on this machine (Caddy, nginx, cloudflared). From anyone else the header is ignored |
 | `RUNTIME_POOL_MAX_IDLE` | 256 spare kept-alive connections per app process |
