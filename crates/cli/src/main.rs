@@ -113,6 +113,16 @@ enum Cmd {
         #[arg(long)]
         yes: bool,
     },
+    /// Delete an offline app for good: its versions, secrets, logs and what it
+    /// stored. With a version, only that one.
+    Delete {
+        app: String,
+        /// Only this version (or the start of it); not the live one.
+        version: Option<String>,
+        /// Don't ask for the app's name first.
+        #[arg(long)]
+        yes: bool,
+    },
     /// Who deployed, rolled back or removed an app, newest first.
     History { app: String },
     /// What an app printed, and its starts, stops and crashes. Needs a login
@@ -340,20 +350,28 @@ fn run(cmd: Cmd, env_dir: Option<&Path>) -> Result<(), String> {
         Cmd::Remove { app } => {
             client()?.remove(&app)?;
             println!("{app}: offline. Nodes stop it within seconds; `dod rollback {app}` brings it back, with its data.");
-            println!("To delete what it stored: dod erase {app}");
+            println!("To delete what it stored: dod erase {app}. To delete the app for good: dod delete {app}");
             Ok(())
         }
         Cmd::Erase { app, yes } => {
             if !yes {
-                print!("This deletes everything {app} stored (KV, durable objects, queues), for good.\nType {app} to go on: ");
-                let mut typed = String::new();
-                std::io::Write::flush(&mut std::io::stdout()).and_then(|_| std::io::stdin().read_line(&mut typed)).map_err(|e| e.to_string())?;
-                if typed.trim() != app {
-                    return Err("nothing was deleted: that isn't the app's name (in a script, use --yes)".into());
-                }
+                ask_name(&app, &format!("everything {app} stored (KV, durable objects, queues)"))?;
             }
             client()?.erase(&app)?;
             println!("{app}: its stored data is deleted. Its versions stay.");
+            Ok(())
+        }
+        Cmd::Delete { app, version: Some(v), .. } => {
+            client()?.delete_version(&app, &v)?;
+            println!("{app}: version {v} is deleted.");
+            Ok(())
+        }
+        Cmd::Delete { app, version: None, yes } => {
+            if !yes {
+                ask_name(&app, &format!("{app}: its versions, secrets, logs and everything it stored"))?;
+            }
+            client()?.delete_app(&app)?;
+            println!("{app} is deleted.");
             Ok(())
         }
         Cmd::History { app } => history(&client()?, &app),
@@ -616,6 +634,17 @@ fn apps_api(c: &Client) -> Result<(), String> {
         }
     }
     Ok(())
+}
+
+/// Asks for the app's name before deleting `what`; an error if it's another.
+fn ask_name(app: &str, what: &str) -> Result<(), String> {
+    print!("This deletes {what}, for good.\nType {app} to go on: ");
+    let mut typed = String::new();
+    std::io::Write::flush(&mut std::io::stdout()).and_then(|_| std::io::stdin().read_line(&mut typed)).map_err(|e| e.to_string())?;
+    match typed.trim() == app {
+        true => Ok(()),
+        false => Err("nothing was deleted: that isn't the app's name (in a script, use --yes)".into()),
+    }
 }
 
 fn versions_api(c: &Client, app: &str) -> Result<(), String> {
