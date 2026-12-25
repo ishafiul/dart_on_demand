@@ -1,8 +1,9 @@
 use chrono::{DateTime, Utc};
 use sea_orm::{
-    ActiveModelTrait, ColumnTrait, ConnectionTrait, DbErr, EntityTrait, ExprTrait, IntoActiveModel, QueryFilter, Set,
+    ActiveModelTrait, ColumnTrait, ConnectionTrait, DbErr, EntityTrait, ExprTrait, IntoActiveModel, QueryFilter, QueryOrder, Set,
 };
 
+use super::session::Browser;
 use crate::entity::{invite, oauth_code, session, user};
 
 pub async fn insert_session<C: ConnectionTrait>(
@@ -11,6 +12,7 @@ pub async fn insert_session<C: ConnectionTrait>(
     hash: &str,
     csrf: &str,
     expires_at: DateTime<Utc>,
+    browser: &Browser,
 ) -> Result<(), DbErr> {
     session::ActiveModel {
         user_id: Set(user_id),
@@ -18,6 +20,9 @@ pub async fn insert_session<C: ConnectionTrait>(
         csrf: Set(csrf.into()),
         created_at: Set(Utc::now()),
         expires_at: Set(expires_at),
+        ip: Set(browser.ip.map(|ip| ip.to_canonical().to_string())),
+        agent: Set(browser.agent.clone()),
+        seen_at: Set(None),
         ..Default::default()
     }
     .insert(db)
@@ -31,6 +36,29 @@ pub async fn session<C: ConnectionTrait>(db: &C, hash: &str) -> Result<Option<se
 
 pub async fn delete_session<C: ConnectionTrait>(db: &C, hash: &str) -> Result<(), DbErr> {
     session::Entity::delete_many().filter(session::Column::Hash.eq(hash)).exec(db).await.map(|_| ())
+}
+
+/// The user's sessions that haven't ended, newest first.
+pub async fn sessions<C: ConnectionTrait>(db: &C, user_id: i64) -> Result<Vec<session::Model>, DbErr> {
+    let theirs = session::Entity::find().filter(session::Column::UserId.eq(user_id));
+    theirs.filter(session::Column::ExpiresAt.gt(Utc::now())).order_by_desc(session::Column::Id).all(db).await
+}
+
+pub async fn seen<C: ConnectionTrait>(db: &C, id: i64, at: DateTime<Utc>) -> Result<(), DbErr> {
+    let one = session::Entity::update_many().filter(session::Column::Id.eq(id));
+    one.col_expr(session::Column::SeenAt, at.into()).exec(db).await.map(|_| ())
+}
+
+/// Ends one of the user's sessions; false if they have none with that id.
+pub async fn delete_session_of<C: ConnectionTrait>(db: &C, user_id: i64, id: i64) -> Result<bool, DbErr> {
+    let theirs = session::Entity::delete_many().filter(session::Column::UserId.eq(user_id));
+    Ok(theirs.filter(session::Column::Id.eq(id)).exec(db).await?.rows_affected > 0)
+}
+
+/// Ends the user's sessions but `keep`; returns how many.
+pub async fn delete_other_sessions<C: ConnectionTrait>(db: &C, user_id: i64, keep: Option<i64>) -> Result<u64, DbErr> {
+    let theirs = session::Entity::delete_many().filter(session::Column::UserId.eq(user_id));
+    Ok(theirs.filter(session::Column::Id.ne(keep.unwrap_or(0))).exec(db).await?.rows_affected)
 }
 
 pub async fn insert_invite<C: ConnectionTrait>(

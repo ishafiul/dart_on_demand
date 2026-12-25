@@ -109,6 +109,7 @@ export * from './role.zod';
 export * from './rollbackBody.zod';
 export * from './rollbackRequest.zod';
 export * from './rollbackResult.zod';
+export * from './sessionDto.zod';
 export * from './setDefaultQuotaBody.zod';
 export * from './setMainDomain.zod';
 export * from './setMainDomainBody.zod';

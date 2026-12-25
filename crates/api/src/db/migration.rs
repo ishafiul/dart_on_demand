@@ -7,7 +7,7 @@ pub struct Migrator;
 #[async_trait::async_trait]
 impl MigratorTrait for Migrator {
     fn migrations() -> Vec<Box<dyn MigrationTrait>> {
-        vec![Box::new(M0001Accounts), Box::new(M0002Secrets), Box::new(M0003BrowserLogin), Box::new(M0004AppMinutes), Box::new(M0005RequestLogs), Box::new(M0006AppUsage), Box::new(M0007AssetBundles), Box::new(M0008LibBundles), Box::new(M0009NodePause), Box::new(M0010NodeMain), Box::new(M0011Settings), Box::new(M0012AppLabels), Box::new(M0013FirstTokens), Box::new(M0014Makers), Box::new(M0015ReportOnce), Box::new(M0016AppOutput), Box::new(M0017UnusedFiles), Box::new(M0018AppDomains), Box::new(M0019TeamQuotas), Box::new(M0020TokenReach)]
+        vec![Box::new(M0001Accounts), Box::new(M0002Secrets), Box::new(M0003BrowserLogin), Box::new(M0004AppMinutes), Box::new(M0005RequestLogs), Box::new(M0006AppUsage), Box::new(M0007AssetBundles), Box::new(M0008LibBundles), Box::new(M0009NodePause), Box::new(M0010NodeMain), Box::new(M0011Settings), Box::new(M0012AppLabels), Box::new(M0013FirstTokens), Box::new(M0014Makers), Box::new(M0015ReportOnce), Box::new(M0016AppOutput), Box::new(M0017UnusedFiles), Box::new(M0018AppDomains), Box::new(M0019TeamQuotas), Box::new(M0020TokenReach), Box::new(M0021SessionDevices)]
     }
 }
 
@@ -788,5 +788,31 @@ impl MigrationTrait for M0020TokenReach {
     async fn down(&self, m: &SchemaManager) -> Result<(), DbErr> {
         m.alter_table(Table::alter().table("tokens").drop_column("app").to_owned()).await?;
         m.alter_table(Table::alter().table("tokens").drop_column("team_id").to_owned()).await
+    }
+}
+
+/// Where each session was signed in, and when it was last used.
+pub struct M0021SessionDevices;
+
+impl MigrationName for M0021SessionDevices {
+    fn name(&self) -> &str {
+        "m0021_session_devices"
+    }
+}
+
+#[async_trait::async_trait]
+impl MigrationTrait for M0021SessionDevices {
+    async fn up(&self, m: &SchemaManager) -> Result<(), DbErr> {
+        for col in [string_null("ip"), string_null("agent"), timestamp_with_time_zone_null("seen_at")] {
+            m.alter_table(Table::alter().table("sessions").add_column(col).to_owned()).await?;
+        }
+        Ok(())
+    }
+
+    async fn down(&self, m: &SchemaManager) -> Result<(), DbErr> {
+        for col in ["seen_at", "agent", "ip"] {
+            m.alter_table(Table::alter().table("sessions").drop_column(col).to_owned()).await?;
+        }
+        Ok(())
     }
 }

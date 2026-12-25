@@ -4,17 +4,20 @@ use chrono::{Duration, Utc};
 use sea_orm::{DatabaseConnection, Set, TransactionTrait};
 use sha2::{Digest, Sha256};
 
-use super::model::{Authorize, TokenRequest, TokenResponse};
+use super::model::{Authorize, SessionDto, TokenRequest, TokenResponse};
 use super::pages::urlencode;
 use super::repo;
+use super::session::{describe, Browser};
 use crate::audit::{self, Event};
 use crate::auth::scope::{Scope, Scopes};
-use crate::auth::{password, token};
+use crate::auth::{password, token, AuthUser};
 use crate::entity::{oauth_code, session, user};
 use crate::error::{ApiError, ApiResult};
 use crate::{tokens, users};
 
 const SESSION_FOR: Duration = Duration::hours(12);
+/// How exactly a session keeps when it was last used.
+const SEEN_EVERY: Duration = Duration::minutes(5);
 const INVITE_FOR: Duration = Duration::days(7);
 const CODE_FOR: Duration = Duration::minutes(5);
 
@@ -70,6 +73,14 @@ fn device_name(d: &str) -> String {
     }
 }
 
+/// Sessions are the account's own: a narrower token has no business there.
+fn require_own(me: &AuthUser) -> ApiResult<()> {
+    if me.is_full() {
+        return Ok(());
+    }
+    Err(ApiError::Forbidden("your sessions need the console, or a token with every scope that doesn't expire".into()))
+}
+
 impl LoginService {
     pub fn new(db: DatabaseConnection, site: crate::site::Site) -> LoginService {
         LoginService { db, throttle: Default::default(), site }
@@ -116,10 +127,10 @@ impl LoginService {
     }
 
     /// A new browser session: (cookie value, CSRF token).
-    pub async fn new_session(&self, user_id: i64) -> ApiResult<(String, String)> {
+    pub async fn new_session(&self, user_id: i64, browser: &Browser) -> ApiResult<(String, String)> {
         let raw = random_hex(32);
         let csrf = random_hex(16);
-        repo::insert_session(&self.db, user_id, &token::hash(&raw), &csrf, Utc::now() + SESSION_FOR).await?;
+        repo::insert_session(&self.db, user_id, &token::hash(&raw), &csrf, Utc::now() + SESSION_FOR, browser).await?;
         Ok((raw, csrf))
     }
 
@@ -129,11 +140,51 @@ impl LoginService {
             repo::delete_session(&self.db, &s.hash).await?;
             return Ok(None);
         }
+        let now = Utc::now();
+        if now - s.seen_at.unwrap_or(s.created_at) >= SEEN_EVERY {
+            repo::seen(&self.db, s.id, now).await?;
+        }
         Ok(users::repo::by_id(&self.db, s.user_id).await?.map(|u| (s, u)))
     }
 
     pub async fn end_session(&self, raw: &str) -> ApiResult<()> {
         Ok(repo::delete_session(&self.db, &token::hash(raw)).await?)
+    }
+
+    /// Your browsers signed in to the console, newest first. `current`: the
+    /// session asking.
+    pub async fn sessions(&self, me: &AuthUser, current: Option<i64>) -> ApiResult<Vec<SessionDto>> {
+        require_own(me)?;
+        let all = repo::sessions(&self.db, me.id()).await?;
+        Ok(all
+            .into_iter()
+            .map(|s| SessionDto {
+                id: s.id,
+                device: s.agent.as_deref().and_then(describe),
+                ip: s.ip,
+                created_at: s.created_at,
+                seen_at: s.seen_at.unwrap_or(s.created_at),
+                expires_at: s.expires_at,
+                current: current == Some(s.id),
+            })
+            .collect())
+    }
+
+    /// Ends one of your sessions.
+    pub async fn end_own_session(&self, me: &AuthUser, id: i64) -> ApiResult<()> {
+        require_own(me)?;
+        if repo::delete_session_of(&self.db, me.id(), id).await? {
+            Ok(())
+        } else {
+            Err(ApiError::NotFound("no such session: it may have ended already".into()))
+        }
+    }
+
+    /// Ends all your sessions but `current`.
+    pub async fn end_other_sessions(&self, me: &AuthUser, current: Option<i64>) -> ApiResult<()> {
+        require_own(me)?;
+        repo::delete_other_sessions(&self.db, me.id(), current).await?;
+        Ok(())
     }
 
     /// A link to set a password, good for a week. `by`: the admin who gets

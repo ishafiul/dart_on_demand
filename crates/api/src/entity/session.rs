@@ -15,6 +15,12 @@ pub struct Model {
     pub csrf: String,
     pub created_at: DateTimeUtc,
     pub expires_at: DateTimeUtc,
+    /// The address it was signed in from, when known.
+    pub ip: Option<String>,
+    /// The browser's `User-Agent`, cut short.
+    pub agent: Option<String>,
+    /// Used lately, to within a few minutes; None: not since signing in.
+    pub seen_at: Option<DateTimeUtc>,
 }
 
 impl ActiveModelBehavior for ActiveModel {}

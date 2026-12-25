@@ -8,12 +8,12 @@ use utoipa_axum::router::OpenApiRouter;
 use utoipa_axum::routes;
 
 use super::model::{
-    AcceptInvite, Authorize, Consent, CsrfForm, InviteInfo, LoginForm, SetupForm, SignIn, TokenRequest, TokenResponse,
+    AcceptInvite, Authorize, Consent, CsrfForm, InviteInfo, LoginForm, SessionDto, SetupForm, SignIn, TokenRequest, TokenResponse,
 };
 use super::pages::{self, urlencode};
 use super::service::LoginService;
-use super::throttle::ClientIp;
-use super::session::{self, MaybeSession};
+use super::session::{self, Browser, MaybeSession};
+use crate::auth::AuthUser;
 use crate::error::{ApiError, ApiResult, ErrorBody};
 use crate::state::AppState;
 
@@ -41,16 +41,20 @@ pub fn oauth_router() -> OpenApiRouter<AppState> {
 
 /// The console's sign-in, sign-out and invite endpoints (under `/v1`).
 pub fn console_router() -> OpenApiRouter<AppState> {
-    OpenApiRouter::new().routes(routes!(sign_in, sign_out)).routes(routes!(get_invite, accept_invite))
+    OpenApiRouter::new()
+        .routes(routes!(sign_in, sign_out))
+        .routes(routes!(get_invite, accept_invite))
+        .routes(routes!(list_sessions, end_other_sessions))
+        .routes(routes!(end_session))
 }
 
 /// Sign in to the console: sets the session cookie (12 hours).
 #[utoipa::path(post, path = "/session", tag = "session", request_body = SignIn,
     responses((status = 204, description = "Signed in"), (status = 401, description = "Wrong email or password", body = ErrorBody),
         (status = 429, description = "Too many failed sign-ins for this account or address; see Retry-After", body = ErrorBody)))]
-async fn sign_in(State(st): State<AppState>, ClientIp(ip): ClientIp, Json(req): Json<SignIn>) -> ApiResult<Response> {
-    let u = st.login.password_login(&req.email, &req.password, ip).await?;
-    let (raw, _) = st.login.new_session(u.id).await?;
+async fn sign_in(State(st): State<AppState>, b: Browser, Json(req): Json<SignIn>) -> ApiResult<Response> {
+    let u = st.login.password_login(&req.email, &req.password, b.ip).await?;
+    let (raw, _) = st.login.new_session(u.id, &b).await?;
     Ok(with_cookie(StatusCode::NO_CONTENT.into_response(), session::set(&raw, st.login.secure_cookies())))
 }
 
@@ -67,6 +71,30 @@ async fn sign_out(State(st): State<AppState>, s: MaybeSession, headers: axum::ht
     Ok(with_cookie(StatusCode::NO_CONTENT.into_response(), session::clear(st.login.secure_cookies())))
 }
 
+/// Your browsers signed in to the console, newest first.
+#[utoipa::path(get, path = "/me/sessions", tag = "session", security(("token" = [])),
+    responses((status = 200, description = "OK", body = Vec<SessionDto>), (status = 403, description = "The token is narrower than signing in", body = ErrorBody)))]
+async fn list_sessions(me: AuthUser, s: MaybeSession, State(st): State<AppState>) -> ApiResult<Json<Vec<SessionDto>>> {
+    Ok(Json(st.login.sessions(&me, s.id()).await?))
+}
+
+/// Sign out every other browser. API tokens stay.
+#[utoipa::path(delete, path = "/me/sessions", tag = "session", security(("token" = [])),
+    responses((status = 204, description = "Signed out"), (status = 403, description = "The token is narrower than signing in", body = ErrorBody)))]
+async fn end_other_sessions(me: AuthUser, s: MaybeSession, State(st): State<AppState>) -> ApiResult<StatusCode> {
+    st.login.end_other_sessions(&me, s.id()).await?;
+    Ok(StatusCode::NO_CONTENT)
+}
+
+/// Sign out one of your browsers.
+#[utoipa::path(delete, path = "/me/sessions/{id}", tag = "session", security(("token" = [])), params(("id" = i64, Path)),
+    responses((status = 204, description = "Signed out"), (status = 403, description = "The token is narrower than signing in", body = ErrorBody),
+        (status = 404, description = "No such session", body = ErrorBody)))]
+async fn end_session(me: AuthUser, State(st): State<AppState>, Path(id): Path<i64>) -> ApiResult<StatusCode> {
+    st.login.end_own_session(&me, id).await?;
+    Ok(StatusCode::NO_CONTENT)
+}
+
 /// The account an invite link is for, while it's unused and unexpired.
 #[utoipa::path(get, path = "/invites/{code}", tag = "session", params(("code" = String, Path)),
     responses((status = 200, description = "OK", body = InviteInfo), (status = 404, description = "Invalid, used or expired", body = ErrorBody)))]
@@ -80,9 +108,9 @@ async fn get_invite(State(st): State<AppState>, Path(code): Path<String>) -> Api
 #[utoipa::path(post, path = "/invites/{code}", tag = "session", params(("code" = String, Path)), request_body = AcceptInvite,
     responses((status = 204, description = "Password set, signed in"), (status = 400, description = "The password is too weak", body = ErrorBody),
         (status = 404, description = "Invalid, used or expired", body = ErrorBody)))]
-async fn accept_invite(State(st): State<AppState>, Path(code): Path<String>, Json(req): Json<AcceptInvite>) -> ApiResult<Response> {
+async fn accept_invite(State(st): State<AppState>, b: Browser, Path(code): Path<String>, Json(req): Json<AcceptInvite>) -> ApiResult<Response> {
     let u = st.login.accept_invite(&code, &req.password).await?;
-    let (raw, _) = st.login.new_session(u.id).await?;
+    let (raw, _) = st.login.new_session(u.id, &b).await?;
     Ok(with_cookie(StatusCode::NO_CONTENT.into_response(), session::set(&raw, st.login.secure_cookies())))
 }
 
@@ -136,9 +164,9 @@ async fn login_page(State(st): State<AppState>, s: MaybeSession, Query(q): Query
     pages::login(None, "", &q.next)
 }
 
-async fn login(State(st): State<AppState>, ClientIp(ip): ClientIp, Form(f): Form<LoginForm>) -> Response {
-    match st.login.password_login(&f.email, &f.password, ip).await {
-        Ok(u) => match st.login.new_session(u.id).await {
+async fn login(State(st): State<AppState>, b: Browser, Form(f): Form<LoginForm>) -> Response {
+    match st.login.password_login(&f.email, &f.password, b.ip).await {
+        Ok(u) => match st.login.new_session(u.id, &b).await {
             Ok((raw, _)) => with_cookie(Redirect::to(safe_next(&f.next)).into_response(), session::set(&raw, st.login.secure_cookies())),
             Err(e) => internal(e),
         },
@@ -174,7 +202,7 @@ async fn setup_page(State(st): State<AppState>, Query(q): Query<Code>) -> Respon
     }
 }
 
-async fn setup(State(st): State<AppState>, Form(f): Form<SetupForm>) -> Response {
+async fn setup(State(st): State<AppState>, b: Browser, Form(f): Form<SetupForm>) -> Response {
     let (email, tokens) = match st.login.invite_user(&f.code).await {
         Ok(u) => (u.email, st.login.token_count(u.id).await.unwrap_or(0)),
         Err(ApiError::NotFound(m)) => return pages::message(StatusCode::NOT_FOUND, "Link not valid", &m),
@@ -184,7 +212,7 @@ async fn setup(State(st): State<AppState>, Form(f): Form<SetupForm>) -> Response
         return pages::setup(Some("The two passwords differ."), &f.code, &email, tokens);
     }
     match st.login.accept_invite(&f.code, &f.password).await {
-        Ok(u) => match st.login.new_session(u.id).await {
+        Ok(u) => match st.login.new_session(u.id, &b).await {
             Ok((raw, _)) => with_cookie(Redirect::to("/?ok=password").into_response(), session::set(&raw, st.login.secure_cookies())),
             Err(e) => internal(e),
         },

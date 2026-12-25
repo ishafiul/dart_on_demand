@@ -1,11 +1,19 @@
 import { useState } from "react"
+import { useQueryClient } from "@tanstack/react-query"
 import { createFileRoute } from "@tanstack/react-router"
+import {
+  getListSessionsQueryKey,
+  useEndOtherSessions,
+  useEndSession,
+  useListSessions,
+} from "@workspace/api/endpoints/session"
 import { useChangePassword, useMe } from "@workspace/api/endpoints/users"
 import { Alert, AlertDescription } from "@workspace/ui/components/alert"
 import { Badge } from "@workspace/ui/components/badge"
 import { Button } from "@workspace/ui/components/button"
 import {
   Card,
+  CardAction,
   CardContent,
   CardDescription,
   CardHeader,
@@ -20,9 +28,19 @@ import {
 } from "@workspace/ui/components/field"
 import { Input } from "@workspace/ui/components/input"
 import { Skeleton } from "@workspace/ui/components/skeleton"
+import {
+  Table,
+  TableBody,
+  TableCell,
+  TableHead,
+  TableHeader,
+  TableRow,
+} from "@workspace/ui/components/table"
 import { CircleAlert, CircleCheck } from "lucide-react"
 
+import { ApiErrorAlert } from "@/components/api-error"
 import { PageHeader } from "@/components/page-header"
+import { ago } from "@/lib/format"
 
 const MIN_PASSWORD = 10
 
@@ -56,8 +74,102 @@ function Account() {
           </p>
         </CardContent>
       </Card>
+      <Sessions />
       <ChangePassword email={me.data?.email ?? ""} />
     </div>
+  )
+}
+
+function Sessions() {
+  const sessions = useListSessions()
+  const queryClient = useQueryClient()
+  // Also after an error: it may have ended already.
+  const onSettled = () =>
+    void queryClient.invalidateQueries({ queryKey: getListSessionsQueryKey() })
+  const end = useEndSession({ mutation: { onSettled } })
+  const endOthers = useEndOtherSessions({ mutation: { onSettled } })
+  const error = end.error ?? endOthers.error
+
+  return (
+    <Card>
+      <CardHeader>
+        <CardTitle>Where you&apos;re signed in</CardTitle>
+        <CardDescription>
+          Browsers signed in to the console, for 12 hours each. Machines that
+          use <code className="font-mono">dod login</code> are under Tokens.
+        </CardDescription>
+        {sessions.data?.some((s) => !s.current) && (
+          <CardAction>
+            <Button
+              variant="outline"
+              disabled={endOthers.isPending}
+              onClick={() => endOthers.mutate()}
+            >
+              Sign out the others
+            </Button>
+          </CardAction>
+        )}
+      </CardHeader>
+      <CardContent>
+        <div className="flex flex-col gap-4">
+          {error && <ApiErrorAlert error={error} />}
+          {sessions.isPending ? (
+            <Skeleton className="h-24 w-full" />
+          ) : sessions.isError ? (
+            <ApiErrorAlert error={sessions.error} />
+          ) : (
+            <Table>
+              <TableHeader>
+                <TableRow>
+                  <TableHead>Browser</TableHead>
+                  <TableHead>Address</TableHead>
+                  <TableHead>Signed in</TableHead>
+                  <TableHead>Last used</TableHead>
+                  <TableHead />
+                </TableRow>
+              </TableHeader>
+              <TableBody>
+                {sessions.data.map((s) => {
+                  const device = s.device ?? "Unknown browser"
+                  return (
+                    <TableRow key={s.id}>
+                      <TableCell>
+                        <span className="font-medium">{device}</span>{" "}
+                        {s.current && <Badge variant="outline">This one</Badge>}
+                      </TableCell>
+                      <TableCell>
+                        <span className="text-muted-foreground">{s.ip ?? "Unknown"}</span>
+                      </TableCell>
+                      <TableCell>
+                        <span className="text-muted-foreground">{ago(s.created_at)}</span>
+                      </TableCell>
+                      <TableCell>
+                        <span className="text-muted-foreground">
+                          {s.current ? "Now" : ago(s.seen_at)}
+                        </span>
+                      </TableCell>
+                      <TableCell className="text-right">
+                        {!s.current && (
+                          <Button
+                            variant="ghost"
+                            size="sm"
+                            aria-label={`Sign out ${device}`}
+                            disabled={end.isPending}
+                            onClick={() => end.mutate({ id: s.id })}
+                          >
+                            Sign out
+                          </Button>
+                        )}
+                      </TableCell>
+                    </TableRow>
+                  )
+                })}
+              </TableBody>
+            </Table>
+          )}
+        </div>
+      </CardContent>
+    </Card>
   )
 }
 

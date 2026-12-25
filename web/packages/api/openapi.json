@@ -2220,6 +2220,122 @@
         ]
       }
     },
+    "/v1/me/sessions": {
+      "get": {
+        "tags": [
+          "session"
+        ],
+        "summary": "Your browsers signed in to the console, newest first.",
+        "operationId": "list_sessions",
+        "responses": {
+          "200": {
+            "description": "OK",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "array",
+                  "items": {
+                    "$ref": "#/components/schemas/SessionDto"
+                  }
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "The token is narrower than signing in",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "token": []
+          }
+        ]
+      },
+      "delete": {
+        "tags": [
+          "session"
+        ],
+        "summary": "Sign out every other browser. API tokens stay.",
+        "operationId": "end_other_sessions",
+        "responses": {
+          "204": {
+            "description": "Signed out"
+          },
+          "403": {
+            "description": "The token is narrower than signing in",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "token": []
+          }
+        ]
+      }
+    },
+    "/v1/me/sessions/{id}": {
+      "delete": {
+        "tags": [
+          "session"
+        ],
+        "summary": "Sign out one of your browsers.",
+        "operationId": "end_session",
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "integer",
+              "format": "int64"
+            }
+          }
+        ],
+        "responses": {
+          "204": {
+            "description": "Signed out"
+          },
+          "403": {
+            "description": "The token is narrower than signing in",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "No such session",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "token": []
+          }
+        ]
+      }
+    },
     "/v1/node/apps/{name}/env": {
       "get": {
         "tags": [
@@ -7529,6 +7645,54 @@
           },
           "version": {
             "type": "string"
+          }
+        }
+      },
+      "SessionDto": {
+        "type": "object",
+        "description": "A browser signed in to the console.",
+        "required": [
+          "id",
+          "created_at",
+          "seen_at",
+          "expires_at",
+          "current"
+        ],
+        "properties": {
+          "created_at": {
+            "type": "string",
+            "format": "date-time"
+          },
+          "current": {
+            "type": "boolean",
+            "description": "The one this request comes from."
+          },
+          "device": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "`Firefox on macOS`, as the browser says; none when it doesn't."
+          },
+          "expires_at": {
+            "type": "string",
+            "format": "date-time"
+          },
+          "id": {
+            "type": "integer",
+            "format": "int64"
+          },
+          "ip": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "The address it was signed in from, when known."
+          },
+          "seen_at": {
+            "type": "string",
+            "format": "date-time",
+            "description": "When it was last used, to within a few minutes."
           }
         }
       },

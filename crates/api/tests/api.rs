@@ -1932,7 +1932,7 @@ async fn pages_are_kept_from_other_sites() {
     // Over HTTPS the cookie is one no other host can set.
     state.site.set_public_url("https://deploy.test");
     let me = state.tokens.authenticate(&state.tokens.issue(1, "t").await.unwrap()).await.unwrap();
-    let (raw, _) = state.login.new_session(me.id()).await.unwrap();
+    let (raw, _) = state.login.new_session(me.id(), &Default::default()).await.unwrap();
     let get = |cookie: String| {
         let api = &api;
         async move { api.web(Method::GET, "/v1/me", Some(&cookie), None).await.0 }
@@ -2135,6 +2135,60 @@ async fn a_new_password_ends_what_the_old_one_opened() {
     assert_eq!((me(here).await, me(fresh.unwrap()).await), (StatusCode::UNAUTHORIZED, StatusCode::OK));
     assert_eq!(api.get("/v1/me", &ci).await.0, StatusCode::UNAUTHORIZED);
     assert_eq!(accept(&api, &other, old).await.0, StatusCode::NOT_FOUND);
+}
+
+#[tokio::test]
+async fn you_see_your_open_sessions_and_end_them() {
+    let (api, admin) = setup(1 << 20).await;
+    let (_, created) = api.send(Method::POST, "/v1/users", &admin, json!({ "email": "bob@example.com" })).await;
+    let pw = "correct horse battery";
+    let here = accept(&api, &created, pw).await.1.unwrap();
+    let sign_in = |agent: &'static str| {
+        let api = &api;
+        async move {
+            let req = Request::builder().method(Method::POST).uri("/v1/session").header("content-type", "application/json").header("user-agent", agent);
+            let body = json!({ "email": "bob@example.com", "password": pw }).to_string();
+            let resp = api.router.clone().oneshot(req.body(Body::from(body)).unwrap()).await.unwrap();
+            header(resp.headers(), "set-cookie").split(';').next().unwrap().to_string()
+        }
+    };
+    let phone = sign_in("Mozilla/5.0 (iPhone; CPU iPhone OS 18_0 like Mac OS X) Version/18.0 Safari/604.1").await;
+    let laptop = sign_in("Mozilla/5.0 (X11; Linux x86_64; rv:140.0) Gecko/20100101 Firefox/140.0").await;
+    let list = |cookie: String| {
+        let api = &api;
+        async move { console(api, Method::GET, "/v1/me/sessions", Some(&cookie), false, None).await }
+    };
+    let (s, _, v) = list(here.clone()).await;
+    assert_eq!(s, StatusCode::OK, "{v}");
+    let seen: Vec<_> = v.as_array().unwrap().iter().map(|s| (s["device"].clone(), s["current"].clone())).collect();
+    assert_eq!(seen, [(json!("Firefox on Linux"), json!(false)), (json!("Safari on iPhone"), json!(false)), (Value::Null, json!(true))]);
+    assert!(!v.to_string().contains("csrf") && !v.to_string().contains("hash"));
+
+    // One of them; nobody else's.
+    let id = |i: usize| v[i]["id"].as_i64().unwrap();
+    let end = |path: String, cookie: String| {
+        let api = &api;
+        async move { console(api, Method::DELETE, &path, Some(&cookie), true, None).await.0 }
+    };
+    assert_eq!(api.send(Method::DELETE, &format!("/v1/me/sessions/{}", id(1)), &admin, json!({})).await.0, StatusCode::NOT_FOUND);
+    assert_eq!(end(format!("/v1/me/sessions/{}", id(1)), here.clone()).await, StatusCode::NO_CONTENT);
+    assert_eq!(end(format!("/v1/me/sessions/{}", id(1)), here.clone()).await, StatusCode::NOT_FOUND);
+    assert_eq!(list(phone).await.0, StatusCode::UNAUTHORIZED);
+    assert_eq!(list(laptop.clone()).await.0, StatusCode::OK);
+
+    // All the others; tokens stay, and a narrow one can't do any of this.
+    let ci = api.tokens.issue(created["user"]["id"].as_i64().unwrap(), "ci").await.unwrap();
+    let (_, narrow) = api.send(Method::POST, "/v1/tokens", &ci, json!({ "name": "n", "scopes": "apps:read" })).await;
+    let narrow = narrow["token"].as_str().unwrap();
+    assert_eq!(api.get("/v1/me/sessions", narrow).await.0, StatusCode::FORBIDDEN);
+    assert_eq!(api.send(Method::DELETE, "/v1/me/sessions", narrow, json!({})).await.0, StatusCode::FORBIDDEN);
+    assert_eq!(end("/v1/me/sessions".into(), here.clone()).await, StatusCode::NO_CONTENT);
+    assert_eq!(list(laptop).await.0, StatusCode::UNAUTHORIZED);
+    assert_eq!(list(here).await.2.as_array().unwrap().len(), 1);
+    assert_eq!(api.get("/v1/me", &ci).await.0, StatusCode::OK);
+    // A token that may do all you can ends every session.
+    assert_eq!(api.send(Method::DELETE, "/v1/me/sessions", &ci, json!({})).await.0, StatusCode::NO_CONTENT);
+    assert_eq!(api.get("/v1/me/sessions", &ci).await.1, json!([]));
 }
 
 #[tokio::test]
