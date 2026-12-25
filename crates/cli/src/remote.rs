@@ -284,6 +284,55 @@ pub struct KvKey {
     pub expires_at: Option<u64>,
 }
 
+#[derive(Deserialize)]
+pub struct Queues {
+    pub queues: Vec<Queue>,
+}
+
+#[derive(Deserialize)]
+pub struct Queue {
+    pub id: String,
+    pub name: Option<String>,
+    pub declared: bool,
+    pub paused: bool,
+    pub due: u64,
+    pub later: u64,
+    pub dead_letters: u64,
+    pub sent: u64,
+}
+
+#[derive(Deserialize)]
+pub struct QueueMessages {
+    pub messages: Vec<QueueMessage>,
+    pub cursor: Option<String>,
+}
+
+#[derive(Deserialize)]
+pub struct QueueMessage {
+    pub id: String,
+    pub due_at: u64,
+    pub tries: u32,
+    pub body: String,
+    pub truncated: bool,
+    pub from: Option<QueueOrigin>,
+}
+
+#[derive(Deserialize)]
+pub struct QueueOrigin {
+    pub queue: String,
+    pub error: String,
+}
+
+#[derive(Deserialize)]
+pub struct SentMessage {
+    pub id: String,
+}
+
+#[derive(Deserialize)]
+pub struct MessagesChanged {
+    pub changed: u64,
+}
+
 /// A key with its value: also a line of `dod kv export`.
 #[derive(Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
@@ -514,6 +563,27 @@ impl Client {
 
     pub fn kv_delete(&self, app: &str, store: &str, key: &str) -> Result<(), String> {
         self.delete(&format!("/apps/{}/kv/{}/value?key={}", seg(app), seg(store), seg(key)))
+    }
+
+    pub fn queues(&self, app: &str) -> Result<Queues, String> {
+        self.get(&format!("/apps/{}/queues", seg(app)))
+    }
+
+    pub fn queue_messages(&self, app: &str, id: &str, cursor: Option<&str>, limit: usize) -> Result<QueueMessages, String> {
+        self.get(&format!("/apps/{}/queues/{}/messages?{}", seg(app), seg(id), page(None, cursor, limit as u32)))
+    }
+
+    pub fn send_message(&self, app: &str, id: &str, body: &str, delay: f64) -> Result<SentMessage, String> {
+        self.send("POST", &format!("/apps/{}/queues/{}/messages", seg(app), seg(id)), json!({ "body": body, "delay": delay }))
+    }
+
+    /// `how`: `retry` or `delete`.
+    pub fn change_messages(&self, app: &str, id: &str, how: &str, ids: &[String], all: bool) -> Result<MessagesChanged, String> {
+        self.send("POST", &format!("/apps/{}/queues/{}/{how}", seg(app), seg(id)), json!({ "ids": ids, "all": all }))
+    }
+
+    pub fn pause_queue(&self, app: &str, id: &str, paused: bool) -> Result<(), String> {
+        self.send("PATCH", &format!("/apps/{}/queues/{}", seg(app), seg(id)), json!({ "paused": paused }))
     }
 
     /// Uploads the build unless the team has it. Returns true if it uploaded.

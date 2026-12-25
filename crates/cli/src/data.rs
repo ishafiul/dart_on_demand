@@ -1,4 +1,4 @@
-//! `dod kv`: an app's stored data, read and changed from outside it.
+//! `dod kv` and `dod queue`: an app's data, read and changed from outside it.
 
 use std::io::{BufRead, Read, Write};
 use std::path::{Path, PathBuf};
@@ -7,7 +7,7 @@ use base64::engine::general_purpose::STANDARD;
 use base64::Engine;
 
 use crate::remote::{Client, KvEntry};
-use crate::{app_name, browser, mb, KvCmd};
+use crate::{app_name, browser, mb, KvCmd, MessagesArg, QueueCmd};
 
 /// Sent together by an import: both well under what the service takes.
 const CHUNK_KEYS: usize = 500;
@@ -173,6 +173,98 @@ fn import(c: &Client, app: &str, store: &str, file: PathBuf) -> Result<(), Strin
     send(&mut chunk, last)?;
     let left_out = if expired > 0 { format!(" ({expired} had expired, left out)") } else { String::new() };
     println!("{app}: {written} keys written to {store}{left_out}");
+    Ok(())
+}
+
+fn messages(n: u64) -> String {
+    format!("{n} message{}", if n == 1 { "" } else { "s" })
+}
+
+pub fn queue(c: &Client, cmd: QueueCmd) -> Result<(), String> {
+    // A queue's id is made from its name.
+    let id = |name: &str| store::queue::cell_id(name);
+    let named = |queue: &str, e: String| allowed(e).replace(&id(queue), queue);
+    match cmd {
+        QueueCmd::List { app } => {
+            let app = app_name(app)?;
+            let o = c.queues(&app)?;
+            if o.queues.is_empty() {
+                println!("{app} has no queues: declare one in its settings as [[queue]]");
+            }
+            for q in &o.queues {
+                let mut notes = Vec::new();
+                if q.dead_letters > 0 {
+                    notes.push(format!("{} dead letter{}", q.dead_letters, if q.dead_letters == 1 { "" } else { "s" }));
+                }
+                if q.paused {
+                    notes.push("paused".into());
+                }
+                if !q.declared {
+                    notes.push("not in its settings any more".into());
+                }
+                let name = q.name.as_deref().unwrap_or(&q.id);
+                let line = format!("{name:<24} {:>6} due {:>6} later {:>7} sent this month  {}", q.due, q.later, q.sent, notes.join(", "));
+                println!("{}", line.trim_end());
+            }
+        }
+        QueueCmd::Messages { queue, lines, app } => {
+            let app = app_name(app)?;
+            let mut out = std::io::stdout().lock();
+            let (mut left, mut cursor) = (lines, None);
+            while left > 0 {
+                let page = c.queue_messages(&app, &id(&queue), cursor.as_deref(), left.min(100)).map_err(|e| named(&queue, e))?;
+                for m in &page.messages {
+                    let due = match chrono::DateTime::from_timestamp_millis(m.due_at as i64).unwrap_or_default() {
+                        at if at <= chrono::Utc::now() => "now".to_string(),
+                        at => at.with_timezone(&chrono::Local).format("%m-%d %H:%M:%S").to_string(),
+                    };
+                    let failed = if m.tries > 0 { format!("  failed {} times", m.tries) } else { String::new() };
+                    printed(writeln!(out, "{}  due {due}{failed}", m.id))?;
+                    if let Some(f) = &m.from {
+                        printed(writeln!(out, "    dead letter from {}: {}", shown(&f.queue), shown(&f.error)))?;
+                    }
+                    printed(writeln!(out, "    {}{}", shown(&m.body), if m.truncated { "…" } else { "" }))?;
+                }
+                left -= page.messages.len().min(left);
+                cursor = page.cursor;
+                if cursor.is_none() {
+                    break;
+                }
+            }
+            if left == lines {
+                println!("nothing waits in {queue}");
+            }
+        }
+        QueueCmd::Send { queue, message, delay, app } => {
+            let app = app_name(app)?;
+            let sent = c.send_message(&app, &id(&queue), &message, delay).map_err(|e| named(&queue, e))?;
+            println!("{app}: sent to {queue} as {}", sent.id);
+        }
+        QueueCmd::Retry(m) => change_messages(c, m, "retry", "will be tried again")?,
+        QueueCmd::Delete(m) => change_messages(c, m, "delete", "deleted")?,
+        QueueCmd::Pause { queue, app } => {
+            let app = app_name(app)?;
+            c.pause_queue(&app, &id(&queue), true).map_err(|e| named(&queue, e))?;
+            println!("{app}: {queue} is paused; messages wait until `dod queue resume {queue}`");
+        }
+        QueueCmd::Resume { queue, app } => {
+            let app = app_name(app)?;
+            c.pause_queue(&app, &id(&queue), false).map_err(|e| named(&queue, e))?;
+            println!("{app}: {queue} hands out its messages again");
+        }
+    }
+    Ok(())
+}
+
+fn change_messages(c: &Client, m: MessagesArg, how: &str, done: &str) -> Result<(), String> {
+    let app = app_name(m.app)?;
+    let id = store::queue::cell_id(&m.queue);
+    let r = c.change_messages(&app, &id, how, &m.ids, m.all).map_err(|e| allowed(e).replace(&id, &m.queue))?;
+    println!("{app}: {} of {} {done}", messages(r.changed), m.queue);
+    let left = (m.ids.len() as u64).saturating_sub(r.changed);
+    if left > 0 {
+        println!("{} left alone: handled since, or being handled right now", messages(left));
+    }
     Ok(())
 }
 
