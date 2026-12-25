@@ -3,8 +3,9 @@
 //! optionally `<name>.toml` (format: `store::settings::AppFile`).
 
 use std::path::PathBuf;
+use std::sync::Arc;
 
-use store::settings::parse_settings;
+use store::settings::{parse_settings, LogRules};
 
 use super::{AppSpec, Catalog, Limits};
 
@@ -31,6 +32,12 @@ impl Catalog for DirCatalog {
     fn all_settings(&self) -> std::collections::BTreeMap<String, String> {
         let text = |name: &str| std::fs::read_to_string(self.dir.join(format!("{name}.toml"))).unwrap_or_default();
         self.names().into_iter().map(|n| (n.clone(), text(&n))).collect()
+    }
+
+    fn log_rules(&self, name: &str) -> Arc<LogRules> {
+        // A small file, read again each time: this catalog is for development.
+        let text = std::fs::read_to_string(self.dir.join(format!("{name}.toml"))).unwrap_or_default();
+        Arc::new(store::settings::log_rules(&text))
     }
 
     fn exists(&self, name: &str) -> bool {

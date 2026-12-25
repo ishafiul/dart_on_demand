@@ -59,7 +59,7 @@ pub async fn handle(node: &Arc<Node>, ctx: &ConnCtx, mut req: Request<Incoming>,
         return Err(("-".into(), text(StatusCode::BAD_REQUEST, "invalid app name\n")));
     }
     let Some(app) = ctx.app(&node.apps, &name) else { return Err((name.clone(), not_found(node, &name))) };
-    rl.known = true;
+    rl.known(node.apps.catalog.log_rules(&name));
     rl.note = "websocket".into();
     if node.apps.catalog.site(&name).is_some_and(|s| s.only) {
         rl.note = "websocket to a static site".into();
