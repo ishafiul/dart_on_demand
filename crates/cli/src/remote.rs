@@ -48,6 +48,31 @@ pub struct Token {
     /// The token it was made with, and ends with.
     #[serde(default)]
     pub parent_id: Option<i64>,
+    #[serde(default)]
+    pub scopes: Vec<String>,
+    /// The only team, and the only app, it reaches.
+    #[serde(default)]
+    pub team: Option<String>,
+    #[serde(default)]
+    pub app: Option<String>,
+}
+
+/// What `dod token create` asks for.
+#[derive(clap::Args)]
+pub struct NewToken {
+    /// Stop working after this many days.
+    #[arg(long, value_name = "DAYS")]
+    pub expires: Option<u32>,
+    /// What it may do, like "apps:read apps:deploy"; may be given more than
+    /// once. Without it: all that the token you're signed in with may.
+    #[arg(long, value_name = "SCOPES")]
+    pub scope: Vec<String>,
+    /// Only for this team's apps.
+    #[arg(long, conflicts_with = "app")]
+    pub team: Option<String>,
+    /// Only for this app (its name or id).
+    #[arg(long)]
+    pub app: Option<String>,
 }
 
 #[derive(Deserialize)]
@@ -304,8 +329,20 @@ impl Client {
         self.get("/tokens")
     }
 
-    pub fn create_token(&self, name: &str, days: Option<u32>) -> Result<CreatedToken, String> {
-        self.send("POST", "/tokens", json!({ "name": name, "expires_in_days": days }))
+    pub fn create_token(&self, name: &str, t: &NewToken) -> Result<CreatedToken, String> {
+        let mut body = json!({ "name": name, "expires_in_days": t.expires });
+        // Only when asked: a deploy service from before them ignores these,
+        // and would make a wider token.
+        if !t.scope.is_empty() {
+            body["scopes"] = t.scope.join(" ").into();
+        }
+        if let Some(team) = &t.team {
+            body["team"] = team.as_str().into();
+        }
+        if let Some(app) = &t.app {
+            body["app"] = app.as_str().into();
+        }
+        self.send("POST", "/tokens", body)
     }
 
     /// Revokes the token this client uses (`dod logout`).
