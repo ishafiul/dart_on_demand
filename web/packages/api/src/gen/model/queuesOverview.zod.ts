@@ -43,6 +43,7 @@ export const QueuesOverview = zod.object({
   "name": zod.string().nullish().describe('None if no version of the app says what it was called.'),
   "next_due": zod.int().min(queuesOverviewQueuesItemNextDueMin).nullish().describe('When the first of the later ones is due, ms since the epoch.'),
   "node": zod.string().nullish().describe('The node serving it now; none while no node has it.'),
+  "paused": zod.boolean().describe('Paused from the console or with `dod`: messages come in and wait.'),
   "retrying": zod.int().min(queuesOverviewQueuesItemRetryingMin).describe('Those of both that failed before.'),
   "sent": zod.int().min(queuesOverviewQueuesItemSentMin).describe('Messages sent to it this month.')
 }).describe('A `[[queue]]`. Its messages are due, or put off (a delay, or the wait\nbefore a retry).')).describe('Those in the live version\'s settings, in their order, then others\nthat still have messages.'),

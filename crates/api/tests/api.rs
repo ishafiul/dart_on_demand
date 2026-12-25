@@ -1560,7 +1560,7 @@ async fn queues_usage_and_messages() {
     let (s, o) = api.get("/v1/apps/shop/queues", &bob).await;
     assert_eq!(s, StatusCode::OK, "{o}");
     assert_eq!((o["sent"].as_u64(), o["limit"].as_u64()), (Some(0), Some(30_000)));
-    let failed = json!({ "id": cell_id("failed"), "name": "failed", "declared": true, "due": 0, "later": 0, "retrying": 0, "dead_letters": 0,
+    let failed = json!({ "id": cell_id("failed"), "name": "failed", "declared": true, "paused": false, "due": 0, "later": 0, "retrying": 0, "dead_letters": 0,
                          "due_since": null, "next_due": null, "sent": 0, "dead_letter": null, "max_retries": 3, "node": null });
     assert_eq!(o["queues"][1], failed);
     let messages = |queue: &str, query: &str| format!("/v1/apps/shop/queues/{}/messages{query}", cell_id(queue));
@@ -1603,7 +1603,7 @@ async fn queues_usage_and_messages() {
     assert_eq!(o["queues"].as_array().unwrap().len(), 3, "{o}");
     assert_eq!(
         o["queues"][0],
-        json!({ "id": cell_id("emails"), "name": "emails", "declared": true, "due": 2, "later": 1, "retrying": 1, "dead_letters": 0,
+        json!({ "id": cell_id("emails"), "name": "emails", "declared": true, "paused": false, "due": 2, "later": 1, "retrying": 1, "dead_letters": 0,
                 "due_since": 2_000, "next_due": later, "sent": 7, "dead_letter": "failed", "max_retries": 5, "node": "node-1" })
     );
     assert_eq!((o["queues"][1]["dead_letters"].as_u64(), o["queues"][1]["sent"].as_u64()), (Some(1), Some(0)));
@@ -1637,6 +1637,79 @@ async fn queues_usage_and_messages() {
         assert_eq!(api.send(Method::POST, "/v1/node/report", &node, r).await.0, StatusCode::OK);
         assert_eq!(api.get("/v1/apps/shop/queues", &bob).await.1["limit"], limit);
     }
+}
+
+#[tokio::test]
+async fn queues_are_changed_by_a_node() {
+    use store::queue::cell_id;
+    let (api, admin) = setup(1 << 20).await;
+    let bob = api.user(&admin, "bob@example.com").await;
+    let eve = api.user(&admin, "eve@example.com").await;
+    let (v1, sha1) = snapshot("queue-edit");
+    api.upload("bob", &bob, &sha1, &v1).await;
+    let (_, d) = api.send(Method::POST, "/v1/apps/shop/deploys", &bob, json!({ "build": sha1, "settings": "[[queue]]\nname = \"emails\"\n" })).await;
+    let shop = app_id(&d);
+    let (_, n) = api.send(Method::POST, "/v1/nodes", &admin, json!({ "name": "node-1", "allow_http": true })).await;
+    let node = n["token"].as_str().unwrap().to_string();
+    let at = |rest: &str| format!("/v1/apps/{shop}/queues/{}{rest}", cell_id("emails"));
+    let works = |answers: Vec<Value>| {
+        let (api, node) = (&api, &node);
+        async move {
+            let mut tasks = Vec::new();
+            for body in answers {
+                let (_, job) = api.get("/v1/node/work?node=n1&wait=10", node).await;
+                let done = format!("/v1/node/work/{}", job["id"].as_str().unwrap());
+                api.send(Method::POST, &done, node, json!({ "status": 200, "body": body })).await;
+                tasks.push(job["task"].clone());
+            }
+            tasks
+        }
+    };
+    let (one_queue, sends, retry, delete) = (at(""), at("/messages"), at("/retry"), at("/delete"));
+    api.get("/v1/node/work?node=n1&wait=0", &node).await;
+
+    // Refused before a node hears of it.
+    for (path, body, status) in [
+        (at("/messages"), json!({ "body": "hello" }), StatusCode::BAD_REQUEST),
+        (at("/retry"), json!({}), StatusCode::BAD_REQUEST),
+        (at("/delete"), json!({ "all": true, "ids": ["a"] }), StatusCode::BAD_REQUEST),
+        (at("/delete").replace(&cell_id("emails"), &cell_id("nope")), json!({ "all": true }), StatusCode::NOT_FOUND),
+    ] {
+        assert_eq!(api.send(Method::POST, &path, &bob, body).await.0, status, "{path}");
+    }
+    assert_eq!(api.send(Method::POST, &at("/delete"), &eve, json!({ "all": true })).await.0, StatusCode::NOT_FOUND);
+    let (reads, _) = token(&api, &bob, json!({ "name": "reads", "scopes": "apps:read data:read apps:deploy" })).await;
+    assert_eq!(api.send(Method::PATCH, &at(""), &reads, json!({ "paused": true })).await.0, StatusCode::FORBIDDEN);
+    assert_eq!(api.send(Method::POST, &at("/messages"), &reads, json!({ "body": "1" })).await.0, StatusCode::FORBIDDEN);
+
+    let ((s, m), t) = tokio::join!(api.send(Method::POST, &sends, &bob, json!({ "body": "{}" })), works(vec![json!({ "ids": ["m1"] })]));
+    assert_eq!((s, m), (StatusCode::CREATED, json!({ "id": "m1" })));
+    assert_eq!(t[0], json!({ "do": "queue_send", "queue": "emails", "body": "{}", "delay": 0.0 }));
+
+    let ((s, _), t) = tokio::join!(api.send(Method::PATCH, &one_queue, &bob, json!({ "paused": true })), works(vec![json!({ "changed": 1, "more": false })]));
+    assert_eq!((s, &t[0]["edit"]), (StatusCode::NO_CONTENT, &json!("pause")));
+
+    // In parts, until there are no more.
+    let parts = vec![json!({ "changed": 500, "more": true }), json!({ "changed": 7, "more": false })];
+    let ((s, r), t) = tokio::join!(api.send(Method::POST, &delete, &bob, json!({ "all": true })), works(parts));
+    assert_eq!((s, r), (StatusCode::OK, json!({ "changed": 507 })));
+    assert!(t[0] == t[1] && t[0]["edit"]["delete"]["sent_until"].is_u64(), "{t:?}");
+
+    let one = json!({ "changed": 1, "more": false });
+    let ((_, r), t) = tokio::join!(api.send(Method::POST, &retry, &bob, json!({ "ids": ["m1"] })), works(vec![one]));
+    assert_eq!((r["changed"].as_u64(), &t[0]["edit"]["retry"]["ids"]), (Some(1), &json!(["m1"])));
+
+    let (_, log) = api.get("/v1/audit-log?about=data", &admin).await;
+    let log: Vec<_> = log.as_array().unwrap().iter().map(|e| (e["action"].as_str().unwrap(), e["detail"].as_str().unwrap())).collect();
+    assert_eq!(
+        log,
+        [
+            ("data.queue.retry", "emails: 1 message to be tried again"),
+            ("data.queue.delete", "emails: 507 messages deleted"),
+            ("data.queue.pause", "emails: paused"),
+            ("data.queue.send", "emails: 1 message sent"),
+        ]
+    );
 }
 
 #[tokio::test]

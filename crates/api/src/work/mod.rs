@@ -91,7 +91,8 @@ pub struct Change {
 }
 
 /// Has a node change what an app stores, and records it. `detail` words
-/// what was done, from the result.
+/// what was done, from the result. A queue is changed in parts, until none
+/// is left; `changed` is then of all of them.
 pub async fn change(
     s: &AppState,
     me: &AuthUser,
@@ -101,7 +102,27 @@ pub async fn change(
     task: Task,
     detail: impl FnOnce(&Value) -> String,
 ) -> ApiResult<Value> {
-    let done = s.work.run(&app.name, owner, task).await;
+    let mut next = Some(task);
+    let mut total = 0;
+    let done = loop {
+        let Some(task) = next.take() else { unreachable!("set for every round") };
+        let again = matches!(task, Task::QueueEdit { .. }).then(|| task.clone());
+        match s.work.run(&app.name, owner, task).await {
+            Err(f) => break Err(Failed { reached: f.reached || total > 0, ..f }),
+            Ok(mut v) => {
+                let changed = v["changed"].as_u64().unwrap_or(0);
+                total += changed;
+                if v["more"] == true && changed > 0 && again.is_some() {
+                    next = again;
+                    continue;
+                }
+                if v["changed"].is_u64() {
+                    v["changed"] = total.into();
+                }
+                break Ok(v);
+            }
+        }
+    };
     let said = match &done {
         Ok(v) => detail(v),
         Err(f) if f.reached => format!("failed: {}", f.error),
