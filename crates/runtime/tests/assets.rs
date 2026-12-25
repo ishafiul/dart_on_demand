@@ -70,7 +70,9 @@ fn start(root: &Path) -> (Node, String) {
 }
 
 fn agent() -> ureq::Agent {
-    ureq::Agent::config_builder().http_status_as_error(false).max_redirects(0).build().into()
+    // A new connection each time: the node closes one whose request body it
+    // didn't need to read, maybe just as the next request goes out on it.
+    ureq::Agent::config_builder().http_status_as_error(false).max_redirects(0).max_idle_connections(0).build().into()
 }
 
 /// (status, content-type, body) of a request to app `site`.
