@@ -4,7 +4,7 @@ import { Status } from "@workspace/ui/components/status"
 
 import { seconds } from "@/lib/format"
 
-/** An app's state now: serving, idle (stops in …), asleep, offline. */
+/** An app's state now: serving, idle (stops in …), asleep, crashing, offline. */
 export function AppState({
   live,
   runtime,
@@ -16,6 +16,13 @@ export function AppState({
   size?: "default" | "sm"
 }) {
   if (!live) return <Badge variant="outline">Offline</Badge>
+  if (runtime?.crashing) {
+    return (
+      <Status state="failing" size={size}>
+        Crashing
+      </Status>
+    )
+  }
   switch (runtime?.state) {
     case "serving":
       return (
