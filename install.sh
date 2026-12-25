@@ -306,6 +306,16 @@ if [[ "$FROM_SOURCE" == 0 ]]; then
   want="$(awk -v f="$asset" '$2 == f || $2 == "*" f { print $1 }' "$TMP/SHA256SUMS")"
   got="$(sha256sum "$TMP/$asset" | cut -d' ' -f1)"
   [[ -n "$want" && "$want" == "$got" ]] || die "$asset doesn't match the release's SHA256SUMS: not installing it"
+  # SHA256SUMS comes from the same place as the download. The attestation says
+  # that the release workflow built it; reading one takes a signed-in gh.
+  if [[ "$RELEASES" == "${REPO%.git}/releases" && "${DOD_SKIP_ATTESTATION:-}" != 1 ]] &&
+    command -v gh >/dev/null && gh attestation verify --help >/dev/null 2>&1 && gh auth status >/dev/null 2>&1; then
+    slug="${REPO#https://github.com/}"
+    slug="${slug%.git}"
+    gh attestation verify "$TMP/$asset" --repo "$slug" --signer-workflow "$slug/.github/workflows/release.yml" >/dev/null 2>"$TMP/attest" ||
+      die "gh can't confirm that $slug's release workflow built $asset: $(tail -n 1 "$TMP/attest") (DOD_SKIP_ATTESTATION=1 installs it without this check)"
+    echo "  built by $slug's release workflow (checked with gh)"
+  fi
   tar -xzf "$TMP/$asset" -C "$TMP"
   PKG="$TMP/dod-server-linux-$NODE_ARCH"
   VERSION="$(cat "$PKG/VERSION")"
@@ -723,7 +733,7 @@ ln -sfn "$PREFIX/current/bin/dod" /usr/local/bin/dod
 
 # --- sandbox: apps run under bubblewrap, which needs user namespaces --------
 
-bwrap_works() { runuser -u "$SERVICE_USER" -- bwrap --ro-bind / / --unshare-user --unshare-pid --proc /proc true >/dev/null 2>&1; }
+bwrap_works() { runuser -u "$SERVICE_USER" -- "$@" bwrap --ro-bind / / --unshare-user --unshare-pid --proc /proc true >/dev/null 2>&1; }
 if ! bwrap_works && [[ "$(cat /proc/sys/kernel/apparmor_restrict_unprivileged_userns 2>/dev/null)" == 1 ]] && command -v apparmor_parser >/dev/null; then
   # Ubuntu 24.04+ only lets programs with an AppArmor profile make user namespaces.
   say "Allowing bubblewrap to sandbox apps (AppArmor)"
@@ -1001,6 +1011,10 @@ WantedBy=multi-user.target
 EOF
 fi
 
+# A bubblewrap that is setuid root (some distributions) can't make sandboxes
+# with it.
+NODE_NO_NEW_PRIVS=yes
+if bwrap_works && ! bwrap_works setpriv --no-new-privs; then NODE_NO_NEW_PRIVS=no; fi
 cat > /etc/systemd/system/dod-node.service <<EOF
 [Unit]
 Description=Dart on Demand node (runs the apps)
@@ -1022,6 +1036,11 @@ RestartSec=2
 RuntimeDirectory=dod-node
 RuntimeDirectoryMode=0700
 PrivateTmp=yes
+NoNewPrivileges=$NODE_NO_NEW_PRIVS
+ProtectSystem=full
+ProtectHome=yes
+# No ProtectKernelTunables, ProtectKernelLogs, ProtectControlGroups or
+# RestrictNamespaces: apps' sandboxes need namespaces, a whole /proc and cgroups.
 # The node puts each app in its own cgroup, with its memory, CPU and process limits.
 Delegate=yes
 LimitNOFILE=1048576

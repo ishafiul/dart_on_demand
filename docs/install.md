@@ -10,7 +10,7 @@ That's all: no domain needed to start. Add your domains later in the console, un
 
 The installer downloads the latest [release](https://github.com/ishafiul/dart_on_demand/releases): the node, the deploy service, `dod` and the console, built by GitHub Actions. It checks the download against the release's `SHA256SUMS`, and the Dart SDK the node runs apps with against the checksum Dart publishes, so it installs nothing it didn't verify. It takes seconds, and needs no compilers.
 
-Each release also has a build attestation, if you want to check where a file came from:
+Each release also has a build attestation, which says that this repository's release workflow built the file. If the GitHub CLI (`gh`) is installed and signed in for root, the installer checks it too, and stops if it doesn't hold. To check a file yourself:
 
 ```sh
 gh attestation verify dod-server-linux-x64.tar.gz --repo ishafiul/dart_on_demand
