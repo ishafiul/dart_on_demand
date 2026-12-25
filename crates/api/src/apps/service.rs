@@ -246,10 +246,12 @@ impl AppService {
         let (b, path) = (self.bucket.clone(), tmp.path().to_path_buf());
         let (stored, size, _) = blocking(move || b.upload_build(&path)).await?;
         debug_assert_eq!(stored, sha);
-        let row = repo::insert_build(&self.db, t.id, sha, size, &q.dart, &q.target).await?;
+        let (row, new) = repo::insert_build(&self.db, t.id, sha, size, &q.dart, &q.target).await?;
         let detail = format!("{} ({size} bytes, {} {})", &sha[..12], q.dart, q.target);
-        audit::record(&self.db, Event { user_id: Some(me.id()), team_id: Some(t.id), app: None, action: "build.upload", detail })
-            .await?;
+        if new {
+            audit::record(&self.db, Event { user_id: Some(me.id()), team_id: Some(t.id), app: None, action: "build.upload", detail })
+                .await?;
+        }
         Ok(row.into())
     }
 
@@ -303,10 +305,12 @@ impl AppService {
         let (tmp, files) = self.receive_bundle(body, sha, &store::assets::ASSETS, "assets").await?;
         let (b, path) = (self.bucket.clone(), tmp.path().to_path_buf());
         let (_, size, _) = blocking(move || b.upload_assets(&path)).await?;
-        let row = repo::insert_assets(&self.db, t.id, sha, size, files).await?;
+        let (row, new) = repo::insert_assets(&self.db, t.id, sha, size, files).await?;
         let detail = format!("assets {} ({files} files, {size} bytes)", &sha[..12]);
-        audit::record(&self.db, Event { user_id: Some(me.id()), team_id: Some(t.id), app: None, action: "assets.upload", detail })
-            .await?;
+        if new {
+            audit::record(&self.db, Event { user_id: Some(me.id()), team_id: Some(t.id), app: None, action: "assets.upload", detail })
+                .await?;
+        }
         Ok(row.into())
     }
 
@@ -329,10 +333,12 @@ impl AppService {
         let (tmp, files) = self.receive_bundle(body, sha, &store::assets::LIBS, "native libraries").await?;
         let (b, path) = (self.bucket.clone(), tmp.path().to_path_buf());
         let (_, size, _) = blocking(move || b.upload_libs(&path)).await?;
-        let row = repo::insert_libs(&self.db, t.id, sha, size, files).await?;
+        let (row, new) = repo::insert_libs(&self.db, t.id, sha, size, files).await?;
         let detail = format!("native libraries {} ({files} files, {size} bytes)", &sha[..12]);
-        audit::record(&self.db, Event { user_id: Some(me.id()), team_id: Some(t.id), app: None, action: "libs.upload", detail })
-            .await?;
+        if new {
+            audit::record(&self.db, Event { user_id: Some(me.id()), team_id: Some(t.id), app: None, action: "libs.upload", detail })
+                .await?;
+        }
         Ok(row.into())
     }
 
@@ -447,11 +453,25 @@ impl AppService {
         let built = build.as_ref().map(|b| Built { dart: b.dart.clone(), target: b.target.clone() }).unwrap_or_default();
         let (sha, size) = build.map(|b| (b.sha256, b.size as u64)).unwrap_or_default();
         let secrets = existing.as_ref().map_or(0, |a| a.secrets_rev as u64);
-        let d = blocking(move || b.publish(&n, &sha, size, &settings, &built, Some(secrets), assets.as_ref(), libs.as_ref())).await?;
+        // Its row first: an app that is live always has a team.
+        let new = match existing {
+            None => Some(repo::insert(&self.db, name, &label, team.id).await?),
+            Some(_) => None,
+        };
+        let published =
+            blocking(move || b.publish(&n, &sha, size, &settings, &built, Some(secrets), assets.as_ref(), libs.as_ref())).await;
+        let d = match published {
+            Ok(d) => d,
+            Err(e) => {
+                // The name is free again, unless the bucket has the app after all.
+                let (b, n) = (self.bucket.clone(), name.to_string());
+                if let (Some(a), Ok(None)) = (new, blocking(move || b.current(&n)).await) {
+                    repo::delete(&self.db, a.id).await?;
+                }
+                return Err(e);
+            }
+        };
         self.changes.changed(name);
-        if existing.is_none() {
-            repo::insert(&self.db, name, &label, team.id).await?;
-        }
         let previous = d.previous.map(|p| p.version);
         let detail = match &previous {
             Some(p) => format!("{} (was {p})", d.manifest.version),
@@ -460,7 +480,7 @@ impl AppService {
         audit::record(&self.db, Event { user_id: Some(me.id()), team_id: Some(team.id), app: Some(name), action: "deploy", detail })
             .await?;
         let url = self.url_of(name);
-        Ok(DeployResult { app: name.into(), label, team: team.name, version: d.manifest.version, previous, created: existing.is_none(), url })
+        Ok(DeployResult { app: name.into(), label, team: team.name, version: d.manifest.version, previous, created: new.is_some(), url })
     }
 
     pub async fn rollback(&self, me: &AuthUser, name: &str, to: Option<String>) -> ApiResult<RollbackResult> {

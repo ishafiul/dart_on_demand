@@ -895,6 +895,37 @@ async fn nodes_hear_about_deploys_rollbacks_and_removals() {
 }
 
 #[tokio::test]
+async fn the_same_upload_twice_at_once_works() {
+    let (api, admin) = setup(1 << 20).await;
+    let bob = api.user(&admin, "bob@example.com").await;
+    let (data, sha) = snapshot("twins");
+    // When a dozen CI jobs upload one build at once, then all of them succeed
+    let all = futures_util::future::join_all((0..12).map(|_| api.upload("bob", &bob, &sha, &data))).await;
+    for (s, v) in all {
+        assert!(s.is_success(), "{s} {v}");
+        assert_eq!(v["sha256"], json!(sha), "{v}");
+    }
+    assert_eq!(api.send(Method::POST, "/v1/apps/shop/deploys", &bob, json!({ "build": sha })).await.0, StatusCode::CREATED);
+}
+
+#[tokio::test]
+async fn a_failed_first_deploy_leaves_no_app() {
+    let (api, admin) = setup(1 << 20).await;
+    let bob = api.user(&admin, "bob@example.com").await;
+    let (data, sha) = snapshot("half");
+    api.upload("bob", &bob, &sha, &data).await;
+    let build = format!("builds/{sha}.aot");
+    // Given a first deploy that can't be published
+    api.bucket.store.delete(&build).unwrap();
+    assert_eq!(api.send(Method::POST, "/v1/apps/shop/deploys", &bob, json!({ "build": sha })).await.0, StatusCode::SERVICE_UNAVAILABLE);
+    // Then there's no app, and the name is still free
+    assert_eq!(api.get("/v1/apps", &bob).await.1, json!([]));
+    api.bucket.store.put(&build, &data).unwrap();
+    let (s, d) = api.send(Method::POST, "/v1/apps/shop/deploys", &bob, json!({ "build": sha })).await;
+    assert_eq!((s, d["created"].clone()), (StatusCode::CREATED, json!(true)), "{d}");
+}
+
+#[tokio::test]
 async fn every_request_is_logged_and_searchable() {
     let (api, admin) = setup(1 << 20).await;
     let bob = api.user(&admin, "bob@example.com").await;
