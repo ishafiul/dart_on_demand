@@ -39,6 +39,7 @@ import {
 import { CircleAlert, CircleCheck } from "lucide-react"
 
 import { ApiErrorAlert } from "@/components/api-error"
+import { TwoStep } from "@/components/console/two-step"
 import { PageHeader } from "@/components/page-header"
 import { ago } from "@/lib/format"
 
@@ -74,6 +75,7 @@ function Account() {
           </p>
         </CardContent>
       </Card>
+      <TwoStep email={me.data?.email ?? ""} />
       <Sessions />
       <ChangePassword email={me.data?.email ?? ""} />
     </div>

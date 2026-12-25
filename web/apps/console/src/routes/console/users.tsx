@@ -10,7 +10,12 @@ import {
   useMe,
   useUpdateUser,
 } from "@workspace/api/endpoints/users"
-import type { Account } from "@workspace/api/model"
+import {
+  useGetTwoStepRule,
+  useResetTwoStep,
+  useSetTwoStepRule,
+} from "@workspace/api/endpoints/two-step"
+import type { Account, Required } from "@workspace/api/model"
 import { Alert, AlertDescription } from "@workspace/ui/components/alert"
 import {
   AlertDialog,
@@ -43,6 +48,13 @@ import {
   FieldLabel,
 } from "@workspace/ui/components/field"
 import { Input } from "@workspace/ui/components/input"
+import {
+  Select,
+  SelectContent,
+  SelectItem,
+  SelectTrigger,
+  SelectValue,
+} from "@workspace/ui/components/select"
 import { Skeleton } from "@workspace/ui/components/skeleton"
 import {
   Table,
@@ -93,6 +105,7 @@ function Users() {
         description="Everyone who can sign in. Each person gets a personal team; invite links work once, for 7 days."
         action={<InviteUser />}
       />
+      <TwoStepRule />
       {users.isPending ? (
         <Skeleton className="h-32 w-full" />
       ) : users.isError ? (
@@ -143,6 +156,7 @@ function UserRow({ user, isMe }: { user: Account; isMe: boolean }) {
           ) : (
             <Badge variant="secondary">Invited</Badge>
           )}
+          {user.two_step && <Badge variant="outline">Two-step</Badge>}
         </div>
       </TableCell>
       <TableCell>
@@ -156,6 +170,7 @@ function UserRow({ user, isMe }: { user: Account; isMe: boolean }) {
       <TableCell className="text-right">
         <div className="flex justify-end gap-1">
           <NewLink email={user.email} invited={!user.has_password} />
+          {!isMe && user.two_step && <ResetTwoStep email={user.email} />}
           {!isMe && <ToggleAdmin user={user} />}
           {!isMe && <RemoveUser user={user} />}
         </div>
@@ -313,6 +328,90 @@ function NewLink({ email, invited }: { email: string; invited: boolean }) {
         )}
       </DialogContent>
     </Dialog>
+  )
+}
+
+/** For someone who lost their app and their recovery codes. */
+function ResetTwoStep({ email }: { email: string }) {
+  const reset = useResetTwoStep()
+  const queryClient = useQueryClient()
+  return (
+    <AlertDialog onOpenChange={(o) => o && reset.reset()}>
+      <AlertDialogTrigger asChild>
+        <Button variant="ghost" size="sm">
+          Reset two-step
+        </Button>
+      </AlertDialogTrigger>
+      <AlertDialogContent>
+        <AlertDialogHeader>
+          <AlertDialogTitle>Turn off two-step sign-in for {email}?</AlertDialogTitle>
+          <AlertDialogDescription>
+            For when they lost their authenticator app and their recovery codes.
+            Make sure it&apos;s really them asking: their password alone then
+            signs in, until they set it up again.
+          </AlertDialogDescription>
+        </AlertDialogHeader>
+        {reset.isError && <ApiErrorAlert error={reset.error} />}
+        <AlertDialogFooter>
+          <AlertDialogCancel>Cancel</AlertDialogCancel>
+          <AlertDialogAction
+            variant="destructive"
+            disabled={reset.isPending}
+            onClick={(e) => {
+              e.preventDefault()
+              reset.mutate(
+                { email },
+                { onSuccess: () => void queryClient.invalidateQueries({ queryKey: getListUsersQueryKey() }) }
+              )
+            }}
+          >
+            Turn it off
+          </AlertDialogAction>
+        </AlertDialogFooter>
+      </AlertDialogContent>
+    </AlertDialog>
+  )
+}
+
+/** Who must use two-step sign-in, saved as it's picked. */
+function TwoStepRule() {
+  const rule = useGetTwoStepRule()
+  const set = useSetTwoStepRule()
+  const queryClient = useQueryClient()
+  if (!rule.data) return null
+  return (
+    <Card>
+      <CardContent>
+        <Field>
+          <FieldLabel htmlFor="two-step-rule">Require two-step sign-in</FieldLabel>
+          <FieldDescription id="two-step-rule-hint">
+            People it applies to can&apos;t use the console or{" "}
+            <code className="font-mono">dod login</code> until they set up an
+            authenticator app. API tokens keep working.
+          </FieldDescription>
+          <Select
+            value={set.isPending ? set.variables.data.required : rule.data.required}
+            disabled={set.isPending}
+            onValueChange={(required) =>
+              set.mutate(
+                { data: { required: required as Required } },
+                { onSuccess: () => void queryClient.invalidateQueries() }
+              )
+            }
+          >
+            <SelectTrigger id="two-step-rule" aria-describedby="two-step-rule-hint" className="w-48">
+              <SelectValue />
+            </SelectTrigger>
+            <SelectContent>
+              <SelectItem value="nobody">For nobody</SelectItem>
+              <SelectItem value="admins">For admins</SelectItem>
+              <SelectItem value="everyone">For everyone</SelectItem>
+            </SelectContent>
+          </Select>
+          {set.isError && <ApiErrorAlert error={set.error} />}
+        </Field>
+      </CardContent>
+    </Card>
   )
 }
 
