@@ -134,6 +134,17 @@ impl MasterKey {
         open(&self.cipher, format!("two-step:{user_id}").as_bytes(), sealed)
     }
 
+    /// A webhook's address, to store. `place`: the team's id, 0 for the
+    /// server.
+    pub(crate) fn seal_webhook(&self, place: i64, url: &str) -> Vec<u8> {
+        seal(&self.cipher, format!("alert-webhook:{place}").as_bytes(), url.as_bytes())
+    }
+
+    pub(crate) fn open_webhook(&self, place: i64, sealed: &[u8]) -> Result<String, String> {
+        let bytes = open(&self.cipher, format!("alert-webhook:{place}").as_bytes(), sealed)?;
+        String::from_utf8(bytes).map_err(|_| "decrypted value is not UTF-8".into())
+    }
+
     /// A new data key for `app_id`, and its wrapped form to store.
     pub fn new_data_key(&self, app_id: i64) -> (DataKey, Vec<u8>) {
         let raw = random::<32>();

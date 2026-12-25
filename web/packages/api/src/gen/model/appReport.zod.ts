@@ -33,6 +33,8 @@ export const appReportObjectSocketsMinOne = 0;
 
 export const appReportPidMin = 0;
 
+export const appReportQueueSentMin = 0;
+
 export const appReportRequestsMin = 0;
 
 export const appReportShedMin = 0;
@@ -65,6 +67,7 @@ export const AppReport = zod.object({
   "name": zod.string(),
   "object_sockets": zod.record(zod.string(), zod.int().min(appReportObjectSocketsMinOne)).optional().describe('Its durable objects\' WebSockets the node holds, per binding.'),
   "pid": zod.int().min(appReportPidMin).nullish(),
+  "queue_sent": zod.int().min(appReportQueueSentMin).optional().describe('Messages it sent this month to the queues the node has.'),
   "requests": zod.int().min(appReportRequestsMin).describe('Counted since the node started.'),
   "shed": zod.int().min(appReportShedMin).optional().describe('Requests answered 503 because every copy was at `max_in_flight`,\nsince the node started.'),
   "starts": zod.int().min(appReportStartsMin),

@@ -235,7 +235,7 @@ How it works:
 | `API_OIDC_ISSUER` | none | sign in with another OpenID Connect service: its address, exactly as in its `/.well-known/openid-configuration` |
 | `API_OIDC_CLIENT_ID`, `API_OIDC_CLIENT_SECRET` | required with an issuer | |
 | `API_OIDC_NAME` | `SSO` | what its button says: "Sign in with ..." |
-| `API_NOTIFY_EMAIL` | every admin | who gets invite requests, comma-separated |
+| `API_NOTIFY_EMAIL` | every admin | who gets invite requests and the server's [alerts](alerts.md), comma-separated |
 | `API_SITE_ORIGINS` | none | other sites whose pages may send invite requests from the browser, comma-separated (`https://example.com`, no path) |
 
 ## Email
@@ -247,6 +247,7 @@ With `API_SMTP_HOST` set, the deploy service sends these emails:
 - **A forgotten password:** **Forgot your password?** on the console's sign-in page emails a link to set a new one, good for an hour. The answer is the same whether or not the address has an account. Each address gets at most 3 an hour, and each client address may ask for 10. Using the link signs the account out everywhere and revokes its API tokens. Two-step sign-in stays on.
 - **A new address:** a link to the new one to confirm it, and a note to the old one once it's changed.
 - **Invite requests:** the console's sign-in page links to **Request an invite** (`/request-invite`), where someone without an account leaves their email, name and a note. The admins (`API_NOTIFY_EMAIL`, else every admin account) get an email saying who asked, with a link that opens the console's invite form for them. The answer is the same whether or not the address has an account, so the form can't be used to find accounts. Each client address may send 3 requests an hour, and everyone together 30, so it can't flood your inbox. A line break in the name can't add email headers.
+- **Alerts:** a node is offline, an app keeps crashing, a backup failed: see [Alerts](alerts.md).
 
 **From a landing page on another domain:** the public site's **Request an invite** page (`web/apps/site`) has the same form and sends to `VITE_DEPLOY_API_URL` (set at build time). The deploy service only lets pages on `API_SITE_ORIGINS` call it from the browser, and only this endpoint; every other site gets no permission.
 

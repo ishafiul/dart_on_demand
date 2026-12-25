@@ -7,6 +7,7 @@ use sea_orm::{ColumnTrait, DatabaseConnection, EntityTrait, QueryFilter, QueryOr
 use store::url::AppUrls;
 
 use super::caddy::{caddyfile, Caddy, Plan};
+use super::certificate;
 use super::model::{DomainsDto, HttpsStatus, UpdateDomains};
 use crate::settings as repo;
 use crate::audit::{self, Event};
@@ -444,6 +445,28 @@ impl DomainService {
                 }
             }
         });
+    }
+
+    /// The names this server gets certificates for: the console's, and those
+    /// apps have of their own, by the app's id in the database. None are
+    /// checked without Caddy, or with certificates only it knows.
+    pub(crate) async fn with_certificates(&self) -> ApiResult<Vec<(String, Option<i64>)>> {
+        if !self.managed() || self.cfg.local_certs {
+            return Ok(Vec::new());
+        }
+        let own = app_domain::Entity::find().filter(app_domain::Column::Checked.eq(true)).all(&self.db).await?;
+        let console = self.saved().await?.console.map(|d| (d, None));
+        Ok(console.into_iter().chain(own.into_iter().map(|d| (d.domain, Some(d.app_id)))).collect())
+    }
+
+    /// Err: what is wrong with `domain`'s certificate, or soon will be. Asks
+    /// Caddy, on this machine.
+    pub(crate) async fn certificate_works(&self, domain: &str) -> Result<(), String> {
+        let port = if self.cfg.https_port == 0 { 443 } else { self.cfg.https_port };
+        let domain = domain.to_string();
+        let at = std::time::SystemTime::now() + certificate::WEEK;
+        let check = move || certificate::check(([127, 0, 0, 1], port).into(), &domain, certificate::public_roots(), at);
+        tokio::task::spawn_blocking(check).await.map_err(|e| e.to_string())?
     }
 
     async fn https_works(&self, domain: &str) -> Result<(), String> {

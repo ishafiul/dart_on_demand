@@ -1,6 +1,8 @@
 //! Database tables (SeaORM entities). The schema itself is created by
 //! [`crate::db::migration`]; keep the two in step.
 
+pub mod alert;
+pub mod alert_webhook;
 pub mod app;
 pub mod app_domain;
 pub mod app_key;

@@ -168,6 +168,12 @@ impl LiveService {
         self.seen.read().unwrap().get(app).and_then(|nodes| nodes.values().map(|s| s.app.kv_writes).max())
     }
 
+    /// The most queue messages this month any node reported for `app`, the
+    /// same way.
+    pub fn queue_sent(&self, app: &str) -> Option<u64> {
+        self.seen.read().unwrap().get(app).and_then(|nodes| nodes.values().map(|s| s.app.queue_sent).max())
+    }
+
     /// What these apps store and wrote this month, by the node that says the
     /// most, of those that reported lately: an app's cells are normally all
     /// on one.

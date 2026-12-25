@@ -155,6 +155,7 @@ dependencies = [
  "http-body-util",
  "lettre",
  "qrcodegen",
+ "rustls",
  "sea-orm",
  "sea-orm-migration",
  "serde",
@@ -174,6 +175,7 @@ dependencies = [
  "utoipa",
  "utoipa-axum",
  "utoipa-scalar",
+ "webpki-roots",
 ]
 
 [[package]]

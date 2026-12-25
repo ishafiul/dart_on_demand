@@ -51,6 +51,8 @@ export const appLiveNodesItemOneObjectSocketsMinOne = 0;
 
 export const appLiveNodesItemOnePidMin = 0;
 
+export const appLiveNodesItemOneQueueSentMin = 0;
+
 export const appLiveNodesItemOneRequestsMin = 0;
 
 export const appLiveNodesItemOneShedMin = 0;
@@ -105,6 +107,7 @@ export const AppLive = zod.object({
   "name": zod.string(),
   "object_sockets": zod.record(zod.string(), zod.int().min(appLiveNodesItemOneObjectSocketsMinOne)).optional().describe('Its durable objects\' WebSockets the node holds, per binding.'),
   "pid": zod.int().min(appLiveNodesItemOnePidMin).nullish(),
+  "queue_sent": zod.int().min(appLiveNodesItemOneQueueSentMin).optional().describe('Messages it sent this month to the queues the node has.'),
   "requests": zod.int().min(appLiveNodesItemOneRequestsMin).describe('Counted since the node started.'),
   "shed": zod.int().min(appLiveNodesItemOneShedMin).optional().describe('Requests answered 503 because every copy was at `max_in_flight`,\nsince the node started.'),
   "starts": zod.int().min(appLiveNodesItemOneStartsMin),

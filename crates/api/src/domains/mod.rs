@@ -17,6 +17,7 @@
 //! asks `http://<name>/.well-known/dod-check/<token>`, which only it answers.
 
 pub mod caddy;
+pub mod certificate;
 mod handlers;
 pub mod model;
 mod service;

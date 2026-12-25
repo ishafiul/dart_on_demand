@@ -174,6 +174,18 @@ impl BackupService {
         Ok(at.and_then(|v| DateTime::parse_from_rfc3339(&v).ok()).map(|d| d.to_utc()))
     }
 
+    /// Why there is no fresh backup, if there should be one.
+    pub async fn trouble(&self) -> ApiResult<Option<String>> {
+        if !self.cfg.as_ref().is_some_and(|c| c.daily) {
+            return Ok(None);
+        }
+        if let Some(e) = settings::get(&self.db, LAST_ERROR).await? {
+            return Ok(Some(format!("The latest try failed: {e}")));
+        }
+        let late = self.last_at().await?.filter(|at| Utc::now() - *at > chrono::Duration::days(2));
+        Ok(late.map(|at| format!("The last one is from {}.", at.format("%Y-%m-%d %H:%M UTC"))))
+    }
+
     /// The recovery key, now that someone sees it.
     pub async fn show_key(&self) -> ApiResult<String> {
         let cfg = self.cfg()?;
