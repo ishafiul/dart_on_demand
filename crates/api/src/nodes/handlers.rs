@@ -101,6 +101,7 @@ async fn replace_node_token(
     responses((status = 204, description = "Done, no content"), (status = 404, description = "Not found", body = ErrorBody)))]
 async fn remove_node(me: AuthUser, State(s): State<AppState>, Path(name): Path<String>) -> ApiResult<StatusCode> {
     s.nodes.remove(&me, &name).await?;
+    s.live.forget(&name);
     s.secrets.seal_soon();
     Ok(StatusCode::NO_CONTENT)
 }

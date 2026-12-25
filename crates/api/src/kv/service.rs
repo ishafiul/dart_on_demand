@@ -1,4 +1,3 @@
-use std::collections::HashMap;
 use std::sync::{Arc, Mutex};
 
 use serde::Deserialize;
@@ -6,6 +5,7 @@ use store::blob::BlobStore;
 use store::bucket::Bucket;
 use store::kv::{self, View};
 
+use super::cache::{Cache, Summary};
 use super::model::{KeysQuery, KvKey, KvKeyPage, KvLive, KvObjects, KvOverview, KvStore, KvValue};
 use crate::error::{blocking, ApiError, ApiResult};
 
@@ -18,14 +18,10 @@ const SHOW_TEXT: usize = 64 << 10;
 /// Most of a binary value shown, in bytes.
 const SHOW_HEX: usize = 256;
 
-/// (app, binding) -> the segments a view was read from, and the view.
-type Cache = HashMap<(String, String), (Vec<String>, Arc<View>)>;
-
 #[derive(Clone)]
 pub struct KvService {
     bucket: Arc<Bucket>,
-    /// Stores read lately, with the segments they were read from: a store
-    /// whose segments didn't change isn't downloaded again.
+    /// Stores read lately: one that didn't change isn't downloaded again.
     cache: Arc<Mutex<Cache>>,
 }
 
@@ -112,15 +108,13 @@ impl KvService {
             for _ in 0..3 {
                 let Some(found) = kv::find(&*st, &key.0, &key.1)? else { return Ok(None) };
                 let node = Some(found.owner.node.clone()).filter(|n| !n.is_empty());
-                if let Some((keys, view)) = cache.lock().unwrap().get(&key) {
-                    if *keys == found.keys {
-                        return Ok(Some(Read { node, view: view.clone() }));
-                    }
+                if let Some(view) = cache.lock().unwrap().view(&key, &found.keys) {
+                    return Ok(Some(Read { node, view }));
                 }
                 match kv::read(&*st, &found) {
                     Ok(view) => {
                         let view = Arc::new(view);
-                        cache.lock().unwrap().insert(key.clone(), (found.keys, view.clone()));
+                        cache.lock().unwrap().keep(key.clone(), found.keys, view.clone());
                         return Ok(Some(Read { node, view }));
                     }
                     Err(e) if e.contains("vanished") => continue,
@@ -130,6 +124,34 @@ impl KvService {
             Err("the store kept changing while it was read; try again".into())
         })
         .await
+    }
+
+    /// What the overview shows of a store, and its node. Its contents are only
+    /// read when it changed since the last time.
+    async fn summary(&self, app: &str, binding: &str, month: &str, now: u64) -> ApiResult<Option<(Summary, Option<String>)>> {
+        let cell = (app.to_string(), binding.to_string());
+        let (st, c) = (self.store(), cell.clone());
+        let Some(found) = blocking(move || kv::find(&*st, &c.0, &c.1)).await? else { return Ok(None) };
+        if let Some(s) = self.cache.lock().unwrap().summary(&cell, &found.keys, month, now) {
+            return Ok(Some((s, Some(found.owner.node).filter(|n| !n.is_empty()))));
+        }
+        let Some(r) = self.read(app, binding).await? else { return Ok(None) };
+        let mut s =
+            Summary { keys: 0, bytes: 0, writes: r.view.counts.get(month).copied().unwrap_or(0), month: month.into(), until: None };
+        for (k, (at, v)) in r.view.data.iter().filter(|(_, (at, _))| live(*at, now)) {
+            s.keys += 1;
+            s.bytes += (k.len() + v.len()) as u64;
+            if *at != 0 {
+                s.until = Some(s.until.map_or(*at, |t| t.min(*at)));
+            }
+        }
+        self.cache.lock().unwrap().keep_summary(cell, found.keys, s.clone());
+        Ok(Some((s, r.node)))
+    }
+
+    /// Lets go of stores nobody looked at for a while.
+    pub fn drop_unused(&self) {
+        self.cache.lock().unwrap().drop_unused();
     }
 
     /// `reported`: the writes nodes counted this month (they include
@@ -199,19 +221,11 @@ impl KvService {
 
         let mut stores = Vec::new();
         for b in names {
-            let read = self.read(app, &b).await?;
-            let (keys, bytes, writes, node) = match &read {
-                Some(r) => {
-                    let mut keys = 0;
-                    let mut bytes = 0;
-                    for (k, (at, v)) in &r.view.data {
-                        if live(*at, now) {
-                            keys += 1;
-                            bytes += (k.len() + v.len()) as u64;
-                        }
-                    }
-                    (keys, bytes, r.view.counts.get(&month).copied().unwrap_or(0), r.node.clone())
-                }
+            if !store::settings::valid_binding(&b) {
+                return Err(ApiError::NotFound(format!("no store {b:?}")));
+            }
+            let (keys, bytes, writes, node) = match self.summary(app, &b, &month, now).await? {
+                Some((s, node)) => (s.keys, s.bytes, s.writes, node),
                 None => (0, 0, 0, None),
             };
             stores.push(KvStore { declared: declared.contains(&b), binding: b, keys, bytes, writes, node });
@@ -314,6 +328,9 @@ mod tests {
         assert_eq!(o.stores.len(), 1);
         let s = &o.stores[0];
         assert_eq!((s.binding.as_str(), s.keys, s.writes, s.node.as_deref(), s.declared), ("CACHE", 3, 5, Some("n1"), false));
+        // Nothing changed: the same again, without its contents.
+        let again = kv.overview("shop", Some(Some(30_000)), None, Default::default()).await.unwrap();
+        assert_eq!((again.stores[0].keys, again.stores[0].bytes, again.stores[0].writes), (s.keys, s.bytes, s.writes));
         // No node reported yet: the default.
         assert_eq!(kv.overview("shop", None, None, Default::default()).await.unwrap().write_limit, Some(DEFAULT_WRITE_LIMIT));
 

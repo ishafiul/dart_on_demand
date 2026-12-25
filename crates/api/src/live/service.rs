@@ -20,6 +20,9 @@ const STALE_SECS: i64 = 15;
 /// [`STALE_SECS`]: a node that restarts for an update still decides what
 /// the next build is made for.
 const PLATFORM_SECS: i64 = 600;
+/// What a node said about an app is dropped this long after: the app or the
+/// node is gone. Until then its KV writes count towards the month.
+const KEEP_SEEN_SECS: i64 = 24 * 3600;
 /// Per-minute summaries are kept this long.
 const KEEP_MINUTES_SECS: i64 = 7 * 24 * 3600;
 
@@ -131,6 +134,13 @@ impl LiveService {
         self.store_logs(node, r.logs).await?;
         self.prune(now).await?;
         Ok(self.watched())
+    }
+
+    /// A removed node: what it said no longer counts.
+    pub fn forget(&self, node: &str) {
+        self.nodes.lock().unwrap().remove(node);
+        self.platforms.lock().unwrap().remove(node);
+        self.seen.write().unwrap().values_mut().for_each(|nodes| drop(nodes.remove(node)));
     }
 
     /// A node's last report, if it sent one since this service started.
@@ -296,7 +306,8 @@ impl LiveService {
         Ok(LogPage { logs, next })
     }
 
-    /// Drops summaries older than `KEEP_MINUTES_SECS`, at most once an hour.
+    /// Drops summaries older than `KEEP_MINUTES_SECS`, and what gone nodes and
+    /// apps left in memory, at most once an hour.
     async fn prune(&self, now: DateTime<Utc>) -> ApiResult<()> {
         {
             let mut p = self.pruned.lock().unwrap();
@@ -305,6 +316,11 @@ impl LiveService {
             }
             *p = Some(now);
         }
+        self.platforms.lock().unwrap().retain(|_, (at, ..)| (now - *at).num_seconds() < PLATFORM_SECS);
+        self.seen.write().unwrap().retain(|_, nodes| {
+            nodes.retain(|_, s| (now - s.at).num_seconds() < KEEP_SEEN_SECS);
+            !nodes.is_empty()
+        });
         app_minute::Entity::delete_many()
             .filter(app_minute::Column::Minute.lt(now.timestamp() - KEEP_MINUTES_SECS))
             .exec(&self.db)
