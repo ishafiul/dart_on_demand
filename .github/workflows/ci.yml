@@ -2,7 +2,8 @@ name: CI
 
 # Every pull request: the Rust tests (the Postgres pool's against a real
 # database, the seccomp filter's on a real kernel), clippy, a Linux build of
-# two examples with `dod build`, and the web apps' type checks.
+# two examples with `dod build`, the Dart packages' analysis and tests, and
+# the web apps' lint, type checks, tests and builds.
 
 on:
   pull_request:
@@ -82,6 +83,28 @@ jobs:
             kill %1; wait || true
           done
 
+  dart:
+    # The packages apps use.
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    strategy:
+      fail-fast: false
+      matrix:
+        package: [dod_platform, dod_serverpod, sdk]
+    defaults:
+      run:
+        working-directory: ${{ matrix.package }}
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: dart-lang/setup-dart@v1
+        with:
+          sdk: 3.14.1 # env.sh
+
+      - run: dart pub get --enforce-lockfile
+      - run: dart analyze --fatal-infos
+      - run: if [ -d test ]; then dart test; fi
+
   web:
     runs-on: ubuntu-latest
     timeout-minutes: 20
@@ -103,3 +126,6 @@ jobs:
 
       - run: pnpm install --frozen-lockfile
       - run: pnpm -r typecheck
+      - run: pnpm -r lint
+      - run: pnpm -r test
+      - run: pnpm -r build

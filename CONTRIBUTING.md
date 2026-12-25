@@ -39,10 +39,10 @@ Run what CI runs:
 ```sh
 cargo clippy --workspace --all-targets --locked -- -D warnings
 cargo test --workspace --locked
-cd web && pnpm install && pnpm -r typecheck
+cd web && pnpm install && pnpm -r typecheck && pnpm -r lint && pnpm -r test && pnpm -r build
 ```
 
-For the console or the site, also lint and build the app you changed: `pnpm --filter console lint && pnpm --filter console build` (or `site`).
+And for a Dart package (`sdk`, `dod_platform`, `dod_serverpod`), in its folder: `dart analyze --fatal-infos && dart test`.
 
 Some `pgpool` tests need Postgres: set `PG_TEST_URL` to a throwaway database, or they're skipped.
 
