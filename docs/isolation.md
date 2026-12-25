@@ -19,6 +19,9 @@ max_in_flight = 500  # requests one copy works on at once; more get 503
 [env]                # the app's own environment
 DATABASE_URL = "postgres://..."
 
+[rate_limit]         # requests a minute; more get 429 (see Rate limits)
+visitor = 300
+
 [[kv]]               # a key-value store (see Storing data)
 binding = "CACHE"
 ```
@@ -109,6 +112,24 @@ A Dart server runs its requests on one thread, so one copy of an app uses about 
 - **In the log:** `start  shop  copy 1, pid 5139, ready in 22ms, added: 1 copy used 1.0 cores` and `stop  shop  copy 1, pid 5139, not needed: the other copies keep up`. The stats lines show one row per copy (`shop#1`), and the console shows how many run.
 
 Set `max_copies = 1` for an app that must run as one process, for example one that keeps state in memory.
+
+## Rate limits
+
+An app can limit how many requests it takes a minute, from one visitor and from all of them:
+
+```toml
+[rate_limit]
+visitor = 300        # requests a minute from one visitor
+app = 10000          # and from all of them together
+```
+
+Either can be left out; without the section there's no limit. The next request over a limit gets `429 Too Many Requests` with `Retry-After`, from the node: the app isn't asked, or woken. A minute's requests may come at once, and after that they come back evenly: with `visitor = 300`, five a second. Requests a visitor makes over their limit don't use up the app's.
+
+- **Who a visitor is:** an IPv4 address, or an IPv6 /64 network. People behind one office or mobile network share an address, so leave them room. It's the address in the request log: behind a CDN or proxy on another machine, that's the proxy's own address, so list its networks in `RUNTIME_TRUSTED_PROXIES`. With a CDN in front of the Caddy that `install.sh` sets up, the node sees the CDN's addresses: set only `app` there.
+- **What counts:** requests for the app, and WebSocket handshakes (not messages). [Static files](static-files.md), cron runs and queues don't.
+- **Per node:** each node counts what it gets, in memory. An app served by two nodes takes up to twice as much, and a restart of the node starts from zero.
+
+Versions from before these settings don't know the section: update the deploy service, every node and `dod` before you use it, or the app won't deploy or start.
 
 ## Too many requests
 

@@ -28,7 +28,7 @@ use tokio_tungstenite::tungstenite::handshake::derive_accept_key;
 
 use super::body::{text, InFlight};
 use super::conn::ConnCtx;
-use super::handler::{enter, failed, not_found, Fail};
+use super::handler::{enter, failed, limited, not_found, Fail};
 use super::reqlog::ReqLog;
 use super::resolve::{app_name, valid_name};
 use crate::node::Node;
@@ -59,11 +59,14 @@ pub async fn handle(node: &Arc<Node>, ctx: &ConnCtx, mut req: Request<Incoming>,
         return Err(("-".into(), text(StatusCode::BAD_REQUEST, "invalid app name\n")));
     }
     let Some(app) = ctx.app(&node.apps, &name) else { return Err((name.clone(), not_found(node, &name))) };
-    rl.known(node.apps.catalog.log_rules(&name));
+    rl.known(node.apps.catalog.request_rules(&name));
     rl.note = "websocket".into();
     if node.apps.catalog.site(&name).is_some_and(|s| s.only) {
         rl.note = "websocket to a static site".into();
         return Err((name, text(StatusCode::NOT_FOUND, "a static site has no WebSockets\n")));
+    }
+    if let Some(resp) = limited(&app, rl) {
+        return Err((name, resp));
     }
     let Some(key) = req.headers().get("sec-websocket-key").map(|k| k.as_bytes().to_vec()) else {
         return Err((name, text(StatusCode::BAD_REQUEST, "a WebSocket handshake needs Sec-WebSocket-Key\n")));
