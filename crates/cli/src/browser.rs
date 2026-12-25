@@ -28,9 +28,10 @@ use ureq::Agent;
 /// Everything dod can use; the user approves (and the service trims what
 /// they can't grant, like `admin` for non-admins).
 pub const SCOPES: &str = "apps:read apps:deploy env:write teams:write tokens:write admin";
-/// Also asked for with `dod login --data`: what `dod logs` needs. Not by
-/// default, since it can hold visitors' data.
-pub const DATA_SCOPE: &str = "data:read";
+/// Also asked for with `dod login --data`: what `dod logs` and `dod kv`
+/// need. Not by default, since it can hold visitors' data.
+pub const DATA_READ: &str = "data:read";
+pub const DATA_WRITE: &str = "data:write";
 const WAIT: Duration = Duration::from_secs(300);
 
 #[derive(Deserialize)]
@@ -198,7 +199,7 @@ pub fn login(api: &str, data: bool) -> Result<String, String> {
         "{api}/oauth/authorize?response_type=code&client_id=dod&redirect_uri={}&state={state}\
          &code_challenge={challenge}&code_challenge_method=S256&scope={}&device={}",
         enc(&redirect),
-        enc(&if data { format!("{SCOPES} {DATA_SCOPE}") } else { SCOPES.to_string() }),
+        enc(&if data { format!("{SCOPES} {DATA_READ} {DATA_WRITE}") } else { SCOPES.to_string() }),
         enc(&hostname())
     );
 

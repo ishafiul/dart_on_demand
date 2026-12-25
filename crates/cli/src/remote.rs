@@ -228,6 +228,17 @@ fn seg(s: &str) -> String {
         .collect()
 }
 
+/// A page's query.
+fn page(prefix: Option<&str>, cursor: Option<&str>, limit: u32) -> String {
+    let mut q = format!("limit={limit}");
+    for (name, v) in [("prefix", prefix), ("cursor", cursor)] {
+        if let Some(v) = v {
+            q.push_str(&format!("&{name}={}", seg(v)));
+        }
+    }
+    q
+}
+
 /// One of an app's own domains.
 #[derive(Deserialize)]
 pub struct AppDomain {
@@ -243,6 +254,64 @@ pub struct DnsRecord {
     pub kind: String,
     pub name: String,
     pub value: String,
+}
+
+/// An app's key-value stores.
+#[derive(Deserialize)]
+pub struct KvStores {
+    pub stores: Vec<KvStore>,
+}
+
+#[derive(Deserialize)]
+pub struct KvStore {
+    pub binding: String,
+    pub declared: bool,
+    pub keys: u64,
+    pub bytes: u64,
+    pub writes: u64,
+}
+
+#[derive(Deserialize)]
+pub struct KvKeyPage {
+    pub keys: Vec<KvKey>,
+    pub cursor: Option<String>,
+}
+
+#[derive(Deserialize)]
+pub struct KvKey {
+    pub name: String,
+    pub size: u64,
+    pub expires_at: Option<u64>,
+}
+
+/// A key with its value: also a line of `dod kv export`.
+#[derive(Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct KvEntry {
+    pub key: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub value: Option<String>,
+    /// When it isn't text.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub base64: Option<String>,
+    /// ms since the epoch.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub expires_at: Option<u64>,
+    /// Or seconds from now.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub ttl: Option<f64>,
+}
+
+#[derive(Deserialize)]
+pub struct KvEntryPage {
+    pub entries: Vec<KvEntry>,
+    pub cursor: Option<String>,
+}
+
+#[derive(Deserialize)]
+pub struct KeysSet {
+    pub written: u64,
+    pub expired: u64,
 }
 
 impl Client {
@@ -425,6 +494,26 @@ impl Client {
             path.push_str("&kind=problems");
         }
         self.get(&path)
+    }
+
+    pub fn kv(&self, app: &str) -> Result<KvStores, String> {
+        self.get(&format!("/apps/{}/kv", seg(app)))
+    }
+
+    pub fn kv_keys(&self, app: &str, store: &str, prefix: Option<&str>, cursor: Option<&str>) -> Result<KvKeyPage, String> {
+        self.get(&format!("/apps/{}/kv/{}/keys?{}", seg(app), seg(store), page(prefix, cursor, 1000)))
+    }
+
+    pub fn kv_entries(&self, app: &str, store: &str, prefix: Option<&str>, cursor: Option<&str>, limit: u32) -> Result<KvEntryPage, String> {
+        self.get(&format!("/apps/{}/kv/{}/entries?{}", seg(app), seg(store), page(prefix, cursor, limit)))
+    }
+
+    pub fn kv_set(&self, app: &str, store: &str, entries: &[KvEntry]) -> Result<KeysSet, String> {
+        self.send("PUT", &format!("/apps/{}/kv/{}/entries", seg(app), seg(store)), json!({ "entries": entries }))
+    }
+
+    pub fn kv_delete(&self, app: &str, store: &str, key: &str) -> Result<(), String> {
+        self.delete(&format!("/apps/{}/kv/{}/value?key={}", seg(app), seg(store), seg(key)))
     }
 
     /// Uploads the build unless the team has it. Returns true if it uploaded.
