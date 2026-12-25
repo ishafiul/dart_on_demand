@@ -333,6 +333,53 @@ pub struct MessagesChanged {
     pub changed: u64,
 }
 
+#[derive(Deserialize)]
+pub struct CronJob {
+    pub name: String,
+    pub schedule: String,
+    pub paused: bool,
+    pub next_run: Option<u64>,
+    pub last_run: Option<CronRun>,
+}
+
+#[derive(Deserialize)]
+pub struct CronRun {
+    pub started_at: u64,
+    pub took_ms: u64,
+    pub attempt: u32,
+    pub error: Option<String>,
+    pub manual: bool,
+}
+
+#[derive(Deserialize)]
+pub struct Stats {
+    pub totals: StatsTotals,
+    pub paths: Vec<PathCount>,
+}
+
+#[derive(Deserialize)]
+pub struct StatsTotals {
+    pub requests: u64,
+    pub s2xx: u64,
+    pub s3xx: u64,
+    pub s4xx: u64,
+    pub s5xx: u64,
+    pub cold_starts: u64,
+    pub p50_ms: Option<f64>,
+    pub p95_ms: Option<f64>,
+    pub p99_ms: Option<f64>,
+    pub cpu_percent: Option<f64>,
+    pub cpu_peak_percent: Option<f64>,
+    pub mem_bytes: Option<u64>,
+    pub mem_peak_bytes: Option<u64>,
+}
+
+#[derive(Deserialize)]
+pub struct PathCount {
+    pub path: String,
+    pub requests: u64,
+}
+
 /// A key with its value: also a line of `dod kv export`.
 #[derive(Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
@@ -584,6 +631,26 @@ impl Client {
 
     pub fn pause_queue(&self, app: &str, id: &str, paused: bool) -> Result<(), String> {
         self.send("PATCH", &format!("/apps/{}/queues/{}", seg(app), seg(id)), json!({ "paused": paused }))
+    }
+
+    pub fn cron_jobs(&self, app: &str) -> Result<Vec<CronJob>, String> {
+        self.get(&format!("/apps/{}/cron", seg(app)))
+    }
+
+    pub fn cron_runs(&self, app: &str, job: &str) -> Result<Vec<CronRun>, String> {
+        self.get(&format!("/apps/{}/cron/{}/runs", seg(app), seg(job)))
+    }
+
+    pub fn run_cron(&self, app: &str, job: &str) -> Result<(), String> {
+        self.send("POST", &format!("/apps/{}/cron/{}/run", seg(app), seg(job)), json!({}))
+    }
+
+    pub fn pause_cron(&self, app: &str, job: &str, paused: bool) -> Result<(), String> {
+        self.send("PATCH", &format!("/apps/{}/cron/{}", seg(app), seg(job)), json!({ "paused": paused }))
+    }
+
+    pub fn stats(&self, app: &str, range: &str) -> Result<Stats, String> {
+        self.get(&format!("/apps/{}/stats?range={range}", seg(app)))
     }
 
     /// Uploads the build unless the team has it. Returns true if it uploaded.

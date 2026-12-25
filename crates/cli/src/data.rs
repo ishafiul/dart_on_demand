@@ -1,4 +1,5 @@
-//! `dod kv` and `dod queue`: an app's data, read and changed from outside it.
+//! `dod kv`, `dod queue` and `dod cron`: an app's data and jobs, read and
+//! changed from outside it.
 
 use std::io::{BufRead, Read, Write};
 use std::path::{Path, PathBuf};
@@ -6,8 +7,8 @@ use std::path::{Path, PathBuf};
 use base64::engine::general_purpose::STANDARD;
 use base64::Engine;
 
-use crate::remote::{Client, KvEntry};
-use crate::{app_name, browser, mb, KvCmd, MessagesArg, QueueCmd};
+use crate::remote::{Client, CronRun, KvEntry};
+use crate::{app_name, browser, mb, CronCmd, KvCmd, MessagesArg, QueueCmd};
 
 /// Sent together by an import: both well under what the service takes.
 const CHUNK_KEYS: usize = 500;
@@ -39,7 +40,7 @@ fn when(ms: Option<u64>) -> String {
 }
 
 /// Names can hold anything; control characters could change the terminal.
-fn shown(s: &str) -> String {
+pub fn shown(s: &str) -> String {
     s.chars().map(|c| if c.is_control() { '\u{fffd}' } else { c }).collect()
 }
 
@@ -176,6 +177,72 @@ fn import(c: &Client, app: &str, store: &str, file: PathBuf) -> Result<(), Strin
     Ok(())
 }
 
+/// A time in ms as this computer's clock has it: `12-25 18:36:51`.
+fn local(ms: u64) -> String {
+    chrono::DateTime::from_timestamp_millis(ms as i64).unwrap_or_default().with_timezone(&chrono::Local).format("%m-%d %H:%M:%S").to_string()
+}
+
+fn went(r: &CronRun) -> String {
+    let mut s = format!("{}  {} in {:.1}s", local(r.started_at), if r.error.is_none() { "ok" } else { "failed" }, r.took_ms as f64 / 1000.0);
+    if r.attempt > 1 {
+        s.push_str(&format!(", try {}", r.attempt));
+    }
+    if r.manual {
+        s.push_str(", started by hand");
+    }
+    if let Some(e) = &r.error {
+        s.push_str(&format!(": {}", shown(e)));
+    }
+    s
+}
+
+pub fn cron(c: &Client, cmd: CronCmd) -> Result<(), String> {
+    match cmd {
+        CronCmd::List { app } => {
+            let app = app_name(app)?;
+            let jobs = c.cron_jobs(&app)?;
+            if jobs.is_empty() {
+                println!("{app} has no cron jobs: declare one in its settings as [[cron]]");
+            }
+            for j in &jobs {
+                let next = match j.next_run {
+                    Some(at) if at as i64 <= chrono::Utc::now().timestamp_millis() => "running or due".into(),
+                    Some(at) => format!("next {}", local(at)),
+                    None => "paused".into(),
+                };
+                let paused = if j.paused && j.next_run.is_some() { ", paused" } else { "" };
+                println!("{:<24} {:<16} {next}{paused}", j.name, j.schedule);
+                println!("    {}", j.last_run.as_ref().map_or("no runs yet".into(), |r| format!("last {}", went(r))));
+            }
+        }
+        CronCmd::Runs { job, app } => {
+            let runs = c.cron_runs(&app_name(app)?, &job)?;
+            if runs.is_empty() {
+                println!("{job} hasn't run yet");
+            }
+            for r in &runs {
+                println!("{}", went(r));
+            }
+        }
+        CronCmd::Run { job, app } => {
+            let app = app_name(app)?;
+            c.run_cron(&app, &job).map_err(allowed)?;
+            println!("{app}: {job} is started; see how it goes with `dod cron runs {job}`");
+        }
+        CronCmd::Pause { job, app } => {
+            let app = app_name(app)?;
+            c.pause_cron(&app, &job, true).map_err(allowed)?;
+            println!("{app}: {job} is paused; it won't run until `dod cron resume {job}`");
+        }
+        CronCmd::Resume { job, app } => {
+            let app = app_name(app)?;
+            c.pause_cron(&app, &job, false).map_err(allowed)?;
+            println!("{app}: {job} is back on its schedule");
+        }
+    }
+    Ok(())
+}
+
 fn messages(n: u64) -> String {
     format!("{n} message{}", if n == 1 { "" } else { "s" })
 }
@@ -214,10 +281,7 @@ pub fn queue(c: &Client, cmd: QueueCmd) -> Result<(), String> {
             while left > 0 {
                 let page = c.queue_messages(&app, &id(&queue), cursor.as_deref(), left.min(100)).map_err(|e| named(&queue, e))?;
                 for m in &page.messages {
-                    let due = match chrono::DateTime::from_timestamp_millis(m.due_at as i64).unwrap_or_default() {
-                        at if at <= chrono::Utc::now() => "now".to_string(),
-                        at => at.with_timezone(&chrono::Local).format("%m-%d %H:%M:%S").to_string(),
-                    };
+                    let due = if m.due_at as i64 <= chrono::Utc::now().timestamp_millis() { "now".into() } else { local(m.due_at) };
                     let failed = if m.tries > 0 { format!("  failed {} times", m.tries) } else { String::new() };
                     printed(writeln!(out, "{}  due {due}{failed}", m.id))?;
                     if let Some(f) = &m.from {
