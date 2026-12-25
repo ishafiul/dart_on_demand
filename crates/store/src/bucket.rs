@@ -19,6 +19,7 @@
 //! The CLI writes with [`Bucket`]; a node reads with it (its `BucketCatalog`
 //! keeps every app's manifest in memory and caches builds by hash).
 
+use std::collections::HashSet;
 use std::io::Read;
 use std::path::Path;
 use std::sync::Arc;
@@ -100,6 +101,12 @@ fn is_false(b: &bool) -> bool {
 }
 
 impl Manifest {
+    /// The keys of the files it needs: its build, static files and libraries.
+    pub fn files(&self) -> Vec<String> {
+        let keys = [(&self.build, build_key as fn(&str) -> String), (&self.assets, assets_key), (&self.libs, libs_key)];
+        keys.into_iter().filter(|(sha, _)| !sha.is_empty()).map(|(sha, key)| key(sha)).collect()
+    }
+
     /// A static site: static files and no build, so no process to run.
     pub fn is_static(&self) -> bool {
         self.build.is_empty()
@@ -167,13 +174,16 @@ pub fn pick_version<'a>(versions: &'a [Manifest], v: &str) -> Result<Option<&'a 
 fn version_key(app: &str, v: &str) -> String {
     format!("apps/{app}/versions/{v}.json")
 }
-fn build_key(sha: &str) -> String {
+/// Where a build is, by its sha256.
+pub fn build_key(sha: &str) -> String {
     format!("builds/{sha}.aot")
 }
-fn assets_key(sha: &str) -> String {
+/// Where a bundle of static files is.
+pub fn assets_key(sha: &str) -> String {
     format!("assets/{sha}.tar")
 }
-fn libs_key(sha: &str) -> String {
+/// Where a bundle of native libraries is.
+pub fn libs_key(sha: &str) -> String {
     format!("libs/{sha}.tar")
 }
 fn erased_key(app: &str) -> String {
@@ -572,9 +582,79 @@ impl Bucket {
         if self.store.exists(&current_key(app))? {
             return Ok(false);
         }
-        self.store.put(&erased_key(app), b"")?;
+        self.store.put(&erased_key(app), now_secs().to_string().as_bytes())?;
         crate::kv::erase(&*self.store, app)?;
         Ok(true)
+    }
+
+    /// Deletes a version for good. Its files stay until nothing uses them.
+    /// Ok(false) if it's live.
+    pub fn delete_version(&self, app: &str, version: &str) -> Result<bool, String> {
+        if self.current(app)?.is_some_and(|m| m.version == version) {
+            return Ok(false);
+        }
+        self.store.delete(&version_key(app, version))?;
+        Ok(true)
+    }
+
+    /// Deletes an offline app: what it stored, its secrets and its versions.
+    /// The mark for nodes to delete their copies stays. Ok(false) if it's
+    /// live. One that stopped halfway can run again.
+    pub fn delete_app(&self, app: &str) -> Result<bool, String> {
+        if !self.erase(app)? {
+            return Ok(false);
+        }
+        for prefix in [env_prefix(app), format!("apps/{app}/versions/")] {
+            let keys: Vec<String> = self.store.children(&prefix)?.into_iter().map(|f| format!("{prefix}{f}")).collect();
+            if !keys.is_empty() {
+                self.store.delete_many(&keys)?;
+            }
+        }
+        Ok(true)
+    }
+
+    /// Deletes the marks of apps deleted before `before` (Unix seconds), so
+    /// nodes don't look at them for ever. Not those of `apps`, which exist.
+    pub fn forget_deleted(&self, apps: &HashSet<String>, before: u64) -> Result<(), String> {
+        for app in self.store.children("apps/")? {
+            if !valid_name(&app) || apps.contains(&app) || self.current(&app)?.is_some() || !self.versions(&app)?.is_empty() {
+                continue;
+            }
+            let at = self.store.get(&erased_key(&app))?.and_then(|b| std::str::from_utf8(&b).ok()?.parse::<u64>().ok());
+            if at.is_some_and(|at| at < before) {
+                self.store.delete(&erased_key(&app))?;
+            }
+        }
+        Ok(())
+    }
+
+    /// The keys of every stored build, bundle of static files and bundle of
+    /// native libraries.
+    pub fn files(&self) -> Result<Vec<String>, String> {
+        let mut keys = Vec::new();
+        for (dir, ext) in [("builds/", ".aot"), ("assets/", ".tar"), ("libs/", ".tar")] {
+            let files = self.store.children(dir)?.into_iter().filter(|f| f.strip_suffix(ext).is_some_and(is_sha256));
+            keys.extend(files.map(|f| format!("{dir}{f}")));
+        }
+        Ok(keys)
+    }
+
+    /// The keys of the files that some version of some app needs. An error if
+    /// any version can't be read: what it needs isn't known.
+    pub fn used_files(&self) -> Result<HashSet<String>, String> {
+        let mut used = HashSet::new();
+        for app in self.store.children("apps/")? {
+            if valid_name(&app) {
+                let all = self.versions(&app)?.into_iter().chain(self.current(&app)?);
+                used.extend(all.flat_map(|m| m.files()));
+            }
+        }
+        Ok(used)
+    }
+
+    /// Deletes a file of [`Bucket::files`].
+    pub fn delete_file(&self, key: &str) -> Result<(), String> {
+        self.store.delete(key)
     }
 
     /// Whether nodes should delete what this offline app stored.
@@ -609,6 +689,40 @@ mod tests {
         b.extend_from_slice(body);
         std::fs::write(&p, b).unwrap();
         p
+    }
+
+    #[test]
+    fn a_deleted_app_leaves_only_files_others_use() {
+        let (b, root) = setup("delete");
+        let (one, two) = (snapshot(&root, "1.aot", b"one"), snapshot(&root, "2.aot", b"two"));
+        let shared = b.deploy("shop", &one, "").unwrap().manifest;
+        let own = b.deploy("shop", &two, "").unwrap().manifest;
+        b.deploy("blog", &one, "").unwrap();
+        b.put_env("shop", 1, b"sealed").unwrap();
+
+        assert!(!b.delete_version("shop", &own.version).unwrap(), "live");
+        assert!(!b.delete_app("shop").unwrap(), "live");
+        assert_eq!(b.versions("shop").unwrap().len(), 2);
+        b.remove("shop").unwrap();
+        assert!(b.delete_app("shop").unwrap() && b.delete_app("shop").unwrap(), "again is fine");
+        assert!(b.versions("shop").unwrap().is_empty());
+        assert_eq!(b.get_env("shop", 1).unwrap(), None);
+        assert!(b.erased("shop").unwrap(), "nodes delete their copies");
+
+        // The mark goes later, unless the app still exists (it was only erased).
+        let later = now_secs() + 1;
+        b.forget_deleted(&HashSet::new(), 1).unwrap();
+        b.forget_deleted(&HashSet::from(["shop".to_string()]), later).unwrap();
+        assert!(b.erased("shop").unwrap());
+        b.forget_deleted(&HashSet::new(), later).unwrap();
+        assert!(!b.erased("shop").unwrap());
+
+        assert_eq!(b.files().unwrap().len(), 2);
+        assert_eq!(b.used_files().unwrap(), HashSet::from_iter(shared.files()));
+        // What a broken version needs isn't known, so it isn't guessed.
+        b.store.put("apps/blog/versions/bad.json", b"{").unwrap();
+        assert!(b.used_files().is_err());
+        let _ = std::fs::remove_dir_all(&root);
     }
 
     #[test]
