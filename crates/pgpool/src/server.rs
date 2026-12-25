@@ -128,14 +128,22 @@ impl Target {
         let mut params = Vec::new();
         let mut key = None;
         let mut scram: Option<ScramSha256> = None;
-        let mut bound = false;
+        // Whether the server proved it knows the password, over this very TLS
+        // connection; and whether it let the login through.
+        let (mut binding_asked, mut bound, mut authenticated) = (false, false, false);
+        let unbound = "channel_binding=require, but the database let the login through without SCRAM channel binding";
         loop {
             let reply = match next(&mut io, &mut buf).await? {
                 Message::AuthenticationOk => {
                     if u.binding == Binding::Require && !bound {
-                        return Err("channel_binding=require, but the database let the login through without SCRAM channel binding".into());
+                        return Err(unbound.into());
                     }
+                    authenticated = true;
                     None
+                }
+                // Before anything is sent: a fake server only has to ask.
+                Message::AuthenticationCleartextPassword | Message::AuthenticationMd5Password(_) if u.binding == Binding::Require => {
+                    return Err("channel_binding=require, but the database asked for the password without SCRAM: nothing was sent".into())
                 }
                 Message::AuthenticationCleartextPassword => {
                     let mut b = BytesMut::new();
@@ -158,7 +166,7 @@ impl Target {
                     }
                     let (mechanism, binding) = match (u.binding, &end_point, plus) {
                         (Binding::Prefer | Binding::Require, Some(hash), true) => {
-                            bound = true;
+                            binding_asked = true;
                             ("SCRAM-SHA-256-PLUS", ChannelBinding::tls_server_end_point(hash.clone()))
                         }
                         (Binding::Require, None, _) if cert.is_some() => {
@@ -190,6 +198,7 @@ impl Target {
                     let s = scram.as_mut().ok_or("unexpected SASL message")?;
                     // Checks that the server knew the password too.
                     s.finish(body.data()).map_err(|_| "the database's SCRAM proof didn't match".to_string())?;
+                    bound = binding_asked;
                     None
                 }
                 Message::ParameterStatus(p) => {
@@ -200,6 +209,7 @@ impl Target {
                     key = Some((k.process_id(), k.secret_key()));
                     None
                 }
+                Message::ReadyForQuery(_) if !authenticated => return Err("the database skipped the login".into()),
                 Message::ReadyForQuery(_) => {
                     return Ok(ServerConn { io, params, key, last_used: Instant::now() });
                 }
@@ -529,5 +539,63 @@ mod binding_tests {
         for junk in [&b""[..], b"\x30", b"\x30\x84\xff\xff\xff\xff", b"\x30\x03\x02\x01\x00"] {
             assert_eq!(end_point_hash(junk), None);
         }
+    }
+}
+
+#[cfg(test)]
+mod login_tests {
+    use super::*;
+
+    /// A database on this machine that answers the first message with
+    /// `answer`; what it was sent after that.
+    async fn login_to(answer: &'static [u8], binding: Binding) -> (Result<(), String>, Vec<u8>) {
+        let l = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let port = l.local_addr().unwrap().port();
+        let server = tokio::spawn(async move {
+            let (mut s, _) = l.accept().await.unwrap();
+            let n = s.read_u32().await.unwrap();
+            let mut startup = vec![0; n as usize - 4];
+            s.read_exact(&mut startup).await.unwrap();
+            s.write_all(answer).await.unwrap();
+            let mut got = Vec::new();
+            let _ = tokio::time::timeout(Duration::from_millis(300), s.read_to_end(&mut got)).await;
+            got
+        });
+        // Without TLS, as a man in the middle ends it: what matters here is
+        // what the node does with the messages.
+        let mut url = DbUrl::parse("DB", &format!("postgres://bob:hunter2@127.0.0.1:{port}/db?sslmode=disable")).unwrap();
+        url.binding = binding;
+        let t = Target::new(url, "shop", true, std::path::Path::new("/nowhere")).unwrap();
+        let r = tokio::time::timeout(Duration::from_secs(1), t.login()).await.unwrap_or(Err("waits".into())).map(|_| ());
+        (r, server.await.unwrap())
+    }
+
+    const CLEARTEXT: &[u8] = b"R\0\0\0\x08\0\0\0\x03";
+    const MD5: &[u8] = b"R\0\0\0\x0c\0\0\0\x05salt";
+    const OK: &[u8] = b"R\0\0\0\x08\0\0\0\0";
+    const READY: &[u8] = b"Z\0\0\0\x05I";
+
+    #[tokio::test]
+    async fn require_never_sends_a_password_a_fake_server_asks_for() {
+        for ask in [CLEARTEXT, MD5] {
+            // Given channel_binding=require, when the server asks for the password itself
+            let (r, got) = login_to(ask, Binding::Require).await;
+            // Then the login fails and nothing was sent
+            assert!(r.unwrap_err().contains("nothing was sent"));
+            assert!(got.is_empty(), "{got:?}");
+            // And without it, the password goes as before
+            let (_, got) = login_to(ask, Binding::Prefer).await;
+            assert_eq!(got.first(), Some(&b'p'));
+        }
+    }
+
+    #[tokio::test]
+    async fn a_server_cant_skip_the_login() {
+        // Given a server that says ready without letting the login through
+        for binding in [Binding::Require, Binding::Prefer] {
+            assert!(login_to(READY, binding).await.0.unwrap_err().contains("skipped the login"));
+        }
+        // And one that lets it through unasked
+        assert!(login_to(OK, Binding::Require).await.0.unwrap_err().contains("without SCRAM"));
     }
 }
