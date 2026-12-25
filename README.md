@@ -75,6 +75,7 @@ Measured on an M4 Mac and in a Linux test server. Details in [Performance](docs/
 - ✅ Apps in a folder on one server, or in any S3-compatible bucket (RustFS, Cloudflare R2, AWS S3) shared by several: install on it from the start, or move there with one command
 - ✅ Browser sign-in for the CLI (like `gh` or `wrangler`)
 - ✅ Tokens for CI, with only the permissions you give them
+- ✅ Rate limits per app and visitor (`[rate_limit]` in `app.toml`)
 - ✅ Quotas per team: apps, memory, builds, stored data and KV writes
 - ✅ HTTPS from the console: add your domains under Domains, and certificates come and renew on their own (Caddy and Let's Encrypt), one per app on its first visit
 - ✅ `./dev.sh`: the whole thing on your own machine with one command
