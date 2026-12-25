@@ -149,6 +149,21 @@ pub struct Bucket {
 fn current_key(app: &str) -> String {
     format!("apps/{app}/current.json")
 }
+/// The version that `v` names: all of it, or its first characters if they fit
+/// only one. Err lists those that fit when there are several.
+pub fn pick_version<'a>(versions: &'a [Manifest], v: &str) -> Result<Option<&'a Manifest>, String> {
+    if let Some(m) = versions.iter().find(|m| m.version == v) {
+        return Ok(Some(m));
+    }
+    let fit: Vec<&Manifest> = versions.iter().filter(|m| m.version.starts_with(v)).collect();
+    if fit.len() > 1 {
+        let (shown, more) = (fit.iter().take(5).map(|m| m.version.as_str()).collect::<Vec<_>>().join(", "), fit.len().saturating_sub(5));
+        let more = if more > 0 { format!(" and {more} more") } else { String::new() };
+        return Err(format!("{v:?} fits {} versions: {shown}{more}. Give more characters", fit.len()));
+    }
+    Ok(fit.first().copied())
+}
+
 fn version_key(app: &str, v: &str) -> String {
     format!("apps/{app}/versions/{v}.json")
 }
@@ -466,10 +481,9 @@ impl Bucket {
         let current = self.current(app)?;
         let versions = self.versions(app)?;
         let target = match to {
-            Some(v) => versions
-                .iter()
-                .find(|m| m.version.starts_with(v))
-                .ok_or_else(|| format!("{app} has no version {v} (see `dod versions {app}`)"))?,
+            Some(v) => {
+                pick_version(&versions, v)?.ok_or_else(|| format!("{app} has no version {v} (see `dod versions {app}`)"))?
+            }
             None => {
                 let cur = current.as_ref().map(|m| m.version.as_str());
                 versions
@@ -643,6 +657,23 @@ mod tests {
         assert!(b.remove("hello").unwrap());
         assert!(!b.remove("hello").unwrap());
         assert_eq!(b.apps().unwrap(), vec!["other"]);
+        std::fs::remove_dir_all(root).unwrap();
+    }
+
+    #[test]
+    fn a_short_version_must_fit_only_one() {
+        let (b, root) = setup("prefix");
+        let file = root.join("v1.aot");
+        std::fs::write(&file, b"\x7fELFone").unwrap();
+        let m = b.deploy("hello", &file, "").unwrap().manifest;
+        let named = |v: &str| Manifest { version: v.into(), ..m.clone() };
+        let versions = [named("a1b2"), named("a1c3"), named("a1"), named("ff00")];
+        let pick = |v: &str| pick_version(&versions, v).map(|m| m.map(|m| m.version.clone()));
+        assert_eq!(pick("ff").unwrap().as_deref(), Some("ff00"));
+        assert_eq!(pick("a1").unwrap().as_deref(), Some("a1"), "all of a version's name");
+        assert_eq!(pick("b").unwrap(), None);
+        let e = pick("a").unwrap_err();
+        assert!(e.contains("a1b2, a1c3, a1") && e.contains("more characters"), "{e}");
         std::fs::remove_dir_all(root).unwrap();
     }
 
