@@ -6,6 +6,11 @@
 //! api bucket copy <to>           copy every object to another bucket
 //! api bucket check <url>         create the bucket if needed, write and read a test object
 //! api app adopt <team> [names]   give a team the apps no team owns
+//! api backup                     back up the database and the secrets key to the bucket
+//! api backup --to <file>         into a file (`-`: standard output)
+//! api backup list                the backups there are
+//! api backup key                 print the recovery key, which opens them
+//! api restore <backup>           put one back: `latest`, a name, or a file
 //! api openapi                    print the OpenAPI document
 //! ```
 //!
@@ -51,8 +56,40 @@ enum Cmd {
         #[command(subcommand)]
         cmd: BucketCmd,
     },
+    /// Back up the database (accounts, teams, tokens, domains, app secrets)
+    /// and the secrets key, encrypted, to backups/ in the bucket. The deploy
+    /// service does it every day by itself. Apps and their data are in the
+    /// bucket already and aren't part of it.
+    #[command(args_conflicts_with_subcommands = true)]
+    Backup {
+        /// Write it to this file instead; `-` for standard output.
+        #[arg(long)]
+        to: Option<String>,
+        #[command(subcommand)]
+        cmd: Option<BackupCmd>,
+    },
+    /// Put a backup back, with the deploy service stopped. Needs the
+    /// recovery key in API_BACKUP_KEY, unless it's this server's own.
+    Restore {
+        /// `latest`, a name from `api backup list`, a file (with a / in its
+        /// path), or `-` for standard input.
+        backup: String,
+        /// Replace the accounts this server has. They are kept in a file
+        /// beside the new ones.
+        #[arg(long)]
+        replace: bool,
+    },
     /// Print the OpenAPI document (JSON).
     Openapi,
+}
+
+#[derive(Subcommand)]
+enum BackupCmd {
+    /// The backups there are, newest first.
+    List,
+    /// Print the recovery key. Keep it off this server, in a password
+    /// manager for example: no backup can be opened without it.
+    Key,
 }
 
 #[derive(Subcommand)]
@@ -111,6 +148,11 @@ async fn run(cmd: Cmd) -> Result<(), String> {
     if let Cmd::Bucket { cmd: BucketCmd::Check { url } } = &cmd {
         return check_bucket(url);
     }
+    match &cmd {
+        Cmd::Restore { backup, replace } => return restore(&cfg, backup, *replace).await,
+        Cmd::Backup { cmd: Some(BackupCmd::List), .. } => return list_backups(&cfg),
+        _ => {}
+    }
     let db = api::db::open(&cfg.database_url).await.map_err(|e| format!("database {}: {e}", cfg.database_url))?;
     let bucket = Bucket::new(store::blob::open(&cfg.bucket)?);
     let describe = bucket.store.describe();
@@ -123,11 +165,22 @@ async fn run(cmd: Cmd) -> Result<(), String> {
             false => None,
         },
     };
+    let (backup_store, same_machine) = cfg.backup_store()?;
+    let backups = api::backup::BackupConfig {
+        store: backup_store,
+        same_machine,
+        key: cfg.recovery_key()?,
+        daily: cfg.backup_daily,
+        keep: cfg.keep_backups,
+        tmp_dir: cfg.tmp_dir.clone(),
+        version: store::VERSION.to_string(),
+    };
     let database = db.clone();
     let state = AppState::new(db, bucket, master, cfg.tmp_dir.clone(), cfg.max_build, &cfg.public_url, cfg.app_url.clone())
         .with_fleet(fleet)
         .with_kept_logs(cfg.keep_logs)
         .with_updates(api::updates::UpdateConfig { repo: cfg.releases_repo.clone(), current: store::VERSION.to_string() })
+        .with_backups(backups)
         .with_domains(api::domains::DomainConfig {
             caddy_admin: cfg.caddy_admin.clone(),
             public_ip: cfg.public_ip.clone(),
@@ -143,7 +196,28 @@ async fn run(cmd: Cmd) -> Result<(), String> {
         .with_site_origins(cfg.site_origins.clone());
 
     match cmd {
-        Cmd::Openapi | Cmd::Bucket { .. } => unreachable!(),
+        Cmd::Openapi | Cmd::Bucket { .. } | Cmd::Restore { .. } | Cmd::Backup { cmd: Some(BackupCmd::List), .. } => unreachable!(),
+        Cmd::Backup { cmd: Some(BackupCmd::Key), .. } => {
+            println!("{}", state.backups.show_key().await.map_err(|e| e.to_string())?);
+            eprintln!("Keep this recovery key off this server, in a password manager for example. Backups can't be opened without it.");
+            Ok(())
+        }
+        Cmd::Backup { to: None, .. } => {
+            println!("{}", state.backups.run().await.map_err(|e| e.to_string())?);
+            Ok(())
+        }
+        Cmd::Backup { to: Some(to), .. } => {
+            let data = state.backups.pack().await.map_err(|e| e.to_string())?;
+            match to.as_str() {
+                "-" => std::io::Write::write_all(&mut std::io::stdout(), &data).map_err(|e| e.to_string())?,
+                file => {
+                    api::backup::restore::write_private(file.as_ref(), &data).map_err(|e| format!("{file}: {e}"))?;
+                    println!("{file}");
+                }
+            }
+            eprintln!("It opens with this server's recovery key: api backup key");
+            Ok(())
+        }
         Cmd::App { cmd: AppCmd::Adopt { team, names } } => {
             let adopted = state.apps.adopt(&team, names).await.map_err(|e| e.to_string())?;
             match adopted.as_slice() {
@@ -173,6 +247,7 @@ async fn run(cmd: Cmd) -> Result<(), String> {
             let setup_code = state.setup.prepare(code_file.as_deref()).await.map_err(|e| e.to_string())?;
             state.domains.load().await.map_err(|e| e.to_string())?;
             state.updates.watch();
+            state.backups.watch();
             api::cleanup::watch(database, state.apps.clone(), state.kv.clone(), cfg.keep_events, cfg.keep_versions);
             let listener = tokio::net::TcpListener::bind(cfg.addr).await.map_err(|e| format!("{}: {e}", cfg.addr))?;
             // The saved domains: the addresses everyone uses now, and Caddy's
@@ -235,6 +310,68 @@ async fn run(cmd: Cmd) -> Result<(), String> {
             }
         }
     }
+}
+
+fn list_backups(cfg: &Config) -> Result<(), String> {
+    let (store, _) = cfg.backup_store()?;
+    let names = api::backup::list(&*store)?;
+    if names.is_empty() {
+        eprintln!("no backups in {} yet", store.describe());
+    }
+    names.iter().for_each(|n| println!("{n}"));
+    Ok(())
+}
+
+/// `api restore <backup>`.
+async fn restore(cfg: &Config, from: &str, replace: bool) -> Result<(), String> {
+    let database = api::db::file(&cfg.database_url).ok_or_else(|| format!("DATABASE_URL={}: only a sqlite:// file can be restored", cfg.database_url))?;
+    // Its open database would go on being used, under the old one's name.
+    if tokio::net::TcpStream::connect(cfg.addr).await.is_ok() {
+        return Err(format!("something answers at {}: stop the deploy service first (systemctl stop dod-api)", cfg.addr));
+    }
+    if cfg.secret_key.is_some() {
+        return Err("API_SECRET_KEY is set, and the backup brings its own key: unset it, so the key in API_SECRET_KEY_FILE is used".into());
+    }
+    let key = cfg.recovery_key()?;
+    // Without one given, it's this server's: right only on the server the
+    // backup is from.
+    let hint = |e: String| match cfg.backup_key {
+        None if e.contains("recovery key") => format!("{e}. Put the right one in API_BACKUP_KEY"),
+        _ => e,
+    };
+    let (name, data) = match from {
+        "-" => {
+            let mut data = Vec::new();
+            std::io::Read::read_to_end(&mut std::io::stdin(), &mut data).map_err(|e| e.to_string())?;
+            ("the backup".to_string(), data)
+        }
+        file if file.contains('/') => (file.to_string(), std::fs::read(file).map_err(|e| format!("{file}: {e}"))?),
+        name => api::backup::fetch(&*cfg.backup_store()?.0, name, &key).map_err(hint)?,
+    };
+    let done = api::backup::restore::Restore {
+        backup: &data,
+        key: &key,
+        database,
+        secret_key_file: cfg.secret_key_file.clone(),
+        backup_key_file: cfg.backup_key_file.clone(),
+        replace,
+        node_token: std::env::var("RUNTIME_NODE_TOKEN").ok().filter(|t| !t.is_empty()),
+    }
+    .run()
+    .await
+    .map_err(hint)?;
+    println!("restored {name}, made {}: {} accounts, {} apps", done.made_at.format("%Y-%m-%d %H:%M UTC"), done.users, done.apps);
+    if let Some(node) = &done.main_node {
+        println!("  this machine takes the place of the main node, {node}");
+    }
+    if done.unknown_node {
+        println!("  the backup doesn't know this machine's node: api node add <name>, and put its token in RUNTIME_NODE_TOKEN (/etc/dod/node.env)");
+    }
+    for f in &done.kept {
+        println!("  what was here before is in {}", f.display());
+    }
+    println!("  everyone signs in again; API tokens work as they did then");
+    Ok(())
 }
 
 /// `api bucket copy <to>`: every object from RUNTIME_BUCKET into `to`.

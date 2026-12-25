@@ -8,6 +8,7 @@ pub mod app_domains;
 pub mod apps;
 pub mod audit;
 pub mod auth;
+pub mod backup;
 pub mod browser;
 pub mod changes;
 pub mod cleanup;

@@ -16,13 +16,13 @@ use aes_gcm::{Aes256Gcm, Nonce};
 
 const NONCE: usize = 12;
 
-fn random<const N: usize>() -> [u8; N] {
+pub(crate) fn random<const N: usize>() -> [u8; N] {
     let mut b = [0u8; N];
     getrandom::fill(&mut b).expect("the OS random number generator failed");
     b
 }
 
-fn seal(cipher: &Aes256Gcm, aad: &[u8], msg: &[u8]) -> Vec<u8> {
+pub(crate) fn seal(cipher: &Aes256Gcm, aad: &[u8], msg: &[u8]) -> Vec<u8> {
     let nonce = random::<NONCE>();
     let ct = cipher
         .encrypt(&Nonce::from(nonce), Payload { msg, aad })
@@ -32,7 +32,7 @@ fn seal(cipher: &Aes256Gcm, aad: &[u8], msg: &[u8]) -> Vec<u8> {
     out
 }
 
-fn open(cipher: &Aes256Gcm, aad: &[u8], sealed: &[u8]) -> Result<Vec<u8>, String> {
+pub(crate) fn open(cipher: &Aes256Gcm, aad: &[u8], sealed: &[u8]) -> Result<Vec<u8>, String> {
     if sealed.len() < NONCE + 16 {
         return Err("sealed value is too short".into());
     }
@@ -43,8 +43,44 @@ fn open(cipher: &Aes256Gcm, aad: &[u8], sealed: &[u8]) -> Result<Vec<u8>, String
         .map_err(|_| "can't decrypt: wrong API_SECRET_KEY, or the data was changed".to_string())
 }
 
-fn cipher(key: &[u8]) -> Aes256Gcm {
+pub(crate) fn cipher(key: &[u8]) -> Aes256Gcm {
     Aes256Gcm::new_from_slice(key).expect("keys are 32 bytes")
+}
+
+pub(crate) fn hex(bytes: &[u8]) -> String {
+    bytes.iter().map(|b| format!("{b:02x}")).collect()
+}
+
+pub(crate) fn key_from_hex(hex: &str) -> Result<[u8; 32], String> {
+    let hex = hex.trim();
+    let bytes: Option<Vec<u8>> = (hex.len() == 64 && hex.is_ascii())
+        .then(|| (0..32).map(|i| u8::from_str_radix(&hex[i * 2..i * 2 + 2], 16).ok()).collect())
+        .flatten();
+    let bytes = bytes.ok_or("want 64 hex digits (make one with: openssl rand -hex 32)")?;
+    Ok(bytes.try_into().expect("64 hex digits are 32 bytes"))
+}
+
+/// The key in `path`, created (readable only by this user) if missing.
+/// Returns whether it was created.
+pub(crate) fn key_file(path: &Path) -> Result<([u8; 32], bool), String> {
+    let failed = |e: &dyn std::fmt::Display| format!("{}: {e}", path.display());
+    match std::fs::read_to_string(path) {
+        Ok(text) => key_from_hex(&text).map(|k| (k, false)).map_err(|e| failed(&e)),
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => {
+            let raw = random::<32>();
+            save_key(path, &raw).map_err(|e| failed(&e))?;
+            Ok((raw, true))
+        }
+        Err(e) => Err(failed(&e)),
+    }
+}
+
+/// Writes a key to a new file only this user can read.
+pub(crate) fn save_key(path: &Path, raw: &[u8; 32]) -> std::io::Result<()> {
+    if let Some(dir) = path.parent().filter(|d| !d.as_os_str().is_empty()) {
+        std::fs::create_dir_all(dir)?;
+    }
+    write_private(path, &format!("{}\n", hex(raw)))
 }
 
 /// The service's master key.
@@ -58,12 +94,8 @@ pub struct MasterKey {
 impl MasterKey {
     /// 64 hex digits.
     pub fn from_hex(hex: &str) -> Result<MasterKey, String> {
-        let hex = hex.trim();
-        let bytes: Option<Vec<u8>> = (hex.len() == 64)
-            .then(|| (0..32).map(|i| u8::from_str_radix(&hex[i * 2..i * 2 + 2], 16).ok()).collect())
-            .flatten();
-        let bytes = bytes.ok_or("want 64 hex digits (make one with: openssl rand -hex 32)")?;
-        Ok(MasterKey { cipher: cipher(&bytes), raw: bytes.try_into().expect("64 hex digits are 32 bytes") })
+        let raw = key_from_hex(hex)?;
+        Ok(MasterKey { cipher: cipher(&raw), raw })
     }
 
     /// The key that seals app secrets in the bucket, for nodes. Made from
@@ -84,18 +116,13 @@ impl MasterKey {
     /// The key in `path`, created (readable only by this user) if missing.
     /// Returns whether it was created.
     pub fn load_or_create(path: &Path) -> Result<(MasterKey, bool), String> {
-        match std::fs::read_to_string(path) {
-            Ok(text) => MasterKey::from_hex(&text).map(|k| (k, false)).map_err(|e| format!("{}: {e}", path.display())),
-            Err(e) if e.kind() == std::io::ErrorKind::NotFound => {
-                if let Some(dir) = path.parent().filter(|d| !d.as_os_str().is_empty()) {
-                    std::fs::create_dir_all(dir).map_err(|e| format!("{}: {e}", dir.display()))?;
-                }
-                let hex: String = random::<32>().iter().map(|b| format!("{b:02x}")).collect();
-                write_private(path, &format!("{hex}\n")).map_err(|e| format!("{}: {e}", path.display()))?;
-                Ok((MasterKey::from_hex(&hex)?, true))
-            }
-            Err(e) => Err(format!("{}: {e}", path.display())),
-        }
+        let (raw, created) = key_file(path)?;
+        Ok((MasterKey { cipher: cipher(&raw), raw }, created))
+    }
+
+    /// For a backup.
+    pub(crate) fn to_hex(&self) -> String {
+        hex(&self.raw)
     }
 
     /// A new data key for `app_id`, and its wrapped form to store.
