@@ -186,7 +186,11 @@ impl Client {
     pub fn new(api: &str, token: &str) -> Client {
         let agent: Agent = Agent::config_builder()
             .http_status_as_error(false)
-            .timeout_global(Some(Duration::from_secs(600)))
+            // A big upload may take long, as long as it moves; after it, the
+            // service still has to store it.
+            .timeout_per_write(Some(Duration::from_secs(60)))
+            .timeout_per_read(Some(Duration::from_secs(600)))
+            .timeout_global(Some(Duration::from_secs(3600)))
             .build()
             .into();
         Client { api: api.trim_end_matches('/').to_string(), auth: format!("Bearer {token}"), agent }
