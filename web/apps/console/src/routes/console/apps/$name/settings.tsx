@@ -1,7 +1,7 @@
 import { useState } from "react"
 import { useQueryClient } from "@tanstack/react-query"
 import { createFileRoute, useNavigate } from "@tanstack/react-router"
-import { useGetApp, useRemove } from "@workspace/api/endpoints/apps"
+import { useEraseData, useGetApp, useRemove } from "@workspace/api/endpoints/apps"
 import { useChangeEnv, useListEnv } from "@workspace/api/endpoints/env"
 import { Alert, AlertDescription, AlertTitle } from "@workspace/ui/components/alert"
 import {
@@ -91,9 +91,17 @@ function Settings() {
               {app.data?.live && (
                 <Action
                   title="Take offline"
-                  text="Nodes stop serving the app. Its versions stay, so a roll back brings it back."
+                  text="Nodes stop serving the app. Its versions and data stay, so a roll back brings it back."
                 >
                   <TakeOffline app={name} />
+                </Action>
+              )}
+              {app.data && !app.data.live && (
+                <Action
+                  title="Delete data"
+                  text="Delete everything the app stored: KV stores, durable objects and queues. Its versions stay."
+                >
+                  <DeleteData app={name} />
                 </Action>
               )}
             </div>
@@ -359,8 +367,8 @@ function TakeOffline({ app }: { app: string }) {
         <AlertDialogHeader>
           <AlertDialogTitle>Take {app} offline?</AlertDialogTitle>
           <AlertDialogDescription>
-            Nodes stop serving it within a few seconds. Its versions stay, so
-            a roll back brings it back.
+            Nodes stop serving it within a few seconds. Its versions and data
+            stay, so a roll back brings it back.
           </AlertDialogDescription>
         </AlertDialogHeader>
         <AlertDialogFooter>
@@ -383,5 +391,67 @@ function TakeOffline({ app }: { app: string }) {
         </AlertDialogFooter>
       </AlertDialogContent>
     </AlertDialog>
+  )
+}
+
+function DeleteData({ app }: { app: string }) {
+  const erase = useEraseData()
+  const queryClient = useQueryClient()
+  const [open, setOpen] = useState(false)
+  const [typed, setTyped] = useState("")
+  return (
+    <Dialog
+      open={open}
+      onOpenChange={(o) => {
+        setOpen(o)
+        setTyped("")
+        erase.reset()
+      }}
+    >
+      <DialogTrigger asChild>
+        <Button variant="outline">Delete data</Button>
+      </DialogTrigger>
+      <DialogContent>
+        <DialogHeader>
+          <DialogTitle>Delete what {app} stored?</DialogTitle>
+          <DialogDescription>
+            This deletes its KV stores, durable objects and queues for good. A roll back starts it
+            with nothing stored.
+          </DialogDescription>
+        </DialogHeader>
+        <form
+          className="flex flex-col gap-4"
+          onSubmit={(e) => {
+            e.preventDefault()
+            erase.mutate(
+              { name: app },
+              {
+                onSuccess: () => {
+                  void queryClient.invalidateQueries()
+                  setOpen(false)
+                  setTyped("")
+                },
+              }
+            )
+          }}
+        >
+          <Field>
+            <FieldLabel htmlFor="erase-name">Type {app} to go on</FieldLabel>
+            <Input
+              id="erase-name"
+              autoComplete="off"
+              value={typed}
+              onChange={(e) => setTyped(e.target.value)}
+            />
+          </Field>
+          {erase.isError && <ApiErrorAlert error={erase.error} />}
+          <DialogFooter>
+            <Button type="submit" variant="destructive" disabled={typed !== app || erase.isPending}>
+              Delete data
+            </Button>
+          </DialogFooter>
+        </form>
+      </DialogContent>
+    </Dialog>
   )
 }
