@@ -140,6 +140,12 @@ impl S3Store {
     }
 }
 
+/// An object of any size: ureq reads 10 MB at most unless told otherwise, and
+/// a store's snapshot can be larger.
+fn whole(resp: &mut ureq::http::Response<ureq::Body>) -> Result<Vec<u8>, ureq::Error> {
+    resp.body_mut().with_config().limit(u64::MAX).read_to_vec()
+}
+
 fn etag<B>(resp: &ureq::http::Response<B>) -> Option<String> {
     resp.headers().get("etag")?.to_str().ok().map(str::to_string)
 }
@@ -159,7 +165,7 @@ impl BlobStore for S3Store {
             return Ok(None);
         }
         let mut resp = self.check(key, resp)?;
-        resp.body_mut().read_to_vec().map(Some).map_err(|e| format!("{key}: {e}"))
+        whole(&mut resp).map(Some).map_err(|e| format!("{key}: {e}"))
     }
 
     fn put(&self, key: &str, data: &[u8]) -> Result<(), String> {
@@ -277,7 +283,7 @@ impl BlobStore for S3Store {
         }
         let mut resp = self.check(key, resp)?;
         let tag = etag(&resp).ok_or_else(|| format!("{key}: {} sent no ETag", self.describe()))?;
-        let data = resp.body_mut().read_to_vec().map_err(|e| format!("{key}: {e}"))?;
+        let data = whole(&mut resp).map_err(|e| format!("{key}: {e}"))?;
         Ok(Some((data, tag)))
     }
 
@@ -341,5 +347,25 @@ mod tests {
     fn a_slow_file_is_fine_a_silent_one_is_not() {
         assert_eq!(read_slowly(10).unwrap(), b"xxxxxxxxxx", "600 ms in all");
         assert!(read_slowly(2).is_err());
+    }
+
+    #[test]
+    fn an_object_over_10_mb_is_read_whole() {
+        const SIZE: usize = 11 << 20;
+        let l = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+        let endpoint = format!("http://{}", l.local_addr().unwrap());
+        let server = std::thread::spawn(move || {
+            for _ in 0..2 {
+                let (mut s, _) = l.accept().unwrap();
+                let _ = s.read(&mut [0u8; 4096]);
+                s.write_all(format!("HTTP/1.1 200 OK\r\netag: \"a\"\r\nconnection: close\r\ncontent-length: {SIZE}\r\n\r\n").as_bytes()).unwrap();
+                s.write_all(&vec![b'x'; SIZE]).unwrap();
+            }
+        });
+        let cfg = S3Config { endpoint, region: "auto".into(), access_key_id: "k".into(), secret_access_key: "s".into() };
+        let store = S3Store::new("b", &cfg).unwrap();
+        assert_eq!(store.get("big").unwrap().unwrap().len(), SIZE);
+        assert_eq!(store.get_tagged("big").unwrap().unwrap().0.len(), SIZE);
+        server.join().unwrap();
     }
 }
