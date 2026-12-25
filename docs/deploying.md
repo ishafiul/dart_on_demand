@@ -61,6 +61,8 @@ What happens:
 - If the bucket server is down, running apps keep serving their last known version and the node logs one warning, then one line when it's back. A node can also start before the bucket exists (it's created on the first `dod deploy`).
 - `dod deploy` refuses a file that isn't an AOT snapshot, bad app names, and invalid settings (unknown keys, reserved env vars), before uploading anything. `dod versions` shows settings keys but never env values.
 
+From GitHub: [the action](previews.md#a-preview-for-every-pull-request) deploys the main branch, and a preview for every pull request.
+
 Tested on this Mac with the sandbox on, against the RustFS container: deploying a new version while 64 connections kept requesting the app gave 409,125 responses, all 200, at 102k req/s.
 
 ## Your own domain

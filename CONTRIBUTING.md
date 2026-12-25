@@ -49,6 +49,7 @@ Some `pgpool` tests need Postgres: set `PG_TEST_URL` to a throwaway database, or
 If you change something people see, also:
 
 - **Changed the API** (`crates/api`): run `pnpm gen:api` in `web/` and commit the regenerated client with it.
+- **Changed the GitHub Action:** `bash action/test.sh`.
 - **Changed the installer:** `bash -n install.sh`, and if you can, run it on a fresh Linux VM (Debian, Ubuntu or Fedora). Say in the PR what you tried.
 - **Changed the console:** follow the rules in [web/CLAUDE.md](web/CLAUDE.md): components from `@workspace/ui`, design tokens instead of raw colors, and API calls through the generated hooks.
 - **Changed behavior:** update the docs in the same pull request.
