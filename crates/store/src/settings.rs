@@ -109,6 +109,99 @@ impl Limits {
     }
 }
 
+/// The most the operator lets any app use, whatever its settings say. None:
+/// no maximum.
+#[derive(Clone, Debug, Default, PartialEq)]
+pub struct Maximums {
+    pub memory: Option<u64>,
+    pub cpu: Option<f64>,
+    pub open_files: Option<u64>,
+    pub processes: Option<u64>,
+}
+
+/// The lower of the two, where None is no limit.
+fn lower<T: PartialOrd + Copy>(limit: Option<T>, max: Option<T>) -> Option<T> {
+    match (limit, max) {
+        (Some(l), Some(m)) => Some(if l > m { m } else { l }),
+        (l, m) => l.or(m),
+    }
+}
+
+impl Maximums {
+    /// From `RUNTIME_MAX_MEMORY`, `RUNTIME_MAX_CPU`, `RUNTIME_MAX_OPEN_FILES`
+    /// and `RUNTIME_MAX_PROCESSES`, read by nodes and the deploy service.
+    pub fn from_env() -> Result<Maximums, String> {
+        Maximums::read(|name| std::env::var(name).ok())
+    }
+
+    fn read(var: impl Fn(&str) -> Option<String>) -> Result<Maximums, String> {
+        let var = |name: &str| var(name).map(|v| v.trim().to_string()).filter(|v| !v.is_empty() && v != "none");
+        let wrong = |name: &str, v: &str| format!("{name}={v:?} is not a number over 0, or none");
+        let count = |name: &str| {
+            var(name).map(|v| v.parse::<u64>().ok().filter(|n| *n > 0).ok_or_else(|| wrong(name, &v))).transpose()
+        };
+        let cpu = "RUNTIME_MAX_CPU";
+        Ok(Maximums {
+            memory: match var("RUNTIME_MAX_MEMORY") {
+                Some(v) => parse_size(&v).map_err(|e| format!("RUNTIME_MAX_MEMORY: {e}"))?,
+                None => None,
+            },
+            cpu: var(cpu)
+                .map(|v| v.parse::<f64>().ok().filter(|c| *c > 0.0 && c.is_finite()).ok_or_else(|| wrong(cpu, &v)))
+                .transpose()?,
+            open_files: count("RUNTIME_MAX_OPEN_FILES")?,
+            processes: count("RUNTIME_MAX_PROCESSES")?,
+        })
+    }
+
+    /// `limits`, none of them over the maximum. For a node: apps deployed
+    /// before the maximum was set keep running, with less.
+    pub fn hold(&self, limits: &mut Limits) {
+        limits.memory = lower(limits.memory, self.memory);
+        limits.cpu = lower(limits.cpu, self.cpu);
+        limits.open_files = lower(limits.open_files, self.open_files);
+        limits.processes = lower(limits.processes, self.processes);
+    }
+
+    /// Refuses settings that ask for more. What they leave out is fine: the
+    /// node holds its defaults to the maximum.
+    pub fn check(&self, settings: &str) -> Result<(), String> {
+        let ours = Limits {
+            memory: self.memory,
+            cpu: self.cpu,
+            open_files: self.open_files,
+            processes: self.processes,
+            ..Limits::default()
+        };
+        let asked = parse_settings(settings, &ours)?.limits;
+        let mut held = asked.clone();
+        self.hold(&mut held);
+        let over = |name: &str, max: String| Err(format!("{name} is more than this server allows an app: at most {max}"));
+        if asked.memory != held.memory {
+            return over("memory", format!("\"{}\"", size(held.memory.unwrap_or_default())));
+        }
+        if asked.cpu != held.cpu {
+            return over("cpu", held.cpu.unwrap_or_default().to_string());
+        }
+        if asked.open_files != held.open_files {
+            return over("open_files", held.open_files.unwrap_or_default().to_string());
+        }
+        if asked.processes != held.processes {
+            return over("processes", held.processes.unwrap_or_default().to_string());
+        }
+        Ok(())
+    }
+}
+
+/// `512MB`, as a settings file takes it.
+fn size(bytes: u64) -> String {
+    match bytes {
+        b if b >= 1 << 30 && b % (1 << 30) == 0 => format!("{}GB", b >> 30),
+        b if b % (1 << 20) == 0 => format!("{}MB", b >> 20),
+        b => b.to_string(),
+    }
+}
+
 /// How the runtime reaches an app.
 #[derive(Deserialize, Clone, Copy, Debug, Default, PartialEq, Eq)]
 #[serde(rename_all = "lowercase")]
@@ -589,6 +682,36 @@ pub fn parse_size(s: &str) -> Result<Option<u64>, String> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn an_app_gets_no_more_than_the_maximum() {
+        let read = |vars: &[(&str, &str)]| {
+            Maximums::read(|n| vars.iter().find(|(name, _)| *name == n).map(|(_, v)| v.to_string()))
+        };
+        assert_eq!(read(&[("RUNTIME_MAX_MEMORY", "none"), ("RUNTIME_MAX_CPU", "")]).unwrap(), Maximums::default());
+        for bad in [("RUNTIME_MAX_CPU", "0"), ("RUNTIME_MAX_PROCESSES", "-1"), ("RUNTIME_MAX_MEMORY", "lots")] {
+            assert!(read(&[bad]).unwrap_err().contains(bad.0));
+        }
+        let max = read(&[("RUNTIME_MAX_MEMORY", "1GB"), ("RUNTIME_MAX_CPU", "2"), ("RUNTIME_MAX_PROCESSES", "100")]).unwrap();
+
+        for ok in ["", "memory = \"1GB\"\ncpu = 2\nprocesses = 100\nopen_files = 1000000\n", "cpu = 0.5\n"] {
+            assert_eq!(max.check(ok), Ok(()), "{ok}");
+        }
+        for (over, says) in [
+            ("memory = \"none\"", "at most \"1GB\""),
+            ("memory = \"1025MB\"", "at most \"1GB\""),
+            ("cpu = 2.5", "cpu is more than this server allows an app: at most 2"),
+            ("processes = 101", "at most 100"),
+        ] {
+            assert!(max.check(over).unwrap_err().contains(says), "{over}");
+        }
+        assert_eq!(Maximums::default().check("memory = \"none\""), Ok(()));
+
+        // Deployed before: held to it. No limit, and the node's default, too.
+        let mut limits = Limits { memory: None, cpu: None, processes: Some(512), open_files: Some(9), ..Limits::default() };
+        max.hold(&mut limits);
+        assert_eq!((limits.memory, limits.cpu, limits.processes, limits.open_files), (Some(1 << 30), Some(2.0), Some(100), Some(9)));
+    }
 
     #[test]
     fn listen_and_args() {
