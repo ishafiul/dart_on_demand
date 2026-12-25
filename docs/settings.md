@@ -22,6 +22,8 @@ Every setting is an environment variable. On a server installed with `install.sh
 | `RUNTIME_PG_*` | the Postgres pool: `ALLOW_PRIVATE`, `MAX_CONNECTIONS`, `IDLE`, `WAIT`, `LISTEN`, `CA_DIR` (see [Postgres](postgres.md#settings)) |
 | `RUNTIME_APPS_FIREWALL` | none: a file the apps firewall writes the node's pid to; set, the node starts no app until it has (the installer sets `/run/dod-node/firewall`) |
 | `RUNTIME_APPS_LOCAL_PORTS` | none: ports on this machine apps may reach through the firewall, like `6379,9000` (read by the firewall script) |
+| `RUNTIME_APPS_PRIVATE_NETWORK` | `on`: apps may reach other machines on private networks; the installer sets `off` on new servers (read by the firewall script; see [Private networks](isolation.md#private-networks)) |
+| `RUNTIME_APPS_PRIVATE_ALLOW` | none: with that `off`, what apps may reach all the same, like `10.0.0.5,shop-k3f9x2=10.0.0.6:5432` |
 | `RUNTIME_APPS_MEMORY` | `75%` of the machine's memory; or a size like `6GB`, or `none`: how much all apps together may use. Over it, idle apps stop before their timeout, the least recently used first |
 | `RUNTIME_STARTUP_TIMEOUT` | 10 s |
 | `RUNTIME_REQUEST_TIMEOUT` | 30 s |
