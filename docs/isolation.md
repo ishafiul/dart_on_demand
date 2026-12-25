@@ -59,7 +59,7 @@ RUNTIME_MAX_OPEN_FILES=8192
 RUNTIME_MAX_PROCESSES=1024
 ```
 
-A deploy that asks for more is refused, with the maximum in the message. Apps deployed before keep running, held to the maximum from their next start, and so are the node's own defaults. Memory and CPU are per copy: how many copies run is up to [`RUNTIME_MAX_COPIES` and `RUNTIME_EXTRA_COPIES`](settings.md). Each machine reads its own `dod.env`, so set them on machines that joined too.
+A deploy that asks for more is refused, with the maximum in the message. Apps deployed before keep running, held to the maximum from their next start, and so are the node's own defaults. Memory and CPU are per copy: how many copies run is up to [`RUNTIME_MAX_COPIES` and `RUNTIME_EXTRA_COPIES`](settings.md). Each machine reads its own `dod.env`, so set them on machines that joined too. To limit all of a team's apps together, see [Team quotas](accounts.md#team-quotas).
 
 ### The apps firewall (servers installed with `install.sh`)
 
