@@ -13,6 +13,8 @@
 //! prints a link to create the first admin in the browser (see `setup`).
 
 
+use std::sync::Arc;
+
 use clap::{Parser, Subcommand};
 
 use api::config::Config;
@@ -26,6 +28,9 @@ struct Cli {
     #[command(subcommand)]
     cmd: Option<Cmd>,
 }
+
+/// How long requests in progress may take once the service is told to stop.
+const STOP_WITHIN: std::time::Duration = std::time::Duration::from_secs(20);
 
 #[derive(Subcommand)]
 enum Cmd {
@@ -202,14 +207,29 @@ async fn run(cmd: Cmd) -> Result<(), String> {
             // the bucket was down, or with an env key replaced since: sealed
             // into it now.
             state.secrets.seal_soon();
+            let apps = state.apps.clone();
             let app = api::app::with_console(state, cfg.console_dir.as_deref());
             // Connect info: the client's address, for throttling sign-ins.
-            axum::serve(listener, app.into_make_service_with_connect_info::<std::net::SocketAddr>())
-                .with_graceful_shutdown(async {
-                    let _ = tokio::signal::ctrl_c().await;
-                })
-                .await
-                .map_err(|e| e.to_string())
+            let stop = Arc::new(tokio::sync::Notify::new());
+            let mut term = tokio::signal::unix::signal(tokio::signal::unix::SignalKind::terminate()).map_err(|e| e.to_string())?;
+            let told = stop.clone();
+            let serve = axum::serve(listener, app.into_make_service_with_connect_info::<std::net::SocketAddr>())
+                .with_graceful_shutdown(async move {
+                    tokio::select! {
+                        _ = tokio::signal::ctrl_c() => {}
+                        _ = term.recv() => {}
+                    }
+                    println!("stopping: uploads and deploys in progress have {}s to finish", STOP_WITHIN.as_secs());
+                    apps.changes().stop();
+                    told.notify_one();
+                });
+            tokio::select! {
+                r = serve => r.map_err(|e| e.to_string()),
+                _ = async { stop.notified().await; tokio::time::sleep(STOP_WITHIN).await } => {
+                    eprintln!("stopped with requests still open");
+                    Ok(())
+                }
+            }
         }
     }
 }
