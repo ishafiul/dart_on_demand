@@ -20,3 +20,22 @@ A `req` line is written when the response body has been fully sent. It shows wal
 Log lines are written by a background thread in batches. If the output can't keep up (a slow terminal under heavy load), lines are dropped and a `warn` line says how many; use `RUNTIME_REQ_LOG=errors` or `off` then.
 
 Stats print only while an app is running, plus one line when the last one stops. CPU % is per core (100% = one full core). "total" = the runtime + all app processes. `req/s` is since the previous stats line; `conns` is the open connections to that process (in use and spare).
+
+## The request log
+
+Besides these lines, the node sends every request to the deploy service, which keeps it for 7 days. The console shows them under an app's **Logs**, to everyone in its team.
+
+What is kept of each request: the time, method, path with its query string, status, how long it took, CPU and memory if measured, the host name, the visitor's address and country, HTTP version, user agent, referrer, sizes, content type, and the node's own note (like `cold start`). Bodies, cookies and other headers aren't. While someone watches an app's live logs, headers are shown too, but not kept; those that hold credentials (`authorization`, `cookie`, names with `token` or `secret`) show only their length.
+
+**Secrets in addresses are hidden:** the value of a query parameter whose name is common for one (`token`, `code`, `key`, `password`, `signature`, `session`, `state` and similar) shows as `[hidden]`, in paths, referrers and redirects. A secret in the path itself (`/reset/8f3a...`) or in a parameter with another name isn't recognized. An app can keep more out in its `app.toml`:
+
+```toml
+[log]
+hide = ["email", "phone"]   # hide these parameters' values too
+query = false               # or leave out query strings altogether
+requests = false            # or keep no requests at all
+```
+
+With `requests = false`, the app's requests are in no log, on the node either: only totals are counted (requests, statuses, times), without paths. Use it for an app with secrets in its paths. The settings apply from the deploy that has them; what was logged before stays until its 7 days are over.
+
+What an app prints itself isn't changed. Versions from before these settings don't know the `[log]` section: update the deploy service, every node and `dod` before you use it, or the app won't deploy or start.

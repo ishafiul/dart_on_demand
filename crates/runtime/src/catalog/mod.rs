@@ -16,6 +16,8 @@ use std::collections::BTreeMap;
 use std::path::PathBuf;
 use std::sync::Arc;
 
+use store::settings::LogRules;
+
 pub use bucket::BucketCatalog;
 pub use dir::DirCatalog;
 pub use store::settings as limits;
@@ -135,6 +137,9 @@ pub trait Catalog: Send + Sync {
     /// Every app that has a server, and its live version's settings file
     /// (empty: none). Cheap: from memory, or from files next to the apps.
     fn all_settings(&self) -> BTreeMap<String, String>;
+    /// What the request log keeps of the app's requests, as its live version
+    /// says. Asked on every request.
+    fn log_rules(&self, name: &str) -> Arc<LogRules>;
     /// The app's static files, from memory; None if it has none.
     fn site(&self, _name: &str) -> Option<Site> {
         None

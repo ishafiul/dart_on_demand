@@ -142,7 +142,7 @@ async fn route(node: &Node, ctx: &ConnCtx, req: Request<Incoming>, rl: &mut ReqL
         return Err((name.to_string(), not_found(node, name)));
     };
     app.counters.requests.fetch_add(1, Ordering::Relaxed);
-    rl.known = true;
+    rl.known(node.apps.catalog.log_rules(name));
     if let Some(site) = node.apps.catalog.site(name) {
         if let Some(resp) = super::assets::serve(node, name, &site, &req, rl).await {
             return Err((name.to_string(), resp));

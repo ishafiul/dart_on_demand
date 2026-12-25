@@ -95,7 +95,9 @@ pub fn sample(app: &str, cpu_percent: f32, mem_bytes: u64) {
 }
 
 /// Counts one finished request of `app`.
-pub fn record(app: &str, path: &str, status: u16, micros: u64, cold: bool, cpu_micros: Option<u64>) {
+/// `path`: None if the app's settings keep requests out of the log; then only
+/// the numbers count.
+pub fn record(app: &str, path: Option<&str>, status: u16, micros: u64, cold: bool, cpu_micros: Option<u64>) {
     let mut s = state().lock().unwrap();
     let m = current(&mut s, app);
     m.requests += 1;
@@ -114,6 +116,10 @@ pub fn record(app: &str, path: &str, status: u16, micros: u64, cold: bool, cpu_m
     }
     let b = BUCKETS_US.iter().position(|&up| micros <= up).unwrap_or(BUCKETS_US.len());
     m.latency[b] += 1;
+    let Some(path) = path else {
+        m.other_paths += 1;
+        return;
+    };
     let mut p = path.split('?').next().unwrap_or("/");
     if p.len() > MAX_PATH {
         let mut cut = MAX_PATH;
@@ -174,9 +180,9 @@ mod tests {
 
     #[test]
     fn counts_a_minute() {
-        record("t_app", "/orders?page=2", 200, 800, true, Some(300));
-        record("t_app", "/orders", 503, 30_000, false, None);
-        record("t_app", "/health", 200, 3_000_000, false, Some(100));
+        record("t_app", Some("/orders?page=2"), 200, 800, true, Some(300));
+        record("t_app", Some("/orders"), 503, 30_000, false, None);
+        record("t_app", Some("/health"), 200, 3_000_000, false, Some(100));
         let mut s = state().lock().unwrap();
         let m = s.open.get_mut("t_app").unwrap();
         m.minute -= 60; // pretend it's over

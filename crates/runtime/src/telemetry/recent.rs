@@ -9,6 +9,7 @@ use std::sync::{Mutex, OnceLock, RwLock};
 use std::time::{SystemTime, UNIX_EPOCH};
 
 use serde::Serialize;
+use store::settings::LogRules;
 
 /// Kept per app between reports.
 const KEEP: usize = 200;
@@ -97,8 +98,11 @@ fn secret(name: &str) -> bool {
 
 /// Query parameters whose values are never logged: whoever reads them could
 /// use them (reset links, login codes, signed URLs).
-fn secret_param(name: &str) -> bool {
+fn secret_param(name: &str, more: &[String]) -> bool {
     let name = percent_encoding::percent_decode_str(name).decode_utf8_lossy().to_ascii_lowercase();
+    if more.iter().any(|m| m.eq_ignore_ascii_case(&name)) {
+        return true;
+    }
     let name = name.split(['[', ']']).rfind(|p| !p.is_empty()).unwrap_or_default().replace(['-', '.'], "_");
     matches!(name.as_str(), "code" | "key" | "sig" | "auth" | "pass" | "pwd" | "otp" | "pin" | "sid" | "jwt" | "ticket" | "nonce" | "state")
         || ["token", "secret", "passw", "api_key", "apikey", "access_key", "session", "signature", "credential", "invite", "authorization"]
@@ -108,8 +112,35 @@ fn secret_param(name: &str) -> bool {
 
 /// A path or address with the values of secret query parameters hidden.
 pub fn mask_query(url: &str) -> std::borrow::Cow<'_, str> {
+    mask_params(url, &[])
+}
+
+/// A path or address as the app's settings want it logged.
+pub fn mask<'a>(url: &'a str, rules: &LogRules) -> std::borrow::Cow<'a, str> {
+    match rules.query {
+        true => mask_params(url, &rules.hide),
+        false => url.split(['?', '#']).next().unwrap_or_default().into(),
+    }
+}
+
+/// Applies the app's rules to headers from [`headers`].
+pub fn mask_headers(headers: &mut [[String; 2]], rules: &LogRules) {
+    for [name, value] in headers.iter_mut().filter(|[n, _]| holds_address(n)) {
+        // `link` and `refresh` hold more than an address: without queries,
+        // they're left out whole.
+        let whole = !rules.query && matches!(name.as_str(), "link" | "refresh") && value.contains('?');
+        *value = if whole { "[hidden]".into() } else { mask(value, rules).into_owned() };
+    }
+}
+
+fn holds_address(name: &str) -> bool {
+    matches!(name, "referer" | "location" | "content-location" | "refresh" | "link") || name.ends_with("-url") || name.ends_with("-uri")
+}
+
+/// Hides the values of common secret parameters, and of `more`.
+fn mask_params<'a>(url: &'a str, more: &[String]) -> std::borrow::Cow<'a, str> {
     let Some((path, query)) = url.split_once('?') else { return url.into() };
-    let hide = |pair: &str| pair.split_once('=').is_some_and(|(k, v)| !v.is_empty() && secret_param(k));
+    let hide = |pair: &str| pair.split_once('=').is_some_and(|(k, v)| !v.is_empty() && secret_param(k, more));
     if !query.split(['&', ';', '#', '?']).any(hide) {
         return url.into();
     }
@@ -139,7 +170,7 @@ pub fn headers(map: &hyper::HeaderMap) -> Vec<[String; 2]> {
                 format!("[hidden, {} characters]", v.len())
             } else {
                 let mut s = String::from_utf8_lossy(v.as_bytes()).into_owned();
-                if matches!(name.as_str(), "referer" | "location" | "content-location" | "refresh" | "link") || name.ends_with("-url") || name.ends_with("-uri") {
+                if holds_address(&name) {
                     s = mask_query(&s).into_owned();
                 }
                 cut(&mut s, MAX_VALUE);
@@ -229,6 +260,22 @@ pub fn since(seq: u64, max_bytes: usize) -> HashMap<String, Vec<Request>> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn follows_the_apps_rules() {
+        let mut rules = LogRules { hide: vec!["Email".into(), "user[phone]".into()], ..Default::default() };
+        assert_eq!(mask("/a?email=x&q=1&user%5Bphone%5D=5&code=2", &rules), "/a?email=[hidden]&q=1&user%5Bphone%5D=[hidden]&code=[hidden]");
+        let headers = || vec![["referer".to_string(), "https://x.com/a?email=x&q=1#b".to_string()], ["link".into(), "</a?q=1>; rel=next".into()], ["accept".into(), "a?b".into()]];
+        let mut h = headers();
+        mask_headers(&mut h, &rules);
+        assert_eq!((h[0][1].as_str(), h[1][1].as_str()), ("https://x.com/a?email=[hidden]&q=1#b", "</a?q=1>; rel=next"));
+        rules.query = false;
+        assert_eq!(mask("/a?email=x&q=1", &rules), "/a");
+        assert_eq!(mask("/a", &rules), "/a");
+        let mut h = headers();
+        mask_headers(&mut h, &rules);
+        assert_eq!((h[0][1].as_str(), h[1][1].as_str(), h[2][1].as_str()), ("https://x.com/a", "[hidden]", "a?b"));
+    }
 
     #[test]
     fn hides_secret_query_values() {

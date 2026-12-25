@@ -171,6 +171,11 @@ pub enum Listen {
 /// timeout = 900        # seconds a batch may take (1 to 86400; default 900)
 /// dead_letter = "failed" # another queue, for messages that failed every try
 ///
+/// [log]                # what the node's request log keeps (docs/logs.md)
+/// query = false        # no query strings (default true, with secrets hidden)
+/// hide = ["email"]     # more query parameters whose values are hidden
+/// requests = false     # no requests at all, only totals (default true)
+///
 /// [env]
 /// DATABASE_URL = "postgres://..."
 /// # "${NAME}" in a value becomes a runtime variable, for servers that read it
@@ -208,6 +213,50 @@ pub struct AppFile {
     pub cron: Vec<CronEntry>,
     #[serde(default)]
     pub queue: Vec<QueueEntry>,
+    #[serde(default)]
+    pub log: LogRules,
+}
+
+/// `[log]`: what the request log keeps of the app's requests.
+#[derive(Deserialize, Clone, Debug, PartialEq)]
+#[serde(deny_unknown_fields, default)]
+pub struct LogRules {
+    /// Keep requests; false: only totals.
+    pub requests: bool,
+    /// Keep query strings, in paths and referrers.
+    pub query: bool,
+    /// Query parameters whose values are hidden, besides the common names for
+    /// secrets. In any case.
+    pub hide: Vec<String>,
+}
+
+impl Default for LogRules {
+    fn default() -> LogRules {
+        LogRules { requests: true, query: true, hide: Vec::new() }
+    }
+}
+
+impl LogRules {
+    /// The most names in `hide`, and the longest: each is compared on each
+    /// request.
+    const MAX_HIDE: (usize, usize) = (50, 100);
+
+    fn check(&self) -> Result<(), String> {
+        let (most, longest) = LogRules::MAX_HIDE;
+        if self.hide.len() > most {
+            return Err(format!("log: hide takes at most {most} names, got {}", self.hide.len()));
+        }
+        match self.hide.iter().find(|n| n.is_empty() || n.len() > longest || n.contains(['&', '=', '?', '#', ' '])) {
+            Some(n) => Err(format!("log: hide {n:?}: give a query parameter's name, like \"email\"")),
+            None => Ok(()),
+        }
+    }
+}
+
+/// Only the `[log]` section of a settings file; the defaults if the file can't
+/// be read (then its app doesn't start either).
+pub fn log_rules(text: &str) -> LogRules {
+    toml::from_str::<AppFile>(text).map(|f| f.log).unwrap_or_default()
 }
 
 /// `[[queue]]`: messages the app sends and handles later.
@@ -326,6 +375,8 @@ pub struct Settings {
     /// A single-page app: a page the browser asks for that no file has gets
     /// the root `index.html`, so the app's own router shows it.
     pub spa: bool,
+    /// What the request log keeps.
+    pub log: LogRules,
 }
 
 /// Settings text (empty for none) over `defaults`.
@@ -363,6 +414,7 @@ pub fn parse_settings(text: &str, defaults: &Limits) -> Result<Settings, String>
             return Err(format!("max_in_flight must be {} to {}, got {n}", MAX_IN_FLIGHT.start(), MAX_IN_FLIGHT.end()));
         }
     }
+    file.log.check()?;
     if let Some(a) = &file.assets {
         let a = a.trim_end_matches('/');
         // Not "." either: that would publish the project's source.
@@ -418,7 +470,7 @@ pub fn parse_settings(text: &str, defaults: &Limits) -> Result<Settings, String>
     }
     let cron = cron_jobs(file.cron)?;
     let queue = queues(file.queue)?;
-    Ok(Settings { limits, env: file.env, listen, args: file.args, idle_timeout, max_copies: file.max_copies, max_in_flight: file.max_in_flight, kv, objects, postgres, cron, queue, assets: file.assets, spa: file.spa.unwrap_or(false) })
+    Ok(Settings { limits, env: file.env, listen, args: file.args, idle_timeout, max_copies: file.max_copies, max_in_flight: file.max_in_flight, kv, objects, postgres, cron, queue, assets: file.assets, spa: file.spa.unwrap_or(false), log: file.log })
 }
 
 fn cron_jobs(entries: Vec<CronEntry>) -> Result<Vec<CronJob>, String> {
@@ -582,6 +634,20 @@ mod tests {
         assert!(parse_settings("max_copies = 17\n", &Limits::default()).is_err());
         assert_eq!(parse_settings("max_in_flight = 500\n", &Limits::default()).unwrap().max_in_flight, Some(500));
         assert!(parse_settings("max_in_flight = 0\n", &Limits::default()).is_err());
+    }
+
+    #[test]
+    fn request_log_rules() {
+        let parse = |t: &str| parse_settings(t, &Limits::default()).map(|s| s.log);
+        assert_eq!(parse("").unwrap(), LogRules { requests: true, query: true, hide: vec![] });
+        let l = parse("[log]\nquery = false\nhide = [\"email\", \"user[phone]\"]\n").unwrap();
+        assert_eq!(l, LogRules { requests: true, query: false, hide: vec!["email".into(), "user[phone]".into()] });
+        assert!(!parse("[log]\nrequests = false\n").unwrap().requests);
+        for bad in ["hide = [\"\"]", "hide = [\"a=b\"]", "hide = \"email\"", "path = false"] {
+            assert!(parse(&format!("[log]\n{bad}\n")).is_err(), "{bad}");
+        }
+        assert_eq!(log_rules("[log]\nquery = false\n"), LogRules { query: false, ..Default::default() });
+        assert_eq!(log_rules("not = [toml"), LogRules::default());
     }
 
     #[test]
