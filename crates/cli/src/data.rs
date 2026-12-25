@@ -202,7 +202,7 @@ pub fn cron(c: &Client, cmd: CronCmd) -> Result<(), String> {
             let app = app_name(app)?;
             let jobs = c.cron_jobs(&app)?;
             if jobs.is_empty() {
-                println!("{app} has no cron jobs: declare one in its settings as [[cron]]");
+                println!("{app} has no cron jobs: declare one in its settings as [[cron]] (a preview's don't run)");
             }
             for j in &jobs {
                 let next = match j.next_run {
