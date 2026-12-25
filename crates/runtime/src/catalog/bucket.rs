@@ -526,7 +526,9 @@ impl BucketCatalog {
         for e in dir.flatten() {
             let name = e.file_name().to_string_lossy().into_owned();
             let age = e.metadata().ok().and_then(|m| m.modified().ok()).and_then(|t| t.elapsed().ok()).unwrap_or_default();
-            let stale = if name.starts_with(".tmp-") { true } else { !live.contains(&name) && age > KEEP_UNUSED };
+            // `<id>`, or its gzip copies in `<id>.gz` (`<id>.gz.tmp` while they're made).
+            let id = name.split('.').next().unwrap_or_default();
+            let stale = name.starts_with(".tmp-") || (!live.contains(id) && age > KEEP_UNUSED);
             if stale {
                 self.assets_ready.write().unwrap().remove(&name);
                 if std::fs::remove_dir_all(e.path()).is_ok() || std::fs::remove_file(e.path()).is_ok() {
@@ -633,6 +635,41 @@ impl BucketCatalog {
     }
 }
 
+/// Makes gzip copies of static files `id` in the background, unless they're
+/// there: until they are, the files go out as they are.
+fn make_gzipped(id: &str, files: &Files) {
+    static ONE: std::sync::Mutex<()> = std::sync::Mutex::new(());
+    let (dir, dest) = (files.dir.clone(), files.gzipped());
+    if dest.is_dir() {
+        return;
+    }
+    let short = id.get(..12).unwrap_or(id).to_string();
+    let work = move || {
+        let _one = ONE.lock().unwrap_or_else(|e| e.into_inner());
+        if dest.is_dir() {
+            return;
+        }
+        let tmp = dest.with_extension("gz.tmp");
+        let _ = std::fs::remove_dir_all(&tmp); // from a node that stopped halfway
+        let made = store::assets::compress(&dir, &tmp)
+            .and_then(|c| std::fs::rename(&tmp, &dest).map(|_| c).map_err(|e| format!("{}: {e}", dest.display())));
+        match made {
+            Ok(c) if c.files > 0 => {
+                let mb = crate::telemetry::format::mb;
+                log(Event::Info, "-", format!("static files {short}: compressed {} files, {} to {}", c.files, mb(c.from), mb(c.to)));
+            }
+            Ok(_) => {}
+            Err(e) => {
+                let _ = std::fs::remove_dir_all(&tmp);
+                log(Event::Warn, "-", format!("static files {short}: not compressed: {e}"));
+            }
+        }
+    };
+    if let Err(e) = std::thread::Builder::new().name("gzip".into()).spawn(work) {
+        log(Event::Warn, "-", format!("static files aren't compressed: {e}"));
+    }
+}
+
 impl BucketCatalog {
     fn assets_dir(&self, id: &str) -> PathBuf {
         self.cache.join("assets").join(id)
@@ -652,6 +689,7 @@ impl BucketCatalog {
         }
         let files = Files { dir, rules: Arc::new(rules) };
         self.assets_ready.write().unwrap().insert(id.to_string(), files.clone());
+        make_gzipped(id, &files);
         files
     }
 }
@@ -759,6 +797,7 @@ impl Catalog for BucketCatalog {
             idle_timeout: s.idle_timeout,
             max_copies: s.max_copies,
             max_in_flight: s.max_in_flight,
+            request_timeout: s.request_timeout,
             kv: s.kv,
             objects: s.objects,
             queues: s.queue.into_iter().map(|q| q.name).collect(),

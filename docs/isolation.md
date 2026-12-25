@@ -17,6 +17,8 @@ max_copies = 4       # copies it may run when one isn't enough, 1 to 16
                      # (default RUNTIME_MAX_COPIES, half the cores); 1: never more
 max_in_flight = 500  # requests one copy works on at once; more get 503
                      # (default RUNTIME_MAX_IN_FLIGHT, 1000)
+request_timeout = 120 # seconds until an answer has to start, 1 to 3600
+                     # (default RUNTIME_REQUEST_TIMEOUT, 30)
 
 [env]                # the app's own environment
 DATABASE_URL = "postgres://..."
@@ -162,3 +164,18 @@ When every copy of an app already works on `max_in_flight` requests (default `RU
 In a test, one copy limited to 8 requests at a time, each taking 20 ms of CPU, got 64 connections at once: 1.48 million requests were turned away in about 0.2 ms each, and the ones let in took at most about 170 ms (8 × 20 ms), not seconds. Each node reports how many it turned away to the deploy service (`shed`).
 
 Pick `max_in_flight` from how long a request takes: a copy at full speed works through about `1000 / ms per request` requests a second, so 1000 in flight on 10 ms requests is already 10 seconds of waiting.
+
+## Slow requests
+
+An app has `RUNTIME_REQUEST_TIMEOUT` (30 seconds) to start its answer; then the visitor gets `504 Gateway Timeout`. For an app that takes longer over a report or an export, set its own time in `app.toml`:
+
+```toml
+request_timeout = 120   # seconds, 1 to 3600
+```
+
+- **The upload doesn't count.** With a request that has a body, the time starts when the last of it has gone on to the app, so a big file over a slow line isn't cut while it moves. An upload that stands still for as long as the limit is cut, and so is one that takes more than an hour.
+- **Only the start of the answer counts.** Once it began, it may take as long as it likes, like a stream or a big download. A cold start is part of the time.
+- **A deploy lets requests finish** for as long as the app's own time, if that is longer than the server's. When a server stops or is paused, requests get `RUNTIME_REQUEST_TIMEOUT` in any case.
+- Work that takes minutes is better sent to a [queue](queues.md) and answered at once: a visitor's browser, or a proxy in front of the server, may give up sooner than your app.
+
+Versions from before this setting don't know it: update the deploy service, every node and `dod` first.

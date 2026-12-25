@@ -99,15 +99,16 @@ async fn enter(node: &Node, name: &str, cron: bool) -> Result<Entered, String> {
 /// object the version before still works on waits until that's done (at most
 /// as long as the old version gets to finish): it lives in one process.
 async fn enter_object(node: &Node, name: &str, key: String) -> Result<Entered, String> {
-    let until = Instant::now() + node.supervisor.drain_timeout + node.supervisor.stop_grace + Duration::from_secs(1);
+    let began = Instant::now();
     loop {
         let mut entered = enter(node, name, false).await?;
         if entered.app.claim(&key, &entered.instance) {
             entered.object = Some(key);
             return Ok(entered);
         }
+        let most = node.supervisor.finish_time(&entered.instance.spec) + node.supervisor.stop_grace + Duration::from_secs(1);
         drop(entered);
-        if Instant::now() > until {
+        if began.elapsed() > most {
             return Err(format!("the version of {name} before the last deploy still works on this object"));
         }
         tokio::time::sleep(Duration::from_millis(5)).await;

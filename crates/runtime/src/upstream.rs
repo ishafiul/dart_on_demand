@@ -10,11 +10,10 @@ use std::sync::atomic::{AtomicUsize, Ordering};
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
 
-use hyper::body::Incoming;
 use hyper_util::rt::TokioIo;
 use tokio::net::{TcpStream, UnixStream};
 
-pub type Sender = hyper::client::conn::http1::SendRequest<Incoming>;
+pub type Sender = hyper::client::conn::http1::SendRequest<crate::proxy::body::Upload>;
 
 /// Drop idle connections before the app does (rust_http closes them after 30s).
 pub const IDLE_MAX: Duration = Duration::from_secs(20);

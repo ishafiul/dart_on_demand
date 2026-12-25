@@ -5,6 +5,7 @@ use std::sync::Arc;
 use hyper::body::Incoming;
 use hyper::{Request, Response};
 
+use super::body::Upload;
 use super::conn::ConnCtx;
 use crate::apps::Instance;
 use crate::upstream::Conn;
@@ -15,7 +16,7 @@ const CONNECT_WAIT: std::time::Duration = std::time::Duration::from_millis(500);
 
 pub enum FwdErr {
     /// No connection; the request was not sent and is handed back.
-    Connect(String, Box<Request<Incoming>>),
+    Connect(String, Box<Request<Upload>>),
     Other(String),
 }
 
@@ -25,7 +26,7 @@ pub enum FwdErr {
 pub async fn forward(
     ctx: &ConnCtx,
     instance: &Arc<Instance>,
-    mut req: Request<Incoming>,
+    mut req: Request<Upload>,
 ) -> Result<(Response<Incoming>, Conn), FwdErr> {
     let pool = &instance.pool;
     let mut sticky = ctx.take_sticky(instance);

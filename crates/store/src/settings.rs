@@ -26,6 +26,9 @@ pub const PG_MAX_CONNECTIONS: std::ops::RangeInclusive<usize> = 1..=100;
 /// once before the node answers 503.
 pub const MAX_IN_FLIGHT: std::ops::RangeInclusive<usize> = 1..=100_000;
 
+/// The range of an app's own `request_timeout`, in seconds.
+pub const REQUEST_TIMEOUT_SECS: std::ops::RangeInclusive<f64> = 1.0..=3600.0;
+
 /// The range of a `[[cron]]` job's `timeout`, in seconds.
 pub const CRON_TIMEOUT_SECS: std::ops::RangeInclusive<f64> = 1.0..=86_400.0;
 
@@ -270,6 +273,8 @@ pub enum Listen {
 ///                      # default: the node's, half its cores)
 /// max_in_flight = 500  # requests one copy works on at once; more get 503
 ///                      # (default: the node's, 1000; WebSockets don't count)
+/// request_timeout = 120 # seconds until its answer has to start, after the
+///                      # request arrived (1 to 3600; default: the node's, 30)
 /// assets = "public"    # a folder of static files, next to this file: the
 ///                      # node serves them for GET and HEAD without waking
 ///                      # the app; other requests go to the app
@@ -334,6 +339,7 @@ pub struct AppFile {
     pub idle_timeout: Option<f64>,
     pub max_copies: Option<usize>,
     pub max_in_flight: Option<usize>,
+    pub request_timeout: Option<f64>,
     pub assets: Option<String>,
     pub spa: Option<bool>,
     #[serde(default)]
@@ -357,6 +363,17 @@ pub struct AppFile {
 }
 
 impl AppFile {
+    fn request_timeout(&self) -> Result<Option<Duration>, String> {
+        match self.request_timeout {
+            Some(t) if !REQUEST_TIMEOUT_SECS.contains(&t) => Err(format!(
+                "request_timeout must be {} to {} seconds, got {t}",
+                REQUEST_TIMEOUT_SECS.start(),
+                REQUEST_TIMEOUT_SECS.end()
+            )),
+            t => Ok(t.map(Duration::from_secs_f64)),
+        }
+    }
+
     fn bandwidth(&self) -> Result<Option<u64>, String> {
         let b = self.bandwidth.as_ref().map_or(Ok(None), Size::bytes)?;
         check_bandwidth(b)?;
@@ -431,13 +448,20 @@ pub struct RequestRules {
     pub rate_limit: RateLimit,
     /// Bytes a second to visitors.
     pub bandwidth: Option<u64>,
+    /// How long its answer may take to start; None: the node's.
+    pub request_timeout: Option<Duration>,
 }
 
 /// Only those sections of a settings file; the defaults if the file can't be
 /// read (then its app doesn't start either).
 pub fn request_rules(text: &str) -> RequestRules {
     toml::from_str::<AppFile>(text)
-        .map(|f| RequestRules { bandwidth: f.bandwidth().unwrap_or_default(), log: f.log, rate_limit: f.rate_limit })
+        .map(|f| RequestRules {
+            bandwidth: f.bandwidth().unwrap_or_default(),
+            request_timeout: f.request_timeout().unwrap_or_default(),
+            log: f.log,
+            rate_limit: f.rate_limit,
+        })
         .unwrap_or_default()
 }
 
@@ -541,6 +565,8 @@ pub struct Settings {
     pub max_copies: Option<usize>,
     /// Most requests one copy works on at once; None: the node's.
     pub max_in_flight: Option<usize>,
+    /// How long its answer may take to start; None: the node's.
+    pub request_timeout: Option<Duration>,
     /// Its `[[kv]]` binding names.
     pub kv: Vec<String>,
     /// Its `[[durable_objects]]` binding names.
@@ -574,6 +600,7 @@ pub fn parse_settings(text: &str, defaults: &Limits) -> Result<Settings, String>
     }
     let limits = defaults.with(&file)?;
     let bandwidth = file.bandwidth()?;
+    let request_timeout = file.request_timeout()?;
     let listen = file.listen.unwrap_or_default();
     // Without network, Linux gives the app its own network namespace, where
     // the runtime can't reach a TCP port.
@@ -657,7 +684,7 @@ pub fn parse_settings(text: &str, defaults: &Limits) -> Result<Settings, String>
     }
     let cron = cron_jobs(file.cron)?;
     let queue = queues(file.queue)?;
-    Ok(Settings { limits, env: file.env, listen, args: file.args, idle_timeout, max_copies: file.max_copies, max_in_flight: file.max_in_flight, kv, objects, postgres, cron, queue, assets: file.assets, spa: file.spa.unwrap_or(false), log: file.log, rate_limit: file.rate_limit, bandwidth })
+    Ok(Settings { limits, env: file.env, listen, args: file.args, idle_timeout, max_copies: file.max_copies, max_in_flight: file.max_in_flight, request_timeout, kv, objects, postgres, cron, queue, assets: file.assets, spa: file.spa.unwrap_or(false), log: file.log, rate_limit: file.rate_limit, bandwidth })
 }
 
 fn cron_jobs(entries: Vec<CronEntry>) -> Result<Vec<CronJob>, String> {
@@ -851,6 +878,17 @@ mod tests {
         assert!(parse_settings("max_copies = 17\n", &Limits::default()).is_err());
         assert_eq!(parse_settings("max_in_flight = 500\n", &Limits::default()).unwrap().max_in_flight, Some(500));
         assert!(parse_settings("max_in_flight = 0\n", &Limits::default()).is_err());
+    }
+
+    #[test]
+    fn request_timeout() {
+        assert_eq!(parse_settings("", &Limits::default()).unwrap().request_timeout, None);
+        let s = parse_settings("request_timeout = 120\n", &Limits::default()).unwrap();
+        assert_eq!(s.request_timeout, Some(Duration::from_secs(120)));
+        assert_eq!(request_rules("request_timeout = 1.5\n").request_timeout, Some(Duration::from_millis(1500)));
+        for bad in ["0", "0.5", "3601", "\"2m\""] {
+            assert!(parse_settings(&format!("request_timeout = {bad}\n"), &Limits::default()).is_err(), "{bad}");
+        }
     }
 
     #[test]
