@@ -45,7 +45,8 @@ impl CronService {
     async fn declared(&self, app: &str) -> ApiResult<Vec<Entry>> {
         let (b, a) = (self.bucket.clone(), app.to_string());
         let current = blocking(move || b.current(&a)).await?;
-        Ok(current.and_then(|m| toml::from_str::<SettingsFile>(&m.settings).ok()).unwrap_or_default().cron)
+        // A preview's never run, so it has none.
+        Ok(current.filter(|m| !m.preview).and_then(|m| toml::from_str::<SettingsFile>(&m.settings).ok()).unwrap_or_default().cron)
     }
 
     /// The node that has `job` now. An error if the live version has no such

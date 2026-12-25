@@ -11,6 +11,7 @@ use sea_orm::{ColumnTrait, Condition, DatabaseConnection, DbErr, EntityTrait, Qu
 use crate::apps::AppService;
 use crate::entity::{email_change, event, invite, oauth_code, session};
 use crate::kv::KvService;
+use crate::previews::PreviewService;
 
 /// Used and expired password links are kept this long, so the page can still
 /// say what's wrong with one instead of that it never existed.
@@ -33,9 +34,9 @@ pub async fn run(db: &DatabaseConnection, now: DateTime<Utc>, keep_events: Optio
     Ok(n)
 }
 
-/// Cleans up now and then once a day, and every hour lets go of stores in
-/// memory that nobody looks at.
-pub fn watch(db: DatabaseConnection, apps: AppService, kv: KvService, keep_events: Option<u32>, keep_versions: Option<usize>) {
+/// Cleans up now and then once a day, and every hour deletes previews whose
+/// time is over and lets go of stores in memory that nobody looks at.
+pub fn watch(db: DatabaseConnection, apps: AppService, previews: PreviewService, kv: KvService, keep_events: Option<u32>, keep_versions: Option<usize>) {
     tokio::spawn(async move {
         let mut hour = 0;
         loop {
@@ -50,6 +51,11 @@ pub fn watch(db: DatabaseConnection, apps: AppService, kv: KvService, keep_event
                     Ok(t) => tracing::info!("cleanup: deleted {} old versions and {} files no version used", t.versions, t.files),
                     Err(e) => tracing::warn!("cleanup of old versions: {e}; trying again tomorrow"),
                 }
+            }
+            match previews.drop_over(Utc::now()).await {
+                Ok(0) => {}
+                Ok(n) => tracing::info!("cleanup: deleted {n} previews whose time was over"),
+                Err(e) => tracing::warn!("cleanup of previews: {e}; trying again in an hour"),
             }
             hour = (hour + 1) % 24;
             kv.drop_unused();

@@ -453,6 +453,13 @@ impl Kv {
         }
     }
 
+    /// [`Kv::declare`] for bindings another app uses of `app`: its own stay.
+    pub fn declare_more(self: &Arc<Self>, app: &str, bindings: &[String]) {
+        let mut all = self.declared.lock().unwrap().get(app).cloned().unwrap_or_default();
+        all.extend(bindings.iter().filter(|b| !all.contains(b)).cloned().collect::<Vec<_>>());
+        self.declare(app, &all);
+    }
+
     fn count_files(&self, app: &str) {
         for e in std::fs::read_dir(self.cfg.dir.join(app)).into_iter().flatten().flatten() {
             let name = e.file_name().to_string_lossy().into_owned();

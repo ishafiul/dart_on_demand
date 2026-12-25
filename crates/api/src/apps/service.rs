@@ -6,7 +6,7 @@ use axum::body::Body;
 use futures_util::StreamExt;
 use sea_orm::{ColumnTrait, DatabaseConnection, EntityTrait, QueryFilter, TransactionTrait};
 use sha2::{Digest, Sha256};
-use store::bucket::{assets_key, build_key, is_sha256, libs_key, Assets, Bucket, Built, Manifest};
+use store::bucket::{assets_key, build_key, is_sha256, libs_key, AsPreview, Assets, Bucket, Built, Manifest};
 use store::valid_name;
 use store::settings::{parse_settings, Limits, Maximums};
 
@@ -15,7 +15,7 @@ use tokio::io::AsyncWriteExt;
 use tokio::sync::OwnedMutexGuard;
 
 use super::model::{
-    AppDto, AssetsDto, BuildDto, BuildQuery, DeployRequest, DeployResult, EventDto, LibsDto, RollbackResult, VersionDto,
+    AppDto, AssetsDto, BuildDto, BuildQuery, DeployRequest, DeployResult, EventDto, LibsDto, PreviewOf, RollbackResult, VersionDto,
 };
 use super::repo;
 use crate::audit::{self, Event};
@@ -97,6 +97,22 @@ fn check_platform(field: &str, v: &str) -> ApiResult<()> {
     }
 }
 
+fn is_live(app: &app::Model) -> ApiError {
+    ApiError::Conflict(format!("{} is live: take it offline first (`dod remove {}`)", app.name, app.label))
+}
+
+/// What a version goes live for.
+pub(crate) struct Target<'a> {
+    pub existing: Option<app::Model>,
+    pub team: team::Model,
+    /// The app's id, also when it's new.
+    pub id: &'a str,
+    pub label: String,
+    pub preview: Option<AsPreview>,
+    /// Added to the audit log's entry.
+    pub note: String,
+}
+
 impl AppService {
     pub fn new(
         db: DatabaseConnection,
@@ -140,13 +156,17 @@ impl AppService {
         check_name(name)?;
         let not_found = || ApiError::NotFound(format!("you have no app named {name}"));
         if let Some(a) = repo::by_name(&self.db, name).await? {
-            if let (true, Ok(t)) = (me.reaches_app(&a.name), self.teams.access_id(me, a.team_id, Role::Member).await) {
+            if let (true, Ok(t)) = (self.reaches(me, &a).await?, self.teams.access_id(me, a.team_id, Role::Member).await) {
                 return Ok((a, t));
             }
         }
         let mine = self.teams.mine(me).await?;
-        let mut found = repo::by_label(&self.db, mine.iter().map(|(t, _)| t.id).collect(), name).await?;
-        found.retain(|a| me.reaches_app(&a.name));
+        let mut found = Vec::new();
+        for a in repo::by_label(&self.db, mine.iter().map(|(t, _)| t.id).collect(), name).await? {
+            if self.reaches(me, &a).await? {
+                found.push(a);
+            }
+        }
         match found.len() {
             0 => Err(not_found()),
             1 => {
@@ -159,6 +179,32 @@ impl AppService {
                 found.iter().map(|a| a.name.as_str()).collect::<Vec<_>>().join(", ")
             ))),
         }
+    }
+
+    /// The token reaches this app: also when it is a preview of the one app
+    /// the token is for.
+    async fn reaches(&self, me: &AuthUser, a: &app::Model) -> ApiResult<bool> {
+        if me.reaches_app(&a.name) {
+            return Ok(true);
+        }
+        let of = match a.preview_of {
+            Some(id) => repo::by_id(&self.db, id).await?,
+            None => None,
+        };
+        Ok(of.is_some_and(|of| me.reaches_app(&of.name)))
+    }
+
+    /// What it is a preview of, if it is one.
+    async fn preview_of(&self, a: &app::Model) -> ApiResult<Option<PreviewOf>> {
+        let Some(id) = a.preview_of else { return Ok(None) };
+        let of = repo::by_id(&self.db, id).await?;
+        Ok(of.map(|of| PreviewOf {
+            app: of.name,
+            label: of.label,
+            name: a.preview_name.clone().unwrap_or_default(),
+            shared_data: a.shared_data,
+            expires_at: a.expires_at,
+        }))
     }
 
     /// What a token for `team` or `app` reaches. The user must be in the
@@ -181,7 +227,7 @@ impl AppService {
 
     /// A new app's id: its label made fit for an address (lower case, `-`
     /// for `_`) and a random suffix, `shop-k3f9x2`, that no app has.
-    async fn new_id(&self, label: &str) -> ApiResult<String> {
+    pub(crate) async fn new_id(&self, label: &str) -> ApiResult<String> {
         let base = id_base(label);
         loop {
             let id = format!("{base}-{}", random_suffix());
@@ -193,13 +239,13 @@ impl AppService {
         }
     }
 
-    async fn current(&self, name: &str) -> ApiResult<Option<Manifest>> {
+    pub(crate) async fn current(&self, name: &str) -> ApiResult<Option<Manifest>> {
         let (b, n) = (self.bucket.clone(), name.to_string());
         blocking(move || b.current(&n)).await
     }
 
     /// Where `name` is reached: its main domain if it has one, if the service knows its address pattern.
-    fn url_of(&self, name: &str, live: Option<&Manifest>) -> Option<String> {
+    pub(crate) fn url_of(&self, name: &str, live: Option<&Manifest>) -> Option<String> {
         let main = live.map(|m| m.main_domain.as_str()).filter(|d| !d.is_empty());
         self.site.app_url().map(|u| main.map_or_else(|| u.for_app(name), |d| u.for_domain(d)).url)
     }
@@ -235,25 +281,29 @@ impl AppService {
     /// but their list shows only their own.
     pub async fn list(&self, me: &AuthUser) -> ApiResult<Vec<AppDto>> {
         let mine = self.teams.mine(me).await?;
-        let mut apps = repo::list(&self.db, mine.iter().map(|(t, _)| t.id).collect()).await?;
-        apps.retain(|a| me.reaches_app(&a.name));
+        let apps = repo::list(&self.db, mine.iter().map(|(t, _)| t.id).collect()).await?;
         let mut out = Vec::with_capacity(apps.len());
         for a in apps {
+            if !self.reaches(me, &a).await? {
+                continue;
+            }
+            let preview = self.preview_of(&a).await?;
             let team = teams::repo::by_id(&self.db, a.team_id).await?.map(|t| t.name).unwrap_or_default();
             let live = self.current(&a.name).await?;
             let url = self.url_of(&a.name, live.as_ref());
             let live = live.map(|m| VersionDto::of(&m, true));
-            out.push(AppDto { name: a.name, label: a.label, team, live, url, runtime: None });
+            out.push(AppDto { name: a.name, label: a.label, team, live, url, runtime: None, preview });
         }
         Ok(out)
     }
 
     pub async fn get(&self, me: &AuthUser, name: &str) -> ApiResult<AppDto> {
         let (a, t) = self.access(me, name).await?;
+        let preview = self.preview_of(&a).await?;
         let live = self.current(&a.name).await?;
         let url = self.url_of(&a.name, live.as_ref());
         let live = live.map(|m| VersionDto::of(&m, true));
-        Ok(AppDto { name: a.name, label: a.label, team: t.name, live, url, runtime: None })
+        Ok(AppDto { name: a.name, label: a.label, team: t.name, live, url, runtime: None, preview })
     }
 
     pub async fn versions(&self, me: &AuthUser, name: &str) -> ApiResult<Vec<VersionDto>> {
@@ -469,7 +519,7 @@ impl AppService {
         // What the team calls it, or the id of one of its apps.
         let by_id = repo::by_name(&self.db, name).await?.filter(|a| a.team_id == t.id);
         if let Some(a) = repo::by_label(&self.db, vec![t.id], name).await?.pop().or(by_id) {
-            if !me.reaches_app(&a.name) {
+            if !self.reaches(me, &a).await? {
                 return Err(other_app(name));
             }
             let id = a.name.clone();
@@ -487,14 +537,31 @@ impl AppService {
     /// gives it to the team.
     pub async fn deploy(&self, me: &AuthUser, name: &str, req: DeployRequest) -> ApiResult<DeployResult> {
         check_name(name)?;
-        parse_settings(&req.settings, &Limits::default()).map_err(|e| ApiError::BadRequest(format!("settings: {e}")))?;
-        self.maximums.check(&req.settings).map_err(ApiError::BadRequest)?;
+        self.check_settings(&req.settings)?;
         // Two first deploys of one label wait for each other, as do any two
         // changes to one app.
         let _label = self.lock(&format!("label:{name}")).await;
         let (existing, team, id) = self.resolve(me, name, req.team.as_deref()).await?;
+        if let Some(PreviewOf { label, name, .. }) = match &existing {
+            Some(a) => self.preview_of(a).await?,
+            None => None,
+        } {
+            return Err(ApiError::Conflict(format!("that's the preview {name} of {label}: deploy it with `dod deploy --preview {name}`")));
+        }
         let label = existing.as_ref().map_or(name, |a| a.label.as_str()).to_string();
-        let name = id.as_str();
+        self.publish(me, Target { existing, team, id: &id, label, preview: None, note: String::new() }, req).await
+    }
+
+    fn check_settings(&self, settings: &str) -> ApiResult<()> {
+        parse_settings(settings, &Limits::default()).map_err(|e| ApiError::BadRequest(format!("settings: {e}")))?;
+        self.maximums.check(settings).map_err(ApiError::BadRequest)
+    }
+
+    /// Makes a version live for an app or a preview. Hold the lock of its
+    /// label.
+    pub(crate) async fn publish(&self, me: &AuthUser, to: Target<'_>, req: DeployRequest) -> ApiResult<DeployResult> {
+        self.check_settings(&req.settings)?;
+        let Target { existing, team, id: name, label, preview, note } = to;
         let _guard = self.lock(name).await;
         if let Some(was) = &existing {
             let now = repo::by_name(&self.db, name).await?;
@@ -557,7 +624,10 @@ impl AppService {
             Some(_) => None,
         };
         let published =
-            blocking(move || b.publish(&n, &sha, size, &settings, &built, Some(secrets), assets.as_ref(), libs.as_ref())).await;
+            blocking(move || {
+                b.publish_preview(&n, &sha, size, &settings, &built, Some(secrets), assets.as_ref(), libs.as_ref(), preview.as_ref())
+            })
+            .await;
         let d = match published {
             Ok(d) => d,
             Err(e) => {
@@ -574,7 +644,7 @@ impl AppService {
         let detail = match &previous {
             Some(p) => format!("{} (was {p})", d.manifest.version),
             None => d.manifest.version.clone(),
-        };
+        } + &note;
         audit::record(&self.db, Event { user_id: Some(me.id()), team_id: Some(team.id), app: Some(name), action: "deploy", detail })
             .await?;
         let url = self.url_of(name, Some(&d.manifest));
@@ -674,12 +744,44 @@ impl AppService {
     /// copies.
     pub async fn delete(&self, me: &AuthUser, name: &str) -> ApiResult<()> {
         let (app, team) = self.access(me, name).await?;
-        self.teams.access_id(me, team.id, Role::Owner).await?;
+        // A preview is anyone's who can deploy one.
+        if app.preview_of.is_none() {
+            self.teams.access_id(me, team.id, Role::Owner).await?;
+        }
+        if self.current(&app.name).await?.is_some() {
+            return Err(is_live(&app));
+        }
+        for p in repo::previews(&self.db, app.id).await? {
+            self.delete_preview(Some(me.id()), &p).await?;
+        }
+        self.wipe(Some(me.id()), &app, "app.delete").await
+    }
+
+    /// Takes a preview offline and deletes it for good. `by`: None when its
+    /// time was over.
+    pub(crate) async fn delete_preview(&self, by: Option<i64>, p: &app::Model) -> ApiResult<()> {
+        {
+            let _guard = self.lock(&p.name).await;
+            // Deployed again just now: it stays.
+            let now = repo::by_id(&self.db, p.id).await?;
+            if by.is_none() && now.is_none_or(|now| now.expires_at != p.expires_at) {
+                return Ok(());
+            }
+            let (b, n) = (self.bucket.clone(), p.name.clone());
+            if blocking(move || b.remove(&n)).await? {
+                self.changes.changed(&p.name);
+            }
+        }
+        self.wipe(by, p, "preview.delete").await
+    }
+
+    /// Deletes an offline app and all it has.
+    async fn wipe(&self, by: Option<i64>, app: &app::Model, action: &'static str) -> ApiResult<()> {
         let name = app.name.as_str();
         let _guard = self.lock(name).await;
         let (b, n) = (self.bucket.clone(), name.to_string());
         if !blocking(move || b.delete_app(&n)).await? {
-            return Err(ApiError::Conflict(format!("{name} is live: take it offline first (`dod remove {}`)", app.label)));
+            return Err(is_live(app));
         }
         self.changes.changed(name);
         // Its row last (with its secrets): until then this can run again.
@@ -689,7 +791,7 @@ impl AppService {
         app_output::Entity::delete_many().filter(app_output::Column::App.eq(name)).exec(&db).await?;
         tokens::repo::delete_for_app(&db, name).await?;
         repo::delete(&db, app.id).await?;
-        let e = Event { user_id: Some(me.id()), team_id: Some(team.id), app: Some(name), action: "app.delete", detail: app.label.clone() };
+        let e = Event { user_id: by, team_id: Some(app.team_id), app: Some(name), action, detail: app.label.clone() };
         audit::record(&db, e).await?;
         db.commit().await?;
         Ok(())

@@ -20,6 +20,7 @@ pub mod log_drain;
 pub mod member;
 pub mod node;
 pub mod oauth_code;
+pub mod preview_var;
 pub mod recovery_code;
 pub mod request_log;
 pub mod secret;

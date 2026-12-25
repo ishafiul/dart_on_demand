@@ -65,6 +65,7 @@ impl Catalog for DirCatalog {
             max_copies: s.max_copies,
             max_in_flight: s.max_in_flight,
             request_timeout: s.request_timeout,
+            kv_of: None,
             kv: s.kv,
             objects: s.objects,
             queues: s.queue.into_iter().map(|q| q.name).collect(),

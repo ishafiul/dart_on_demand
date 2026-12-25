@@ -23,6 +23,23 @@ pub struct AppDto {
     pub url: Option<String>,
     /// What the nodes report now: serving, idle or stopped, CPU, memory.
     pub runtime: Option<crate::live::model::AppLive>,
+    /// Set for a preview of another app.
+    pub preview: Option<PreviewOf>,
+}
+
+/// What an app that is a preview belongs to.
+#[derive(Serialize, ToSchema)]
+pub struct PreviewOf {
+    /// The app's id: `shop-k3f9x2`.
+    pub app: String,
+    /// What its team calls that app.
+    pub label: String,
+    /// The preview's name: `pr-12`.
+    pub name: String,
+    /// It uses the app's secrets and KV stores.
+    pub shared_data: bool,
+    /// When it's deleted, unless it's deployed again.
+    pub expires_at: Option<DateTime<Utc>>,
 }
 
 /// One deployed version. Env values are never returned, only their names.
@@ -159,7 +176,7 @@ pub struct BuildQuery {
     pub target: String,
 }
 
-#[derive(Deserialize, ToSchema)]
+#[derive(Deserialize, ToSchema, Clone, Default)]
 pub struct DeployRequest {
     /// sha256 of a build this team uploaded. Empty for a static site, which
     /// is only its static files (`assets`) and never runs a process.

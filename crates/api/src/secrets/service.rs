@@ -1,11 +1,12 @@
 use std::collections::{BTreeMap, HashMap};
 use std::sync::Arc;
 
+use chrono::{DateTime, Utc};
 use sea_orm::{ConnectionTrait, DatabaseConnection, DbErr, TransactionTrait};
 use store::settings::RESERVED_ENV;
 
 use super::crypto::{DataKey, MasterKey};
-use super::model::{EnvChange, EnvChanged, EnvVar, NodeEnv};
+use super::model::{EnvChange, EnvChanged, EnvVar, NodeEnv, PreviewEnvChange, PreviewEnvChanged};
 use super::repo;
 use crate::apps::{self, AppService};
 use crate::audit::{self, Event};
@@ -57,6 +58,31 @@ fn check_var(name: &str) -> ApiResult<()> {
     Ok(())
 }
 
+fn check_change(req: &EnvChange) -> ApiResult<()> {
+    if req.set.is_empty() && req.unset.is_empty() {
+        return Err(ApiError::BadRequest("nothing to change: give `set` or `unset`".into()));
+    }
+    for (k, v) in &req.set {
+        check_var(k)?;
+        if v.len() > MAX_VALUE {
+            return Err(ApiError::TooLarge(format!("{k}: values can be at most {} KB", MAX_VALUE >> 10)));
+        }
+        if v.contains('\0') {
+            return Err(ApiError::BadRequest(format!("{k}: env values can't contain a NUL byte")));
+        }
+    }
+    match req.unset.iter().find(|k| req.set.contains_key(*k)) {
+        Some(k) => Err(ApiError::BadRequest(format!("{k} is both set and unset"))),
+        None => Ok(()),
+    }
+}
+
+/// What a value for previews is sealed as, so it can't stand in for the
+/// app's own of that name.
+fn for_previews(name: &str) -> String {
+    format!("preview:{name}")
+}
+
 impl SecretService {
     pub fn new(db: DatabaseConnection, master: MasterKey, apps: AppService) -> SecretService {
         SecretService { db, master: Arc::new(master), apps }
@@ -71,10 +97,15 @@ impl SecretService {
 
     async fn vars(&self, a: &app::Model) -> ApiResult<Vec<EnvVar>> {
         let rows = repo::for_app(&self.db, a.id).await?;
+        self.shown(rows.into_iter().map(|r| (r.name, r.updated_at, r.updated_by)).collect()).await
+    }
+
+    /// Variables with who set them, without their values.
+    async fn shown(&self, rows: Vec<(String, DateTime<Utc>, Option<i64>)>) -> ApiResult<Vec<EnvVar>> {
         let mut emails: HashMap<i64, Option<String>> = HashMap::new();
         let mut out = Vec::with_capacity(rows.len());
-        for r in rows {
-            let by = match r.updated_by {
+        for (name, updated_at, by) in rows {
+            let by = match by {
                 Some(id) => match emails.get(&id) {
                     Some(e) => e.clone(),
                     None => {
@@ -85,7 +116,7 @@ impl SecretService {
                 },
                 None => None,
             };
-            out.push(EnvVar { name: r.name, updated_at: r.updated_at, updated_by: by });
+            out.push(EnvVar { name, updated_at, updated_by: by });
         }
         Ok(out)
     }
@@ -96,24 +127,12 @@ impl SecretService {
     }
 
     pub async fn change(&self, me: &AuthUser, name: &str, req: EnvChange) -> ApiResult<EnvChanged> {
-        if req.set.is_empty() && req.unset.is_empty() {
-            return Err(ApiError::BadRequest("nothing to change: give `set` or `unset`".into()));
-        }
-        for (k, v) in &req.set {
-            check_var(k)?;
-            if v.len() > MAX_VALUE {
-                return Err(ApiError::TooLarge(format!("{k}: values can be at most {} KB", MAX_VALUE >> 10)));
-            }
-            if v.contains('\0') {
-                return Err(ApiError::BadRequest(format!("{k}: env values can't contain a NUL byte")));
-            }
-        }
-        if let Some(k) = req.unset.iter().find(|k| req.set.contains_key(*k)) {
-            return Err(ApiError::BadRequest(format!("{k} is both set and unset")));
-        }
-
+        check_change(&req)?;
         let _label = self.apps.lock(&format!("label:{name}")).await;
         let (existing, team, id) = self.apps.resolve(me, name, req.team.as_deref()).await?;
+        if existing.as_ref().is_some_and(|a| a.preview_of.is_some()) {
+            return Err(ApiError::Conflict(format!("{name} is a preview: set variables for the previews of its app (`dod env set --previews`), and deploy it again")));
+        }
         let label = name;
         let name = id.as_str();
         let _guard = self.apps.lock(name).await;
@@ -122,14 +141,7 @@ impl SecretService {
             Some(a) => a,
             None => apps::repo::insert(&tx, name, label, team.id).await?, // env before the first deploy
         };
-        let key = match repo::key(&tx, a.id).await? {
-            Some(k) => self.master.unwrap_data_key(a.id, &k.wrapped).map_err(ApiError::Internal)?,
-            None => {
-                let (key, wrapped) = self.master.new_data_key(a.id);
-                repo::insert_key(&tx, a.id, wrapped).await?;
-                key
-            }
-        };
+        let key = self.key_or_new(&tx, a.id).await?;
         for (k, v) in &req.set {
             repo::upsert(&tx, a.id, k, key.seal(k, v), me.id()).await?;
         }
@@ -173,6 +185,92 @@ impl SecretService {
         }
         let a = apps::repo::by_name(&self.db, name).await?.unwrap_or(a);
         Ok(EnvChanged { app: name.into(), revision, not_set, restarting, vars: self.vars(&a).await? })
+    }
+
+    async fn key_or_new<C: ConnectionTrait>(&self, db: &C, app_id: i64) -> ApiResult<DataKey> {
+        match repo::key(db, app_id).await? {
+            Some(k) => self.master.unwrap_data_key(app_id, &k.wrapped).map_err(ApiError::Internal),
+            None => {
+                let (key, wrapped) = self.master.new_data_key(app_id);
+                repo::insert_key(db, app_id, wrapped).await?;
+                Ok(key)
+            }
+        }
+    }
+
+    /// The variables for an app's previews, without their values.
+    pub async fn list_for_previews(&self, me: &AuthUser, name: &str) -> ApiResult<Vec<EnvVar>> {
+        let (a, _) = self.apps.access(me, name).await?;
+        let rows = repo::for_previews(&self.db, a.id).await?;
+        self.shown(rows.into_iter().map(|r| (r.name, r.updated_at, r.updated_by)).collect()).await
+    }
+
+    /// Changes the variables for an app's previews. A preview gets them with
+    /// its next deploy.
+    pub async fn change_for_previews(&self, me: &AuthUser, name: &str, req: PreviewEnvChange) -> ApiResult<PreviewEnvChanged> {
+        let req = EnvChange { set: req.set, unset: req.unset, team: None };
+        check_change(&req)?;
+        let (a, team) = self.apps.access(me, name).await?;
+        if a.preview_of.is_some() {
+            return Err(ApiError::Conflict(format!("{} is a preview itself: set them for its app", a.label)));
+        }
+        let _guard = self.apps.lock(&a.name).await;
+        let tx = self.db.begin().await?;
+        let key = self.key_or_new(&tx, a.id).await?;
+        for (k, v) in &req.set {
+            repo::set_for_previews(&tx, a.id, k, key.seal(&for_previews(k), v), me.id()).await?;
+        }
+        let mut not_set = Vec::new();
+        for k in &req.unset {
+            if !repo::delete_for_previews(&tx, a.id, k).await? {
+                not_set.push(k.clone());
+            }
+        }
+        if repo::for_previews(&tx, a.id).await?.len() as u64 > MAX_VARS {
+            return Err(ApiError::BadRequest(format!("an app can have at most {MAX_VARS} env variables for its previews")));
+        }
+        let mut detail: Vec<String> = req.set.keys().map(|k| format!("set {k}")).collect();
+        detail.extend(req.unset.iter().filter(|k| !not_set.contains(k)).map(|k| format!("unset {k}")));
+        if !detail.is_empty() {
+            let detail = format!("for previews: {}", detail.join(", "));
+            audit::record(&tx, Event { user_id: Some(me.id()), team_id: Some(team.id), app: Some(&a.name), action: "env", detail }).await?;
+        }
+        tx.commit().await?;
+        Ok(PreviewEnvChanged { not_set, vars: self.list_for_previews(me, &a.name).await? })
+    }
+
+    /// Gives a preview its variables before it goes live: those for previews,
+    /// over the app's own if it `shares` them. Returns the preview with its
+    /// new revision, and the names of the app's variables it doesn't have.
+    pub(crate) async fn fill_preview(&self, by: i64, of: &app::Model, p: app::Model, shares: bool) -> ApiResult<(app::Model, Vec<String>)> {
+        let own = self.values(of).await?;
+        let mut env = if shares { own.clone() } else { BTreeMap::new() };
+        if let Some(key) = self.key(of).await? {
+            for r in repo::for_previews(&self.db, of.id).await? {
+                let v = key.open(&for_previews(&r.name), &r.sealed);
+                env.insert(r.name.clone(), v.map_err(|e| ApiError::Internal(format!("{} {}: {e}", of.name, r.name)))?);
+            }
+        }
+        let missing = own.into_keys().filter(|k| !env.contains_key(k)).collect();
+        if self.values(&p).await? == env {
+            return Ok((p, missing));
+        }
+        let _guard = self.apps.lock(&p.name).await;
+        let tx = self.db.begin().await?;
+        let key = self.key_or_new(&tx, p.id).await?;
+        for old in repo::for_app(&tx, p.id).await?.iter().filter(|r| !env.contains_key(&r.name)) {
+            repo::delete(&tx, p.id, &old.name).await?;
+        }
+        for (k, v) in &env {
+            repo::upsert(&tx, p.id, k, key.seal(k, v), by).await?;
+        }
+        let rev = repo::bump(&tx, p.clone()).await?;
+        tx.commit().await?;
+        // The version that goes live next names this revision.
+        let sealed = self.env_key().await?.seal(&p.name, rev as u64, &env);
+        let (b, n) = (self.apps.bucket(), p.name.clone());
+        blocking(move || b.put_env(&n, rev as u64, &sealed)).await?;
+        Ok((app::Model { secrets_rev: rev, ..p }, missing))
     }
 
     /// The app's env values, decrypted.

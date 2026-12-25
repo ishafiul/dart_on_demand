@@ -1,4 +1,4 @@
-use chrono::Utc;
+use chrono::{DateTime, Utc};
 use sea_orm::sea_query::OnConflict;
 use sea_orm::{ActiveModelTrait, ColumnTrait, ConnectionTrait, DbErr, EntityTrait, QueryFilter, QueryOrder, Set, Unchanged};
 
@@ -21,10 +21,38 @@ pub async fn insert<C: ConnectionTrait>(db: &C, name: &str, label: &str, team_id
         team_id: Set(team_id),
         created_at: Set(Utc::now()),
         secrets_rev: Set(0),
+        shared_data: Set(false),
         ..Default::default()
     }
     .insert(db)
     .await
+}
+
+/// A new preview of `of`, in its team.
+pub async fn insert_preview<C: ConnectionTrait>(db: &C, name: &str, label: &str, of: &app::Model, preview: &str) -> Result<app::Model, DbErr> {
+    let a = insert(db, name, label, of.team_id).await?;
+    let a = app::ActiveModel { id: Unchanged(a.id), preview_of: Set(Some(of.id)), preview_name: Set(Some(preview.to_string())), ..Default::default() };
+    a.update(db).await
+}
+
+/// How long a preview stays, and whose data it uses.
+pub async fn keep_preview<C: ConnectionTrait>(db: &C, id: i64, until: DateTime<Utc>, shared_data: bool) -> Result<app::Model, DbErr> {
+    let a = app::ActiveModel { id: Unchanged(id), expires_at: Set(Some(until)), shared_data: Set(shared_data), ..Default::default() };
+    a.update(db).await
+}
+
+/// An app's previews, by name.
+pub async fn previews<C: ConnectionTrait>(db: &C, of: i64) -> Result<Vec<app::Model>, DbErr> {
+    app::Entity::find().filter(app::Column::PreviewOf.eq(of)).order_by_asc(app::Column::PreviewName).all(db).await
+}
+
+/// Previews whose time is over.
+pub async fn over<C: ConnectionTrait>(db: &C, now: DateTime<Utc>) -> Result<Vec<app::Model>, DbErr> {
+    app::Entity::find().filter(app::Column::PreviewOf.is_not_null()).filter(app::Column::ExpiresAt.lt(now)).all(db).await
+}
+
+pub async fn by_id<C: ConnectionTrait>(db: &C, id: i64) -> Result<Option<app::Model>, DbErr> {
+    app::Entity::find_by_id(id).one(db).await
 }
 
 pub async fn delete<C: ConnectionTrait>(db: &C, id: i64) -> Result<(), DbErr> {

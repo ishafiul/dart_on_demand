@@ -12,6 +12,7 @@ mod browser;
 mod build;
 mod data;
 mod login;
+mod preview;
 mod remote;
 mod site;
 
@@ -88,7 +89,27 @@ enum Cmd {
         /// unless their settings say `spa = false`).
         #[arg(long)]
         spa: bool,
+        /// Deploy it as a preview of the app: at an address of its own, which
+        /// is deleted after a while. The app stays as it is. NAME is like
+        /// pr-12; default: the git branch.
+        #[arg(long, value_name = "NAME", num_args = 0..=1, default_missing_value = "", conflicts_with = "team")]
+        preview: Option<String>,
+        /// The preview uses the app's env and KV stores: what it changes there
+        /// changes for the app. Otherwise it starts with empty stores, and
+        /// only the variables of `dod env set --previews`.
+        #[arg(long, requires = "preview")]
+        share_data: bool,
+        /// Days until the preview is deleted, from this deploy (1 to 90; default 7).
+        #[arg(long, requires = "preview", value_name = "DAYS")]
+        days: Option<u32>,
+        /// Also write what was deployed (its address, version, ...) to FILE
+        /// as JSON, for scripts and CI.
+        #[arg(long, value_name = "FILE")]
+        json: Option<PathBuf>,
     },
+    /// An app's previews: versions to try at their own address (dod deploy --preview).
+    #[command(subcommand)]
+    Preview(preview::PreviewCmd),
     /// Build a Dart project into .dart_tool/dod/<name>/ (bin/<name>.aot, and lib/ with its native libraries) without uploading it.
     Build {
         /// A Dart project folder (default: this one).
@@ -389,6 +410,9 @@ enum EnvCmd {
         /// Default: the Dart project in this folder.
         #[arg(long, short)]
         app: Option<String>,
+        /// The variables the app's previews get, instead of the app's own.
+        #[arg(long)]
+        previews: bool,
     },
     /// Set variables: KEY=VALUE, or just KEY to type the value without echo
     /// (keeps secrets out of your shell history).
@@ -400,6 +424,9 @@ enum EnvCmd {
         /// The team that gets the app, if it's new.
         #[arg(long, short)]
         team: Option<String>,
+        /// The variables the app's previews get, instead of the app's own.
+        #[arg(long, conflicts_with = "team")]
+        previews: bool,
     },
     /// Remove variables.
     Unset {
@@ -407,6 +434,9 @@ enum EnvCmd {
         keys: Vec<String>,
         #[arg(long, short)]
         app: Option<String>,
+        /// The variables the app's previews get, instead of the app's own.
+        #[arg(long)]
+        previews: bool,
     },
 }
 
@@ -528,9 +558,10 @@ fn run(cmd: Cmd, env_dir: Option<&Path>) -> Result<(), String> {
             }
             Ok(())
         }
-        Cmd::Deploy { path, name, entry, settings, no_settings, team, target, spa } => {
+        Cmd::Deploy { path, name, entry, settings, no_settings, team, target, spa, preview, share_data, days, json } => {
             let c = client()?; // before building: without an account there's nothing to deploy to
             let path = path.unwrap_or_else(|| ".".into());
+            let preview = preview.map(|p| preview::Wanted::new(&p, &path, share_data, days)).transpose()?;
             let is_aot = path.extension().is_some_and(|e| e == "aot");
             let kind = if is_aot { site::Kind::Dart } else { site::Kind::of(&path) };
             if kind != site::Kind::Dart && (entry.is_some() || target.is_some()) {
@@ -549,10 +580,13 @@ fn run(cmd: Cmd, env_dir: Option<&Path>) -> Result<(), String> {
                 }
                 site::Kind::Dart => {
                     let project = build::Project::open(&path, entry.as_deref())?;
+                    let app = name.unwrap_or_else(|| project.name.clone());
+                    if preview.is_some() {
+                        app_to_preview(&c, &app)?; // before a build that's for nothing
+                    }
                     let sdk = build::Sdk::find(env_dir)?;
                     let target = build_target(&c, &sdk, target)?;
                     let out = project.build(&sdk, &target)?;
-                    let app = name.unwrap_or_else(|| project.name.clone());
                     (app, Some((out.aot, out.built)), out.libs, project.dir.join("app.toml"), None)
                 }
                 site::Kind::Flutter | site::Kind::Folder => {
@@ -569,8 +603,9 @@ fn run(cmd: Cmd, env_dir: Option<&Path>) -> Result<(), String> {
                 (None, _) => Some(default_settings).filter(|p| p.is_file()),
             };
             let build = build.as_ref().map(|(aot, built)| (aot.as_path(), built));
-            deploy_api(&c, &app, build, libs.as_deref(), settings, team, site.as_ref(), spa)
+            deploy_api(&c, &app, build, libs.as_deref(), settings, team, site.as_ref(), spa, preview, json.as_deref())
         }
+        Cmd::Preview(cmd) => preview::run(&client()?, cmd),
         Cmd::Apps => apps_api(&client()?),
         Cmd::Versions { app } => versions_api(&client()?, &app),
         Cmd::Rollback { app, version } => {
@@ -719,6 +754,8 @@ fn deploy_api(
     team: Option<String>,
     site: Option<&site::Site>,
     spa: bool,
+    preview: Option<preview::Wanted>,
+    json: Option<&Path>,
 ) -> Result<(), String> {
     if !store::valid_name(app) {
         return Err(format!("{app:?} can't be an app name: use letters, digits, - and _ (pass --name <name>)"));
@@ -768,6 +805,7 @@ fn deploy_api(
     let libs = libs_dir.map(|dir| Bundle::pack(dir, &store::assets::LIBS, &[])).transpose().map_err(|e| format!("native libraries: {e}"))?;
     // With --team, the service finds the app in that team or makes it there.
     let team = match team {
+        _ if preview.is_some() => app_to_preview(c, app)?,
         Some(t) => t,
         None => match c.app(app)? {
             Some(a) => a.team,
@@ -818,20 +856,43 @@ fn deploy_api(
         None => println!("default settings"),
     }
     let sha = build.as_ref().map_or("", |b| b.2.as_str());
-    let d = c.deploy(app, &team, sha, &text, bundle.as_ref().map(|b| b.sha.as_str()), libs.as_ref().map(|b| b.sha.as_str())).map_err(|e| match &settings_file {
+    let (assets, libs) = (bundle.as_ref().map(|b| b.sha.as_str()), libs.as_ref().map(|b| b.sha.as_str()));
+    let in_file = |e: String| match &settings_file {
         Some(p) if e.starts_with("settings:") => format!("{}: {}", p.display(), &e["settings: ".len()..]),
         _ => e,
-    })?;
-    match &d.previous {
-        Some(p) if *p == d.version => println!("{app}: version {} was already live (team {})", d.version, d.team),
-        Some(p) => println!("{app}: version {} is live (was {p}, team {})", d.version, d.team),
-        None if d.created => println!("{app}: version {} is live (first deploy, team {}, id {})", d.version, d.team, d.app),
-        None => println!("{app}: version {} is live (team {})", d.version, d.team),
+    };
+    let d = match &preview {
+        Some(p) => c.deploy_preview(app, p, sha, &text, assets, libs),
+        None => c.deploy(app, &team, sha, &text, assets, libs),
+    }
+    .map_err(in_file)?;
+    match (&preview, &d.previous) {
+        (Some(p), _) => println!("{app}: version {} is live as the preview {} (team {}, id {})", d.version, p.name, d.team, d.app),
+        (_, Some(p)) if *p == d.version => println!("{app}: version {} was already live (team {})", d.version, d.team),
+        (_, Some(p)) => println!("{app}: version {} is live (was {p}, team {})", d.version, d.team),
+        (_, None) if d.created => println!("{app}: version {} is live (first deploy, team {}, id {})", d.version, d.team, d.app),
+        (_, None) => println!("{app}: version {} is live (team {})", d.version, d.team),
     }
     if let Some(url) = &d.url {
         println!("  {url}");
     }
+    if let Some(t) = d.expires_at {
+        println!("  deleted {}, unless it's deployed again", preview::left(t));
+    }
+    if !d.missing_env.is_empty() {
+        println!("  without the app's {}: set values for previews with `dod env set --previews`, or pass --share-data", d.missing_env.join(", "));
+    }
+    if let Some(p) = json {
+        let text = serde_json::to_string_pretty(&d).map_err(|e| e.to_string())?;
+        std::fs::write(p, text + "\n").map_err(|e| format!("it's deployed, but {} can't be written: {e}", p.display()))?;
+    }
     Ok(())
+}
+
+/// The team of the app a preview is made of.
+fn app_to_preview(c: &Client, app: &str) -> Result<String, String> {
+    let found = c.app(app)?.ok_or_else(|| format!("you have no app named {app}: deploy it once before you make previews of it"))?;
+    Ok(found.team)
 }
 
 /// An app's static files or native libraries, packed into a temporary
@@ -873,6 +934,7 @@ fn apps_api(c: &Client) -> Result<(), String> {
         println!("no apps yet. Deploy one: run `dod deploy` in a Dart project folder");
         return Ok(());
     }
+    let (previews, all): (Vec<_>, Vec<_>) = all.into_iter().partition(|a| a.preview.is_some());
     println!("{:<20} {:<27} {:<16} {:<13} {:>8}  DEPLOYED", "APP", "ID", "TEAM", "VERSION", "SIZE");
     for a in all {
         let label = if a.label.is_empty() { &a.name } else { &a.label };
@@ -880,6 +942,9 @@ fn apps_api(c: &Client) -> Result<(), String> {
             Some(v) => println!("{label:<20} {:<27} {:<16} {:<13} {:>8}  {}", a.name, a.team, v.version, mb(v.size), since(v.deployed_at)),
             None => println!("{label:<20} {:<27} {:<16} {:<13} {:>8}  -", a.name, a.team, "(removed)", "-"),
         }
+    }
+    if !previews.is_empty() {
+        println!("and {} preview{}: dod preview list --app <app>", previews.len(), if previews.len() == 1 { "" } else { "s" });
     }
     Ok(())
 }
@@ -1061,11 +1126,15 @@ fn env(c: &Client, cmd: EnvCmd) -> Result<(), String> {
         }
     };
     match cmd {
-        EnvCmd::List { app } => {
+        EnvCmd::List { app, previews: true } => {
+            let app = app_name(app)?;
+            print(&format!("{app} (its previews)"), &c.preview_env(&app)?);
+        }
+        EnvCmd::List { app, .. } => {
             let app = app_name(app)?;
             print(&app, &c.env(&app)?);
         }
-        EnvCmd::Set { vars, app, team } => {
+        EnvCmd::Set { vars, app, team, previews } => {
             let app = app_name(app)?;
             let mut set = std::collections::BTreeMap::new();
             for v in vars {
@@ -1080,18 +1149,32 @@ fn env(c: &Client, cmd: EnvCmd) -> Result<(), String> {
                 set.insert(k, val);
             }
             let names: Vec<_> = set.keys().cloned().collect();
+            if previews {
+                c.change_preview_env(&app, &set, &[])?;
+                println!("set {} for previews of {app}: they get it with their next deploy", names.join(", "));
+                return Ok(());
+            }
             let r = c.change_env(&app, &set, &[], team.as_deref())?;
             println!("set {}{}", names.join(", "), team_of(c, &app, team.as_deref()));
             report(&app, &r, true);
         }
-        EnvCmd::Unset { keys, app } => {
+        EnvCmd::Unset { keys, app, previews } => {
             let app = app_name(app)?;
-            let r = c.change_env(&app, &Default::default(), &keys, None)?;
+            let r = match previews {
+                true => c.change_preview_env(&app, &Default::default(), &keys)?,
+                false => c.change_env(&app, &Default::default(), &keys, None)?,
+            };
             let removed: Vec<_> = keys.iter().filter(|k| !r.not_set.contains(k)).cloned().collect();
             if !removed.is_empty() {
                 println!("removed {}", removed.join(", "));
             }
-            report(&app, &r, !removed.is_empty());
+            match previews {
+                true => {
+                    r.not_set.iter().for_each(|k| println!("{k} isn't set for previews"));
+                    println!("previews of {app} change with their next deploy");
+                }
+                false => report(&app, &r, !removed.is_empty()),
+            }
         }
     }
     Ok(())

@@ -41,7 +41,11 @@ pub async fn follow(node: Arc<Node>) {
                     continue;
                 }
                 let set = match store::settings::parse_settings(&text, &defaults) {
-                    Ok(s) => objects.set_crons(&app, s.cron).await.and(objects.set_queues(&app, s.queue).await),
+                    Ok(s) => {
+                        // Twice the same job on the same data would be one too many.
+                        let jobs = if node.apps.catalog.is_preview(&app) { Vec::new() } else { s.cron };
+                        objects.set_crons(&app, jobs).await.and(objects.set_queues(&app, s.queue).await)
+                    }
                     // Said when the app starts, too; until then its jobs stay.
                     Err(e) => Err(format!("cron and queues: its settings can't be read: {e}")),
                 };

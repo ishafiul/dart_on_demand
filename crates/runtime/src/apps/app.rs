@@ -467,6 +467,7 @@ mod tests {
             max_copies: None,
             max_in_flight: None,
             request_timeout: None,
+            kv_of: None,
             kv: vec![],
             objects: vec![],
             queues: vec![],

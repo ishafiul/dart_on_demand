@@ -91,6 +91,19 @@ pub struct Manifest {
     /// under the apps' domain, lead there. Empty: none.
     #[serde(default, skip_serializing_if = "String::is_empty")]
     pub main_domain: String,
+    /// A preview of another app: nodes don't run its `[[cron]]` jobs.
+    #[serde(default, skip_serializing_if = "is_false")]
+    pub preview: bool,
+    /// The app whose KV stores it uses instead of its own; empty: its own.
+    #[serde(default, skip_serializing_if = "String::is_empty")]
+    pub kv_of: String,
+}
+
+/// How a preview differs from an app of its own, for [`Bucket::publish_preview`].
+#[derive(Clone, Debug, Default, PartialEq)]
+pub struct AsPreview {
+    /// The app whose KV stores it uses; None: its own.
+    pub kv_of: Option<String>,
 }
 
 /// An app's own domains, kept beside its live version (`domains.json`).
@@ -140,6 +153,9 @@ impl Manifest {
         }
         if !self.main_domain.is_empty() {
             r += &format!("+{}", self.main_domain);
+        }
+        if !self.kv_of.is_empty() {
+            r += "+shared";
         }
         r
     }
@@ -445,6 +461,23 @@ impl Bucket {
         assets: Option<&Assets>,
         libs: Option<&Assets>,
     ) -> Result<Deployed, String> {
+        self.publish_preview(app, build, size, settings, built, secrets, assets, libs, None)
+    }
+
+    /// [`Bucket::publish`], for a preview of another app if `preview` is there.
+    #[allow(clippy::too_many_arguments)]
+    pub fn publish_preview(
+        &self,
+        app: &str,
+        build: &str,
+        size: u64,
+        settings: &str,
+        built: &Built,
+        secrets: Option<u64>,
+        assets: Option<&Assets>,
+        libs: Option<&Assets>,
+        preview: Option<&AsPreview>,
+    ) -> Result<Deployed, String> {
         check_app(app)?;
         let parsed = parse_settings(settings, &Limits::default()).map_err(|e| format!("settings: {e}"))?;
         if build.is_empty() {
@@ -503,6 +536,8 @@ impl Bucket {
             spa: parsed.spa,
             domains: Vec::new(),
             main_domain: String::new(),
+            preview: preview.is_some(),
+            kv_of: preview.and_then(|p| p.kv_of.clone()).unwrap_or_default(),
         };
         let body = serde_json::to_vec_pretty(&manifest).map_err(|e| e.to_string())?;
         self.store.put(&version_key(app, &manifest.version), &body)?;

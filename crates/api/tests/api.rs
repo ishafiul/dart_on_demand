@@ -3540,3 +3540,112 @@ async fn logs_go_to_another_service_once_and_in_order() {
     assert_eq!(api.send(Method::DELETE, &path, &eve, json!({})).await.0, StatusCode::NOT_FOUND);
     assert_eq!(api.get("/v1/log-drains?team=bob", &eve).await.0, StatusCode::NOT_FOUND);
 }
+
+#[tokio::test]
+async fn a_preview_has_its_own_address_and_data_and_goes_away() {
+    use chrono::{Duration, Utc};
+    // Given bob's app with a secret and a KV store
+    let (api, admin, state, _, _) = setup_alerts().await;
+    let bob = api.user(&admin, "bob@example.com").await;
+    let eve = api.user(&admin, "eve@example.com").await;
+    let (one, two) = (snapshot("one"), snapshot("two"));
+    for (data, sha) in [&one, &two] {
+        assert!(api.upload("bob", &bob, sha, data).await.0.is_success());
+    }
+    let settings = "[[kv]]\nbinding = \"CACHE\"\n[[cron]]\nname = \"tidy\"\nschedule = \"0 3 * * *\"\n";
+    let new = json!({ "preview": "pr-1", "build": two.1, "settings": settings });
+    let (s, e) = api.send(Method::POST, "/v1/apps/shop/previews", &bob, new.clone()).await;
+    assert_eq!(s, StatusCode::NOT_FOUND, "{e}");
+    let (_, d) = api.send(Method::POST, "/v1/apps/shop/deploys", &bob, json!({ "build": one.1, "settings": settings })).await;
+    let shop = app_id(&d);
+    api.patch("/v1/apps/shop/env", &bob, json!({ "set": { "DB": "real", "KEY": "real" } })).await;
+    let (s, e) = api.patch("/v1/apps/shop/preview-env", &bob, json!({ "set": { "DB": "test-db" } })).await;
+    assert_eq!(s, StatusCode::OK, "{e}");
+    assert!(!e.to_string().contains("test-db"));
+    let current = |id: &str| api.bucket.current(id).unwrap();
+
+    // When a new version is deployed as a preview
+    let (s, p) = api.send(Method::POST, "/v1/apps/shop/previews", &bob, new.clone()).await;
+    assert_eq!(s, StatusCode::CREATED, "{p}");
+    let id = app_id(&p);
+    // Then it's live on its own, with only what is set for previews
+    assert!(id.starts_with("shop-pr-1-"), "{p}");
+    assert_eq!((&p["created"], &p["missing_env"]), (&json!(true), &json!(["KEY"])));
+    let m = current(&id).unwrap();
+    assert!(m.preview && m.kv_of.is_empty() && m.build == two.1);
+    let live = current(&shop).unwrap();
+    assert!(!live.preview && live.build == one.1);
+    assert_eq!(names(&api.get(&format!("/v1/apps/{id}/env"), &bob).await.1), ["DB"]);
+    let (_, a) = api.get(&format!("/v1/apps/{id}"), &bob).await;
+    assert_eq!((&a["preview"]["app"], &a["preview"]["name"]), (&json!(shop), &json!("pr-1")));
+
+    // And its cron jobs, which don't run, aren't listed
+    assert_eq!(api.get("/v1/apps/shop/cron", &bob).await.1.as_array().unwrap().len(), 1);
+    assert_eq!(api.get(&format!("/v1/apps/{id}/cron"), &bob).await.1, json!([]));
+
+    // When it's deployed again with the app's data
+    let mut shared = new.clone();
+    (shared["shared_data"], shared["days"]) = (json!(true), json!(30));
+    let (_, p) = api.send(Method::POST, "/v1/apps/shop/previews", &bob, shared).await;
+    // Then it's the same preview, on the app's stores and secrets
+    assert_eq!((app_id(&p), &p["created"], &p["missing_env"]), (id.clone(), &json!(false), &json!([])));
+    assert_eq!(current(&id).unwrap().kv_of, shop);
+    assert_eq!(names(&api.get(&format!("/v1/apps/{id}/env"), &bob).await.1), ["DB", "KEY"]);
+    let (_, all) = api.get("/v1/apps/shop/previews", &bob).await;
+    assert_eq!((all.as_array().unwrap().len(), &all[0]["preview"], &all[0]["shared_data"]), (1, &json!("pr-1"), &json!(true)));
+
+    // What only an app can do, a preview refuses, and nobody else sees it
+    assert_eq!(api.patch(&format!("/v1/apps/{id}/env"), &bob, json!({ "set": { "A": "1" } })).await.0, StatusCode::CONFLICT);
+    assert_eq!(api.send(Method::POST, &format!("/v1/apps/{id}/previews"), &bob, new.clone()).await.0, StatusCode::CONFLICT);
+    assert_eq!(api.get("/v1/apps/shop/previews", &eve).await.0, StatusCode::NOT_FOUND);
+    for (k, v) in [("preview", json!("Bad_Name")), ("days", json!(0)), ("days", json!(91)), ("build", json!("0".repeat(64)))] {
+        let mut bad = new.clone();
+        bad["preview"] = json!("pr-2");
+        bad[k] = v;
+        assert!(api.send(Method::POST, "/v1/apps/shop/previews", &bob, bad).await.0.is_client_error(), "{k}");
+    }
+    assert_eq!(api.get("/v1/apps/shop/previews", &bob).await.1.as_array().unwrap().len(), 1, "one that failed isn't kept");
+
+    // A token for the app alone reaches its previews
+    let (ci, _) = token(&api, &bob, json!({ "name": "ci", "app": "shop", "scopes": "apps:read apps:deploy" })).await;
+    let mut second = new.clone();
+    second["preview"] = json!("pr-2");
+    let (s, p2) = api.send(Method::POST, "/v1/apps/shop/previews", &ci, second.clone()).await;
+    assert_eq!(s, StatusCode::CREATED, "{p2}");
+    assert_eq!(api.get(&format!("/v1/apps/{}", app_id(&p2)), &ci).await.0, StatusCode::OK);
+
+    // When the preview is promoted
+    let (s, d) = api.send(Method::POST, "/v1/apps/shop/previews/pr-1/promote", &ci, json!({})).await;
+    // Then the app runs its build, as itself, and the preview stays
+    assert_eq!((s, app_id(&d)), (StatusCode::OK, shop.clone()), "{d}");
+    let live = current(&shop).unwrap();
+    assert!(live.build == two.1 && !live.preview && live.kv_of.is_empty());
+    assert!(current(&id).is_some());
+
+    // When the first one's time is over
+    let key = |app: &str| format!("kv/cells/{app}/CACHE/owner.json");
+    for app in [&shop, &id] {
+        api.bucket.store.put(&key(app), b"{}").unwrap();
+    }
+    assert_eq!(state.previews.drop_over(Utc::now() + Duration::days(6)).await.unwrap(), 0);
+    assert_eq!(state.previews.drop_over(Utc::now() + Duration::days(8)).await.unwrap(), 1, "pr-2, after its 7 days");
+    assert_eq!(state.previews.drop_over(Utc::now() + Duration::days(31)).await.unwrap(), 1);
+    // Then it's gone with what it stored, and the app's data isn't
+    assert_eq!(api.get(&format!("/v1/apps/{id}"), &bob).await.0, StatusCode::NOT_FOUND);
+    assert!(current(&id).is_none() && !api.bucket.store.exists(&key(&id)).unwrap());
+    assert!(current(&shop).is_some() && api.bucket.store.exists(&key(&shop)).unwrap());
+
+    // One can be deleted by hand, and an app takes its previews with it
+    let (_, p) = api.send(Method::POST, "/v1/apps/shop/previews", &bob, second.clone()).await;
+    assert_eq!(api.send(Method::DELETE, "/v1/apps/shop/previews/pr-2", &ci, json!({})).await.0, StatusCode::NO_CONTENT);
+    assert!(current(&app_id(&p)).is_none());
+    let (_, p) = api.send(Method::POST, "/v1/apps/shop/previews", &bob, second).await;
+    api.send(Method::DELETE, "/v1/apps/shop/live", &bob, json!({})).await;
+    let (s, e) = api.send(Method::DELETE, "/v1/apps/shop", &bob, json!({})).await;
+    assert_eq!(s, StatusCode::NO_CONTENT, "{e}");
+    assert!(current(&app_id(&p)).is_none());
+}
+
+fn names(vars: &Value) -> Vec<&str> {
+    vars.as_array().unwrap().iter().map(|v| v["name"].as_str().unwrap()).collect()
+}

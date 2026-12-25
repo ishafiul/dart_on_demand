@@ -9,7 +9,7 @@ dod env list                        # names, who set them and when; never values
 dod env unset LOG_LEVEL
 ```
 
-In a project folder these use the app from `pubspec.yaml`; elsewhere pass `--app <name>`. You can set env before the first deploy (that gives the name to your team, like a deploy). In the app they're ordinary env vars (`Platform.environment['DB_PASSWORD']`). A `dod env` value wins over the same name in `app.toml`'s `[env]`.
+In a project folder these use the app from `pubspec.yaml`; elsewhere pass `--app <name>`. You can set env before the first deploy (that gives the name to your team, like a deploy). In the app they're ordinary env vars (`Platform.environment['DB_PASSWORD']`). [Previews](previews.md) of the app get none of these unless they share its data: set theirs with `dod env set --previews`. A `dod env` value wins over the same name in `app.toml`'s `[env]`.
 
 How it works:
 - **Storage:** each value is encrypted with AES-256-GCM under a per-app key, and that key is encrypted with the service's master key (`API_SECRET_KEY`, or a key file made on first start). Each ciphertext is tied to its app and name, so rows can't be swapped around in the database. A copy of the database alone reveals nothing. **Back up the key file**: without it the secrets can't be read.

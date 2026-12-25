@@ -123,9 +123,25 @@ pub struct App {
     pub label: String,
     pub team: String,
     pub live: Option<Version>,
+    /// Set for a preview of another app.
+    #[serde(default)]
+    pub preview: Option<serde_json::Value>,
 }
 
 #[derive(Deserialize)]
+pub struct Preview {
+    /// `pr-12`.
+    pub preview: String,
+    /// Its id, like an app's.
+    pub app: String,
+    pub live: Option<Version>,
+    pub url: Option<String>,
+    pub shared_data: bool,
+    pub expires_at: Option<DateTime<Utc>>,
+}
+
+/// What a deploy made live; also what `--json` writes.
+#[derive(Deserialize, Serialize)]
 pub struct Deployed {
     /// The app's id: `shop-k3f9x2`.
     pub app: String,
@@ -136,6 +152,14 @@ pub struct Deployed {
     /// Where the app is reached, if the service knows.
     #[serde(default)]
     pub url: Option<String>,
+    /// The rest is for a preview: its name, when it's deleted, and the app's
+    /// variables it doesn't have.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub preview: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub expires_at: Option<DateTime<Utc>>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub missing_env: Vec<String>,
 }
 
 #[derive(Deserialize)]
@@ -154,6 +178,8 @@ pub struct EnvVar {
 #[derive(Deserialize)]
 pub struct EnvChanged {
     pub not_set: Vec<String>,
+    /// Not said for the variables of previews.
+    #[serde(default)]
     pub restarting: bool,
 }
 
@@ -408,6 +434,14 @@ pub struct KvEntryPage {
 pub struct KeysSet {
     pub written: u64,
     pub expired: u64,
+}
+
+/// A service from before previews has no such pages, so its 404 says nothing.
+fn no_previews(e: String) -> String {
+    match e.as_str() {
+        "not found" | "" => "the deploy service doesn't know previews yet: update it".into(),
+        _ => e,
+    }
 }
 
 impl Client {
@@ -728,6 +762,47 @@ impl Client {
     ) -> Result<Deployed, String> {
         let body = json!({ "build": build, "settings": settings, "team": team, "assets": assets, "libs": libs });
         self.send("POST", &format!("/apps/{}/deploys", seg(app)), body)
+    }
+
+    pub fn deploy_preview(
+        &self,
+        app: &str,
+        p: &crate::preview::Wanted,
+        build: &str,
+        settings: &str,
+        assets: Option<&str>,
+        libs: Option<&str>,
+    ) -> Result<Deployed, String> {
+        let body = json!({
+            "preview": p.name, "build": build, "settings": settings, "assets": assets, "libs": libs,
+            "shared_data": p.share_data, "days": p.days,
+        });
+        self.send("POST", &format!("/apps/{}/previews", seg(app)), body).map_err(no_previews)
+    }
+
+    pub fn previews(&self, app: &str) -> Result<Vec<Preview>, String> {
+        self.get(&format!("/apps/{}/previews", seg(app))).map_err(no_previews)
+    }
+
+    pub fn promote_preview(&self, app: &str, preview: &str) -> Result<Deployed, String> {
+        self.send("POST", &format!("/apps/{}/previews/{}/promote", seg(app), seg(preview)), json!({})).map_err(no_previews)
+    }
+
+    pub fn delete_preview(&self, app: &str, preview: &str) -> Result<(), String> {
+        self.delete(&format!("/apps/{}/previews/{}", seg(app), seg(preview))).map_err(no_previews)
+    }
+
+    pub fn preview_env(&self, app: &str) -> Result<Vec<EnvVar>, String> {
+        self.get(&format!("/apps/{}/preview-env", seg(app))).map_err(no_previews)
+    }
+
+    pub fn change_preview_env(
+        &self,
+        app: &str,
+        set: &std::collections::BTreeMap<String, String>,
+        unset: &[String],
+    ) -> Result<EnvChanged, String> {
+        self.send("PATCH", &format!("/apps/{}/preview-env", seg(app)), json!({ "set": set, "unset": unset })).map_err(no_previews)
     }
 
     pub fn rollback(&self, app: &str, version: Option<&str>) -> Result<RolledBack, String> {

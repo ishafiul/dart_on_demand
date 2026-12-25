@@ -67,6 +67,50 @@ mod tests {
     use crate::PlatformConfig;
 
     #[tokio::test(flavor = "multi_thread")]
+    async fn a_preview_that_shares_uses_its_apps_stores() {
+        use tokio::io::{AsyncReadExt, AsyncWriteExt};
+        let dir = std::path::PathBuf::from("/tmp").join(format!("dod-share-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).unwrap();
+        let cfg = PlatformConfig {
+            data_dir: dir.join("data"),
+            bucket: None,
+            kv_bucket: None,
+            peer_listen: None,
+            peer_url: None,
+            peer_token: None,
+            kv_durability: Durability::Bucket,
+            kv_release: Duration::from_secs(3600),
+            kv_write_limit: None,
+            kv_store_limit: None,
+            kv_app_limit: None,
+            queue_limit: None,
+        };
+        let p = Platform::open(&cfg).unwrap();
+        let stores = ["CACHE".to_string()];
+        // Given a preview on its app's stores, and one on its own
+        for (preview, of) in [("shop-pr-1", Some("shop")), ("shop-pr-2", None)] {
+            let path = dir.join(format!("{preview}.sock"));
+            let _serving = p.serve(preview, of, &stores, &[], &[], &path).unwrap();
+            // When each writes a key
+            let mut s = tokio::net::UnixStream::connect(&path).await.unwrap();
+            let req = format!("PUT /kv/CACHE/{preview} HTTP/1.1\r\nhost: x\r\nconnection: close\r\ncontent-length: 1\r\n\r\n1");
+            s.write_all(req.as_bytes()).await.unwrap();
+            let mut answer = String::new();
+            s.read_to_string(&mut answer).await.unwrap();
+            assert!(answer.starts_with("HTTP/1.1 20"), "{answer}");
+        }
+        // Then the app has the first one's, and only that
+        let has = |app: &str, key: &str| match p.kv.call(app, "CACHE", Action::Get(key.into()), false).unwrap() {
+            Outcome::Value(v) => v.is_some(),
+            _ => unreachable!(),
+        };
+        assert!(has("shop", "shop-pr-1") && !has("shop-pr-1", "shop-pr-1"));
+        assert!(has("shop-pr-2", "shop-pr-2") && !has("shop", "shop-pr-2"));
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[tokio::test(flavor = "multi_thread")]
     async fn sets_and_deletes_within_the_apps_limits() {
         let dir = std::env::temp_dir().join(format!("work-test-{}", std::process::id()));
         let _ = std::fs::remove_dir_all(&dir);
