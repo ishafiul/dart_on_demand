@@ -47,9 +47,11 @@ Everything about accounts and teams is in the console. There are no CLI commands
   - **Invite someone:** their email, and whether they're an admin. They get an account with a personal team and a link to set their password (emailed when the server sends email, and shown to copy either way). The link works once, for 7 days.
   - **New invite link / Reset password:** a fresh link, for an expired invite or a forgotten password. Using it ends the account's other sessions and links, and revokes its API tokens.
   - **Make admin / Remove admin:** there's always at least one admin. Password links a former admin made for others stop working. The nodes they added keep their tokens, which they have seen: the Fleet page marks those, and **New token** replaces one (run the command it shows on the machine).
+  - **Require two-step sign-in:** for nobody, admins or everyone (see [Two-step sign-in](#two-step-sign-in)). **Reset two-step** turns it off for someone who lost their app and their recovery codes.
   - **Remove:** signs them out everywhere and revokes their tokens. It's refused for yourself, for the only owner of a team others are in (make someone else an owner first), and for the only member of a team that still has apps. Their personal team goes too when nothing is left in it.
 - **Teams:** your teams and their members. Owners (and admins) add people who have an account, switch them between member and owner, and remove them; anyone can leave. Someone an owner adds is in the team once they accept, on their Teams page or with `dod team accept`; until then nothing they deploy can go to it. Someone an admin adds is in at once. A team always keeps one owner. The switcher at the top of the sidebar picks whose apps, stores, queues and jobs the console shows: one team's, or all of yours.
 - **Account:** the browsers you're signed in with (which browser, from which address, when last used), and a button to sign out one or all the others. Do that if you see one you don't know, and change your password. API tokens are on the Tokens page.
+- **Account, two-step sign-in:** set it up, make new recovery codes, or turn it off.
 - **Account, password:** change your password. That signs you out everywhere else and cancels unused password links; tick **Also revoke my API tokens** if someone else may know the old one.
 - **Tokens:** tokens for CI and other machines, for all your teams' apps, one team's or one app.
 
@@ -99,6 +101,18 @@ This is OAuth 2 with PKCE and a loopback redirect, which is what `gh`, `gcloud` 
 - **The redirect can't leave the machine:** it can only go to `127.0.0.1`.
 - **The pages are hardened:** they can't be framed, their forms carry a CSRF token, and the session cookie is `HttpOnly` and `SameSite`. Over HTTPS its name starts with `__Host-`, so an app on a sibling domain can't set one. Forms sent from another site are refused.
 - **Only known scripts run:** a content security policy allows the console's own scripts only, and `/docs` loads one exact version of its viewer, which the browser checks against a hash.
+
+### Two-step sign-in
+
+With it, signing in takes your password and a code from an authenticator app (any app that does TOTP codes), so a stolen password isn't enough. Set it up on the console's **Account** page: enter your password, scan the QR code, and enter the code the app shows. Your other sessions end.
+
+- **Recovery codes:** you get ten, shown once. Each signs you in once instead of a code from the app. The Account page says how many are left and makes new ones.
+- **Where it's asked:** signing in to the console, which `dod login` uses too. API tokens keep working without a code. A new password from a link doesn't sign in by itself any more: that takes a code.
+- **Limits:** a code works once. Wrong codes count as failed sign-ins, so guessing them locks the account for a while, like guessing passwords.
+- **Requiring it:** an admin picks nobody, admins or everyone on the **Users** page, once they have it on themselves. Until an account it applies to has set it up, the console shows only that and `dod login` is refused. Their API tokens keep working, and they can't turn it off.
+- **A lost phone:** use a recovery code. Without one, an admin resets it on the **Users** page. An admin nobody else can help runs `sudo dod-server user recover <email>` on the server: it turns two-step sign-in off for that account and prints a link to set a new password.
+- **How it's stored:** the app's secret is sealed with the master key, and recovery codes are stored as hashes.
+- **In the API:** `/v1/me/two-step`, `/v1/two-step` (the rule) and `DELETE /v1/users/{email}/two-step`. `POST /v1/session` takes a `code`; without a needed one, it answers `401` with the code `two_step`.
 
 **Scopes:** every token has scopes, and every route checks the one it needs. A token that lacks one gets a clear error naming it.
 

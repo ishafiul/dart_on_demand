@@ -73,7 +73,9 @@ function Setup() {
       {
         onSuccess: () => {
           queryClient.clear()
-          void navigate({ to: "/console", search: { welcome: true } })
+          // With two-step sign-in, a new password alone doesn't sign in.
+          if (invite.data?.two_step) void navigate({ to: "/login" })
+          else void navigate({ to: "/console", search: { welcome: true } })
         },
       }
     )
@@ -134,7 +136,7 @@ function Setup() {
             />
           </Field>
           <Button type="submit" disabled={accept.isPending || invite.isPending}>
-            {accept.isPending ? "Setting it…" : "Set password and sign in"}
+            {accept.isPending ? "Setting it…" : invite.data?.two_step ? "Set password" : "Set password and sign in"}
           </Button>
         </FieldGroup>
       </form>

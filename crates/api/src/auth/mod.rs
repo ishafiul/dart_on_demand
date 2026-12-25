@@ -121,6 +121,22 @@ impl FromRequestParts<AppState> for AuthUser {
     type Rejection = ApiError;
 
     async fn from_request_parts(parts: &mut Parts, state: &AppState) -> Result<Self, Self::Rejection> {
+        let SignedIn(me) = SignedIn::from_request_parts(parts, state).await?;
+        if me.is_session() && state.login.two_step.must_set_up(&me.user).await? {
+            return Err(ApiError::TwoStepSetup);
+        }
+        Ok(me)
+    }
+}
+
+/// Like [`AuthUser`], also for an account that has yet to set up the
+/// two-step sign-in an admin requires: only for what it needs to do that.
+pub struct SignedIn(pub AuthUser);
+
+impl FromRequestParts<AppState> for SignedIn {
+    type Rejection = ApiError;
+
+    async fn from_request_parts(parts: &mut Parts, state: &AppState) -> Result<Self, Self::Rejection> {
         let bearer = parts
             .headers
             .get(AUTHORIZATION)
@@ -129,7 +145,7 @@ impl FromRequestParts<AppState> for AuthUser {
             .map(str::trim)
             .filter(|t| !t.is_empty());
         if let Some(raw) = bearer {
-            return state.tokens.authenticate(raw).await;
+            return state.tokens.authenticate(raw).await.map(SignedIn);
         }
         let raw = crate::login::session::sent(parts, state.login.secure_cookies()).ok_or(ApiError::Unauthorized)?;
         let (_, user) = state.login.session(&raw).await?.ok_or(ApiError::Unauthorized)?;
@@ -137,7 +153,7 @@ impl FromRequestParts<AppState> for AuthUser {
             return Err(ApiError::Forbidden(format!("a request from the console needs the {CONSOLE_HEADER} header")));
         }
         let scopes = crate::login::LoginService::grantable(&user, Scopes::all());
-        Ok(AuthUser { user, token_id: 0, scopes, expires_at: None, only: None })
+        Ok(SignedIn(AuthUser { user, token_id: 0, scopes, expires_at: None, only: None }))
     }
 }
 

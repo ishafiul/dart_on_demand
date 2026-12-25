@@ -37,6 +37,8 @@ pub struct LoginForm {
     pub email: String,
     pub password: String,
     #[serde(default)]
+    pub code: String,
+    #[serde(default)]
     pub next: String,
 }
 
@@ -52,12 +54,19 @@ pub struct SetupForm {
 pub struct SignIn {
     pub email: String,
     pub password: String,
+    /// With two-step sign-in: the code the authenticator app shows, or a
+    /// recovery code. Without it the answer is a 401 with the code `two_step`.
+    #[serde(default)]
+    pub code: Option<String>,
 }
 
 /// An invite link's account, for the console's setup page.
 #[derive(Serialize, ToSchema)]
 pub struct InviteInfo {
     pub email: String,
+    /// The account has two-step sign-in: setting the password doesn't sign
+    /// in, since that takes a code.
+    pub two_step: bool,
     /// The account's API tokens, which stop working when the password is set.
     pub tokens: u64,
 }

@@ -270,7 +270,7 @@ cd my_server && dod deploy                     # prints the app's address when i
 | `/opt/dod/releases` | it and the two before it |
 | `/opt/dod/caddy` | Caddy, downloaded from its releases and checked against their SHA-512 |
 | `/opt/dod/src` | the source, with `--from-source` |
-| `/usr/local/bin/dod-server` | the deploy service's server commands: `bucket move`, `bucket keys`, `backup`, `restore`, `node add`, `app adopt` (`dod-server --help`) |
+| `/usr/local/bin/dod-server` | the deploy service's server commands: `bucket move`, `bucket keys`, `backup`, `restore`, `node add`, `app adopt`, `user recover` (`dod-server --help`) |
 | `/usr/local/bin/dod` | the CLI |
 | `/usr/local/lib/dod/update` | run by `dod-update.service` when the console asks this machine to update |
 

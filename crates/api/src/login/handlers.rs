@@ -13,7 +13,7 @@ use super::model::{
 use super::pages::{self, urlencode};
 use super::service::LoginService;
 use super::session::{self, Browser, MaybeSession};
-use crate::auth::AuthUser;
+use crate::auth::SignedIn;
 use crate::error::{ApiError, ApiResult, ErrorBody};
 use crate::state::AppState;
 
@@ -50,10 +50,10 @@ pub fn console_router() -> OpenApiRouter<AppState> {
 
 /// Sign in to the console: sets the session cookie (12 hours).
 #[utoipa::path(post, path = "/session", tag = "session", request_body = SignIn,
-    responses((status = 204, description = "Signed in"), (status = 401, description = "Wrong email or password", body = ErrorBody),
+    responses((status = 204, description = "Signed in"), (status = 401, description = "Wrong email or password, or `two_step`: a code is needed too, or it was wrong", body = ErrorBody),
         (status = 429, description = "Too many failed sign-ins for this account or address; see Retry-After", body = ErrorBody)))]
 async fn sign_in(State(st): State<AppState>, b: Browser, Json(req): Json<SignIn>) -> ApiResult<Response> {
-    let u = st.login.password_login(&req.email, &req.password, b.ip).await?;
+    let u = st.login.sign_in(&req.email, &req.password, req.code.as_deref(), b.ip).await?;
     let (raw, _) = st.login.new_session(u.id, &b).await?;
     Ok(with_cookie(StatusCode::NO_CONTENT.into_response(), session::set(&raw, st.login.secure_cookies())))
 }
@@ -74,14 +74,14 @@ async fn sign_out(State(st): State<AppState>, s: MaybeSession, headers: axum::ht
 /// Your browsers signed in to the console, newest first.
 #[utoipa::path(get, path = "/me/sessions", tag = "session", security(("token" = [])),
     responses((status = 200, description = "OK", body = Vec<SessionDto>), (status = 403, description = "The token is narrower than signing in", body = ErrorBody)))]
-async fn list_sessions(me: AuthUser, s: MaybeSession, State(st): State<AppState>) -> ApiResult<Json<Vec<SessionDto>>> {
+async fn list_sessions(SignedIn(me): SignedIn, s: MaybeSession, State(st): State<AppState>) -> ApiResult<Json<Vec<SessionDto>>> {
     Ok(Json(st.login.sessions(&me, s.id()).await?))
 }
 
 /// Sign out every other browser. API tokens stay.
 #[utoipa::path(delete, path = "/me/sessions", tag = "session", security(("token" = [])),
     responses((status = 204, description = "Signed out"), (status = 403, description = "The token is narrower than signing in", body = ErrorBody)))]
-async fn end_other_sessions(me: AuthUser, s: MaybeSession, State(st): State<AppState>) -> ApiResult<StatusCode> {
+async fn end_other_sessions(SignedIn(me): SignedIn, s: MaybeSession, State(st): State<AppState>) -> ApiResult<StatusCode> {
     st.login.end_other_sessions(&me, s.id()).await?;
     Ok(StatusCode::NO_CONTENT)
 }
@@ -90,7 +90,7 @@ async fn end_other_sessions(me: AuthUser, s: MaybeSession, State(st): State<AppS
 #[utoipa::path(delete, path = "/me/sessions/{id}", tag = "session", security(("token" = [])), params(("id" = i64, Path)),
     responses((status = 204, description = "Signed out"), (status = 403, description = "The token is narrower than signing in", body = ErrorBody),
         (status = 404, description = "No such session", body = ErrorBody)))]
-async fn end_session(me: AuthUser, State(st): State<AppState>, Path(id): Path<i64>) -> ApiResult<StatusCode> {
+async fn end_session(SignedIn(me): SignedIn, State(st): State<AppState>, Path(id): Path<i64>) -> ApiResult<StatusCode> {
     st.login.end_own_session(&me, id).await?;
     Ok(StatusCode::NO_CONTENT)
 }
@@ -100,16 +100,21 @@ async fn end_session(me: AuthUser, State(st): State<AppState>, Path(id): Path<i6
     responses((status = 200, description = "OK", body = InviteInfo), (status = 404, description = "Invalid, used or expired", body = ErrorBody)))]
 async fn get_invite(State(st): State<AppState>, Path(code): Path<String>) -> ApiResult<Json<InviteInfo>> {
     let u = st.login.invite_user(&code).await?;
-    Ok(Json(InviteInfo { tokens: st.login.token_count(u.id).await?, email: u.email }))
+    let two_step = st.login.two_step.on(u.id).await?.is_some();
+    Ok(Json(InviteInfo { two_step, tokens: st.login.token_count(u.id).await?, email: u.email }))
 }
 
 /// Accept an invite: set the password, then sign in to the console. The
-/// account's other sessions, links and API tokens stop working.
+/// account's other sessions, links and API tokens stop working. An account
+/// with two-step sign-in isn't signed in: that takes a code.
 #[utoipa::path(post, path = "/invites/{code}", tag = "session", params(("code" = String, Path)), request_body = AcceptInvite,
     responses((status = 204, description = "Password set, signed in"), (status = 400, description = "The password is too weak", body = ErrorBody),
         (status = 404, description = "Invalid, used or expired", body = ErrorBody)))]
 async fn accept_invite(State(st): State<AppState>, b: Browser, Path(code): Path<String>, Json(req): Json<AcceptInvite>) -> ApiResult<Response> {
     let u = st.login.accept_invite(&code, &req.password).await?;
+    if st.login.two_step.on(u.id).await?.is_some() {
+        return Ok(StatusCode::NO_CONTENT.into_response());
+    }
     let (raw, _) = st.login.new_session(u.id, &b).await?;
     Ok(with_cookie(StatusCode::NO_CONTENT.into_response(), session::set(&raw, st.login.secure_cookies())))
 }
@@ -165,12 +170,13 @@ async fn login_page(State(st): State<AppState>, s: MaybeSession, Query(q): Query
 }
 
 async fn login(State(st): State<AppState>, b: Browser, Form(f): Form<LoginForm>) -> Response {
-    match st.login.password_login(&f.email, &f.password, b.ip).await {
+    match st.login.sign_in(&f.email, &f.password, Some(&f.code), b.ip).await {
         Ok(u) => match st.login.new_session(u.id, &b).await {
             Ok((raw, _)) => with_cookie(Redirect::to(safe_next(&f.next)).into_response(), session::set(&raw, st.login.secure_cookies())),
             Err(e) => internal(e),
         },
         Err(ApiError::Unauthorized) => pages::login(Some("Wrong email or password."), &f.email, &f.next),
+        Err(e @ ApiError::TwoStep(_)) => pages::login(Some(&format!("{}.", capitalize(&e.to_string()))), &f.email, &f.next),
         Err(ApiError::TooMany(msg, _)) => pages::login(Some(&format!("{}.", capitalize(&msg))), &f.email, &f.next),
         Err(e) => internal(e),
     }
@@ -212,6 +218,7 @@ async fn setup(State(st): State<AppState>, b: Browser, Form(f): Form<SetupForm>)
         return pages::setup(Some("The two passwords differ."), &f.code, &email, tokens);
     }
     match st.login.accept_invite(&f.code, &f.password).await {
+        Ok(u) if !matches!(st.login.two_step.on(u.id).await, Ok(None)) => Redirect::to("/login").into_response(),
         Ok(u) => match st.login.new_session(u.id, &b).await {
             Ok((raw, _)) => with_cookie(Redirect::to("/?ok=password").into_response(), session::set(&raw, st.login.secure_cookies())),
             Err(e) => internal(e),
@@ -219,6 +226,19 @@ async fn setup(State(st): State<AppState>, b: Browser, Form(f): Form<SetupForm>)
         Err(ApiError::BadRequest(m)) => pages::setup(Some(&m), &f.code, &email, tokens),
         Err(ApiError::NotFound(m)) => pages::message(StatusCode::NOT_FOUND, "Link not valid", &m),
         Err(e) => internal(e),
+    }
+}
+
+/// The page for an account that has yet to set up the two-step sign-in an
+/// admin requires: it can't give `dod` a token before that.
+async fn two_step_first(st: &AppState, u: &crate::entity::user::Model) -> Option<Response> {
+    match st.login.two_step.must_set_up(u).await {
+        Ok(false) => None,
+        Ok(true) => {
+            let text = "This server requires two-step sign-in. Set it up on the console's Account page, then run dod login again.";
+            Some(pages::message(StatusCode::FORBIDDEN, "Set up two-step sign-in", text))
+        }
+        Err(e) => Some(internal(e)),
     }
 }
 
@@ -232,6 +252,9 @@ async fn authorize(State(st): State<AppState>, s: MaybeSession, Query(r): Query<
         let here = format!("/oauth/authorize?{}", serde_urlencoded(&r));
         return Redirect::to(&format!("/login?next={}", urlencode(&here))).into_response();
     };
+    if let Some(page) = two_step_first(&st, u).await {
+        return page;
+    }
     pages::consent(&u.email, &r, &scopes, &sess.csrf)
 }
 
@@ -241,6 +264,9 @@ async fn consent(State(st): State<AppState>, s: MaybeSession, Form(c): Form<Cons
     };
     if sess.csrf != c.csrf {
         return pages::message(StatusCode::FORBIDDEN, "Not allowed", "That form expired. Run dod login again.");
+    }
+    if let Some(page) = two_step_first(&st, u).await {
+        return page;
     }
     let scopes = match st.login.check(&c.req, Some(u), false) {
         Ok(a) => a,

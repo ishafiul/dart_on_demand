@@ -666,6 +666,7 @@ cat > /usr/local/bin/dod-server <<EOF
 #   dod-server bucket move s3://<bucket>   move the apps to an S3 bucket (RustFS, R2, S3)
 #   dod-server bucket keys                 use new S3 keys for the bucket
 #   dod-server node add <name>             a node token (the console's Fleet page does it too)
+#   dod-server user recover <email>        for an admin locked out: a password link, two-step sign-in off
 #   dod-server backup [--to <file>]        back up accounts, settings and the secrets key now
 #   dod-server backup key                  the key that opens backups: keep it off this server
 #   dod-server restore latest              put a backup back (or its name, or a file)

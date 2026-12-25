@@ -32,5 +32,6 @@ pub mod site;
 pub mod state;
 pub mod teams;
 pub mod tokens;
+pub mod two_step;
 pub mod updates;
 pub mod users;

@@ -2086,7 +2086,7 @@
         "tags": [
           "session"
         ],
-        "summary": "Accept an invite: set the password, then sign in to the console. The\naccount's other sessions, links and API tokens stop working.",
+        "summary": "Accept an invite: set the password, then sign in to the console. The\naccount's other sessions, links and API tokens stop working. An account\nwith two-step sign-in isn't signed in: that takes a code.",
         "operationId": "accept_invite",
         "parameters": [
           {
@@ -2320,6 +2320,287 @@
           },
           "404": {
             "description": "No such session",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "token": []
+          }
+        ]
+      }
+    },
+    "/v1/me/two-step": {
+      "get": {
+        "tags": [
+          "two-step"
+        ],
+        "summary": "Whether signing in to your account takes a code too.",
+        "operationId": "get_two_step",
+        "responses": {
+          "200": {
+            "description": "OK",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/TwoStepDto"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "The token is narrower than signing in",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "token": []
+          }
+        ]
+      },
+      "post": {
+        "tags": [
+          "two-step"
+        ],
+        "summary": "Start setting up an authenticator app. Nothing changes until a code from\nit is confirmed.",
+        "operationId": "start_two_step",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/StartTwoStep"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "description": "Add this to the app",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/TwoStepSecret"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "The password is wrong",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "It's on already",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
+          "429": {
+            "description": "Too many failed attempts; see Retry-After",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "token": []
+          }
+        ]
+      }
+    },
+    "/v1/me/two-step/confirm": {
+      "post": {
+        "tags": [
+          "two-step"
+        ],
+        "summary": "Turn it on with a first code. Your other sessions end; the answer has\nyour recovery codes.",
+        "operationId": "confirm_two_step",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/ConfirmTwoStep"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "description": "On",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/RecoveryCodes"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "The code is wrong",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "Nothing to confirm",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "token": []
+          }
+        ]
+      }
+    },
+    "/v1/me/two-step/off": {
+      "post": {
+        "tags": [
+          "two-step"
+        ],
+        "summary": "Turn it off. Refused while an admin requires it.",
+        "operationId": "turn_off_two_step",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/TwoStepProof"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "204": {
+            "description": "Off"
+          },
+          "400": {
+            "description": "The password or the code is wrong",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "It's required, or off already",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
+          "429": {
+            "description": "Too many failed attempts; see Retry-After",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "token": []
+          }
+        ]
+      }
+    },
+    "/v1/me/two-step/recovery-codes": {
+      "post": {
+        "tags": [
+          "two-step"
+        ],
+        "summary": "New recovery codes. The old ones stop working.",
+        "operationId": "new_recovery_codes",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/TwoStepProof"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "description": "OK",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/RecoveryCodes"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "The password or the code is wrong",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "It's off",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
+          "429": {
+            "description": "Too many failed attempts; see Retry-After",
             "content": {
               "application/json": {
                 "schema": {
@@ -3018,7 +3299,7 @@
             "description": "Signed in"
           },
           "401": {
-            "description": "Wrong email or password",
+            "description": "Wrong email or password, or `two_step`: a code is needed too, or it was wrong",
             "content": {
               "application/json": {
                 "schema": {
@@ -4249,6 +4530,96 @@
         ]
       }
     },
+    "/v1/two-step": {
+      "get": {
+        "tags": [
+          "two-step"
+        ],
+        "summary": "Who has to use two-step sign-in (admins).",
+        "operationId": "get_two_step_rule",
+        "responses": {
+          "200": {
+            "description": "OK",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/TwoStepRule"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Not an admin",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "token": []
+          }
+        ]
+      },
+      "put": {
+        "tags": [
+          "two-step"
+        ],
+        "summary": "Require two-step sign-in, or stop requiring it (admins). Accounts it\napplies to can do nothing in the console until they set it up; their API\ntokens keep working.",
+        "operationId": "set_two_step_rule",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/TwoStepRule"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "description": "Set",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/TwoStepRule"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Not an admin, or a narrow token",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "Set it up for yourself first",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "token": []
+          }
+        ]
+      }
+    },
     "/v1/updates": {
       "get": {
         "tags": [
@@ -4664,6 +5035,65 @@
           }
         ]
       }
+    },
+    "/v1/users/{email}/two-step": {
+      "delete": {
+        "tags": [
+          "two-step"
+        ],
+        "summary": "Turn off someone's two-step sign-in, for when they lost their phone and\ntheir recovery codes (admins).",
+        "operationId": "reset_two_step",
+        "parameters": [
+          {
+            "name": "email",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "204": {
+            "description": "Off"
+          },
+          "403": {
+            "description": "Not allowed",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "Not found",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "It's off already, or it's you",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "token": []
+          }
+        ]
+      }
     }
   },
   "components": {
@@ -4689,6 +5119,7 @@
             "type": "object",
             "required": [
               "has_password",
+              "two_step",
               "teams",
               "nodes"
             ],
@@ -4710,6 +5141,10 @@
                   "type": "string"
                 },
                 "description": "The teams they're in, by name."
+              },
+              "two_step": {
+                "type": "boolean",
+                "description": "Signing in takes a code from their authenticator app too."
               }
             }
           }
@@ -5478,6 +5913,18 @@
           }
         }
       },
+      "ConfirmTwoStep": {
+        "type": "object",
+        "description": "A code from the authenticator app.",
+        "required": [
+          "code"
+        ],
+        "properties": {
+          "code": {
+            "type": "string"
+          }
+        }
+      },
       "CreateNode": {
         "type": "object",
         "required": [
@@ -5965,7 +6412,7 @@
         "properties": {
           "code": {
             "type": "string",
-            "description": "For programs: `bad_request`, `unauthorized`, `forbidden`,\n`not_found`, `conflict`, `too_large`, `too_many`, `unavailable`, `internal`."
+            "description": "For programs: `bad_request`, `unauthorized`, `two_step` (send\na code too), `two_step_setup` (set it up first), `forbidden`,\n`not_found`, `conflict`, `too_large`, `too_many`, `unavailable`, `internal`."
           },
           "error": {
             "type": "string",
@@ -6094,6 +6541,7 @@
         "description": "An invite link's account, for the console's setup page.",
         "required": [
           "email",
+          "two_step",
           "tokens"
         ],
         "properties": {
@@ -6105,6 +6553,10 @@
             "format": "int64",
             "description": "The account's API tokens, which stop working when the password is set.",
             "minimum": 0
+          },
+          "two_step": {
+            "type": "boolean",
+            "description": "The account has two-step sign-in: setting the password doesn't sign\nin, since that takes a code."
           }
         }
       },
@@ -6495,6 +6947,7 @@
             "type": "object",
             "required": [
               "teams",
+              "two_step_setup",
               "scopes"
             ],
             "properties": {
@@ -6510,6 +6963,10 @@
                 "items": {
                   "$ref": "#/components/schemas/TeamDto"
                 }
+              },
+              "two_step_setup": {
+                "type": "boolean",
+                "description": "An admin requires two-step sign-in, and you have yet to set it up:\nuntil then, the console's session can't do anything else."
               }
             }
           }
@@ -7384,6 +7841,21 @@
           }
         }
       },
+      "RecoveryCodes": {
+        "type": "object",
+        "description": "Each works once instead of a code from the app. Shown only now.",
+        "required": [
+          "codes"
+        ],
+        "properties": {
+          "codes": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            }
+          }
+        }
+      },
       "ReplaceToken": {
         "type": "object",
         "description": "`POST /v1/nodes/{name}/token`.",
@@ -7608,6 +8080,15 @@
           }
         }
       },
+      "Required": {
+        "type": "string",
+        "description": "Who has to use two-step sign-in.",
+        "enum": [
+          "nobody",
+          "admins",
+          "everyone"
+        ]
+      },
       "Role": {
         "type": "string",
         "enum": [
@@ -7784,9 +8265,28 @@
           "password"
         ],
         "properties": {
+          "code": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "With two-step sign-in: the code the authenticator app shows, or a\nrecovery code. Without it the answer is a 401 with the code `two_step`."
+          },
           "email": {
             "type": "string"
           },
+          "password": {
+            "type": "string"
+          }
+        }
+      },
+      "StartTwoStep": {
+        "type": "object",
+        "description": "`POST /v1/me/two-step`: your password, to start setting it up.",
+        "required": [
+          "password"
+        ],
+        "properties": {
           "password": {
             "type": "string"
           }
@@ -8177,6 +8677,95 @@
           }
         }
       },
+      "TwoStepDto": {
+        "type": "object",
+        "description": "Your two-step sign-in.",
+        "required": [
+          "on",
+          "recovery_codes",
+          "required"
+        ],
+        "properties": {
+          "on": {
+            "type": "boolean",
+            "description": "Signing in takes a code from your authenticator app."
+          },
+          "on_since": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "format": "date-time"
+          },
+          "recovery_codes": {
+            "type": "integer",
+            "format": "int64",
+            "description": "Recovery codes you haven't used yet.",
+            "minimum": 0
+          },
+          "required": {
+            "type": "boolean",
+            "description": "An admin requires it for your account, so you can't turn it off."
+          }
+        }
+      },
+      "TwoStepProof": {
+        "type": "object",
+        "description": "That it's you: your password, and a code from the app or a recovery code.",
+        "required": [
+          "password",
+          "code"
+        ],
+        "properties": {
+          "code": {
+            "type": "string"
+          },
+          "password": {
+            "type": "string"
+          }
+        }
+      },
+      "TwoStepRule": {
+        "type": "object",
+        "description": "`/v1/two-step`: the server's rule.",
+        "required": [
+          "required"
+        ],
+        "properties": {
+          "required": {
+            "$ref": "#/components/schemas/Required"
+          }
+        }
+      },
+      "TwoStepSecret": {
+        "type": "object",
+        "description": "What to add to an authenticator app. Shown only now.",
+        "required": [
+          "secret",
+          "uri",
+          "qr_size",
+          "qr_path"
+        ],
+        "properties": {
+          "qr_path": {
+            "type": "string",
+            "description": "...and an SVG path over its dark modules."
+          },
+          "qr_size": {
+            "type": "integer",
+            "format": "int32",
+            "description": "The link as a QR code: its width and height in modules..."
+          },
+          "secret": {
+            "type": "string",
+            "description": "To type into an app that can't scan the QR code."
+          },
+          "uri": {
+            "type": "string",
+            "description": "The same as an `otpauth://` link."
+          }
+        }
+      },
       "UpdateDomains": {
         "type": "object",
         "description": "`PUT /v1/domains`. A name that's new must already point at this server.",
@@ -8427,6 +9016,10 @@
     {
       "name": "users",
       "description": "Accounts"
+    },
+    {
+      "name": "two-step",
+      "description": "Two-step sign-in"
     },
     {
       "name": "tokens",

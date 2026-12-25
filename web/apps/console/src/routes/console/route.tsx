@@ -42,6 +42,7 @@ import { ApiErrorAlert } from "@/components/api-error"
 import { Logo } from "@/components/logo"
 import { BackupAlert } from "@/components/console/backup-alert"
 import { TeamSwitcher } from "@/components/console/team-switcher"
+import { TwoStepFirst } from "@/components/console/two-step"
 import { ThemeToggle } from "@/components/theme-toggle"
 
 export const Route = createFileRoute("/console")({
@@ -151,12 +152,12 @@ function ConsoleLayout() {
           </div>
         </header>
         <main className="mx-auto w-full max-w-5xl flex-1 px-6 py-8">
-          {me.data.admin && !onBackups && (
+          {me.data.admin && !onBackups && !me.data.two_step_setup && (
             <div className="mb-6 empty:hidden">
               <BackupAlert />
             </div>
           )}
-          <Outlet />
+          {me.data.two_step_setup ? <TwoStepFirst email={me.data.email} /> : <Outlet />}
         </main>
       </div>
     </div>

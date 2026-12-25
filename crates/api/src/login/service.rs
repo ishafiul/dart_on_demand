@@ -13,6 +13,8 @@ use crate::auth::scope::{Scope, Scopes};
 use crate::auth::{password, token, AuthUser};
 use crate::entity::{oauth_code, session, user};
 use crate::error::{ApiError, ApiResult};
+use crate::two_step::model::{RecoveryCodes, Required, TwoStepDto, TwoStepProof, TwoStepRule, TwoStepSecret};
+use crate::two_step::TwoStep;
 use crate::{tokens, users};
 
 const SESSION_FOR: Duration = Duration::hours(12);
@@ -30,6 +32,7 @@ pub struct LoginService {
     throttle: std::sync::Arc<super::throttle::Throttle>,
     /// Where the service is reached, for links in invites.
     pub site: crate::site::Site,
+    pub two_step: TwoStep,
 }
 
 /// What still works after a password change.
@@ -73,17 +76,27 @@ fn device_name(d: &str) -> String {
     }
 }
 
-/// Sessions are the account's own: a narrower token has no business there.
+/// For someone signed in already, a wrong password or code is a mistake in
+/// the form, not a sign that they're signed out.
+fn own_password(e: ApiError) -> ApiError {
+    match e {
+        ApiError::Unauthorized => ApiError::BadRequest("your password isn't right".into()),
+        e @ ApiError::TwoStep(_) => ApiError::BadRequest(e.to_string()),
+        e => e,
+    }
+}
+
+/// How you sign in is the account's own: a narrower token has no business there.
 fn require_own(me: &AuthUser) -> ApiResult<()> {
     if me.is_full() {
         return Ok(());
     }
-    Err(ApiError::Forbidden("your sessions need the console, or a token with every scope that doesn't expire".into()))
+    Err(ApiError::Forbidden("this needs the console, or a token with every scope that doesn't expire".into()))
 }
 
 impl LoginService {
-    pub fn new(db: DatabaseConnection, site: crate::site::Site) -> LoginService {
-        LoginService { db, throttle: Default::default(), site }
+    pub fn new(db: DatabaseConnection, site: crate::site::Site, two_step: TwoStep) -> LoginService {
+        LoginService { db, throttle: Default::default(), site, two_step }
     }
 
     /// Cookies get `Secure` when the service is reached over HTTPS.
@@ -95,6 +108,32 @@ impl LoginService {
     /// failure, and the same time spent, so it doesn't reveal accounts.
     /// Throttled per account and per `client` (see `throttle`).
     pub async fn password_login(&self, email: &str, pw: &str, client: Option<std::net::IpAddr>) -> ApiResult<user::Model> {
+        let u = self.check_password(email, pw, client).await?;
+        self.throttle.succeeded(&u.email, client);
+        Ok(u)
+    }
+
+    /// The user, if the password is right, and for an account with two-step
+    /// sign-in also `code`. A wrong code counts like a wrong password.
+    pub async fn sign_in(&self, email: &str, pw: &str, code: Option<&str>, client: Option<std::net::IpAddr>) -> ApiResult<user::Model> {
+        let u = self.check_password(email, pw, client).await?;
+        if let Some(t) = self.two_step.on(u.id).await? {
+            let Some(code) = code.map(str::trim).filter(|c| !c.is_empty()) else {
+                // Neither a failure, nor a success that clears earlier ones.
+                self.throttle.unchecked(&u.email, client);
+                return Err(ApiError::TwoStep(false));
+            };
+            if !self.two_step.check(&t, code).await? {
+                return Err(ApiError::TwoStep(true));
+            }
+        }
+        self.throttle.succeeded(&u.email, client);
+        Ok(u)
+    }
+
+    /// The user, if the password is right. It counts as a failed sign-in
+    /// until the caller tells `throttle` otherwise.
+    async fn check_password(&self, email: &str, pw: &str, client: Option<std::net::IpAddr>) -> ApiResult<user::Model> {
         let email = email.trim().to_lowercase();
         let wait = |secs: u64| ApiError::TooMany(format!("too many failed sign-ins; try again in {} minutes", secs.div_ceil(60)), secs);
         self.throttle.start(&email, client).map_err(wait)?;
@@ -115,10 +154,7 @@ impl LoginService {
         .map_err(|e| ApiError::Internal(e.to_string()))?;
         drop(_turn);
         match u {
-            Some(u) if ok => {
-                self.throttle.succeeded(&email, client);
-                Ok(u)
-            }
+            Some(u) if ok => Ok(u),
             _ => {
                 tokio::time::sleep(std::time::Duration::from_millis(300)).await;
                 Err(ApiError::Unauthorized)
@@ -149,6 +185,75 @@ impl LoginService {
 
     pub async fn end_session(&self, raw: &str) -> ApiResult<()> {
         Ok(repo::delete_session(&self.db, &token::hash(raw)).await?)
+    }
+
+    pub async fn two_step(&self, me: &AuthUser) -> ApiResult<TwoStepDto> {
+        require_own(me)?;
+        let on = self.two_step.on(me.id()).await?;
+        Ok(TwoStepDto {
+            on: on.is_some(),
+            on_since: on.and_then(|t| t.on_at),
+            recovery_codes: self.two_step.recovery_left(me.id()).await?,
+            required: self.two_step.required(&me.user).await?,
+        })
+    }
+
+    /// Your password again: whoever finds your browser open can't lock you
+    /// out with an app of theirs.
+    pub async fn start_two_step(&self, me: &AuthUser, pw: &str, client: Option<std::net::IpAddr>) -> ApiResult<TwoStepSecret> {
+        require_own(me)?;
+        let u = self.password_login(&me.user.email, pw, client).await.map_err(own_password)?;
+        let url = self.site.public_url();
+        let host = url.split_once("://").map_or(url.as_str(), |(_, h)| h);
+        self.two_step.start(&u, host).await
+    }
+
+    /// Turns it on, and ends your sessions but `current`: they were made
+    /// without a code.
+    pub async fn confirm_two_step(&self, me: &AuthUser, code: &str, current: Option<i64>) -> ApiResult<RecoveryCodes> {
+        require_own(me)?;
+        let codes = self.two_step.confirm(&me.user, code).await?;
+        repo::delete_other_sessions(&self.db, me.id(), current).await?;
+        Ok(codes)
+    }
+
+    /// That it's you, with two-step sign-in on: both steps again.
+    async fn prove(&self, me: &AuthUser, p: &TwoStepProof, client: Option<std::net::IpAddr>) -> ApiResult<user::Model> {
+        require_own(me)?;
+        if self.two_step.on(me.id()).await?.is_none() {
+            return Err(ApiError::Conflict("two-step sign-in is off".into()));
+        }
+        self.sign_in(&me.user.email, &p.password, Some(&p.code), client).await.map_err(own_password)
+    }
+
+    pub async fn turn_off_two_step(&self, me: &AuthUser, p: TwoStepProof, client: Option<std::net::IpAddr>) -> ApiResult<()> {
+        require_own(me)?;
+        if self.two_step.required(&me.user).await? {
+            return Err(ApiError::Conflict("this server requires two-step sign-in for your account".into()));
+        }
+        let u = self.prove(me, &p, client).await?;
+        self.two_step.turn_off(&u, Some(u.id)).await
+    }
+
+    pub async fn new_recovery_codes(&self, me: &AuthUser, p: TwoStepProof, client: Option<std::net::IpAddr>) -> ApiResult<RecoveryCodes> {
+        let u = self.prove(me, &p, client).await?;
+        self.two_step.new_recovery(u.id).await
+    }
+
+    pub async fn two_step_rule(&self, me: &AuthUser) -> ApiResult<TwoStepRule> {
+        me.require_admin()?;
+        Ok(TwoStepRule { required: self.two_step.rule().await? })
+    }
+
+    /// Who has to use it (admins). Whoever requires it has it on, so they
+    /// know it works here, and don't lock themselves out.
+    pub async fn set_two_step_rule(&self, me: &AuthUser, required: Required) -> ApiResult<()> {
+        me.require_admin()?;
+        require_own(me)?;
+        if required != Required::Nobody && self.two_step.on(me.id()).await?.is_none() {
+            return Err(ApiError::Conflict("set up two-step sign-in for yourself first, on your Account page".into()));
+        }
+        self.two_step.set_rule(me.id(), required).await
     }
 
     /// Your browsers signed in to the console, newest first. `current`: the

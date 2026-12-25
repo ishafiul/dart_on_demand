@@ -13,6 +13,13 @@ pub enum ApiError {
     BadRequest(String),
     #[error("sign in first: send `Authorization: Bearer <token>` (run `dod login`)")]
     Unauthorized,
+    /// The password is right, but the account takes a code too: none was
+    /// sent, or a wrong one (`true`).
+    #[error("{}", if *.0 { "that code isn't right, or it was used already: enter the one your authenticator app shows now, or a recovery code" } else { "enter the code from your authenticator app" })]
+    TwoStep(bool),
+    /// An admin requires two-step sign-in, and this account has none.
+    #[error("this server requires two-step sign-in: set it up on the console's Account page first")]
+    TwoStepSetup,
     #[error("{0}")]
     Forbidden(String),
     #[error("{0}")]
@@ -43,7 +50,8 @@ pub type ApiResult<T> = Result<T, ApiError>;
 pub struct ErrorBody {
     /// For people: what went wrong and what to do.
     pub error: String,
-    /// For programs: `bad_request`, `unauthorized`, `forbidden`,
+    /// For programs: `bad_request`, `unauthorized`, `two_step` (send
+    /// a code too), `two_step_setup` (set it up first), `forbidden`,
     /// `not_found`, `conflict`, `too_large`, `too_many`, `unavailable`, `internal`.
     pub code: String,
 }
@@ -53,6 +61,8 @@ impl ApiError {
         match self {
             ApiError::BadRequest(_) => (StatusCode::BAD_REQUEST, "bad_request"),
             ApiError::Unauthorized => (StatusCode::UNAUTHORIZED, "unauthorized"),
+            ApiError::TwoStep(_) => (StatusCode::UNAUTHORIZED, "two_step"),
+            ApiError::TwoStepSetup => (StatusCode::FORBIDDEN, "two_step_setup"),
             ApiError::Forbidden(_) => (StatusCode::FORBIDDEN, "forbidden"),
             ApiError::NotFound(_) => (StatusCode::NOT_FOUND, "not_found"),
             ApiError::Conflict(_) => (StatusCode::CONFLICT, "conflict"),

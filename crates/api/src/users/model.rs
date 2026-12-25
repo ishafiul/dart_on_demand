@@ -26,6 +26,8 @@ pub struct Account {
     pub user: UserDto,
     /// False until they set a password from their invite link.
     pub has_password: bool,
+    /// Signing in takes a code from their authenticator app too.
+    pub two_step: bool,
     /// The teams they're in, by name.
     pub teams: Vec<String>,
     /// The nodes they added, whose tokens they saw: replace those when they
@@ -57,6 +59,9 @@ pub struct Me {
     #[serde(flatten)]
     pub user: UserDto,
     pub teams: Vec<TeamDto>,
+    /// An admin requires two-step sign-in, and you have yet to set it up:
+    /// until then, the console's session can't do anything else.
+    pub two_step_setup: bool,
     /// What this request's token may do.
     pub scopes: Vec<String>,
 }

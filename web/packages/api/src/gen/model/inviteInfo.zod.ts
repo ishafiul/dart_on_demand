@@ -12,7 +12,8 @@ export const inviteInfoTokensMin = 0;
 
 export const InviteInfo = zod.object({
   "email": zod.string(),
-  "tokens": zod.int().min(inviteInfoTokensMin).describe('The account\'s API tokens, which stop working when the password is set.')
+  "tokens": zod.int().min(inviteInfoTokensMin).describe('The account\'s API tokens, which stop working when the password is set.'),
+  "two_step": zod.boolean().describe('The account has two-step sign-in: setting the password doesn\'t sign\nin, since that takes a code.')
 }).describe('An invite link\'s account, for the console\'s setup page.')
 
 export type InviteInfo = zod.input<typeof InviteInfo>;

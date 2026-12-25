@@ -1,4 +1,4 @@
-import { useEffect } from "react"
+import { useEffect, useState } from "react"
 import { useQueryClient } from "@tanstack/react-query"
 import {
   Link,
@@ -18,6 +18,7 @@ import {
 import { Input } from "@workspace/ui/components/input"
 import { CircleAlert } from "lucide-react"
 
+import { CodeField } from "@/components/code-field"
 import { AuthPage, safeNext } from "@/components/auth-page"
 
 export const Route = createFileRoute("/login")({
@@ -32,6 +33,7 @@ function SignIn() {
   const router = useRouter()
   const queryClient = useQueryClient()
   const signIn = useSignIn()
+  const [twoStep, setTwoStep] = useState(false)
   // A new server has no accounts: its first admin is made on /welcome.
   const setup = useSetupStatus({ query: { retry: false } })
   const needsSetup = setup.data?.needed === true
@@ -47,9 +49,14 @@ function SignIn() {
     const form = new FormData(e.currentTarget)
     const email = String(form.get("email") ?? "")
     const password = String(form.get("password") ?? "")
+    const code = form.get("code")
     signIn.mutate(
-      { data: { email, password } },
+      { data: { email, password, code: code === null ? null : String(code) } },
       {
+        // The password was right: ask for the code too, from now on.
+        onError: (error) => {
+          if (error.code === "two_step") setTwoStep(true)
+        },
         onSuccess: () => {
           queryClient.clear()
           const to = safeNext(next)
@@ -62,7 +69,10 @@ function SignIn() {
   }
 
   const wrong =
-    signIn.error instanceof ApiError && signIn.error.status === 401
+    signIn.error instanceof ApiError && signIn.error.code === "unauthorized"
+  // Asking for the code the first time isn't a mistake.
+  const asking =
+    signIn.error?.code === "two_step" && !signIn.variables?.data.code
   return (
     <AuthPage
       title="Sign in"
@@ -78,7 +88,7 @@ function SignIn() {
     >
       <form onSubmit={submit}>
         <FieldGroup>
-          {signIn.isError && (
+          {signIn.isError && !asking && (
             <Alert variant="destructive">
               <CircleAlert />
               <AlertDescription>
@@ -90,7 +100,7 @@ function SignIn() {
           )}
           <Field>
             <FieldLabel htmlFor="email">Email</FieldLabel>
-            <Input id="email" name="email" type="email" autoComplete="email" required />
+            <Input id="email" name="email" type="email" autoComplete="username" spellCheck={false} required />
           </Field>
           <Field>
             <FieldLabel htmlFor="password">Password</FieldLabel>
@@ -102,6 +112,7 @@ function SignIn() {
               required
             />
           </Field>
+          {twoStep && <CodeField autoFocus />}
           <Button type="submit" disabled={signIn.isPending}>
             {signIn.isPending ? "Signing in…" : "Sign in"}
           </Button>
