@@ -4,7 +4,7 @@ Thanks for helping. Bug reports, fixes, docs, examples and features are all welc
 
 - **A bug:** open an issue with what you ran, what you expected, and what happened. Include `dod --version`, the server's version (the console's Fleet page, or `dod-server --version`), the OS, and the logs (`journalctl -u dod-api -u dod-node -f` on a server).
 - **A feature or a big change:** open an issue first, so we can agree on the approach before you spend time on it.
-- **A security problem:** don't open a public issue. Report it privately on GitHub (the repository's **Security** tab, **Report a vulnerability**). Apps run other people's code, so sandbox escapes, secrets leaking between apps, and ways around sign-in matter most.
+- **A security problem:** don't open a public issue. Report it privately on GitHub (the repository's **Security** tab, **Report a vulnerability**); [SECURITY.md](SECURITY.md) says what counts and what to expect. Apps run other people's code, so sandbox escapes, secrets leaking between apps, and ways around sign-in matter most.
 
 ## Getting set up
 
