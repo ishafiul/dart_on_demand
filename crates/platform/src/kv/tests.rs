@@ -462,3 +462,24 @@ fn many_writes_at_once_stay_within_the_store() {
     // Then ten are kept
     assert_eq!((took, a.stored("shop")), (10, 1000));
 }
+
+#[test]
+fn a_team_over_its_quota_can_read_and_free_but_not_grow() {
+    let d = tmp("held");
+    let store = bucket(&d);
+    let a = node(&d, &store, "a", Durability::Local, None);
+    put(&a, "k", "12345");
+    a.hold(vec!["shop".into()], vec![]);
+    let write = |v: &str| a.call("shop", "CACHE", Action::Put("k".into(), v.into(), None), false);
+    assert!(write("a longer value").unwrap_err().msg.contains("team stores as much as it can"));
+    write("1").unwrap();
+    assert_eq!(get(&a, "k").as_deref(), Some("1"), "less than before is fine");
+
+    a.hold(vec![], vec!["shop".into()]);
+    assert_eq!(write("2").unwrap_err().status, 429);
+    assert_eq!(get(&a, "k").as_deref(), Some("1"));
+    a.call("other", "CACHE", Action::Put("k".into(), "2".into(), None), false).unwrap();
+
+    a.hold(vec![], vec![]);
+    write("a longer value").unwrap();
+}

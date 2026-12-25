@@ -26,6 +26,7 @@ import {
   Box,
   Clock,
   Database,
+  Gauge,
   Globe,
   KeyRound,
   Layers,
@@ -72,6 +73,7 @@ const groups = [
     links: [
       { to: "/console/fleet", label: "Fleet", icon: Server, exact: false, admin: true },
       { to: "/console/domains", label: "Domains", icon: Globe, exact: false, admin: true },
+      { to: "/console/quotas", label: "Quotas", icon: Gauge, exact: false, admin: true },
       { to: "/console/backups", label: "Backups", icon: Archive, exact: false, admin: true },
     ],
   },

@@ -44,8 +44,13 @@ pub fn router() -> OpenApiRouter<AppState> {
 async fn report(node: AuthNode, State(s): State<AppState>, Json(r): Json<NodeReport>) -> ApiResult<Json<ReportAnswer>> {
     let apps_url = s.site.app_url().map(|u| u.pattern());
     let update = s.updates.instruction(&node.node, &r.version).await?;
+    let apps = r.apps.iter().map(|a| a.name.clone()).collect();
+    let watch = s.live.ingest(&node.node.name, r).await?;
+    let held = s.quotas.held(s.live.usage(apps)).await?;
     Ok(Json(ReportAnswer {
-        watch: s.live.ingest(&node.node.name, r).await?,
+        watch,
+        full: held.full,
+        no_writes: held.no_writes,
         paused: node.node.paused,
         apps_url,
         api_url: s.site.secure().then(|| s.site.public_url()),

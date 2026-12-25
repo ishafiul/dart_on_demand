@@ -2790,6 +2790,96 @@
         ]
       }
     },
+    "/v1/quotas": {
+      "get": {
+        "tags": [
+          "quotas"
+        ],
+        "summary": "Every team's quotas and what it uses (admins).",
+        "operationId": "get_quotas",
+        "responses": {
+          "200": {
+            "description": "OK",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/QuotasDto"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Not an admin",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "token": []
+          }
+        ]
+      },
+      "put": {
+        "tags": [
+          "quotas"
+        ],
+        "summary": "Set the quotas of teams without their own (admins).",
+        "operationId": "set_default_quota",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/Quota"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "description": "Set",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/QuotasDto"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "A number is invalid",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Not an admin",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "token": []
+          }
+        ]
+      }
+    },
     "/v1/session": {
       "post": {
         "tags": [
@@ -3745,6 +3835,126 @@
           },
           "409": {
             "description": "Conflicts with the current state",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "token": []
+          }
+        ]
+      }
+    },
+    "/v1/teams/{team}/quota": {
+      "get": {
+        "tags": [
+          "quotas"
+        ],
+        "summary": "Your team's quotas and what it uses.",
+        "operationId": "get_team_quota",
+        "parameters": [
+          {
+            "name": "team",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "OK",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/TeamQuota"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "Not found",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "token": []
+          }
+        ]
+      },
+      "put": {
+        "tags": [
+          "quotas"
+        ],
+        "summary": "Set a team's own quotas (admins). What it uses over them stays, but it\ngets no more.",
+        "operationId": "set_team_quota",
+        "parameters": [
+          {
+            "name": "team",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/Quota"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "description": "Set",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/TeamQuota"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "A number is invalid",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Not an admin",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "Not found",
             "content": {
               "application/json": {
                 "schema": {
@@ -4897,6 +5107,12 @@
           "state": {
             "type": "string",
             "description": "`serving` (requests in flight), `idle` (running, waiting) or `stopped`."
+          },
+          "stored_bytes": {
+            "type": "integer",
+            "format": "int64",
+            "description": "Bytes its KV stores, durable objects and queues take, in the cells\nthe node knows.",
+            "minimum": 0
           },
           "uptime_secs": {
             "type": [
@@ -6971,6 +7187,73 @@
           }
         }
       },
+      "Quota": {
+        "type": "object",
+        "description": "Limits for all of a team together. Null: the default for teams (or, in\nthe default itself, no limit); -1: no limit.",
+        "properties": {
+          "apps": {
+            "type": [
+              "integer",
+              "null"
+            ],
+            "format": "int64"
+          },
+          "builds_mb": {
+            "type": [
+              "integer",
+              "null"
+            ],
+            "format": "int64",
+            "description": "Builds, static files and native libraries that its versions use or\nthat were just uploaded."
+          },
+          "kv_writes": {
+            "type": [
+              "integer",
+              "null"
+            ],
+            "format": "int64",
+            "description": "KV and durable object writes in a calendar month (UTC)."
+          },
+          "memory_mb": {
+            "type": [
+              "integer",
+              "null"
+            ],
+            "format": "int64",
+            "description": "The memory limits of its live apps added up, one copy of each."
+          },
+          "stored_mb": {
+            "type": [
+              "integer",
+              "null"
+            ],
+            "format": "int64",
+            "description": "KV, durable objects and queues."
+          }
+        },
+        "additionalProperties": false
+      },
+      "QuotasDto": {
+        "type": "object",
+        "description": "`GET /v1/quotas`.",
+        "required": [
+          "default",
+          "teams"
+        ],
+        "properties": {
+          "default": {
+            "$ref": "#/components/schemas/Quota",
+            "description": "For teams without their own."
+          },
+          "teams": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/TeamQuota"
+            },
+            "description": "Every team, by name."
+          }
+        }
+      },
       "ReplaceToken": {
         "type": "object",
         "description": "`POST /v1/nodes/{name}/token`.",
@@ -6987,6 +7270,8 @@
         "required": [
           "watch",
           "paused",
+          "full",
+          "no_writes",
           "env_key"
         ],
         "properties": {
@@ -7007,6 +7292,20 @@
           "env_key": {
             "type": "string",
             "description": "Which env key opens the sealed secrets now: a node with another one\nasks for it (`GET /v1/node/env-key`)."
+          },
+          "full": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            },
+            "description": "Apps whose team has no room left: they can't store more."
+          },
+          "no_writes": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            },
+            "description": "Apps whose team used its KV writes for the month."
           },
           "paused": {
             "type": "boolean",
@@ -7541,6 +7840,31 @@
           }
         }
       },
+      "TeamQuota": {
+        "type": "object",
+        "required": [
+          "team",
+          "own",
+          "limits",
+          "used"
+        ],
+        "properties": {
+          "limits": {
+            "$ref": "#/components/schemas/Quota",
+            "description": "What counts for it, with the default; null is no limit."
+          },
+          "own": {
+            "$ref": "#/components/schemas/Quota",
+            "description": "Set for this team."
+          },
+          "team": {
+            "type": "string"
+          },
+          "used": {
+            "$ref": "#/components/schemas/Used"
+          }
+        }
+      },
       "TokenDto": {
         "type": "object",
         "required": [
@@ -7766,6 +8090,39 @@
           }
         }
       },
+      "Used": {
+        "type": "object",
+        "description": "What a team uses now.",
+        "required": [
+          "apps",
+          "memory_bytes",
+          "builds_bytes",
+          "stored_bytes",
+          "kv_writes"
+        ],
+        "properties": {
+          "apps": {
+            "type": "integer",
+            "format": "int64"
+          },
+          "builds_bytes": {
+            "type": "integer",
+            "format": "int64"
+          },
+          "kv_writes": {
+            "type": "integer",
+            "format": "int64"
+          },
+          "memory_bytes": {
+            "type": "integer",
+            "format": "int64"
+          },
+          "stored_bytes": {
+            "type": "integer",
+            "format": "int64"
+          }
+        }
+      },
       "UserDto": {
         "type": "object",
         "required": [
@@ -7886,6 +8243,10 @@
     {
       "name": "teams",
       "description": "Teams own apps"
+    },
+    {
+      "name": "quotas",
+      "description": "What a team may use in all"
     },
     {
       "name": "builds",

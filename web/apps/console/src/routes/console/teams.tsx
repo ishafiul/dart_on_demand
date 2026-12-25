@@ -73,6 +73,7 @@ import {
 import { Plus, UserPlus } from "lucide-react"
 
 import { ApiErrorAlert } from "@/components/api-error"
+import { TeamUsage } from "@/components/console/quotas"
 import { PageHeader } from "@/components/page-header"
 import { ago } from "@/lib/format"
 import { chooseTeam } from "@/lib/team"
@@ -212,6 +213,7 @@ function TeamCard({ team }: { team: TeamDto }) {
         </CardAction>
       </CardHeader>
       <CardContent>
+        <div className="flex flex-col gap-6">
         {members.isPending ? (
           <Skeleton className="h-20 w-full" />
         ) : members.isError ? (
@@ -241,6 +243,8 @@ function TeamCard({ team }: { team: TeamDto }) {
             </TableBody>
           </Table>
         )}
+        <TeamUsage team={team.name} />
+        </div>
       </CardContent>
     </Card>
   )

@@ -52,6 +52,22 @@ Everything about accounts and teams is in the console. There are no CLI commands
 - **Account:** change your password. That signs you out everywhere else and cancels unused password links; tick **Also revoke my API tokens** if someone else may know the old one.
 - **Tokens:** tokens for CI and other machines.
 
+## Team quotas
+
+An admin can limit what each team uses, all its apps together, so that one team can't fill the server. In the console, under **Quotas**: a default for every team (personal teams too), and per team its own number, or no limit. A new install has none. Members see what their team uses, and its limits, on the Teams page.
+
+| Quota | What counts | When it's reached |
+|---|---|---|
+| Apps | every app the team has, offline ones too | a new app is refused |
+| Memory | the memory limits of its live apps added up, one copy of each, whether they run or sleep. Static sites use none | a deploy or a roll back that needs more is refused |
+| Builds | builds, static files and native libraries its versions use, and new uploads | an upload is refused. Deleting versions makes room once the daily cleanup has seen that nothing uses their files |
+| Stored data | KV, durable objects and queues | writes that need more room get `507`; reads and deletes keep working |
+| KV writes | puts and deletes this calendar month (UTC), durable objects too | writes get `429` until the 1st; reads keep working |
+
+- **Nothing is taken away.** A team over a new limit keeps what it has and what runs; it only can't add more. A new version of an app that asks for no more memory than the live one always deploys.
+- **Stored data and KV writes are counted by the nodes**, which tell the deploy service every few seconds, so a team can go a little over before its writes stop. A node of an older version doesn't count them: update every machine. The [limits per app](kv.md) hold too.
+- **In the API:** `GET` and `PUT /v1/quotas` (the default, and every team), and `/v1/teams/{team}/quota`. In a quota, leaving a value out means the default, and `-1` no limit.
+
 ## Signing in
 
 Failed sign-ins are limited, so passwords can't be guessed at speed: 10 per account and 30 per client address (for IPv6, per /64 network) in 15 minutes, after which that account or address gets `429 Too Many Requests` (with `Retry-After`) until the 15 minutes are up, even with the right password. Behind a proxy on the same machine (Caddy, nginx, cloudflared), the client's address is the last one in `X-Forwarded-For`. At most half the cores check passwords at once, so a flood of sign-ins can't take the server's CPU.
