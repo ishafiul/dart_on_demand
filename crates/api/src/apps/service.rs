@@ -4,9 +4,9 @@ use std::sync::{Arc, Mutex};
 
 use axum::body::Body;
 use futures_util::StreamExt;
-use sea_orm::DatabaseConnection;
+use sea_orm::{ColumnTrait, DatabaseConnection, EntityTrait, QueryFilter, TransactionTrait};
 use sha2::{Digest, Sha256};
-use store::bucket::{is_sha256, Assets, Bucket, Built, Manifest};
+use store::bucket::{assets_key, build_key, is_sha256, libs_key, Assets, Bucket, Built, Manifest};
 use store::valid_name;
 use store::settings::{parse_settings, Limits};
 
@@ -20,15 +20,15 @@ use super::model::{
 use super::repo;
 use crate::audit::{self, Event};
 use crate::auth::AuthUser;
-use crate::entity::{app, team};
+use crate::entity::{app, app_minute, app_output, request_log, team};
 use crate::error::{blocking, ApiError, ApiResult};
 use crate::teams::{self, Role, TeamService};
 use crate::users;
 
 #[derive(Clone)]
 pub struct AppService {
-    db: DatabaseConnection,
-    bucket: Arc<Bucket>,
+    pub(super) db: DatabaseConnection,
+    pub(super) bucket: Arc<Bucket>,
     teams: TeamService,
     tmp_dir: PathBuf,
     max_build: u64,
@@ -36,6 +36,9 @@ pub struct AppService {
     site: crate::site::Site,
     /// One deploy, rollback or remove at a time per app.
     locks: Arc<Mutex<HashMap<String, Arc<tokio::sync::Mutex<()>>>>>,
+    /// Held for reading while a file in the bucket is looked for and used,
+    /// for writing while one is deleted (`tidy`).
+    pub(super) files: Arc<tokio::sync::RwLock<()>>,
     /// Tells nodes about every change to what's live.
     changes: Arc<ChangeFeed>,
 }
@@ -94,7 +97,7 @@ impl AppService {
         max_build: u64,
         site: crate::site::Site,
     ) -> AppService {
-        AppService { db, bucket, teams, tmp_dir, max_build, site, locks: Default::default(), changes: Default::default() }
+        AppService { db, bucket, teams, tmp_dir, max_build, site, locks: Default::default(), files: Default::default(), changes: Default::default() }
     }
 
     /// What nodes wait on (`GET /v1/node/changes`).
@@ -223,7 +226,10 @@ impl AppService {
 
     pub async fn build(&self, me: &AuthUser, team: &str, sha: &str) -> ApiResult<BuildDto> {
         let t = self.teams.access(me, team, Role::Member).await?;
+        // Asked before a deploy: it stays for that.
+        let _files = self.files.read().await;
         let b = repo::build(&self.db, t.id, sha).await?;
+        self.in_use(&build_key(sha)).await?;
         b.map(Into::into).ok_or_else(|| ApiError::NotFound(format!("{team} has no build {sha}")))
     }
 
@@ -236,13 +242,15 @@ impl AppService {
         check_platform("dart", &q.dart)?;
         check_platform("target", &q.target)?;
         let t = self.teams.access(me, team, Role::Member).await?;
-        if let Some(b) = repo::build(&self.db, t.id, sha).await? {
-            return Ok(b.into());
+        if let Ok(b) = self.build(me, team, sha).await {
+            return Ok(b);
         }
 
         let tmp = self.receive(body, sha, ".aot", self.max_build, "builds").await?;
         store::bucket::check_snapshot(tmp.path()).map_err(|_| ApiError::BadRequest("that's not an AOT snapshot".into()))?;
 
+        let _files = self.files.read().await;
+        self.in_use(&build_key(sha)).await?;
         let (b, path) = (self.bucket.clone(), tmp.path().to_path_buf());
         let (stored, size, _) = blocking(move || b.upload_build(&path)).await?;
         debug_assert_eq!(stored, sha);
@@ -287,7 +295,9 @@ impl AppService {
 
     pub async fn assets(&self, me: &AuthUser, team: &str, sha: &str) -> ApiResult<AssetsDto> {
         let t = self.teams.access(me, team, Role::Member).await?;
+        let _files = self.files.read().await;
         let a = repo::assets(&self.db, t.id, sha).await?;
+        self.in_use(&assets_key(sha)).await?;
         a.map(Into::into).ok_or_else(|| ApiError::NotFound(format!("{team} has no assets {sha}")))
     }
 
@@ -299,10 +309,12 @@ impl AppService {
             return Err(ApiError::BadRequest(format!("{sha:?}: want the bundle's sha256 in lowercase hex")));
         }
         let t = self.teams.access(me, team, Role::Member).await?;
-        if let Some(a) = repo::assets(&self.db, t.id, sha).await? {
-            return Ok(a.into());
+        if let Ok(a) = self.assets(me, team, sha).await {
+            return Ok(a);
         }
         let (tmp, files) = self.receive_bundle(body, sha, &store::assets::ASSETS, "assets").await?;
+        let _files = self.files.read().await;
+        self.in_use(&assets_key(sha)).await?;
         let (b, path) = (self.bucket.clone(), tmp.path().to_path_buf());
         let (_, size, _) = blocking(move || b.upload_assets(&path)).await?;
         let (row, new) = repo::insert_assets(&self.db, t.id, sha, size, files).await?;
@@ -316,7 +328,9 @@ impl AppService {
 
     pub async fn libs(&self, me: &AuthUser, team: &str, sha: &str) -> ApiResult<LibsDto> {
         let t = self.teams.access(me, team, Role::Member).await?;
+        let _files = self.files.read().await;
         let l = repo::libs(&self.db, t.id, sha).await?;
+        self.in_use(&libs_key(sha)).await?;
         l.map(Into::into).ok_or_else(|| ApiError::NotFound(format!("{team} has no native libraries {sha}")))
     }
 
@@ -327,10 +341,12 @@ impl AppService {
             return Err(ApiError::BadRequest(format!("{sha:?}: want the bundle's sha256 in lowercase hex")));
         }
         let t = self.teams.access(me, team, Role::Member).await?;
-        if let Some(l) = repo::libs(&self.db, t.id, sha).await? {
-            return Ok(l.into());
+        if let Ok(l) = self.libs(me, team, sha).await {
+            return Ok(l);
         }
         let (tmp, files) = self.receive_bundle(body, sha, &store::assets::LIBS, "native libraries").await?;
+        let _files = self.files.read().await;
+        self.in_use(&libs_key(sha)).await?;
         let (b, path) = (self.bucket.clone(), tmp.path().to_path_buf());
         let (_, size, _) = blocking(move || b.upload_libs(&path)).await?;
         let (row, new) = repo::insert_libs(&self.db, t.id, sha, size, files).await?;
@@ -418,6 +434,16 @@ impl AppService {
         let label = existing.as_ref().map_or(name, |a| a.label.as_str()).to_string();
         let name = id.as_str();
         let _guard = self.lock(name).await;
+        if existing.is_some() && repo::by_name(&self.db, name).await?.is_none() {
+            return Err(ApiError::Conflict(format!("{label} was just deleted: deploy again to make a new app")));
+        }
+        let _files = self.files.read().await;
+        let wanted = [(Some(&req.build).filter(|b| !b.is_empty()), build_key as fn(&str) -> String), (req.assets.as_ref(), assets_key), (req.libs.as_ref(), libs_key)];
+        for (sha, key) in wanted {
+            if let Some(sha) = sha {
+                self.in_use(&key(sha)).await?;
+            }
+        }
         // No build: a static site, only its files.
         let build = match req.build.as_str() {
             "" if req.assets.is_none() => {
@@ -543,6 +569,54 @@ impl AppService {
         self.changes.changed(name);
         let e = Event { user_id: Some(me.id()), team_id: Some(team.id), app: Some(name), action: "remove", detail: String::new() };
         audit::record(&self.db, e).await?;
+        Ok(())
+    }
+
+    /// Deletes a version that isn't live. Its files go some days later, if
+    /// no other version uses them.
+    pub async fn delete_version(&self, me: &AuthUser, name: &str, version: &str) -> ApiResult<()> {
+        let (app, team) = self.access(me, name).await?;
+        let name = app.name.as_str();
+        let _guard = self.lock(name).await;
+        let (b, n) = (self.bucket.clone(), name.to_string());
+        let versions = blocking(move || b.versions(&n)).await?;
+        let version = store::bucket::pick_version(&versions, version)
+            .map_err(ApiError::BadRequest)?
+            .ok_or_else(|| ApiError::NotFound(format!("{name} has no version {version}")))?
+            .version
+            .clone();
+        let (b, n, v) = (self.bucket.clone(), name.to_string(), version.clone());
+        if !blocking(move || b.delete_version(&n, &v)).await? {
+            return Err(ApiError::Conflict(format!("version {version} is live: deploy or roll back to another one first")));
+        }
+        let e = Event { user_id: Some(me.id()), team_id: Some(team.id), app: Some(name), action: "version.delete", detail: version };
+        audit::record(&self.db, e).await?;
+        Ok(())
+    }
+
+    /// Deletes an offline app for good, by an owner of its team: its
+    /// versions, secrets, logs and what it stored. What's left are its
+    /// entries in the audit log, and the marks for nodes to delete their
+    /// copies.
+    pub async fn delete(&self, me: &AuthUser, name: &str) -> ApiResult<()> {
+        let (app, team) = self.access(me, name).await?;
+        self.teams.access_id(me, team.id, Role::Owner).await?;
+        let name = app.name.as_str();
+        let _guard = self.lock(name).await;
+        let (b, n) = (self.bucket.clone(), name.to_string());
+        if !blocking(move || b.delete_app(&n)).await? {
+            return Err(ApiError::Conflict(format!("{name} is live: take it offline first (`dod remove {}`)", app.label)));
+        }
+        self.changes.changed(name);
+        // Its row last (with its secrets): until then this can run again.
+        let db = self.db.begin().await?;
+        request_log::Entity::delete_many().filter(request_log::Column::App.eq(name)).exec(&db).await?;
+        app_minute::Entity::delete_many().filter(app_minute::Column::App.eq(name)).exec(&db).await?;
+        app_output::Entity::delete_many().filter(app_output::Column::App.eq(name)).exec(&db).await?;
+        repo::delete(&db, app.id).await?;
+        let e = Event { user_id: Some(me.id()), team_id: Some(team.id), app: Some(name), action: "app.delete", detail: app.label.clone() };
+        audit::record(&db, e).await?;
+        db.commit().await?;
         Ok(())
     }
 

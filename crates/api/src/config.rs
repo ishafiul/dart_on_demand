@@ -30,6 +30,9 @@ pub struct Config {
     pub tmp_dir: PathBuf,
     /// `API_KEEP_LOGS`: days the request log and apps' output are kept.
     pub keep_logs: u32,
+    /// `API_KEEP_VERSIONS`: versions kept of each app, besides the live one;
+    /// None: all.
+    pub keep_versions: Option<usize>,
     /// `API_KEEP_EVENTS`: days the audit log goes back; None: forever.
     pub keep_events: Option<u32>,
     /// `API_SECRET_KEY`, if set.
@@ -105,6 +108,13 @@ impl Config {
             keep_logs: match var("API_KEEP_LOGS") {
                 None => 7,
                 Some(v) => v.parse().ok().filter(|d| (1..=90).contains(d)).ok_or_else(|| format!("API_KEEP_LOGS={v:?}: want 1 to 90 days"))?,
+            },
+            keep_versions: match var("API_KEEP_VERSIONS").as_deref() {
+                None => Some(20),
+                Some("all") => None,
+                Some(v) => Some(
+                    v.parse().ok().filter(|n| *n > 0).ok_or_else(|| format!("API_KEEP_VERSIONS={v:?}: want a number of versions, or all"))?,
+                ),
             },
             keep_events: match var("API_KEEP_EVENTS").as_deref() {
                 None => Some(365),
