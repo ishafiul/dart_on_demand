@@ -1921,6 +1921,75 @@
         ]
       }
     },
+    "/v1/audit-log": {
+      "get": {
+        "tags": [
+          "audit"
+        ],
+        "summary": "Who did what on this server, newest first, 100 at a time (admins only).",
+        "operationId": "audit_log",
+        "parameters": [
+          {
+            "name": "about",
+            "in": "query",
+            "description": "Only entries about this.",
+            "required": false,
+            "schema": {
+              "$ref": "#/components/schemas/About"
+            }
+          },
+          {
+            "name": "by",
+            "in": "query",
+            "description": "Only what the account with this email address did.",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "before",
+            "in": "query",
+            "description": "Only entries older than the one with this id: the next page.",
+            "required": false,
+            "schema": {
+              "type": "integer",
+              "format": "int64"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "OK",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "array",
+                  "items": {
+                    "$ref": "#/components/schemas/AuditEntry"
+                  }
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Not an admin",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "token": []
+          }
+        ]
+      }
+    },
     "/v1/backups": {
       "get": {
         "tags": [
@@ -4468,6 +4537,93 @@
         ]
       }
     },
+    "/v1/teams/{team}/audit-log": {
+      "get": {
+        "tags": [
+          "audit"
+        ],
+        "summary": "Who did what in a team and to its apps, newest first, 100 at a time\n(owners only).",
+        "operationId": "team_audit_log",
+        "parameters": [
+          {
+            "name": "team",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "about",
+            "in": "query",
+            "description": "Only entries about this.",
+            "required": false,
+            "schema": {
+              "$ref": "#/components/schemas/About"
+            }
+          },
+          {
+            "name": "by",
+            "in": "query",
+            "description": "Only what the account with this email address did.",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "before",
+            "in": "query",
+            "description": "Only entries older than the one with this id: the next page.",
+            "required": false,
+            "schema": {
+              "type": "integer",
+              "format": "int64"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "OK",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "array",
+                  "items": {
+                    "$ref": "#/components/schemas/AuditEntry"
+                  }
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Not an owner",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "Not found",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "token": []
+          }
+        ]
+      }
+    },
     "/v1/teams/{team}/builds/{sha256}": {
       "get": {
         "tags": [
@@ -5768,6 +5924,20 @@
   },
   "components": {
     "schemas": {
+      "About": {
+        "type": "string",
+        "description": "What entries are about.",
+        "enum": [
+          "signins",
+          "people",
+          "teams",
+          "tokens",
+          "secrets",
+          "domains",
+          "server",
+          "apps"
+        ]
+      },
       "AcceptInvite": {
         "type": "object",
         "description": "`POST /v1/invites/{code}`: the password to set.",
@@ -6428,6 +6598,59 @@
           "uploaded_at": {
             "type": "string",
             "format": "date-time"
+          }
+        }
+      },
+      "AuditEntry": {
+        "type": "object",
+        "description": "One entry of the audit log.",
+        "required": [
+          "id",
+          "at",
+          "action",
+          "detail",
+          "by_deleted"
+        ],
+        "properties": {
+          "action": {
+            "type": "string",
+            "description": "`deploy`, `team.member`, `token.create`, ..."
+          },
+          "app": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "The app's id."
+          },
+          "at": {
+            "type": "string",
+            "format": "date-time"
+          },
+          "by": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "Who did it. None: the server itself, or someone not signed in."
+          },
+          "by_deleted": {
+            "type": "boolean",
+            "description": "Their account was deleted since."
+          },
+          "detail": {
+            "type": "string"
+          },
+          "id": {
+            "type": "integer",
+            "format": "int64",
+            "description": "Higher is newer."
+          },
+          "team": {
+            "type": [
+              "string",
+              "null"
+            ]
           }
         }
       },
@@ -9949,6 +10172,10 @@
     {
       "name": "teams",
       "description": "Teams own apps"
+    },
+    {
+      "name": "audit",
+      "description": "Who did what"
     },
     {
       "name": "quotas",

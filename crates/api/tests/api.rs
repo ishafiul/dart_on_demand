@@ -1211,6 +1211,54 @@ async fn teams_are_renamed_and_deleted() {
 }
 
 #[tokio::test]
+async fn the_audit_log_says_who_did_what() {
+    // Given bob's team acme with ann in it, and an app
+    let (api, admin) = setup(1 << 20).await;
+    let bob = api.user(&admin, "bob@example.com").await;
+    let ann = api.user(&admin, "ann@example.com").await;
+    api.send(Method::POST, "/v1/teams", &bob, json!({ "name": "acme" })).await;
+    api.send(Method::POST, "/v1/teams/acme/members", &admin, json!({ "email": "ann@example.com" })).await;
+    let (data, sha) = snapshot("log");
+    api.upload("acme", &bob, &sha, &data).await;
+    let (_, d) = api.send(Method::POST, "/v1/apps/shop/deploys", &bob, json!({ "build": sha, "team": "acme" })).await;
+    let shop = app_id(&d);
+    let (_, t) = api.send(Method::POST, "/v1/tokens", &bob, json!({ "name": "ci", "scopes": "apps:read", "team": "acme" })).await;
+    api.send(Method::DELETE, &format!("/v1/tokens/{}", t["id"].as_i64().unwrap_or_else(|| t["info"]["id"].as_i64().unwrap())), &bob, json!({})).await;
+
+    // Then its owner reads the team's log, a member can't, and only admins
+    // read the server's
+    let (s, log) = api.get("/v1/teams/acme/audit-log", &bob).await;
+    let actions: Vec<_> = log.as_array().unwrap().iter().map(|e| e["action"].as_str().unwrap()).collect();
+    assert_eq!((s, actions), (StatusCode::OK, vec!["token.revoke", "token.create", "deploy", "build.upload", "team.member", "team.create"]));
+    assert_eq!((&log[2]["by"], &log[2]["team"], &log[2]["app"]), (&json!("bob@example.com"), &json!("acme"), &json!(shop)));
+    assert_eq!(api.get("/v1/teams/acme/audit-log", &ann).await.0, StatusCode::FORBIDDEN);
+    assert_eq!(api.get("/v1/audit-log", &bob).await.0, StatusCode::FORBIDDEN);
+
+    // And it can be narrowed, and read on from an entry
+    let (_, log) = api.get("/v1/audit-log?about=teams&by=Admin@example.com", &admin).await;
+    assert_eq!((log.as_array().unwrap().len(), &log[0]["action"]), (1, &json!("team.member")));
+    let (_, all) = api.get("/v1/audit-log", &admin).await;
+    let (_, rest) = api.get(&format!("/v1/audit-log?before={}", all[1]["id"]), &admin).await;
+    assert_eq!(rest[0], all[2]);
+
+    // When someone guesses at an account until it's locked, then that's there once
+    for _ in 0..12 {
+        api.call(Method::POST, "/v1/session", None, Body::from(json!({ "email": "ann@example.com", "password": "guess" }).to_string()), "application/json").await;
+    }
+    let (_, log) = api.get("/v1/audit-log?about=signins", &admin).await;
+    assert_eq!((log.as_array().unwrap().len(), &log[0]["action"], &log[0]["by"]), (1, &json!("signin.locked"), &Value::Null));
+    assert!(log[0]["detail"].as_str().unwrap().starts_with("ann@example.com, after 10 failed"));
+
+    // And who did it stays clear when their account or the team is gone
+    api.send(Method::DELETE, &format!("/v1/apps/{shop}/live"), &bob, json!({})).await;
+    api.send(Method::DELETE, &format!("/v1/apps/{shop}"), &bob, json!({})).await;
+    api.send(Method::DELETE, "/v1/teams/acme", &bob, json!({})).await;
+    assert_eq!(api.send(Method::DELETE, "/v1/users/bob@example.com", &admin, json!({})).await.0, StatusCode::NO_CONTENT);
+    let (_, log) = api.get("/v1/audit-log?about=teams", &admin).await;
+    assert_eq!((&log[0]["action"], &log[0]["detail"], &log[0]["by_deleted"]), (&json!("team.delete"), &json!("acme"), &json!(true)));
+}
+
+#[tokio::test]
 async fn old_versions_and_files_nobody_uses_go() {
     let (api, admin) = setup(1 << 20).await;
     let bob = api.user(&admin, "bob@example.com").await;

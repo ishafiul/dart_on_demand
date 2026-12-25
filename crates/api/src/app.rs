@@ -24,6 +24,7 @@ use crate::{apps, browser, cron, kv, live, login, nodes, queues, secrets, setup,
 #[openapi(
     info(title = "Deploy API", description = "Accounts, teams, tokens and deploys. `dod` is its client."),
     modifiers(&BearerToken),
+    components(schemas(crate::audit::model::About)),
     tags(
         (name = "login", description = "Browser login for dod (OAuth 2 with PKCE)"),
         (name = "setup", description = "First run: the first admin"),
@@ -31,6 +32,7 @@ use crate::{apps, browser, cron, kv, live, login, nodes, queues, secrets, setup,
         (name = "two-step", description = "Two-step sign-in"),
         (name = "tokens", description = "API tokens"),
         (name = "teams", description = "Teams own apps"),
+        (name = "audit", description = "Who did what"),
         (name = "quotas", description = "What a team may use in all"),
         (name = "builds", description = "Uploaded AOT builds"),
         (name = "apps", description = "Deploys, versions, rollback"),
@@ -66,6 +68,7 @@ fn routes() -> OpenApiRouter<AppState> {
         .merge(tokens::router())
         .merge(teams::router())
         .merge(crate::quotas::router())
+        .merge(crate::audit::router())
         .merge(apps::router())
         .merge(crate::app_domains::router())
         .merge(secrets::router())

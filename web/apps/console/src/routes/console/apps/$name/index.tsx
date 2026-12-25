@@ -46,6 +46,7 @@ import { Trash2, Undo2 } from "lucide-react"
 
 import { ApiErrorAlert } from "@/components/api-error"
 import { RollbackDialog } from "@/components/console/rollback-dialog"
+import { actionName } from "@/lib/audit"
 import { ago, cpu, megabytes, seconds } from "@/lib/format"
 
 export const Route = createFileRoute("/console/apps/$name/")({
@@ -140,7 +141,7 @@ function Overview() {
                   <li key={i} className="flex justify-between gap-4 text-sm">
                     <div className="min-w-0">
                       <p>
-                        {e.action}{" "}
+                        {actionName(e.action)}{" "}
                         <span className="text-muted-foreground">{e.detail}</span>
                       </p>
                       <p className="text-xs text-muted-foreground">{e.by ?? "-"}</p>

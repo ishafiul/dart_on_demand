@@ -4,6 +4,7 @@ use chrono::{Duration, Utc};
 use sea_orm::{DatabaseConnection, Set, TransactionTrait};
 use sha2::{Digest, Sha256};
 
+use super::throttle::{PER_ACCOUNT, PER_CLIENT, WINDOW};
 use super::model::{Authorize, SessionDto, TokenRequest, TokenResponse};
 use super::pages::urlencode;
 use super::repo;
@@ -122,6 +123,7 @@ impl LoginService {
                 return Err(ApiError::TwoStep(false));
             };
             if !self.two_step.check(&t, code).await? {
+                self.failed(&u.email, true, client).await?;
                 return Err(ApiError::TwoStep(true));
             }
         }
@@ -138,6 +140,7 @@ impl LoginService {
             None => true,
         };
         if !ok {
+            self.failed(&u.email, true, client).await?;
             return Err(ApiError::TwoStep(true));
         }
         self.throttle.succeeded(&u.email, client);
@@ -167,11 +170,32 @@ impl LoginService {
         drop(_turn);
         match u {
             Some(u) if ok => Ok(u),
-            _ => {
+            u => {
+                self.failed(&email, u.is_some(), client).await?;
                 tokio::time::sleep(std::time::Duration::from_millis(300)).await;
                 Err(ApiError::Unauthorized)
             }
         }
+    }
+
+    /// Notes in the audit log when this failure locks the account (`known`:
+    /// there is one) or the client out, not each failure: anyone can cause
+    /// those, and as many as they like.
+    async fn failed(&self, email: &str, known: bool, client: Option<std::net::IpAddr>) -> ApiResult<()> {
+        let (account, address) = self.throttle.reached(email, client);
+        let minutes = WINDOW.as_secs() / 60;
+        let from = client.map(|ip| ip.to_canonical().to_string()).unwrap_or_else(|| "an unknown address".into());
+        let mut told = Vec::new();
+        if account && known {
+            told.push(("signin.locked", format!("{email}, after {PER_ACCOUNT} failed sign-ins in {minutes} minutes, the last from {from}")));
+        }
+        if address {
+            told.push(("signin.blocked", format!("{from}, after {PER_CLIENT} failed sign-ins in {minutes} minutes")));
+        }
+        for (action, detail) in told {
+            audit::record(&self.db, Event { user_id: None, team_id: None, app: None, action, detail }).await?;
+        }
+        Ok(())
     }
 
     /// A new browser session: (cookie value, CSRF token).
@@ -179,6 +203,10 @@ impl LoginService {
         let raw = random_hex(32);
         let csrf = random_hex(16);
         repo::insert_session(&self.db, user_id, &token::hash(&raw), &csrf, Utc::now() + SESSION_FOR, browser).await?;
+        let device = browser.agent.as_deref().and_then(super::session::describe).unwrap_or_else(|| "an unknown browser".into());
+        let from = browser.ip.map(|ip| format!(" from {}", ip.to_canonical())).unwrap_or_default();
+        let e = Event { user_id: Some(user_id), team_id: None, app: None, action: "signin", detail: format!("{device}{from}") };
+        audit::record(&self.db, e).await?;
         Ok((raw, csrf))
     }
 

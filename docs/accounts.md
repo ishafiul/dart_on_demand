@@ -61,6 +61,18 @@ Everything about accounts and teams is in the console. There are no CLI commands
 - **Account, other ways to sign in:** connect your account at GitHub, Google or your company's sign-in service, or disconnect it (see [Signing in with another service](#signing-in-with-another-service)).
 - **Tokens:** tokens for CI and other machines, for all your teams' apps, one team's or one app.
 
+## Audit log
+
+Every change is recorded: who made it, when, and to what.
+
+- **The server's log** (admins, **Audit log** in the console): sign-ins to the console and with `dod login`, accounts, teams, tokens, secrets (their names, never values), domains, nodes, updates, backups, and everything done to apps.
+- **A team's log** (its owners, **Audit log** on the Teams page): who changed the team, its members, its apps and their secrets and domains, and the tokens for only that team or its apps. Sign-ins aren't in it, nor are tokens for everything someone can reach: those are in the server's log.
+- **An app's history** is on its page and in `dod history`.
+
+Both logs can be narrowed to one kind of change or one person. A sign-in says the browser and the address. A failed sign-in isn't recorded by itself, since anyone can cause as many as they like, but an account or address that gets [locked out](#signing-in) by them is. Entries stay when an account, a team or an app is deleted, for `API_KEEP_EVENTS` days (365).
+
+In the API: `GET /v1/audit-log` and `GET /v1/teams/{team}/audit-log`, 100 entries at a time, with `about`, `by` and `before` (the last entry's `id`, for the next ones).
+
 ## Team quotas
 
 An admin can limit what each team uses, all its apps together, so that one team can't fill the server. In the console, under **Quotas**: a default for every team (personal teams too), and per team its own number, or no limit. A new install has none. Members see what their team uses, and its limits, on the Teams page.
@@ -202,7 +214,7 @@ How it works:
 | `API_MAX_BUILD` | `256MB` | largest build upload |
 | `API_KEEP_LOGS` | `7` | days the request log and what apps print are kept, 1 to 90. An app's output is also limited to its newest 20 MB |
 | `API_KEEP_VERSIONS` | `20` | versions kept of each app, besides the live one. Older ones are deleted once a day; `all` keeps every one |
-| `API_KEEP_EVENTS` | `365` | days the audit log (who deployed, changed secrets, added people, ...) goes back; older entries are deleted once a day. `forever` keeps all of it |
+| `API_KEEP_EVENTS` | `365` | days the [audit log](#audit-log) goes back; older entries are deleted once a day. `forever` keeps all of it |
 | `API_TMP` | system temp dir | where uploads are staged |
 | `API_SECRET_KEY` | none | the master key for secrets, 64 hex digits (`openssl rand -hex 32`) |
 | `API_SECRET_KEY_FILE` | `.data/secret.key` | used when `API_SECRET_KEY` isn't set; created on first start (it's in every [backup](install.md#backups)) |

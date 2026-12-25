@@ -29,7 +29,7 @@ pub struct AppState {
     pub login: LoginService,
     /// Signing in with GitHub, Google or another provider.
     pub sso: crate::sso::SsoService,
-    db: DatabaseConnection,
+    pub(crate) db: DatabaseConnection,
     /// The first admin, on a server with no accounts yet.
     pub setup: crate::setup::SetupService,
     pub live: crate::live::LiveService,

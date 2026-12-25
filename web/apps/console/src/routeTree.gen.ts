@@ -20,6 +20,7 @@ import { Route as WelcomeRouteImport } from './routes/welcome'
 import { Route as ConsoleIndexRouteImport } from './routes/console/index'
 import { Route as ConsoleAccountRouteImport } from './routes/console/account'
 import { Route as ConsoleAllTeamsRouteImport } from './routes/console/all-teams'
+import { Route as ConsoleAuditLogRouteImport } from './routes/console/audit-log'
 import { Route as ConsoleBackupsRouteImport } from './routes/console/backups'
 import { Route as ConsoleCronRouteImport } from './routes/console/cron'
 import { Route as ConsoleDomainsRouteImport } from './routes/console/domains'
@@ -93,6 +94,11 @@ const ConsoleAccountRoute = ConsoleAccountRouteImport.update({
 const ConsoleAllTeamsRoute = ConsoleAllTeamsRouteImport.update({
   id: '/all-teams',
   path: '/all-teams',
+  getParentRoute: () => ConsoleRouteRoute,
+} as any)
+const ConsoleAuditLogRoute = ConsoleAuditLogRouteImport.update({
+  id: '/audit-log',
+  path: '/audit-log',
   getParentRoute: () => ConsoleRouteRoute,
 } as any)
 const ConsoleBackupsRoute = ConsoleBackupsRouteImport.update({
@@ -204,6 +210,7 @@ export interface FileRoutesByFullPath {
   '/welcome': typeof WelcomeRoute
   '/console/account': typeof ConsoleAccountRoute
   '/console/all-teams': typeof ConsoleAllTeamsRoute
+  '/console/audit-log': typeof ConsoleAuditLogRoute
   '/console/backups': typeof ConsoleBackupsRoute
   '/console/cron': typeof ConsoleCronRoute
   '/console/domains': typeof ConsoleDomainsRoute
@@ -235,6 +242,7 @@ export interface FileRoutesByTo {
   '/welcome': typeof WelcomeRoute
   '/console/account': typeof ConsoleAccountRoute
   '/console/all-teams': typeof ConsoleAllTeamsRoute
+  '/console/audit-log': typeof ConsoleAuditLogRoute
   '/console/backups': typeof ConsoleBackupsRoute
   '/console/cron': typeof ConsoleCronRoute
   '/console/domains': typeof ConsoleDomainsRoute
@@ -267,6 +275,7 @@ export interface FileRoutesById {
   '/welcome': typeof WelcomeRoute
   '/console/account': typeof ConsoleAccountRoute
   '/console/all-teams': typeof ConsoleAllTeamsRoute
+  '/console/audit-log': typeof ConsoleAuditLogRoute
   '/console/backups': typeof ConsoleBackupsRoute
   '/console/cron': typeof ConsoleCronRoute
   '/console/domains': typeof ConsoleDomainsRoute
@@ -301,6 +310,7 @@ export interface FileRouteTypes {
     | '/welcome'
     | '/console/account'
     | '/console/all-teams'
+    | '/console/audit-log'
     | '/console/backups'
     | '/console/cron'
     | '/console/domains'
@@ -332,6 +342,7 @@ export interface FileRouteTypes {
     | '/welcome'
     | '/console/account'
     | '/console/all-teams'
+    | '/console/audit-log'
     | '/console/backups'
     | '/console/cron'
     | '/console/domains'
@@ -363,6 +374,7 @@ export interface FileRouteTypes {
     | '/welcome'
     | '/console/account'
     | '/console/all-teams'
+    | '/console/audit-log'
     | '/console/backups'
     | '/console/cron'
     | '/console/domains'
@@ -473,6 +485,13 @@ declare module '@tanstack/react-router' {
       path: '/all-teams'
       fullPath: '/console/all-teams'
       preLoaderRoute: typeof ConsoleAllTeamsRouteImport
+      parentRoute: typeof ConsoleRouteRoute
+    }
+    '/console/audit-log': {
+      id: '/console/audit-log'
+      path: '/audit-log'
+      fullPath: '/console/audit-log'
+      preLoaderRoute: typeof ConsoleAuditLogRouteImport
       parentRoute: typeof ConsoleRouteRoute
     }
     '/console/backups': {
@@ -633,6 +652,7 @@ const ConsoleAppsNameRouteRouteWithChildren =
 interface ConsoleRouteRouteChildren {
   ConsoleAccountRoute: typeof ConsoleAccountRoute
   ConsoleAllTeamsRoute: typeof ConsoleAllTeamsRoute
+  ConsoleAuditLogRoute: typeof ConsoleAuditLogRoute
   ConsoleBackupsRoute: typeof ConsoleBackupsRoute
   ConsoleCronRoute: typeof ConsoleCronRoute
   ConsoleDomainsRoute: typeof ConsoleDomainsRoute
@@ -653,6 +673,7 @@ interface ConsoleRouteRouteChildren {
 const ConsoleRouteRouteChildren: ConsoleRouteRouteChildren = {
   ConsoleAccountRoute: ConsoleAccountRoute,
   ConsoleAllTeamsRoute: ConsoleAllTeamsRoute,
+  ConsoleAuditLogRoute: ConsoleAuditLogRoute,
   ConsoleBackupsRoute: ConsoleBackupsRoute,
   ConsoleCronRoute: ConsoleCronRoute,
   ConsoleDomainsRoute: ConsoleDomainsRoute,
