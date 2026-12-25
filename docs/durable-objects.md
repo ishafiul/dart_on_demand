@@ -64,6 +64,7 @@ class Room extends DurableObject {
 ```
 
 - **Hibernation is the default** for object sockets. The runner on the object's owner node holds each connection, answers pings without waking anything, and for each message or close starts the app if it's asleep and calls `webSocketMessage` / `webSocketClose`. Measured on an M4 Mac: 1,000 open sockets added about 18 MB to the runner (about 18 KB each) with the app asleep, and a message after the app slept reached all 1,000 in 38 ms, including the app's start.
+- **Subprotocols:** if the browser offers some (`new WebSocket(url, ['chat.v2', 'chat.v1'])`), pick one of `r.webSocketProtocols`: `state.acceptWebSocket(r, protocol: 'chat.v2')` in the object, or `webSocketHandoff(protocol: 'chat.v2')` in the app. Browsers close the socket if none is picked.
 - **What persists:** a socket's tags and a small attachment (`serializeAttachment`, at most 2 KB) are kept by the runner, so a woken object finds its sockets with `getWebSockets()`. Messages the object sends leave after its writes are saved (the output gate).
 - **Several nodes:** the socket is held on the object's owner node. A browser connected to another node is relayed there over the peer link.
 - **When sockets close:** if the object moves (its node crashes, fences itself, or is drained), its sockets close with 1012 and clients reconnect. A node shutting down closes them with 1001. They stay open across app restarts and deploys, since the runner holds them, and a cell with open sockets is never let go for being idle.

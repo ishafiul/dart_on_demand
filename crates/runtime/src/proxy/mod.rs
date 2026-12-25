@@ -14,6 +14,7 @@
 
 mod assets;
 pub mod body;
+pub mod client;
 pub mod conn;
 pub mod forward;
 pub mod handler;
@@ -57,8 +58,15 @@ pub fn serve(node: Arc<Node>, listeners: Vec<TcpListener>) {
     for listener in listeners {
         let node = node.clone();
         tokio::spawn(async move {
+            let mut errors = nodelog::AcceptErrors::default();
             loop {
-                let Ok((stream, peer)) = listener.accept().await else { continue };
+                let (stream, peer) = match listener.accept().await {
+                    Ok(c) => c,
+                    Err(e) => {
+                        tokio::time::sleep(errors.pause("the apps' port", &e)).await;
+                        continue;
+                    }
+                };
                 let _ = stream.set_nodelay(true);
                 let node = node.clone();
                 tokio::spawn(async move {

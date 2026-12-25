@@ -157,8 +157,15 @@ impl Platform {
         let store = self.kv.clone();
         let objs = self.objects.clone();
         Ok(Serving(tokio::spawn(async move {
+            let mut errors = nodelog::AcceptErrors::default();
             loop {
-                let Ok((stream, _)) = listener.accept().await else { continue };
+                let (stream, _) = match listener.accept().await {
+                    Ok(c) => c,
+                    Err(e) => {
+                        tokio::time::sleep(errors.pause("an app's platform socket", &e)).await;
+                        continue;
+                    }
+                };
                 let (store, objs, app, allowed, declared, queues) =
                     (store.clone(), objs.clone(), app.clone(), allowed.clone(), declared.clone(), queues.clone());
                 tokio::spawn(async move {

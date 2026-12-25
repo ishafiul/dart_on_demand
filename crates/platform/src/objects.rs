@@ -307,9 +307,13 @@ impl Objects {
         if let Err(e) = self.sockets.register(app, t, epoch, cell, info, early) {
             return refuse(e);
         }
+        let protocol = r.header("x-dod-ws-protocol").map(str::to_string);
         let mut headers = vec![("x-dod-ws-id".to_string(), id), ("x-dod-ws-node".to_string(), self.kv.node().to_string())];
         if let Some(a) = self.kv.addr() {
             headers.push(("x-dod-ws-addr".to_string(), a.to_string()));
+        }
+        if let Some(p) = protocol {
+            headers.push(("x-dod-ws-protocol".to_string(), p));
         }
         ObjResp { status: 200, headers, body: Bytes::new() }
     }

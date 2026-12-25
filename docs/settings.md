@@ -28,6 +28,7 @@ Every setting is an environment variable. On a server installed with `install.sh
 | `RUNTIME_STOP_GRACE` | 5 s (SIGTERM, then SIGKILL) |
 | `RUNTIME_STATS_INTERVAL` | 5 s |
 | `RUNTIME_REQ_LOG` | `all`; or `errors` (status >= 400 only), `off` |
+| `RUNTIME_TRUSTED_PROXIES` | none: addresses and networks of proxies in front of the node, like `10.0.0.5,192.168.0.0/16`. The request log takes the visitor's address from their `X-Forwarded-For`, as it always does from a proxy on this machine (Caddy, nginx, cloudflared). From anyone else the header is ignored |
 | `RUNTIME_POOL_MAX_IDLE` | 256 spare kept-alive connections per app process |
 | `RUNTIME_SANDBOX` | `auto` (best available); `required` (refuse to start without one); `none` |
 | `RUNTIME_SECCOMP` | `true`: on Linux, a [seccomp filter](isolation.md#the-seccomp-filter-linux) in the sandbox; `false` turns it off |

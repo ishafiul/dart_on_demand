@@ -152,9 +152,15 @@ class DurableObjectState {
 
   /// Accepts the WebSocket of [request] (answer `fetch` with what this
   /// returns). [tags] let [getWebSockets] find it; [attachment] is kept
-  /// with it (see [HibernatableWebSocket.serializeAttachment]).
-  ObjectResponse acceptWebSocket(ObjectRequest request, {List<String> tags = const [], Object? attachment}) {
+  /// with it (see [HibernatableWebSocket.serializeAttachment]). [protocol]
+  /// is the subprotocol to speak, one of [ObjectRequest.webSocketProtocols];
+  /// browsers that offered some close the socket if none is picked.
+  ObjectResponse acceptWebSocket(ObjectRequest request,
+      {List<String> tags = const [], Object? attachment, String? protocol}) {
     if (!request.isWebSocket) throw StateError('acceptWebSocket: this request is not a WebSocket');
+    if (protocol != null && !request.webSocketProtocols.contains(protocol)) {
+      throw ArgumentError.value(protocol, 'protocol', 'not one the client offered (${request.webSocketProtocols.join(', ')})');
+    }
     if (tags.length > 10 || tags.any((t) => t.isEmpty || utf8.encode(t).length > 256)) {
       throw ArgumentError.value(tags, 'tags', 'at most 10 tags of 1 to 256 bytes');
     }
@@ -167,6 +173,7 @@ class DurableObjectState {
       'x-dod-ws-id': id,
       'x-dod-ws-tags': base64Encode(utf8.encode(jsonEncode(tags))),
       'x-dod-ws-attachment': base64Encode(utf8.encode(text)),
+      if (protocol != null) 'x-dod-ws-protocol': protocol,
     });
   }
 
@@ -395,6 +402,13 @@ class ObjectRequest {
   /// [DurableObjectState.acceptWebSocket], or answer anything else to refuse.
   final bool isWebSocket;
 
+  /// The subprotocols the client offered for its WebSocket
+  /// (`Sec-WebSocket-Protocol`), the one it likes best first.
+  List<String> get webSocketProtocols => [
+        for (final p in (headers['sec-websocket-protocol'] ?? '').split(','))
+          if (p.trim().isNotEmpty) p.trim()
+      ];
+
   final String method;
 
   /// Path and query: `/inc?by=2`.
@@ -496,10 +510,13 @@ class DurableObjectStub {
   /// `Response(200, headers: stub.webSocketHandoff())`). The node then asks
   /// the object, which accepts it with [DurableObjectState.acceptWebSocket]
   /// and holds it from then on, even while the app sleeps. Needs DOD: run
-  /// locally, there's no node to hold the socket.
-  Map<String, String> webSocketHandoff() => {
+  /// locally, there's no node to hold the socket. [protocol]: the
+  /// subprotocol to speak, one the client offered, unless the object picks
+  /// one itself.
+  Map<String, String> webSocketHandoff({String? protocol}) => {
         'x-dod-websocket': binding,
         if (name != null) 'x-dod-websocket-name': Uri.encodeComponent(name!) else 'x-dod-websocket-id': id!,
+        if (protocol != null) 'sec-websocket-protocol': protocol,
       };
 
   /// Sends a request to the object, wherever it runs. [body] is a String,

@@ -123,8 +123,15 @@ impl Postgres {
         let _ = self.tcp.set(local);
         let me = self.clone();
         tokio::spawn(async move {
+            let mut errors = nodelog::AcceptErrors::default();
             loop {
-                let Ok((s, _)) = l.accept().await else { continue };
+                let (s, _) = match l.accept().await {
+                    Ok(c) => c,
+                    Err(e) => {
+                        tokio::time::sleep(errors.pause("the Postgres pool's port", &e)).await;
+                        continue;
+                    }
+                };
                 let _ = s.set_nodelay(true);
                 tokio::spawn(me.clone().session(s, None));
             }
@@ -203,8 +210,15 @@ impl Postgres {
             let l = UnixListener::bind(&sock).map_err(|e| format!("postgres socket {}: {e}", sock.display()))?;
             let me = self.clone();
             handles.push(tokio::spawn(async move {
+                let mut errors = nodelog::AcceptErrors::default();
                 loop {
-                    let Ok((s, _)) = l.accept().await else { continue };
+                    let (s, _) = match l.accept().await {
+                        Ok(c) => c,
+                        Err(e) => {
+                            tokio::time::sleep(errors.pause("an app's Postgres socket", &e)).await;
+                            continue;
+                        }
+                    };
                     tokio::spawn(me.clone().session(s, Some(pool.clone())));
                 }
             }));
