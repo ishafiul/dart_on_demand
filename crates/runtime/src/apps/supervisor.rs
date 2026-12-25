@@ -319,7 +319,7 @@ impl Supervisor {
         let _ = std::fs::remove_dir_all(&dir);
         std::fs::create_dir_all(&dir).map_err(|e| format!("create {}: {e}", dir.display()))?;
         let dir_guard = DirGuard(dir.clone());
-        let platform = self.platform.serve(app.name(), &spec.kv, &spec.objects, &spec.queues, &dir.join(crate::launcher::PLATFORM_SOCKET))?;
+        let platform = self.platform.serve(app.name(), spec.kv_of.as_deref(), &spec.kv, &spec.objects, &spec.queues, &dir.join(crate::launcher::PLATFORM_SOCKET))?;
         // Its databases: local sockets, and variables in place of the real URLs.
         let dbs = crate::pg::AppDbs { app: &spec.name, bindings: &spec.postgres, env: &spec.env, network: spec.limits.network };
         let (pg, pg_env) = self.pg.serve(&dbs, &dir)?;

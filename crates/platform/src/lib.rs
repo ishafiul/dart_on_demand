@@ -146,11 +146,16 @@ impl Platform {
     }
 
     /// Serves `app`'s socket at `path` until the returned guard drops: its
-    /// `kv` bindings, its durable `objects` bindings and its `queues`.
-    pub fn serve(self: &Arc<Self>, app: &str, kv: &[String], objects: &[String], queues: &[String], path: &Path) -> Result<Serving, String> {
+    /// `kv` bindings, its durable `objects` bindings and its `queues`. With
+    /// `kv_of`, the stores are that app's.
+    pub fn serve(self: &Arc<Self>, app: &str, kv_of: Option<&str>, kv: &[String], objects: &[String], queues: &[String], path: &Path) -> Result<Serving, String> {
         let _ = std::fs::remove_file(path);
         let listener = UnixListener::bind(path).map_err(|e| format!("platform socket {}: {e}", path.display()))?;
-        self.kv.declare(app, kv);
+        match kv_of {
+            Some(of) => self.kv.declare_more(of, kv),
+            None => self.kv.declare(app, kv),
+        }
+        let kv_of: Arc<str> = kv_of.unwrap_or(app).into();
         let app: Arc<str> = app.into();
         let allowed: Arc<[String]> = kv.into();
         let declared: Arc<[String]> = objects.into();
@@ -167,16 +172,16 @@ impl Platform {
                         continue;
                     }
                 };
-                let (store, objs, app, allowed, declared, queues) =
-                    (store.clone(), objs.clone(), app.clone(), allowed.clone(), declared.clone(), queues.clone());
+                let (store, objs, app, kv_of, allowed, declared, queues) =
+                    (store.clone(), objs.clone(), app.clone(), kv_of.clone(), allowed.clone(), declared.clone(), queues.clone());
                 tokio::spawn(async move {
                     let svc = service_fn(move |req: Request<Incoming>| {
-                        let (store, objs, app, allowed, declared, queues) =
-                            (store.clone(), objs.clone(), app.clone(), allowed.clone(), declared.clone(), queues.clone());
+                        let (store, objs, app, kv_of, allowed, declared, queues) =
+                            (store.clone(), objs.clone(), app.clone(), kv_of.clone(), allowed.clone(), declared.clone(), queues.clone());
                         async move {
                             let path = req.uri().path().to_string();
                             let r = if let Some(rest) = path.strip_prefix("/kv/") {
-                                kv_http(store, app.to_string(), rest, Some(&allowed), false, req).await
+                                kv_http(store, kv_of.to_string(), rest, Some(&allowed), false, req).await
                             } else if path.starts_with("/do/") || path.starts_with("/objects/") {
                                 objects::app_http(&objs, &app, &declared, &path, req).await
                             } else if let Some(name) = path.strip_prefix("/cron/") {

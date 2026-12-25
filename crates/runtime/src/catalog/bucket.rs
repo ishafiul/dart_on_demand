@@ -700,6 +700,10 @@ impl Catalog for BucketCatalog {
         index.iter().filter(|(_, m)| !m.is_static()).map(|(a, m)| (a.clone(), m.settings.clone())).collect()
     }
 
+    fn is_preview(&self, name: &str) -> bool {
+        self.index.read().unwrap().get(name).is_some_and(|m| m.preview)
+    }
+
     fn request_rules(&self, name: &str) -> Arc<RequestRules> {
         let index = self.index.read().unwrap();
         let Some(m) = index.get(name) else { return Default::default() };
@@ -785,6 +789,7 @@ impl Catalog for BucketCatalog {
         let (artifact, root) = self.local_run(&m)?;
         let version = Some(m.revision());
         let main_domain = Some(m.main_domain.clone()).filter(|d| !d.is_empty());
+        let kv_of = Some(m.kv_of.clone()).filter(|a| !a.is_empty());
         self.index.write().unwrap().entry(name.to_string()).or_insert(m);
         Ok(Some(AppSpec {
             name: name.to_string(),
@@ -798,6 +803,7 @@ impl Catalog for BucketCatalog {
             max_copies: s.max_copies,
             max_in_flight: s.max_in_flight,
             request_timeout: s.request_timeout,
+            kv_of,
             kv: s.kv,
             objects: s.objects,
             queues: s.queue.into_iter().map(|q| q.name).collect(),

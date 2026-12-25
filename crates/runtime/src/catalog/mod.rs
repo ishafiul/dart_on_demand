@@ -56,6 +56,8 @@ pub struct AppSpec {
     pub request_timeout: Option<std::time::Duration>,
     /// Its main address, when that is a domain of its own.
     pub main_domain: Option<String>,
+    /// The app whose KV stores it uses, for a preview that shares them.
+    pub kv_of: Option<String>,
     /// Its `[[kv]]` bindings.
     pub kv: Vec<String>,
     /// Its `[[durable_objects]]` bindings.
@@ -150,6 +152,12 @@ pub trait Catalog: Send + Sync {
     /// Every app that has a server, and its live version's settings file
     /// (empty: none). Cheap: from memory, or from files next to the apps.
     fn all_settings(&self) -> BTreeMap<String, String>;
+
+    /// The live version is a preview of another app: its `[[cron]]` jobs
+    /// don't run.
+    fn is_preview(&self, _name: &str) -> bool {
+        false
+    }
     /// What the request log keeps of the app's requests and how many it takes,
     /// as its live version says. Asked on every request.
     fn request_rules(&self, name: &str) -> Arc<RequestRules>;
