@@ -145,6 +145,15 @@ impl MasterKey {
         String::from_utf8(bytes).map_err(|_| "decrypted value is not UTF-8".into())
     }
 
+    /// A log drain's address and headers, to store.
+    pub(crate) fn seal_drain(&self, place: i64, target: &[u8]) -> Vec<u8> {
+        seal(&self.cipher, format!("log-drain:{place}").as_bytes(), target)
+    }
+
+    pub(crate) fn open_drain(&self, place: i64, sealed: &[u8]) -> Result<Vec<u8>, String> {
+        open(&self.cipher, format!("log-drain:{place}").as_bytes(), sealed)
+    }
+
     /// A new data key for `app_id`, and its wrapped form to store.
     pub fn new_data_key(&self, app_id: i64) -> (DataKey, Vec<u8>) {
         let raw = random::<32>();

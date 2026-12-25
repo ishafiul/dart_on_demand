@@ -3449,3 +3449,94 @@ async fn metrics_need_their_own_token() {
         assert!(text.lines().any(|l| l == line), "{line} in {text}");
     }
 }
+
+#[tokio::test]
+async fn logs_go_to_another_service_once_and_in_order() {
+    use axum::http::HeaderMap;
+    use std::sync::atomic::{AtomicU16, Ordering};
+    // Given two teams' apps, and a service that takes logs
+    let (api, admin, state, _, db) = setup_alerts().await;
+    let bob = api.user(&admin, "bob@example.com").await;
+    let mut apps = Vec::new();
+    for (who, team) in [(&bob, "bob"), (&admin, "admin")] {
+        let (build, sha) = snapshot(team);
+        assert_eq!(api.upload(team, who, &sha, &build).await.0, StatusCode::OK);
+        apps.push(app_id(&api.send(Method::POST, &format!("/v1/apps/{team}-app/deploys"), who, json!({ "build": sha })).await.1));
+    }
+    let (_, n) = api.send(Method::POST, "/v1/nodes", &admin, json!({ "name": "eu-1", "allow_http": true })).await;
+    let node = n["token"].as_str().unwrap().to_string();
+    let print = |lines: &[(&str, &str, &str)]| {
+        let output: Vec<Value> = lines.iter().map(|(id, app, text)| json!({ "id": id, "app": app, "at": chrono::Utc::now().timestamp_millis(), "kind": "out", "text": text })).collect();
+        let (api, node) = (&api, &node);
+        async move {
+            let (s, v) = api.send(Method::POST, "/v1/node/report", node, json!({ "cores": 1, "idle_timeout_secs": 9, "apps": [], "output": output })).await;
+            assert_eq!(s, StatusCode::OK, "{v}");
+        }
+    };
+    type Got = Arc<std::sync::Mutex<Vec<(String, Value)>>>;
+    let (got, status): (Got, Arc<AtomicU16>) = (Default::default(), Arc::new(AtomicU16::new(200)));
+    let listen = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let url = format!("http://{}/logs?key=hidden", listen.local_addr().unwrap());
+    let (g, st) = (got.clone(), status.clone());
+    let take = axum::routing::post(move |h: HeaderMap, axum::Json(v): axum::Json<Value>| async move {
+        let code = StatusCode::from_u16(st.load(Ordering::SeqCst)).unwrap();
+        // Bigger than this service takes.
+        if v.as_array().unwrap().len() > 2 {
+            return StatusCode::PAYLOAD_TOO_LARGE;
+        }
+        if code.is_success() {
+            g.lock().unwrap().push((h["x-key"].to_str().unwrap().to_string(), v));
+        }
+        code
+    });
+    tokio::spawn(async move { axum::serve(listen, axum::Router::new().route("/logs", take)).await });
+    print(&[("a", &apps[0], "before")]).await;
+
+    // When an admin sends every app's logs there
+    let new = json!({ "url": url, "format": "json", "headers": { "X-Key": "s3cret" }, "requests": false });
+    assert_eq!(api.send(Method::POST, "/v1/log-drains", &bob, new.clone()).await.0, StatusCode::FORBIDDEN);
+    assert_eq!(api.send(Method::POST, "/v1/log-drains?team=bob", &bob, new.clone()).await.0, StatusCode::BAD_REQUEST, "a private address");
+    let (s, d) = api.send(Method::POST, "/v1/log-drains", &admin, new).await;
+    assert_eq!(s, StatusCode::CREATED, "{d}");
+    assert!(!d.to_string().contains("s3cret") && !d.to_string().contains("hidden"), "{d}");
+    let send = || {
+        let (state, db) = (state.clone(), db.clone());
+        async move {
+            use sea_orm::EntityTrait;
+            let d = api::entity::log_drain::Entity::find().one(&db).await.unwrap().unwrap();
+            state.drains.send_new(d).await.unwrap()
+        }
+    };
+    let texts = || -> Vec<String> {
+        let all = std::mem::take(&mut *got.lock().unwrap());
+        all.iter().flat_map(|(k, v)| v.as_array().unwrap().iter().map(move |l| (k, l))).map(|(k, l)| {
+            assert_eq!(k, "s3cret");
+            format!("{}: {}", l["app"].as_str().unwrap(), l["message"].as_str().unwrap())
+        }).collect()
+    };
+    // Then only what comes from now on arrives, once and in order, in parts it takes
+    print(&[("b", &apps[0], "one"), ("c", &apps[1], "two"), ("d", &apps[0], "three"), ("d", &apps[0], "three")]).await;
+    assert!(send().await && send().await);
+    assert_eq!(texts(), ["bob-app: one", "admin-app: two", "bob-app: three"]);
+    // And while it's away, nothing is lost
+    status.store(500, Ordering::SeqCst);
+    print(&[("e", &apps[0], "four")]).await;
+    assert!(!send().await);
+    let (_, all) = api.get("/v1/log-drains", &admin).await;
+    assert_eq!(all[0]["error"], "it answered 500");
+    assert!(all[0]["failing_since"].is_string());
+    status.store(204, Ordering::SeqCst);
+    assert!(send().await);
+    assert_eq!(texts(), ["bob-app: four"]);
+    let (_, all) = api.get("/v1/log-drains", &admin).await;
+    assert_eq!((&all[0]["error"], &all[0]["failing_since"]), (&Value::Null, &Value::Null));
+
+    // A team's has only its own apps' logs, and only its owners see it
+    let of_bob = json!({ "url": "https://example.com/v1/logs", "format": "otlp" });
+    let (s, d) = api.send(Method::POST, "/v1/log-drains?team=bob", &bob, of_bob).await;
+    assert_eq!(s, StatusCode::CREATED, "{d}");
+    let eve = api.user(&admin, "eve@example.com").await;
+    let path = format!("/v1/log-drains/{}", d["id"]);
+    assert_eq!(api.send(Method::DELETE, &path, &eve, json!({})).await.0, StatusCode::NOT_FOUND);
+    assert_eq!(api.get("/v1/log-drains?team=bob", &eve).await.0, StatusCode::NOT_FOUND);
+}

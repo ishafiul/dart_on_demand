@@ -34,6 +34,7 @@ use crate::{apps, browser, cron, kv, live, login, nodes, queues, secrets, setup,
         (name = "teams", description = "Teams own apps"),
         (name = "audit", description = "Who did what"),
         (name = "alerts", description = "Problems, and who is told about them"),
+        (name = "log-drains", description = "Other services that apps' logs are sent to"),
         (name = "quotas", description = "What a team may use in all"),
         (name = "builds", description = "Uploaded AOT builds"),
         (name = "apps", description = "Deploys, versions, rollback"),
@@ -71,6 +72,7 @@ fn routes() -> OpenApiRouter<AppState> {
         .merge(crate::quotas::router())
         .merge(crate::audit::router())
         .merge(crate::alerts::router())
+        .merge(crate::drains::router())
         .merge(apps::router())
         .merge(crate::app_domains::router())
         .merge(secrets::router())

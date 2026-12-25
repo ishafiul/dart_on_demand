@@ -48,6 +48,8 @@ pub struct AppState {
     pub backups: crate::backup::BackupService,
     /// Telling people about problems.
     pub alerts: crate::alerts::AlertService,
+    /// Sending logs to other services.
+    pub drains: crate::drains::DrainService,
     /// `API_METRICS_TOKEN`: opens `/metrics`. None: it's off.
     pub metrics_token: Option<Arc<str>>,
     pub(crate) answers: crate::metrics::Answers,
@@ -85,6 +87,7 @@ impl AppState {
         AppState {
             app_domains: crate::app_domains::AppDomainService::new(db.clone(), apps.clone(), domains.clone(), site.clone()),
             updates,
+            drains: crate::drains::DrainService::new(db.clone(), teams.clone(), master.clone()),
             metrics_token: None,
             answers: Default::default(),
             alerts: crate::alerts::AlertService::new(db.clone(), teams.clone(), site.clone(), master.clone()),

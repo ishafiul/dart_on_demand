@@ -10,13 +10,14 @@ use tokio::task::JoinSet;
 
 use super::find::{self, Problem};
 use super::model::{AlertDto, AlertKind, AlertSettings, AlertWebhook, AlertsDto};
-use super::webhook::{self, Reach};
+use super::webhook;
 use crate::audit::{self, Event};
 use crate::auth::scope::Scope;
 use crate::auth::AuthUser;
 use crate::entity::{alert, alert_webhook, app, node};
 use crate::error::{ApiError, ApiResult};
 use crate::mail::{Email, Mailer};
+use crate::outbound::{self, Reach};
 use crate::secrets::crypto::MasterKey;
 use crate::settings;
 use crate::site::Site;
@@ -327,13 +328,14 @@ impl AlertService {
 
     /// Posts to a webhook and keeps how that went.
     async fn send(&self, hook: &alert_webhook::Model, text: &str, news: &[News]) -> ApiResult<alert_webhook::Model> {
-        let reach = if hook.team_id.is_some() { Reach::Public } else { Reach::Anywhere };
+        let reach = Reach::of(hook.team_id);
         let url = self.master.open_webhook(hook.team_id.unwrap_or(0), &hook.url).map_err(ApiError::Internal)?;
-        let sent = match webhook::parse(&url, reach) {
+        let sent = match outbound::parse(&url, reach) {
             Ok(uri) => {
                 let alerts: Vec<(&str, &AlertDto)> = news.iter().map(|n| (if n.over { "over" } else { "started" }, &n.alert)).collect();
                 let body = webhook::message(&uri, text, &alerts, &self.site.public_url());
-                tokio::task::spawn_blocking(move || webhook::post(&uri, reach, &body)).await.map_err(|e| ApiError::Internal(e.to_string()))?
+                let post = move || outbound::post(&uri, reach, &[], &body.to_string()).map_err(|e| e.why);
+                tokio::task::spawn_blocking(post).await.map_err(|e| ApiError::Internal(e.to_string()))?
             }
             Err(e) => Err(e),
         };
@@ -357,7 +359,7 @@ impl AlertService {
 
     fn shown(&self, w: alert_webhook::Model) -> AlertWebhook {
         let url = self.master.open_webhook(w.team_id.unwrap_or(0), &w.url).unwrap_or_default();
-        let host = webhook::parse(&url, Reach::Anywhere).ok().and_then(|u| u.authority().map(|a| a.to_string()));
+        let host = outbound::parse(&url, Reach::Anywhere).ok().and_then(|u| u.authority().map(|a| a.to_string()));
         let end = url.chars().count().saturating_sub(4);
         AlertWebhook {
             id: w.id,
@@ -393,18 +395,6 @@ impl AlertService {
         Ok(AlertsDto { now: list(now), earlier: list(earlier) })
     }
 
-    /// Whose settings `me` may change: a team's own, as its owner, or the
-    /// server's, as an admin.
-    async fn place(&self, me: &AuthUser, team: Option<&str>) -> ApiResult<Option<i64>> {
-        match team {
-            Some(t) => {
-                me.require(Scope::TeamsWrite)?;
-                Ok(Some(self.teams.access(me, t, Role::Owner).await?.id))
-            }
-            None => me.require_admin().map(|()| None),
-        }
-    }
-
     async fn settings_of(&self, place: Option<i64>) -> ApiResult<AlertSettings> {
         Ok(AlertSettings {
             email: self.emails(place).await?,
@@ -415,7 +405,7 @@ impl AlertService {
     }
 
     pub async fn settings(&self, me: &AuthUser, team: Option<&str>) -> ApiResult<AlertSettings> {
-        let place = self.place(me, team).await?;
+        let place = self.teams.place(me, team).await?;
         self.settings_of(place).await
     }
 
@@ -424,7 +414,7 @@ impl AlertService {
     }
 
     pub async fn set_email(&self, me: &AuthUser, team: Option<&str>, on: bool) -> ApiResult<AlertSettings> {
-        let place = self.place(me, team).await?;
+        let place = self.teams.place(me, team).await?;
         if on != self.emails(place).await? {
             email_on(&self.db, place, on).await?;
             self.record(me, place, "alerts.email", if on { "on" } else { "off" }.into()).await?;
@@ -433,9 +423,8 @@ impl AlertService {
     }
 
     pub async fn add_webhook(&self, me: &AuthUser, team: Option<&str>, url: &str) -> ApiResult<AlertWebhook> {
-        let place = self.place(me, team).await?;
-        let reach = if place.is_some() { Reach::Public } else { Reach::Anywhere };
-        webhook::parse(url, reach).map_err(ApiError::BadRequest)?;
+        let place = self.teams.place(me, team).await?;
+        outbound::parse(url, Reach::of(place)).map_err(ApiError::BadRequest)?;
         if alert_webhook::Entity::find().filter(of(alert_webhook::Column::TeamId, place)).count(&self.db).await? >= MAX_WEBHOOKS {
             return Err(ApiError::Conflict(format!("there can be {MAX_WEBHOOKS} webhooks: remove one first")));
         }
@@ -460,7 +449,7 @@ impl AlertService {
             Some(t) => Some(teams::repo::by_id(&self.db, t).await?.ok_or_else(none)?.name),
             None => None,
         };
-        self.place(me, team.as_deref()).await.map_err(|_| none())?;
+        self.teams.place(me, team.as_deref()).await.map_err(|_| none())?;
         Ok(w)
     }
 

@@ -4,7 +4,7 @@ use sea_orm::{
 };
 
 use super::Role;
-use crate::entity::{alert, alert_webhook, app, asset_bundle, build, lib_bundle, member, team, team_quota, token, user};
+use crate::entity::{alert, alert_webhook, app, asset_bundle, build, lib_bundle, log_drain, member, team, team_quota, token, user};
 
 pub async fn by_name<C: ConnectionTrait>(db: &C, name: &str) -> Result<Option<team::Model>, DbErr> {
     team::Entity::find().filter(team::Column::Name.eq(name)).one(db).await
@@ -158,6 +158,7 @@ pub async fn delete<C: ConnectionTrait>(db: &C, team_id: i64) -> Result<(), DbEr
     team_quota::Entity::delete_by_id(team_id).exec(db).await?;
     alert::Entity::delete_many().filter(alert::Column::TeamId.eq(team_id)).exec(db).await?;
     alert_webhook::Entity::delete_many().filter(alert_webhook::Column::TeamId.eq(team_id)).exec(db).await?;
+    log_drain::Entity::delete_many().filter(log_drain::Column::TeamId.eq(team_id)).exec(db).await?;
     crate::alerts::email_on(db, Some(team_id), true).await?;
     token::Entity::delete_many().filter(token::Column::TeamId.eq(team_id)).exec(db).await?;
     member::Entity::delete_many().filter(member::Column::TeamId.eq(team_id)).exec(db).await?;

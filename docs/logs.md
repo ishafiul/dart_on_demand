@@ -40,6 +40,8 @@ With `requests = false`, the app's requests are in no log, on the node either: o
 
 What an app prints itself isn't changed or left out: see below. Versions from before these settings don't know the `[log]` section: update the deploy service, every node and `dod` before you use it, or the app won't deploy or start.
 
+To keep it longer, send it on to another service: see [Log drains](log-drains.md).
+
 ## What an app prints
 
 The node also sends what each app writes to stdout and stderr, and its starts, stops and crashes. A line arrives about two seconds after it's printed, and stays when the app sleeps, crashes or gets a new version. In the console it's under **Logs**, **Output**, and a request's details show what the app printed while it was served (by time: lines don't say which request they belong to). In the terminal:

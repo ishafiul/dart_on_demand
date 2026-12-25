@@ -8,6 +8,7 @@
 - [Metrics](metrics.md): numbers for Prometheus and Grafana
 - [Isolation and limits](isolation.md): the sandbox, memory and CPU limits, and more copies of busy apps
 - [Log format](logs.md): what the node prints
+- [Log drains](log-drains.md): send logs on to another service
 
 **Building apps**
 - [Your app: frameworks and settings](apps.md): Shelf, Relic, Dart Frog, Dox, dart_orpc, Serverpod, plain `dart:io`, and native libraries

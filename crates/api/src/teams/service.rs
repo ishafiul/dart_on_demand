@@ -4,6 +4,7 @@ use store::valid_name;
 use super::model::{AddMember, CreateTeam, InvitationDto, MemberDto, TeamDto};
 use super::{repo, Role};
 use crate::audit::{self, Event};
+use crate::auth::scope::Scope;
 use crate::auth::AuthUser;
 use crate::entity::team;
 use crate::error::{ApiError, ApiResult};
@@ -47,6 +48,18 @@ impl TeamService {
                 Err(ApiError::Forbidden(format!("you're not in {team}: reaching other teams needs a token with the admin scope")))
             }
             _ => Err(ApiError::NotFound(format!("you're not in a team named {team}"))),
+        }
+    }
+
+    /// Whose settings `me` may change: a team's own, as its owner, or
+    /// without one the server's (None), as an admin.
+    pub async fn place(&self, me: &AuthUser, team: Option<&str>) -> ApiResult<Option<i64>> {
+        match team {
+            Some(t) => {
+                me.require(Scope::TeamsWrite)?;
+                Ok(Some(self.access(me, t, Role::Owner).await?.id))
+            }
+            None => me.require_admin().map(|()| None),
         }
     }
 

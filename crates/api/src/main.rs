@@ -272,6 +272,7 @@ async fn run(cmd: Cmd) -> Result<(), String> {
             state.updates.watch();
             state.backups.watch();
             state.alerts.watch(state.clone());
+            state.drains.watch();
             api::cleanup::watch(database, state.apps.clone(), state.kv.clone(), cfg.keep_events, cfg.keep_versions);
             let listener = tokio::net::TcpListener::bind(cfg.addr).await.map_err(|e| format!("{}: {e}", cfg.addr))?;
             // The saved domains: the addresses everyone uses now, and Caddy's

@@ -40,6 +40,8 @@ const names: Record<string, string> = {
   "team.decline": "Declined to join",
   "team.remove": "Removed someone from the team",
   quota: "Changed quotas",
+  "logs.drain.add": "Sends logs to another service",
+  "logs.drain.remove": "Sends no more logs to a service",
   "alerts.email": "Turned alerts by email on or off",
   "alerts.webhook.add": "Added a webhook for alerts",
   "alerts.webhook.remove": "Removed a webhook for alerts",

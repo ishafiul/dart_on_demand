@@ -25,6 +25,7 @@ import { Route as ConsoleAuditLogRouteImport } from './routes/console/audit-log'
 import { Route as ConsoleBackupsRouteImport } from './routes/console/backups'
 import { Route as ConsoleDomainsRouteImport } from './routes/console/domains'
 import { Route as ConsoleFleetRouteImport } from './routes/console/fleet'
+import { Route as ConsoleLogDrainsRouteImport } from './routes/console/log-drains'
 import { Route as ConsoleObjectsRouteImport } from './routes/console/objects'
 import { Route as ConsoleQuotasRouteImport } from './routes/console/quotas'
 import { Route as ConsoleTeamsRouteImport } from './routes/console/teams'
@@ -121,6 +122,11 @@ const ConsoleDomainsRoute = ConsoleDomainsRouteImport.update({
 const ConsoleFleetRoute = ConsoleFleetRouteImport.update({
   id: '/fleet',
   path: '/fleet',
+  getParentRoute: () => ConsoleRouteRoute,
+} as any)
+const ConsoleLogDrainsRoute = ConsoleLogDrainsRouteImport.update({
+  id: '/log-drains',
+  path: '/log-drains',
   getParentRoute: () => ConsoleRouteRoute,
 } as any)
 const ConsoleObjectsRoute = ConsoleObjectsRouteImport.update({
@@ -227,6 +233,7 @@ export interface FileRoutesByFullPath {
   '/console/backups': typeof ConsoleBackupsRoute
   '/console/domains': typeof ConsoleDomainsRoute
   '/console/fleet': typeof ConsoleFleetRoute
+  '/console/log-drains': typeof ConsoleLogDrainsRoute
   '/console/objects': typeof ConsoleObjectsRoute
   '/console/quotas': typeof ConsoleQuotasRoute
   '/console/teams': typeof ConsoleTeamsRoute
@@ -261,6 +268,7 @@ export interface FileRoutesByTo {
   '/console/backups': typeof ConsoleBackupsRoute
   '/console/domains': typeof ConsoleDomainsRoute
   '/console/fleet': typeof ConsoleFleetRoute
+  '/console/log-drains': typeof ConsoleLogDrainsRoute
   '/console/objects': typeof ConsoleObjectsRoute
   '/console/quotas': typeof ConsoleQuotasRoute
   '/console/teams': typeof ConsoleTeamsRoute
@@ -296,6 +304,7 @@ export interface FileRoutesById {
   '/console/backups': typeof ConsoleBackupsRoute
   '/console/domains': typeof ConsoleDomainsRoute
   '/console/fleet': typeof ConsoleFleetRoute
+  '/console/log-drains': typeof ConsoleLogDrainsRoute
   '/console/objects': typeof ConsoleObjectsRoute
   '/console/quotas': typeof ConsoleQuotasRoute
   '/console/teams': typeof ConsoleTeamsRoute
@@ -333,6 +342,7 @@ export interface FileRouteTypes {
     | '/console/backups'
     | '/console/domains'
     | '/console/fleet'
+    | '/console/log-drains'
     | '/console/objects'
     | '/console/quotas'
     | '/console/teams'
@@ -367,6 +377,7 @@ export interface FileRouteTypes {
     | '/console/backups'
     | '/console/domains'
     | '/console/fleet'
+    | '/console/log-drains'
     | '/console/objects'
     | '/console/quotas'
     | '/console/teams'
@@ -401,6 +412,7 @@ export interface FileRouteTypes {
     | '/console/backups'
     | '/console/domains'
     | '/console/fleet'
+    | '/console/log-drains'
     | '/console/objects'
     | '/console/quotas'
     | '/console/teams'
@@ -544,6 +556,13 @@ declare module '@tanstack/react-router' {
       path: '/fleet'
       fullPath: '/console/fleet'
       preLoaderRoute: typeof ConsoleFleetRouteImport
+      parentRoute: typeof ConsoleRouteRoute
+    }
+    '/console/log-drains': {
+      id: '/console/log-drains'
+      path: '/log-drains'
+      fullPath: '/console/log-drains'
+      preLoaderRoute: typeof ConsoleLogDrainsRouteImport
       parentRoute: typeof ConsoleRouteRoute
     }
     '/console/objects': {
@@ -695,6 +714,7 @@ interface ConsoleRouteRouteChildren {
   ConsoleBackupsRoute: typeof ConsoleBackupsRoute
   ConsoleDomainsRoute: typeof ConsoleDomainsRoute
   ConsoleFleetRoute: typeof ConsoleFleetRoute
+  ConsoleLogDrainsRoute: typeof ConsoleLogDrainsRoute
   ConsoleObjectsRoute: typeof ConsoleObjectsRoute
   ConsoleQuotasRoute: typeof ConsoleQuotasRoute
   ConsoleTeamsRoute: typeof ConsoleTeamsRoute
@@ -718,6 +738,7 @@ const ConsoleRouteRouteChildren: ConsoleRouteRouteChildren = {
   ConsoleBackupsRoute: ConsoleBackupsRoute,
   ConsoleDomainsRoute: ConsoleDomainsRoute,
   ConsoleFleetRoute: ConsoleFleetRoute,
+  ConsoleLogDrainsRoute: ConsoleLogDrainsRoute,
   ConsoleObjectsRoute: ConsoleObjectsRoute,
   ConsoleQuotasRoute: ConsoleQuotasRoute,
   ConsoleTeamsRoute: ConsoleTeamsRoute,

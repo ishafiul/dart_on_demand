@@ -16,6 +16,7 @@ pub mod event;
 pub mod identity;
 pub mod invite;
 pub mod lib_bundle;
+pub mod log_drain;
 pub mod member;
 pub mod node;
 pub mod oauth_code;
