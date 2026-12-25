@@ -23,6 +23,7 @@ import { Skeleton } from "@workspace/ui/components/skeleton"
 import {
   AppWindow,
   Archive,
+  BellRing,
   Building2,
   Box,
   Clock,
@@ -55,7 +56,10 @@ export const Route = createFileRoute("/console")({
 const groups = [
   {
     label: "Build",
-    links: [{ to: "/console", label: "Apps", icon: AppWindow, exact: true, admin: false }],
+    links: [
+      { to: "/console", label: "Apps", icon: AppWindow, exact: true, admin: false },
+      { to: "/console/alerts", label: "Alerts", icon: BellRing, exact: false, admin: false },
+    ],
   },
   {
     label: "Storage",
