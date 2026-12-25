@@ -198,6 +198,10 @@ enum TeamCmd {
         #[arg(long)]
         owner: bool,
     },
+    /// Join a team that added you (`dod team list` shows them).
+    Accept { team: String },
+    /// Don't join a team that added you.
+    Decline { team: String },
     /// Remove someone from a team (or yourself, to leave it).
     Remove { team: String, email: String },
 }
@@ -236,14 +240,19 @@ fn run(cmd: Cmd, env_dir: Option<&Path>) -> Result<(), String> {
         Cmd::Logout => {
             // The saved login, whatever DOD_API and DOD_TOKEN say.
             let saved = login::saved();
+            let mut with = Vec::new();
             let revoked = match saved.token.is_empty() || saved.api.is_empty() {
-                false => Client::new(&saved.api, &saved.token).revoke_current(),
+                false => {
+                    let c = Client::new(&saved.api, &saved.token);
+                    with = made_with(&c, None);
+                    c.revoke_current()
+                }
                 true => Ok(()),
             };
             let had = login::forget()?;
             match (had, revoked) {
                 (false, _) => println!("you weren't signed in"),
-                (true, Ok(())) => println!("signed out; this machine's token is revoked"),
+                (true, Ok(())) => println!("signed out; this machine's token is revoked{}", also(&with)),
                 (true, Err(e)) => println!("signed out here, but the token may still work: {e}"),
             }
             Ok(())
@@ -501,10 +510,10 @@ fn deploy_api(
         _ => e,
     })?;
     match &d.previous {
-        Some(p) if *p == d.version => println!("{app}: version {} was already live", d.version),
-        Some(p) => println!("{app}: version {} is live (was {p})", d.version),
+        Some(p) if *p == d.version => println!("{app}: version {} was already live (team {})", d.version, d.team),
+        Some(p) => println!("{app}: version {} is live (was {p}, team {})", d.version, d.team),
         None if d.created => println!("{app}: version {} is live (first deploy, team {}, id {})", d.version, d.team, d.app),
-        None => println!("{app}: version {} is live", d.version),
+        None => println!("{app}: version {} is live (team {})", d.version, d.team),
     }
     if let Some(url) = &d.url {
         println!("  {url}");
@@ -639,7 +648,7 @@ fn env(c: &Client, cmd: EnvCmd) -> Result<(), String> {
             }
             let names: Vec<_> = set.keys().cloned().collect();
             let r = c.change_env(&app, &set, &[], team.as_deref())?;
-            println!("set {}", names.join(", "));
+            println!("set {}{}", names.join(", "), team_of(c, &app, team.as_deref()));
             report(&app, &r, true);
         }
         EnvCmd::Unset { keys, app } => {
@@ -653,6 +662,13 @@ fn env(c: &Client, cmd: EnvCmd) -> Result<(), String> {
         }
     }
     Ok(())
+}
+
+/// ` in shop of team acme`: which of your teams' apps it was. Empty if that
+/// can't be told; the change is made by then.
+fn team_of(c: &Client, app: &str, given: Option<&str>) -> String {
+    let team = given.map(str::to_string).or_else(|| c.app(app).ok().flatten().map(|a| a.team));
+    team.map(|t| format!(" in {app} of team {t}")).unwrap_or_default()
 }
 
 fn nodes(c: &Client, cmd: NodeCmd) -> Result<(), String> {
@@ -692,6 +708,32 @@ fn nodes(c: &Client, cmd: NodeCmd) -> Result<(), String> {
     Ok(())
 }
 
+/// The names of the tokens that end with token `id` (None: the one in use):
+/// those made with it, and with them.
+fn made_with(c: &Client, id: Option<i64>) -> Vec<String> {
+    let all = c.tokens().unwrap_or_default();
+    let mut ids: Vec<i64> = id.or_else(|| all.iter().find(|t| t.current).map(|t| t.id)).into_iter().collect();
+    let mut names = Vec::new();
+    let mut at = 0;
+    while let Some(parent) = ids.get(at).copied() {
+        for t in all.iter().filter(|t| t.parent_id == Some(parent)) {
+            if !ids.contains(&t.id) {
+                ids.push(t.id);
+                names.push(t.name.clone());
+            }
+        }
+        at += 1;
+    }
+    names
+}
+
+fn also(names: &[String]) -> String {
+    match names {
+        [] => String::new(),
+        names => format!(", and so are the tokens made with it: {}", names.join(", ")),
+    }
+}
+
 fn tokens(c: &Client, cmd: TokenCmd) -> Result<(), String> {
     match cmd {
         TokenCmd::List => {
@@ -710,10 +752,12 @@ fn tokens(c: &Client, cmd: TokenCmd) -> Result<(), String> {
             let t = c.create_token(&name, expires)?;
             println!("token {} ({}): {}", t.info.id, t.info.name, t.token);
             println!("it's shown only now. Use it as DOD_TOKEN (with DOD_API={}), e.g. in CI", c.describe());
+            println!("It ends with the token that made it: `dod logout` here revokes it too. For one that stays, use Tokens in the console.");
         }
         TokenCmd::Revoke { id } => {
+            let with = made_with(c, Some(id));
             c.revoke_token(id)?;
-            println!("token {id} revoked");
+            println!("token {id} revoked{}", also(&with));
         }
     }
     Ok(())
@@ -725,6 +769,9 @@ fn teams(c: &Client, cmd: TeamCmd) -> Result<(), String> {
             for t in c.teams()? {
                 println!("{:<24} {}", t.name, t.role);
             }
+            for i in c.invitations().unwrap_or_default() {
+                println!("{:<24} {}, not joined yet: {} added you. `dod team accept {}` to join", i.team, i.role, i.owners.join(", "), i.team);
+            }
         }
         TeamCmd::Create { name } => {
             let t = c.create_team(&name)?;
@@ -732,12 +779,23 @@ fn teams(c: &Client, cmd: TeamCmd) -> Result<(), String> {
         }
         TeamCmd::Members { team } => {
             for m in c.members(&team)? {
-                println!("{:<32} {}", m.email, m.role);
+                println!("{:<32} {}{}", m.email, m.role, if m.pending { " (hasn't accepted yet)" } else { "" });
             }
         }
         TeamCmd::Add { team, email, owner } => {
             let m = c.add_member(&team, &email, owner)?;
-            println!("{} is in {team} as {}", m.email, m.role);
+            match m.pending {
+                false => println!("{} is in {team} as {}", m.email, m.role),
+                true => println!("{} is added to {team} as {}, once they accept: in the console under Teams, or `dod team accept {team}`", m.email, m.role),
+            }
+        }
+        TeamCmd::Accept { team } => {
+            let t = c.accept_team(&team)?;
+            println!("you're in {} as {}", t.name, t.role);
+        }
+        TeamCmd::Decline { team } => {
+            c.decline_team(&team)?;
+            println!("you didn't join {team}");
         }
         TeamCmd::Remove { team, email } => {
             c.remove_member(&team, &email)?;

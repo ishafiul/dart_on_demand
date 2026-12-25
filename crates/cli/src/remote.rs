@@ -45,6 +45,16 @@ pub struct Token {
     pub last_used_at: Option<DateTime<Utc>>,
     pub expires_at: Option<DateTime<Utc>>,
     pub current: bool,
+    /// The token it was made with, and ends with.
+    #[serde(default)]
+    pub parent_id: Option<i64>,
+}
+
+#[derive(Deserialize)]
+pub struct Invitation {
+    pub team: String,
+    pub role: String,
+    pub owners: Vec<String>,
 }
 
 #[derive(Deserialize)]
@@ -58,6 +68,9 @@ pub struct CreatedToken {
 pub struct Member {
     pub email: String,
     pub role: String,
+    /// Added, but they haven't accepted yet.
+    #[serde(default)]
+    pub pending: bool,
 }
 
 #[derive(Deserialize)]
@@ -281,6 +294,20 @@ impl Client {
 
     pub fn remove_member(&self, team: &str, email: &str) -> Result<(), String> {
         self.delete(&format!("/teams/{}/members/{}", seg(team), seg(email)))
+    }
+
+    /// Teams that added you and wait for you to accept. None from an older
+    /// service, which doesn't ask.
+    pub fn invitations(&self) -> Result<Vec<Invitation>, String> {
+        self.get("/team-invitations")
+    }
+
+    pub fn accept_team(&self, team: &str) -> Result<Team, String> {
+        self.send("POST", &format!("/team-invitations/{}", seg(team)), json!({}))
+    }
+
+    pub fn decline_team(&self, team: &str) -> Result<(), String> {
+        self.delete(&format!("/team-invitations/{}", seg(team)))
     }
 
     pub fn apps(&self) -> Result<Vec<App>, String> {
