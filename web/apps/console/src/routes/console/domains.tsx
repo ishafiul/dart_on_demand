@@ -158,7 +158,7 @@ function Status({ d }: { d: DomainsDto }) {
               <AlertDescription>
                 <p>
                   Usually under a minute. Until it works, the console stays at
-                  the server's IP over plain HTTP.
+                  the server's IP over plain HTTP, and the server keeps trying.
                 </p>
                 {d.https.error && (
                   <p>
