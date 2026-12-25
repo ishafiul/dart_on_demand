@@ -1887,12 +1887,165 @@
         ]
       }
     },
+    "/v1/apps/{name}/queues/{id}": {
+      "patch": {
+        "tags": [
+          "queues"
+        ],
+        "summary": "Pause a queue, or resume it. While it is paused, the app can send to it\nand is handed nothing. Batches it is handling go on.",
+        "operationId": "change_queue",
+        "parameters": [
+          {
+            "name": "name",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "id",
+            "in": "path",
+            "description": "The queue's `id`",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/ChangeQueue"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "204": {
+            "description": "Done, no content"
+          },
+          "404": {
+            "description": "Not found",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
+          "503": {
+            "description": "No node can do it now",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "token": []
+          }
+        ]
+      }
+    },
+    "/v1/apps/{name}/queues/{id}/delete": {
+      "post": {
+        "tags": [
+          "queues"
+        ],
+        "summary": "Delete messages for good; `all` empties the queue. Those the app is\nhandling right now are left alone.",
+        "operationId": "delete_messages",
+        "parameters": [
+          {
+            "name": "name",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "id",
+            "in": "path",
+            "description": "The queue's `id`",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/WhichMessages"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "description": "OK",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/MessagesChanged"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "No ids",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "Not found",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
+          "503": {
+            "description": "No node can do it now",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "token": []
+          }
+        ]
+      }
+    },
     "/v1/apps/{name}/queues/{id}/messages": {
       "get": {
         "tags": [
           "queues"
         ],
-        "summary": "A page of the messages waiting in a queue. They are shown, never changed,\nfrom here.",
+        "summary": "A page of the messages waiting in a queue.",
         "operationId": "queue_messages",
         "parameters": [
           {
@@ -1951,6 +2104,214 @@
           },
           "404": {
             "description": "Not found",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "token": []
+          }
+        ]
+      },
+      "post": {
+        "tags": [
+          "queues"
+        ],
+        "summary": "Send a message to a queue, as the app would. It counts as one of the\napp's for the month.",
+        "operationId": "send_message",
+        "parameters": [
+          {
+            "name": "name",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "id",
+            "in": "path",
+            "description": "The queue's `id`",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/SendMessage"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "201": {
+            "description": "Sent",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/SentMessage"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "Not JSON",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "Not found",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "The live version doesn't have this queue",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
+          "413": {
+            "description": "Over 128 KB",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
+          "429": {
+            "description": "The month's messages are used up",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
+          "503": {
+            "description": "No node can do it now",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "token": []
+          }
+        ]
+      }
+    },
+    "/v1/apps/{name}/queues/{id}/retry": {
+      "post": {
+        "tags": [
+          "queues"
+        ],
+        "summary": "Try messages again now. A dead letter goes back to the queue it comes\nfrom, as a new message that doesn't count for the month; `all` means\nevery dead letter. Those the app is handling right now are left alone.",
+        "operationId": "retry_messages",
+        "parameters": [
+          {
+            "name": "name",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "id",
+            "in": "path",
+            "description": "The queue's `id`",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/WhichMessages"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "description": "OK",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/MessagesChanged"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "No ids",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "Not found",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "The queue they come from is gone",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
+          "503": {
+            "description": "No node can do it now",
             "content": {
               "application/json": {
                 "schema": {
@@ -6682,6 +7043,7 @@
         "required": [
           "id",
           "declared",
+          "paused",
           "due",
           "later",
           "retrying",
@@ -6761,6 +7123,10 @@
               "null"
             ],
             "description": "The node serving it now; none while no node has it."
+          },
+          "paused": {
+            "type": "boolean",
+            "description": "Paused from the console or with `dod`: messages come in and wait."
           },
           "retrying": {
             "type": "integer",
@@ -7207,6 +7573,18 @@
           "revoke_tokens": {
             "type": "boolean",
             "description": "Also revoke your API tokens (except the one this request uses)."
+          }
+        }
+      },
+      "ChangeQueue": {
+        "type": "object",
+        "required": [
+          "paused"
+        ],
+        "properties": {
+          "paused": {
+            "type": "boolean",
+            "description": "True: hand out no messages until it is false again."
           }
         }
       },
@@ -8490,6 +8868,20 @@
           }
         }
       },
+      "MessagesChanged": {
+        "type": "object",
+        "required": [
+          "changed"
+        ],
+        "properties": {
+          "changed": {
+            "type": "integer",
+            "format": "int64",
+            "description": "Messages the app was handling at that moment are left out.",
+            "minimum": 0
+          }
+        }
+      },
       "MinuteReport": {
         "type": "object",
         "description": "One app's requests in one minute, from a node.",
@@ -9700,6 +10092,34 @@
           }
         }
       },
+      "SendMessage": {
+        "type": "object",
+        "required": [
+          "body"
+        ],
+        "properties": {
+          "body": {
+            "type": "string",
+            "description": "The message: JSON, as text."
+          },
+          "delay": {
+            "type": "number",
+            "format": "double",
+            "description": "Seconds before it may be handled, up to 7 days."
+          }
+        }
+      },
+      "SentMessage": {
+        "type": "object",
+        "required": [
+          "id"
+        ],
+        "properties": {
+          "id": {
+            "type": "string"
+          }
+        }
+      },
       "SessionDto": {
         "type": "object",
         "description": "A browser signed in to the console.",
@@ -10668,6 +11088,22 @@
             "type": "string"
           }
         }
+      },
+      "WhichMessages": {
+        "type": "object",
+        "description": "Which messages: some by their ids, or all.",
+        "properties": {
+          "all": {
+            "type": "boolean"
+          },
+          "ids": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            },
+            "description": "At most 500."
+          }
+        }
       }
     },
     "securitySchemes": {
@@ -10732,7 +11168,7 @@
     },
     {
       "name": "queues",
-      "description": "Apps' queues: usage and waiting messages (read-only)"
+      "description": "Apps' queues: usage and waiting messages"
     },
     {
       "name": "cron",

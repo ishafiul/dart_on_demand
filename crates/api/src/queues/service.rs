@@ -84,6 +84,7 @@ impl QueueService {
                 let mut q = AppQueue {
                     id,
                     declared: entry.is_some(),
+                    paused: false,
                     due: 0,
                     later: 0,
                     retrying: 0,
@@ -97,6 +98,7 @@ impl QueueService {
                     node: None,
                 };
                 if let Some(r) = read {
+                    q.paused = r.view.data.contains_key(queue::PAUSED);
                     for (_, at, _, m) in waiting(&r.view, now) {
                         if at <= now {
                             q.due += 1;
@@ -131,6 +133,26 @@ impl QueueService {
             }
         }
         Ok(QueuesOverview { month, sent, limit: limit.unwrap_or(Some(DEFAULT_LIMIT)), resets_on, queues })
+    }
+
+    /// The queue's name, if the live version has it, and the node that has it
+    /// now. An error if there is no such queue.
+    pub(crate) async fn owner(&self, app: &str, id: &str) -> ApiResult<(Option<String>, Option<String>)> {
+        let none = || ApiError::NotFound(format!("no queue {id:?}"));
+        if !kv::valid_id(id) {
+            return Err(none());
+        }
+        let (b, a, cell) = (self.bucket.clone(), app.to_string(), format!("{}.{id}", kv::QUEUE));
+        let (owner, declared) = blocking(move || {
+            let declared = b.current(&a)?.map(|m| entries(&m.settings)).unwrap_or_default();
+            Ok((kv::owner(&*b.store, &a, &cell)?, declared))
+        })
+        .await?;
+        let name = declared.into_iter().map(|e| e.name).find(|n| queue::cell_id(n) == id);
+        if owner.is_none() && name.is_none() {
+            return Err(none());
+        }
+        Ok((name, owner.map(|o| o.node).filter(|n| !n.is_empty())))
     }
 
     pub async fn messages(&self, app: &str, id: &str, q: MessagesQuery) -> ApiResult<QueueMessagePage> {

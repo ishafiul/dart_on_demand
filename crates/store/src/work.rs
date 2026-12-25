@@ -25,6 +25,32 @@ pub enum Task {
     KvPut { binding: String, entries: Vec<Put> },
     /// Deletes one. Answers `{}`, also if there was none.
     KvDelete { binding: String, key: String },
+    /// Sends a message to a `[[queue]]` as the app would. Answers `{"ids": [..]}`.
+    QueueSend { queue: String, body: String, delay: f64 },
+    /// Changes the queue with this cell id. Answers `{"changed": n, "more": bool}`:
+    /// a call changes a part of what is asked, `more` says there is more.
+    QueueEdit { queue: String, edit: QueueEdit },
+}
+
+#[derive(Serialize, Deserialize, Debug, Clone, PartialEq)]
+#[serde(rename_all = "snake_case")]
+pub enum QueueEdit {
+    /// Hands out nothing until `Resume`. Messages still come in.
+    Pause,
+    Resume,
+    /// Dead letters go back to the queue they come from, others are due now.
+    Retry(Which),
+    Delete(Which),
+}
+
+/// Messages, but for those the app is handling right now.
+#[derive(Serialize, Deserialize, Debug, Clone, PartialEq, Default)]
+pub struct Which {
+    #[serde(default)]
+    pub ids: Vec<String>,
+    /// All sent up to this time, ms (to retry: the dead letters of those).
+    #[serde(default)]
+    pub sent_until: Option<u64>,
 }
 
 #[derive(Serialize, Deserialize, Debug, Clone, PartialEq)]

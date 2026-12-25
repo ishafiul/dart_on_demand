@@ -100,9 +100,35 @@ Queues.on('failed-emails', (message) async {
 
 ## In the console
 
-The Queues page lists the queues of all your apps: how many messages are due, put off or failed before, and dead letters, with queues that have those first. Open a queue to read its messages: the body, how often it failed and, for a dead letter, where it comes from and the last error. An app's Resources tab shows the messages it sent this month against the limit. All of it is read-only, and works while the app sleeps. Messages the app is handling right now are shown as due.
+The Queues page lists the queues of all your apps: how many messages are due, put off or failed before, and dead letters, with queues that have those first. Open a queue to read its messages: the body, how often it failed and, for a dead letter, where it comes from and the last error. An app's Resources tab shows the messages it sent this month against the limit. It works while the app sleeps. You can also [change a queue](#changing-a-queue-from-outside) there. Messages the app is handling right now are shown as due.
 
 The app's log shows each batch (`queue emails: 3 message(s) handled in 0.4s`), and why messages failed.
+
+## Changing a queue from outside
+
+Open a queue on the console's Queues page to send a message, retry or delete one, retry all dead letters, empty the queue or pause it. Or use `dod`, after `dod login --data`:
+
+```sh
+dod queue list                                   # the app's queues, and what waits in them
+dod queue messages failed-emails                 # with their ids
+dod queue send emails '{"to": "ada@example.com"}' --delay 60
+dod queue retry failed-emails 1f3a… 7c02…        # by id
+dod queue retry failed-emails --all              # all its dead letters
+dod queue delete emails --all                    # empties it
+dod queue pause emails
+dod queue resume emails
+```
+
+They work on the app of the project in this folder; `--app <name>` picks another.
+
+- **Pause** a queue while a partner's API is down, or a bug makes messages fail. The app can still send to it, and gets none of its messages until you resume it, also after a deploy. Batches it is handling go on. The 14 days a message is kept go on as well.
+- **Retrying a dead letter** sends it back to the queue it came from, as a new message with all its tries, which doesn't count for the month. That queue must still be in the settings. Retrying any other message makes it due now, with the tries it has left.
+- **Messages the app is handling right now** are left alone, and aren't in the number you get back.
+- **A sent message** is like one of the app's: JSON, up to 128 KB, counted for the month.
+- **A node does the work,** so one must be online, and not paused. Update every node before you use this: one of an older version can't make these changes, and hands out the messages of a queue you paused.
+- **Who may:** everyone in the app's team, in the console. A token needs the `data:write` scope, and `data:read` to read messages. The [audit log](accounts.md#audit-log) says who changed which queue, when and how many messages, not what was in them.
+
+In the API, under `/v1/apps/{app}/queues/{id}` (`id` from `GET /v1/apps/{app}/queues`): `PATCH` with `{"paused": true}`, `POST …/messages` with `{"body": "<JSON as a string>", "delay": 0}`, and `POST …/retry` or `…/delete` with `{"ids": [...]}` or `{"all": true}`.
 
 ## Locally
 

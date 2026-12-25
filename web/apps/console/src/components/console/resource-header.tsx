@@ -8,12 +8,14 @@ export function ResourceHeader({
   app,
   name,
   declared,
+  paused,
 }: {
   list: { to: "/console/kv" | "/console/queues"; label: string }
   app: string
   name: string
   /** In the live version's settings. */
   declared: boolean
+  paused?: boolean
 }) {
   const { data } = useGetApp(app)
   return (
@@ -34,6 +36,7 @@ export function ResourceHeader({
       <div className="flex flex-wrap items-center gap-3">
         <h1 className="font-mono text-2xl font-semibold break-all">{name}</h1>
         {!declared && <Badge variant="outline">not in settings</Badge>}
+        {paused && <Badge variant="secondary">paused</Badge>}
       </div>
     </div>
   )

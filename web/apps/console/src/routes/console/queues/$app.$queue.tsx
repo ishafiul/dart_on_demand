@@ -39,6 +39,12 @@ import { CircleAlert } from "lucide-react"
 
 import { ApiErrorAlert } from "@/components/api-error"
 import { LimitAlert, NO_MESSAGES } from "@/components/console/limit-alert"
+import {
+  DeleteMessages,
+  PauseQueue,
+  RetryMessages,
+  SendMessage,
+} from "@/components/console/queue-changes"
 import { queueTitle } from "@/components/console/resource-cells"
 import { ResourceHeader } from "@/components/console/resource-header"
 import { routeStates } from "@/components/console/route-states"
@@ -70,6 +76,7 @@ function Queue() {
         app={app}
         name={queueTitle(queue)}
         declared={queue.declared}
+        paused={queue.paused}
       />
       <LimitAlert
         what="messages"
@@ -151,14 +158,21 @@ function Messages({ app, queue }: { app: string; queue: AppQueue }) {
       <CardHeader>
         <CardTitle id={heading}>Waiting messages</CardTitle>
         <CardDescription>
-          Read-only, in the order they're due. A message handled in the last second or two may
+          In the order they're due. A message handled in the last second or two may
           still show.
+          {queue.paused && " The queue is paused: the app gets none of them until you resume it."}
           {!queue.declared &&
             " This queue isn't in the live version's settings: its messages wait until it is again, and are dropped after 14 days."}
         </CardDescription>
       </CardHeader>
       <CardContent>
         <div className="flex flex-col gap-4">
+          <div className="flex flex-wrap items-center gap-2">
+            {queue.declared && <SendMessage app={app} queue={queue} />}
+            <PauseQueue app={app} queue={queue} />
+            {queue.dead_letters > 0 && <RetryMessages app={app} queue={queue} />}
+            {queue.due + queue.later > 0 && <DeleteMessages app={app} queue={queue} />}
+          </div>
           {page.isPending ? (
             <Skeleton className="h-32 w-full" />
           ) : page.isError ? (
@@ -234,7 +248,11 @@ function Messages({ app, queue }: { app: string; queue: AppQueue }) {
         </div>
       </CardContent>
       <Sheet open={open != null} onOpenChange={(o) => !o && setOpen(undefined)}>
-        <SheetContent>{open && <Message message={open} queue={queue} />}</SheetContent>
+        <SheetContent>
+          {open && (
+            <Message app={app} message={open} queue={queue} onChanged={() => setOpen(undefined)} />
+          )}
+        </SheetContent>
       </Sheet>
     </Card>
   )
@@ -247,7 +265,17 @@ function tries(m: QueueMessage, q: AppQueue) {
   return `${m.tries} of ${q.max_retries + 1} tries`
 }
 
-function Message({ message: m, queue }: { message: QueueMessage; queue: AppQueue }) {
+function Message({
+  app,
+  message: m,
+  queue,
+  onChanged,
+}: {
+  app: string
+  message: QueueMessage
+  queue: AppQueue
+  onChanged: () => void
+}) {
   const facts: Array<[string, string]> = [
     ["Sent", new Date(m.sent_at).toLocaleString()],
     ["Due", new Date(m.due_at).toLocaleString()],
@@ -289,6 +317,10 @@ function Message({ message: m, queue }: { message: QueueMessage; queue: AppQueue
         {m.truncated && (
           <p className="text-xs text-muted-foreground">Only the start of the message is shown.</p>
         )}
+        <div className="flex flex-wrap items-center gap-2">
+          <RetryMessages app={app} queue={queue} id={m.id} onDone={onChanged} />
+          <DeleteMessages app={app} queue={queue} id={m.id} onDone={onChanged} />
+        </div>
       </div>
     </>
   )

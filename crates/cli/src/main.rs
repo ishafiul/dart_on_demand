@@ -46,7 +46,7 @@ enum Cmd {
         #[arg(long, conflicts_with = "token")]
         paste: bool,
         /// Also ask to read your apps' output, and to read and change what
-        /// they store: for `dod logs` and `dod kv`.
+        /// they store: for `dod logs`, `dod kv` and `dod queue`.
         #[arg(long, conflicts_with_all = ["token", "paste"])]
         data: bool,
     },
@@ -165,6 +165,9 @@ enum Cmd {
     /// An app's key-value stores. Needs a login with --data.
     #[command(subcommand)]
     Kv(KvCmd),
+    /// An app's queues. Needs a login with --data.
+    #[command(subcommand)]
+    Queue(QueueCmd),
     /// An app's env variables and secrets. Values are encrypted and can't be
     /// read back; the app restarts with them.
     #[command(subcommand)]
@@ -274,6 +277,64 @@ enum KvCmd {
         #[arg(long, short)]
         app: Option<String>,
     },
+}
+
+#[derive(Subcommand)]
+enum QueueCmd {
+    /// List an app's queues and what waits in them.
+    List {
+        /// Default: the Dart project in this folder.
+        #[arg(long, short)]
+        app: Option<String>,
+    },
+    /// Show the messages waiting in a queue, the first due first.
+    Messages {
+        queue: String,
+        /// At most this many.
+        #[arg(long, short = 'n', default_value_t = 50, value_name = "N")]
+        lines: usize,
+        #[arg(long, short)]
+        app: Option<String>,
+    },
+    /// Send a message, as the app would: JSON, like '{"to": "ada"}'.
+    Send {
+        queue: String,
+        message: String,
+        /// Handle it after this many seconds.
+        #[arg(long, default_value_t = 0.0, value_name = "SECONDS")]
+        delay: f64,
+        #[arg(long, short)]
+        app: Option<String>,
+    },
+    /// Try messages again now. Dead letters go back to the queue they come from.
+    Retry(MessagesArg),
+    /// Delete messages for good.
+    Delete(MessagesArg),
+    /// Hand the app no messages from a queue until it is resumed.
+    Pause {
+        queue: String,
+        #[arg(long, short)]
+        app: Option<String>,
+    },
+    /// Hand out a paused queue's messages again.
+    Resume {
+        queue: String,
+        #[arg(long, short)]
+        app: Option<String>,
+    },
+}
+
+#[derive(clap::Args)]
+struct MessagesArg {
+    queue: String,
+    /// Their ids, as `dod queue messages` shows them.
+    #[arg(required_unless_present = "all")]
+    ids: Vec<String>,
+    /// All in the queue; to retry, all its dead letters.
+    #[arg(long, conflicts_with = "ids")]
+    all: bool,
+    #[arg(long, short)]
+    app: Option<String>,
 }
 
 #[derive(Subcommand)]
@@ -527,6 +588,7 @@ fn run(cmd: Cmd, env_dir: Option<&Path>) -> Result<(), String> {
         }
         Cmd::Domain(cmd) => domain(&client()?, cmd),
         Cmd::Kv(cmd) => data::kv(&client()?, cmd),
+        Cmd::Queue(cmd) => data::queue(&client()?, cmd),
         Cmd::Env(cmd) => env(&client()?, cmd),
         Cmd::Node(cmd) => nodes(&client()?, cmd),
         Cmd::Token(cmd) => tokens(&client()?, cmd),

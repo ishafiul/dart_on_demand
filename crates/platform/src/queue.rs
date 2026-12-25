@@ -19,13 +19,15 @@
 //!   the bucket (see `alarms`), written before the first of them. It isn't
 //!   exact, to save writes: the owner knows from memory what is due.
 
+mod edit;
+
 use std::collections::{HashMap, HashSet};
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::{Arc, Mutex, RwLock};
 use std::time::Duration;
 
 use store::kv::QUEUE;
-use store::queue::{cell_id, key, visible, Msg, Origin, SENT};
+use store::queue::{cell_id, key, visible, Msg, Origin, PAUSED, SENT};
 use store::settings::QueueConfig;
 
 use super::alarms::wake_key;
@@ -62,6 +64,7 @@ const DEAD_RETRY_MS: u64 = 60_000;
 const SEND: &str = "queue-send";
 const LOOK: &str = "queue-look";
 const ARM: &str = "queue-arm";
+const EDIT: &str = "queue-edit";
 
 #[derive(serde::Serialize, serde::Deserialize)]
 struct New {
@@ -76,6 +79,9 @@ struct New {
 #[derive(serde::Serialize, serde::Deserialize)]
 struct Sending {
     messages: Vec<New>,
+    /// They were sent before, and counted then.
+    #[serde(default)]
+    again: bool,
 }
 
 /// What the app answers for a batch. With a 2xx, what it doesn't name is
@@ -114,6 +120,8 @@ struct Guard {
     sending: usize,
     /// Messages sent in a month.
     sent: Option<(String, u64)>,
+    /// Nothing is handed out, so nothing needs a wake entry.
+    paused: bool,
 }
 
 #[derive(Default)]
@@ -162,7 +170,8 @@ impl Guard {
     fn at_epoch(&mut self, cell: &Cell) {
         if self.epoch != cell.epoch() {
             let sent = cell.get(SENT).ok().flatten().and_then(|e| store::queue::sent(&e.value));
-            *self = Guard { epoch: cell.epoch(), at: None, sending: self.sending, sent };
+            let paused = cell.get(PAUSED).ok().flatten().is_some();
+            *self = Guard { epoch: cell.epoch(), at: None, sending: self.sending, sent, paused };
         }
     }
 }
@@ -285,8 +294,9 @@ impl Objects {
             if s.messages.is_empty() || s.messages.len() > MAX_MESSAGES {
                 return Err(KvError::bad(format!("send 1 to {MAX_MESSAGES} messages at a time, got {}", s.messages.len())));
             }
+            s.again = false;
             for m in &mut s.messages {
-                m.from = None; // the node's to say
+                m.from = None; // the node's to say, as is `again`
                 delay_ms(m.delay)?;
                 if m.body.len() > MAX_MESSAGE {
                     return Err(KvError { status: 413, msg: format!("a message is {} bytes, over the {MAX_MESSAGE} byte limit", m.body.len()) });
@@ -300,6 +310,16 @@ impl Objects {
         match checked() {
             Ok(b) => self.call(app, &target(&cell_id(name)), event(SEND, b), false).await,
             Err(e) => node_error(e.status, e.msg),
+        }
+    }
+
+    /// Changes the queue with this cell `id` from outside the app.
+    pub(crate) async fn change_queue(self: &Arc<Self>, app: &str, id: &str, edit: &store::work::QueueEdit) -> ObjResp {
+        let r = self.call(app, &target(id), event(EDIT, serde_json::to_vec(edit).unwrap_or_default()), false).await;
+        match r.status {
+            // An older node took it for a look.
+            204 => node_error(store::work::UNKNOWN, "the node that has this queue doesn't know how to do that: update it"),
+            _ => r,
         }
     }
 
@@ -325,7 +345,7 @@ impl Objects {
             // Also on a node that is stopping: its app still sends.
             let Ok(s) = serde_json::from_slice::<Sending>(body) else { return node_error(400, "bad messages") };
             let sent = blocking(move || {
-                let ids = me.save_messages(&a, &id, &cell, s.messages)?;
+                let ids = me.save_messages(&a, &id, &cell, s.messages, s.again)?;
                 me.look(&a, &id);
                 Ok(ids)
             });
@@ -337,6 +357,10 @@ impl Objects {
                 },
                 Err(e) => node_error(e.status, e.msg),
             };
+        }
+        if event == EDIT {
+            let Ok(edit) = serde_json::from_slice(body) else { return node_error(store::work::UNKNOWN, "the node that has this queue doesn't know how to do that: update it") };
+            return self.clone().edit_queue(a, id, cell, edit).await;
         }
         if !self.ready() {
             if self.queues.here(app, &t.id).work.lock().unwrap().batches > 0 {
@@ -371,7 +395,7 @@ impl Objects {
     /// Makes sure a wake entry comes up by `by`, before a message that needs
     /// it is written.
     fn guard_by(&self, app: &str, id: &str, g: &mut Guard, by: u64) -> Result<(), KvError> {
-        if g.at.is_some_and(|at| at <= by) {
+        if g.paused || g.at.is_some_and(|at| at <= by) {
             return Ok(());
         }
         let store = self.kv.store();
@@ -415,14 +439,14 @@ impl Objects {
         Ok(())
     }
 
-    fn save_messages(&self, app: &str, id: &str, cell: &Cell, new: Vec<New>) -> Result<Vec<String>, KvError> {
+    fn save_messages(&self, app: &str, id: &str, cell: &Cell, new: Vec<New>, again: bool) -> Result<Vec<String>, KvError> {
         static NEXT: AtomicU64 = AtomicU64::new(0);
         let (now, n) = (now_ms(), new.len() as u64);
         let mut ops = Vec::with_capacity(new.len() + 1);
         let mut ids = Vec::with_capacity(new.len());
         let mut first = u64::MAX;
         // Dead letters were counted when they were sent.
-        let counts = new.iter().all(|m| m.from.is_none());
+        let counts = !again && new.iter().all(|m| m.from.is_none());
         for m in new {
             let at = now + delay_ms(m.delay)?;
             // In the order they were sent, and never the same twice: only one
@@ -462,6 +486,13 @@ impl Objects {
         let (Some(cfg), true) = (self.queues.config(app, id), self.ready()) else { return };
         let Some(cell) = self.kv.open_cell(app, &target(id).cell()) else { return };
         let q = self.queues.here(app, id);
+        {
+            let mut g = q.guard.lock().unwrap();
+            g.at_epoch(&cell);
+            if g.paused {
+                return;
+            }
+        }
         let mut w = q.work.lock().unwrap();
         while w.batches < cfg.max_concurrency {
             let now = now_ms();
@@ -633,7 +664,7 @@ impl Objects {
         for (k, m, error) in dead {
             if let Some(to) = &cfg.dead_letter {
                 let from = Some(Origin { queue: cfg.name.clone(), id: m.id.clone(), error });
-                let s = Sending { messages: vec![New { body: m.body.clone(), delay: 0.0, from }] };
+                let s = Sending { again: false, messages: vec![New { body: m.body.clone(), delay: 0.0, from }] };
                 let r = self.call(app, &target(&cell_id(to)), event(SEND, serde_json::to_vec(&s).unwrap_or_default()), false).await;
                 if !(200..300).contains(&r.status) {
                     log(Event::Warn, app, format!("{label}: a message can't be moved to {to} yet: {}", String::from_utf8_lossy(&r.body)));
@@ -686,6 +717,7 @@ mod tests {
 
     use store::blob::{BlobStore, FsStore};
     use store::settings::{parse_settings, Limits};
+    use store::work::{QueueEdit, Which};
 
     use super::super::alarms::PREFIX;
     use super::super::kv::{Durability, Kv, KvConfig};
@@ -937,6 +969,111 @@ mod tests {
         send(&a, &["y"], 0.0).await;
         app.had("jobs", 3).await;
         assert_eq!(waiting(&a, "jobs").await, 0, "dropped: no retries, no dead-letter queue");
+    }
+
+    async fn edit(o: &Arc<Objects>, queue: &str, e: QueueEdit) -> (u16, serde_json::Value) {
+        let r = o.change_queue("shop", &cell_id(queue), &e).await;
+        (r.status, serde_json::from_slice(&r.body).unwrap_or_default())
+    }
+
+    fn all() -> Which {
+        Which { ids: vec![], sent_until: Some(now_ms()) }
+    }
+
+    #[tokio::test(flavor = "multi_thread")]
+    async fn a_paused_queue_keeps_its_messages() {
+        let (bed, app) = (Bed::new("pause"), App::new());
+        let a = bed.node("a", &app, JOBS).await;
+        let b = bed.node("b", &app, JOBS).await;
+        let changed = |n: usize| (200, serde_json::json!({ "changed": n, "more": false }));
+        send(&a, &["later"], 0.5).await;
+        assert_eq!(bed.wakes(), 1);
+        assert_eq!(edit(&b, "jobs", QueueEdit::Pause).await, changed(1), "on the owner");
+        assert_eq!(edit(&b, "jobs", QueueEdit::Pause).await, changed(0));
+        assert_eq!(bed.wakes(), 0, "nothing to wake for");
+        assert_eq!(send(&b, &["1", "2"], 0.0).await, 200);
+        // A deploy doesn't resume it, nor does another node that takes it.
+        a.set_queues("shop", queues(JOBS)).await.unwrap();
+        let (kv, c) = (a.kv.clone(), target(&id()).cell());
+        tokio::task::spawn_blocking(move || kv.let_go("shop", &c)).await.unwrap();
+        b.set_queues("shop", queues(JOBS)).await.unwrap();
+        tokio::time::sleep(Duration::from_millis(700)).await;
+        assert!(app.batches("jobs").is_empty() && bed.wakes() == 0);
+        assert_eq!(edit(&a, "jobs", QueueEdit::Resume).await, changed(1));
+        assert_eq!(app.had("jobs", 3).await.len(), 3);
+        assert_eq!(bed.wakes(), 1);
+        assert_eq!(waiting(&a, "jobs").await, 0);
+    }
+
+    async fn wait_for(o: &Arc<Objects>, queue: &str, n: usize) {
+        for _ in 0..500 {
+            if waiting(o, queue).await == n {
+                return;
+            }
+            tokio::time::sleep(Duration::from_millis(10)).await;
+        }
+        panic!("{queue} never had {n}");
+    }
+
+    #[tokio::test(flavor = "multi_thread")]
+    async fn dead_letters_go_back_and_messages_are_deleted() {
+        let (bed, app) = (Bed::new("edit"), App::new());
+        let settings = "[[queue]]\nname = \"jobs\"\nmax_retries = 0\ndead_letter = \"failed\"\n[[queue]]\nname = \"failed\"\n";
+        let a = bed.node("a", &app, settings).await;
+        a.set_queue_limit(Some(3));
+        // Nothing handles the dead letters.
+        app.answers(|q, _| match q {
+            "jobs" => answer(500, "{}"),
+            _ => Ok(ObjResp { status: 503, headers: vec![(NOT_TAKEN.into(), "1".into())], body: "no handler".into() }),
+        });
+        send(&a, &["1", "2", "3"], 0.0).await;
+        app.had("jobs", 3).await;
+        wait_for(&a, "failed", 3).await;
+        assert_eq!(waiting(&a, "jobs").await, 0);
+        edit(&a, "failed", QueueEdit::Pause).await;
+        assert_eq!(edit(&a, "failed", QueueEdit::Retry(Which { ids: vec!["nope".into()], sent_until: None })).await.1["changed"], 0);
+
+        // Fixed: they go back, though the month's messages are used up.
+        app.answers(|_, _| answer(204, ""));
+        let first = now_ms();
+        assert_eq!(edit(&a, "failed", all_dead_now()).await, (200, serde_json::json!({ "changed": 3, "more": false })));
+        let again = app.had("jobs", 6).await;
+        assert!(again[3..].iter().all(|(_, attempt)| *attempt == 1), "{again:?}");
+        assert_eq!((waiting(&a, "failed").await, waiting(&a, "jobs").await), (0, 0));
+        a.queues.here("shop", &cell_id("failed")).work.lock().unwrap().hold = 0;
+
+        // What is being handled is left alone; the rest goes.
+        a.set_queue_limit(None);
+        app.slow.store(400, Ordering::SeqCst);
+        send(&a, &["busy"], 0.0).await;
+        app.had("jobs", 7).await;
+        send(&a, &["later"], 60.0).await;
+        assert_eq!(edit(&a, "jobs", QueueEdit::Delete(Which { ids: vec![], sent_until: Some(first - 60_000) })).await.1["changed"], 0, "only those sent before");
+        assert_eq!(edit(&a, "jobs", QueueEdit::Delete(all())).await.1["changed"], 1);
+        assert_eq!(waiting(&a, "jobs").await, 0);
+
+        // Put off, and wanted now.
+        app.slow.store(0, Ordering::SeqCst);
+        let r = a.send_queue("shop", "jobs", br#"{"messages": [{"body": "now", "delay": 600}]}"#).await;
+        let ids: serde_json::Value = serde_json::from_slice(&r.body).unwrap();
+        let one = Which { ids: vec![ids["ids"][0].as_str().unwrap().into()], sent_until: None };
+        assert_eq!(edit(&a, "jobs", QueueEdit::Retry(one)).await.1["changed"], 1);
+        assert_eq!(app.had("jobs", 8).await[7], ("now".into(), 1));
+        assert_eq!(waiting(&a, "jobs").await, 0);
+
+        // Their queue is gone from the settings. (Paused: none is with the app.)
+        edit(&a, "failed", QueueEdit::Pause).await;
+        app.answers(|q, _| if q == "jobs" { answer(500, "{}") } else { Ok(ObjResp { status: 503, headers: vec![(NOT_TAKEN.into(), "1".into())], body: "".into() }) });
+        send(&a, &["x"], 0.0).await;
+        app.had("jobs", 9).await;
+        wait_for(&a, "failed", 1).await;
+        a.set_queues("shop", queues("[[queue]]\nname = \"failed\"\n")).await.unwrap();
+        let (status, e) = edit(&a, "failed", all_dead_now()).await;
+        assert!(status == 409 && e["error"].as_str().unwrap().contains("jobs"), "{e}");
+    }
+
+    fn all_dead_now() -> QueueEdit {
+        QueueEdit::Retry(all())
     }
 
     #[tokio::test(flavor = "multi_thread")]

@@ -28,6 +28,8 @@ pub struct AppQueue {
     /// In the live version's settings. Messages of a queue that isn't wait
     /// until it is again, or 14 days.
     pub declared: bool,
+    /// Paused from the console or with `dod`: messages come in and wait.
+    pub paused: bool,
     /// Messages due now, with those being handled.
     pub due: u64,
     /// Messages put off until later.
@@ -48,6 +50,42 @@ pub struct AppQueue {
     pub max_retries: Option<u32>,
     /// The node serving it now; none while no node has it.
     pub node: Option<String>,
+}
+
+#[derive(Deserialize, ToSchema)]
+pub struct ChangeQueue {
+    /// True: hand out no messages until it is false again.
+    pub paused: bool,
+}
+
+#[derive(Deserialize, ToSchema)]
+pub struct SendMessage {
+    /// The message: JSON, as text.
+    pub body: String,
+    /// Seconds before it may be handled, up to 7 days.
+    #[serde(default)]
+    pub delay: f64,
+}
+
+#[derive(Serialize, ToSchema)]
+pub struct SentMessage {
+    pub id: String,
+}
+
+/// Which messages: some by their ids, or all.
+#[derive(Deserialize, ToSchema)]
+pub struct WhichMessages {
+    /// At most 500.
+    #[serde(default)]
+    pub ids: Vec<String>,
+    #[serde(default)]
+    pub all: bool,
+}
+
+#[derive(Serialize, ToSchema)]
+pub struct MessagesChanged {
+    /// Messages the app was handling at that moment are left out.
+    pub changed: u64,
 }
 
 #[derive(Deserialize, IntoParams)]

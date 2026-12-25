@@ -7,6 +7,7 @@
  */
 import {
   queryOptions as queryOptionsBuilder,
+  useMutation,
   useQuery,
   useSuspenseQuery
 } from '@tanstack/react-query';
@@ -14,10 +15,13 @@ import type {
   DataTag,
   DefinedInitialDataOptions,
   DefinedUseQueryResult,
+  MutationFunction,
   QueryClient,
   QueryFunction,
   QueryKey,
   UndefinedInitialDataOptions,
+  UseMutationOptions,
+  UseMutationResult,
   UseQueryOptions,
   UseQueryResult,
   UseSuspenseQueryOptions,
@@ -25,12 +29,17 @@ import type {
 } from '@tanstack/react-query';
 
 import {
+  MessagesChanged,
   QueueMessagePage,
-  QueuesOverview
+  QueuesOverview,
+  SentMessage
 } from '../model';
 import type {
+  ChangeQueue,
   ErrorBody,
-  QueueMessagesParams
+  QueueMessagesParams,
+  SendMessage,
+  WhichMessages
 } from '../model';
 
 import { apiFetch } from '../../fetcher';
@@ -40,6 +49,26 @@ import type { ErrorType } from '../../fetcher';
 
 type SecondParameter<T extends (...args: never) => unknown> = Parameters<T>[1];
 
+
+const getHeaders = (...sources: (RequestInit['headers'] | Record<string, string | number | boolean | bigint | readonly string[] | undefined>)[]) => {
+  const seen = new Set<string>();
+  const layers: [string, string | readonly string[]][][] = [];
+  for (const source of sources.reverse()) {
+    if (!source) continue;
+    const entries = source instanceof Headers
+      ? source.entries()
+      : Symbol.iterator in source
+        ? Array.from(source as Iterable<Iterable<string>>, (entry) => Array.from(entry) as [string, string])
+        : Object.entries<string | number | boolean | bigint | readonly string[] | undefined>(source);
+    const layer: [string, string | readonly string[]][] = [];
+    for (const [name, value] of entries) {
+      if (value !== undefined && !seen.has(name.toLowerCase())) layer.push([name, typeof value === 'object' ? value : String(value)]);
+    }
+    for (const [name] of layer) seen.add(name.toLowerCase());
+    layers.push(layer);
+  }
+  return Object.fromEntries(layers.reverse().flat()) as Extract<RequestInit['headers'], Record<string, unknown>>;
+};
 
 
 const withQueryKey = <T extends object, K>(query: T, queryKey: K): T & { queryKey: K } => {
@@ -213,7 +242,164 @@ export function useQueuesOverviewSuspense<TData = Awaited<ReturnType<typeof queu
 
 
 
-export const getQueueMessagesUrl = (name: string,
+export const getChangeQueueUrl = (name: string,
+    id: string,) => {
+
+
+
+
+  return `/v1/apps/${name}/queues/${id}`
+}
+
+/**
+ * @summary Pause a queue, or resume it. While it is paused, the app can send to it
+and is handed nothing. Batches it is handling go on.
+ */
+export const changeQueue = async (name: string,
+    id: string,
+    changeQueueBody: ChangeQueue, options?: Parameters<typeof apiFetch>[1]): Promise<void> => {
+
+  return apiFetch<void>(getChangeQueueUrl(name,id),
+  {
+    ...options,
+    method: 'PATCH',
+    headers: getHeaders({ 'Content-Type': 'application/json' }, options?.headers),
+    body: JSON.stringify(changeQueueBody)
+  }
+);}
+
+
+
+
+
+export const getChangeQueueMutationKey = () => ['changeQueue'] as const;
+
+export const getChangeQueueMutationOptions = <TError = ErrorType<ErrorBody>,
+    TContext = unknown>(options?: { mutation?:UseMutationOptions<Awaited<ReturnType<typeof changeQueue>>, TError,ChangeQueueMutationVariables, TContext>, request?: SecondParameter<typeof apiFetch>}
+): UseMutationOptions<Awaited<ReturnType<typeof changeQueue>>, TError,ChangeQueueMutationVariables, TContext> => {
+
+const mutationKey = getChangeQueueMutationKey();
+const {mutation: mutationOptions, request: requestOptions} = options ?
+      options.mutation && 'mutationKey' in options.mutation && options.mutation.mutationKey ?
+      options
+      : {...options, mutation: {...options.mutation, mutationKey}}
+      : {mutation: { mutationKey, }, request: undefined};
+
+
+
+
+      const mutationFn: MutationFunction<Awaited<ReturnType<typeof changeQueue>>, ChangeQueueMutationVariables> = (props) => {
+          const {name,id,data} = props ?? {};
+
+          return  changeQueue(name,id,data,requestOptions)
+        }
+
+
+
+
+
+
+  return  { mutationFn, ...mutationOptions }}
+
+    export type ChangeQueueMutationResult = NonNullable<Awaited<ReturnType<typeof changeQueue>>>
+    export type ChangeQueueMutationBody = ChangeQueue
+    export type ChangeQueueMutationError = ErrorType<ErrorBody>
+    export type ChangeQueueMutationVariables = {name: string;id: string;data: ChangeQueue}
+
+    /**
+ * @summary Pause a queue, or resume it. While it is paused, the app can send to it
+and is handed nothing. Batches it is handling go on.
+ */
+export const useChangeQueue = <TError = ErrorType<ErrorBody>,
+    TContext = unknown>(options?: { mutation?:UseMutationOptions<Awaited<ReturnType<typeof changeQueue>>, TError,ChangeQueueMutationVariables, TContext>, request?: SecondParameter<typeof apiFetch>}
+ , queryClient?: QueryClient): UseMutationResult<
+        Awaited<ReturnType<typeof changeQueue>>,
+        TError,
+        ChangeQueueMutationVariables,
+        TContext
+      > => {
+      return useMutation(getChangeQueueMutationOptions(options), queryClient);
+    }
+    export const getDeleteMessagesUrl = (name: string,
+    id: string,) => {
+
+
+
+
+  return `/v1/apps/${name}/queues/${id}/delete`
+}
+
+/**
+ * @summary Delete messages for good; `all` empties the queue. Those the app is
+handling right now are left alone.
+ */
+export const deleteMessages = async (name: string,
+    id: string,
+    whichMessages: WhichMessages, options?: Parameters<typeof apiFetch>[1]): Promise<MessagesChanged> => {
+
+  return apiFetch<MessagesChanged>(getDeleteMessagesUrl(name,id),
+  {
+    ...options,
+    method: 'POST',
+    headers: getHeaders({ 'Content-Type': 'application/json' }, options?.headers),
+    body: JSON.stringify(whichMessages),
+    schema: MessagesChanged
+  }
+);}
+
+
+
+
+
+export const getDeleteMessagesMutationKey = () => ['deleteMessages'] as const;
+
+export const getDeleteMessagesMutationOptions = <TError = ErrorType<ErrorBody>,
+    TContext = unknown>(options?: { mutation?:UseMutationOptions<Awaited<ReturnType<typeof deleteMessages>>, TError,DeleteMessagesMutationVariables, TContext>, request?: SecondParameter<typeof apiFetch>}
+): UseMutationOptions<Awaited<ReturnType<typeof deleteMessages>>, TError,DeleteMessagesMutationVariables, TContext> => {
+
+const mutationKey = getDeleteMessagesMutationKey();
+const {mutation: mutationOptions, request: requestOptions} = options ?
+      options.mutation && 'mutationKey' in options.mutation && options.mutation.mutationKey ?
+      options
+      : {...options, mutation: {...options.mutation, mutationKey}}
+      : {mutation: { mutationKey, }, request: undefined};
+
+
+
+
+      const mutationFn: MutationFunction<Awaited<ReturnType<typeof deleteMessages>>, DeleteMessagesMutationVariables> = (props) => {
+          const {name,id,data} = props ?? {};
+
+          return  deleteMessages(name,id,data,requestOptions)
+        }
+
+
+
+
+
+
+  return  { mutationFn, ...mutationOptions }}
+
+    export type DeleteMessagesMutationResult = NonNullable<Awaited<ReturnType<typeof deleteMessages>>>
+    export type DeleteMessagesMutationBody = WhichMessages
+    export type DeleteMessagesMutationError = ErrorType<ErrorBody>
+    export type DeleteMessagesMutationVariables = {name: string;id: string;data: WhichMessages}
+
+    /**
+ * @summary Delete messages for good; `all` empties the queue. Those the app is
+handling right now are left alone.
+ */
+export const useDeleteMessages = <TError = ErrorType<ErrorBody>,
+    TContext = unknown>(options?: { mutation?:UseMutationOptions<Awaited<ReturnType<typeof deleteMessages>>, TError,DeleteMessagesMutationVariables, TContext>, request?: SecondParameter<typeof apiFetch>}
+ , queryClient?: QueryClient): UseMutationResult<
+        Awaited<ReturnType<typeof deleteMessages>>,
+        TError,
+        DeleteMessagesMutationVariables,
+        TContext
+      > => {
+      return useMutation(getDeleteMessagesMutationOptions(options), queryClient);
+    }
+    export const getQueueMessagesUrl = (name: string,
     id: string,
     params?: QueueMessagesParams,) => {
   const normalizedParams = new URLSearchParams();
@@ -231,8 +417,7 @@ export const getQueueMessagesUrl = (name: string,
 }
 
 /**
- * @summary A page of the messages waiting in a queue. They are shown, never changed,
-from here.
+ * @summary A page of the messages waiting in a queue.
  */
 export const queueMessages = async (name: string,
     id: string,
@@ -285,10 +470,7 @@ export type QueueMessagesQueryResult = NonNullable<Awaited<ReturnType<typeof que
 export type QueueMessagesQueryError = ErrorType<ErrorBody>
 
 
-/**
- * @summary A page of the messages waiting in a queue. They are shown, never changed,
-from here.
- */
+/** @summary A page of the messages waiting in a queue. */
 export function useQueueMessages<TData = Awaited<ReturnType<typeof queueMessages>>, TError = ErrorType<ErrorBody>>(
  name: string,
     id: string,
@@ -301,10 +483,7 @@ export function useQueueMessages<TData = Awaited<ReturnType<typeof queueMessages
       >, request?: SecondParameter<typeof apiFetch>}
  , queryClient?: QueryClient
   ):  DefinedUseQueryResult<TData, TError> & { queryKey: DataTag<QueryKey, TData, TError> }
-/**
- * @summary A page of the messages waiting in a queue. They are shown, never changed,
-from here.
- */
+/** @summary A page of the messages waiting in a queue. */
 export function useQueueMessages<TData = Awaited<ReturnType<typeof queueMessages>>, TError = ErrorType<ErrorBody>>(
  name: string,
     id: string,
@@ -317,20 +496,14 @@ export function useQueueMessages<TData = Awaited<ReturnType<typeof queueMessages
       >, request?: SecondParameter<typeof apiFetch>}
  , queryClient?: QueryClient
   ):  UseQueryResult<TData, TError> & { queryKey: DataTag<QueryKey, TData, TError> }
-/**
- * @summary A page of the messages waiting in a queue. They are shown, never changed,
-from here.
- */
+/** @summary A page of the messages waiting in a queue. */
 export function useQueueMessages<TData = Awaited<ReturnType<typeof queueMessages>>, TError = ErrorType<ErrorBody>>(
  name: string,
     id: string,
     params?: QueueMessagesParams, options?: { query?:Partial<UseQueryOptions<Awaited<ReturnType<typeof queueMessages>>, TError, TData>>, request?: SecondParameter<typeof apiFetch>}
  , queryClient?: QueryClient
   ):  UseQueryResult<TData, TError> & { queryKey: DataTag<QueryKey, TData, TError> }
-/**
- * @summary A page of the messages waiting in a queue. They are shown, never changed,
-from here.
- */
+/** @summary A page of the messages waiting in a queue. */
 export function useQueueMessages<TData = Awaited<ReturnType<typeof queueMessages>>, TError = ErrorType<ErrorBody>>(
  name: string,
     id: string,
@@ -374,40 +547,28 @@ export type QueueMessagesSuspenseQueryResult = NonNullable<Awaited<ReturnType<ty
 export type QueueMessagesSuspenseQueryError = ErrorType<ErrorBody>
 
 
-/**
- * @summary A page of the messages waiting in a queue. They are shown, never changed,
-from here.
- */
+/** @summary A page of the messages waiting in a queue. */
 export function useQueueMessagesSuspense<TData = Awaited<ReturnType<typeof queueMessages>>, TError = ErrorType<ErrorBody>>(
  name: string,
     id: string,
     params: undefined |  QueueMessagesParams, options: { query:Partial<UseSuspenseQueryOptions<Awaited<ReturnType<typeof queueMessages>>, TError, TData>>, request?: SecondParameter<typeof apiFetch>}
  , queryClient?: QueryClient
   ):  UseSuspenseQueryResult<TData, TError> & { queryKey: DataTag<QueryKey, TData, TError> }
-/**
- * @summary A page of the messages waiting in a queue. They are shown, never changed,
-from here.
- */
+/** @summary A page of the messages waiting in a queue. */
 export function useQueueMessagesSuspense<TData = Awaited<ReturnType<typeof queueMessages>>, TError = ErrorType<ErrorBody>>(
  name: string,
     id: string,
     params?: QueueMessagesParams, options?: { query?:Partial<UseSuspenseQueryOptions<Awaited<ReturnType<typeof queueMessages>>, TError, TData>>, request?: SecondParameter<typeof apiFetch>}
  , queryClient?: QueryClient
   ):  UseSuspenseQueryResult<TData, TError> & { queryKey: DataTag<QueryKey, TData, TError> }
-/**
- * @summary A page of the messages waiting in a queue. They are shown, never changed,
-from here.
- */
+/** @summary A page of the messages waiting in a queue. */
 export function useQueueMessagesSuspense<TData = Awaited<ReturnType<typeof queueMessages>>, TError = ErrorType<ErrorBody>>(
  name: string,
     id: string,
     params?: QueueMessagesParams, options?: { query?:Partial<UseSuspenseQueryOptions<Awaited<ReturnType<typeof queueMessages>>, TError, TData>>, request?: SecondParameter<typeof apiFetch>}
  , queryClient?: QueryClient
   ):  UseSuspenseQueryResult<TData, TError> & { queryKey: DataTag<QueryKey, TData, TError> }
-/**
- * @summary A page of the messages waiting in a queue. They are shown, never changed,
-from here.
- */
+/** @summary A page of the messages waiting in a queue. */
 export function useQueueMessagesSuspense<TData = Awaited<ReturnType<typeof queueMessages>>, TError = ErrorType<ErrorBody>>(
  name: string,
     id: string,
@@ -427,3 +588,163 @@ export function useQueueMessagesSuspense<TData = Awaited<ReturnType<typeof queue
 
 
 
+export const getSendMessageUrl = (name: string,
+    id: string,) => {
+
+
+
+
+  return `/v1/apps/${name}/queues/${id}/messages`
+}
+
+/**
+ * @summary Send a message to a queue, as the app would. It counts as one of the
+app's for the month.
+ */
+export const sendMessage = async (name: string,
+    id: string,
+    sendMessageBody: SendMessage, options?: Parameters<typeof apiFetch>[1]): Promise<SentMessage> => {
+
+  return apiFetch<SentMessage>(getSendMessageUrl(name,id),
+  {
+    ...options,
+    method: 'POST',
+    headers: getHeaders({ 'Content-Type': 'application/json' }, options?.headers),
+    body: JSON.stringify(sendMessageBody),
+    schema: SentMessage
+  }
+);}
+
+
+
+
+
+export const getSendMessageMutationKey = () => ['sendMessage'] as const;
+
+export const getSendMessageMutationOptions = <TError = ErrorType<ErrorBody>,
+    TContext = unknown>(options?: { mutation?:UseMutationOptions<Awaited<ReturnType<typeof sendMessage>>, TError,SendMessageMutationVariables, TContext>, request?: SecondParameter<typeof apiFetch>}
+): UseMutationOptions<Awaited<ReturnType<typeof sendMessage>>, TError,SendMessageMutationVariables, TContext> => {
+
+const mutationKey = getSendMessageMutationKey();
+const {mutation: mutationOptions, request: requestOptions} = options ?
+      options.mutation && 'mutationKey' in options.mutation && options.mutation.mutationKey ?
+      options
+      : {...options, mutation: {...options.mutation, mutationKey}}
+      : {mutation: { mutationKey, }, request: undefined};
+
+
+
+
+      const mutationFn: MutationFunction<Awaited<ReturnType<typeof sendMessage>>, SendMessageMutationVariables> = (props) => {
+          const {name,id,data} = props ?? {};
+
+          return  sendMessage(name,id,data,requestOptions)
+        }
+
+
+
+
+
+
+  return  { mutationFn, ...mutationOptions }}
+
+    export type SendMessageMutationResult = NonNullable<Awaited<ReturnType<typeof sendMessage>>>
+    export type SendMessageMutationBody = SendMessage
+    export type SendMessageMutationError = ErrorType<ErrorBody>
+    export type SendMessageMutationVariables = {name: string;id: string;data: SendMessage}
+
+    /**
+ * @summary Send a message to a queue, as the app would. It counts as one of the
+app's for the month.
+ */
+export const useSendMessage = <TError = ErrorType<ErrorBody>,
+    TContext = unknown>(options?: { mutation?:UseMutationOptions<Awaited<ReturnType<typeof sendMessage>>, TError,SendMessageMutationVariables, TContext>, request?: SecondParameter<typeof apiFetch>}
+ , queryClient?: QueryClient): UseMutationResult<
+        Awaited<ReturnType<typeof sendMessage>>,
+        TError,
+        SendMessageMutationVariables,
+        TContext
+      > => {
+      return useMutation(getSendMessageMutationOptions(options), queryClient);
+    }
+    export const getRetryMessagesUrl = (name: string,
+    id: string,) => {
+
+
+
+
+  return `/v1/apps/${name}/queues/${id}/retry`
+}
+
+/**
+ * @summary Try messages again now. A dead letter goes back to the queue it comes
+from, as a new message that doesn't count for the month; `all` means
+every dead letter. Those the app is handling right now are left alone.
+ */
+export const retryMessages = async (name: string,
+    id: string,
+    whichMessages: WhichMessages, options?: Parameters<typeof apiFetch>[1]): Promise<MessagesChanged> => {
+
+  return apiFetch<MessagesChanged>(getRetryMessagesUrl(name,id),
+  {
+    ...options,
+    method: 'POST',
+    headers: getHeaders({ 'Content-Type': 'application/json' }, options?.headers),
+    body: JSON.stringify(whichMessages),
+    schema: MessagesChanged
+  }
+);}
+
+
+
+
+
+export const getRetryMessagesMutationKey = () => ['retryMessages'] as const;
+
+export const getRetryMessagesMutationOptions = <TError = ErrorType<ErrorBody>,
+    TContext = unknown>(options?: { mutation?:UseMutationOptions<Awaited<ReturnType<typeof retryMessages>>, TError,RetryMessagesMutationVariables, TContext>, request?: SecondParameter<typeof apiFetch>}
+): UseMutationOptions<Awaited<ReturnType<typeof retryMessages>>, TError,RetryMessagesMutationVariables, TContext> => {
+
+const mutationKey = getRetryMessagesMutationKey();
+const {mutation: mutationOptions, request: requestOptions} = options ?
+      options.mutation && 'mutationKey' in options.mutation && options.mutation.mutationKey ?
+      options
+      : {...options, mutation: {...options.mutation, mutationKey}}
+      : {mutation: { mutationKey, }, request: undefined};
+
+
+
+
+      const mutationFn: MutationFunction<Awaited<ReturnType<typeof retryMessages>>, RetryMessagesMutationVariables> = (props) => {
+          const {name,id,data} = props ?? {};
+
+          return  retryMessages(name,id,data,requestOptions)
+        }
+
+
+
+
+
+
+  return  { mutationFn, ...mutationOptions }}
+
+    export type RetryMessagesMutationResult = NonNullable<Awaited<ReturnType<typeof retryMessages>>>
+    export type RetryMessagesMutationBody = WhichMessages
+    export type RetryMessagesMutationError = ErrorType<ErrorBody>
+    export type RetryMessagesMutationVariables = {name: string;id: string;data: WhichMessages}
+
+    /**
+ * @summary Try messages again now. A dead letter goes back to the queue it comes
+from, as a new message that doesn't count for the month; `all` means
+every dead letter. Those the app is handling right now are left alone.
+ */
+export const useRetryMessages = <TError = ErrorType<ErrorBody>,
+    TContext = unknown>(options?: { mutation?:UseMutationOptions<Awaited<ReturnType<typeof retryMessages>>, TError,RetryMessagesMutationVariables, TContext>, request?: SecondParameter<typeof apiFetch>}
+ , queryClient?: QueryClient): UseMutationResult<
+        Awaited<ReturnType<typeof retryMessages>>,
+        TError,
+        RetryMessagesMutationVariables,
+        TContext
+      > => {
+      return useMutation(getRetryMessagesMutationOptions(options), queryClient);
+    }

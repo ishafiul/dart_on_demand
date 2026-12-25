@@ -1,6 +1,7 @@
 import { createFileRoute } from "@tanstack/react-router"
 import { getListAppsQueryOptions } from "@workspace/api/endpoints/apps"
 import { getQueuesOverviewQueryOptions } from "@workspace/api/endpoints/queues"
+import { Badge } from "@workspace/ui/components/badge"
 
 import {
   DeadLetters,
@@ -37,6 +38,7 @@ function Queues() {
             <span className="flex items-center gap-2">
               <QueueLink app={app} queue={q} />
               {!q.declared && <NotDeclared />}
+              {q.paused && <Badge variant="secondary">paused</Badge>}
             </span>
           ),
           urgent: q.dead_letters > 0,
