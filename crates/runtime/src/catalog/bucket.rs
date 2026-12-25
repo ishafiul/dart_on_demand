@@ -24,7 +24,7 @@ use std::time::{Duration, Instant};
 use store::blob::BlobStore;
 use store::bucket::{sha256_file, Bucket, Built, Manifest};
 use store::envseal::EnvKey;
-use store::settings::{parse_settings, LogRules};
+use store::settings::{parse_settings, RequestRules};
 
 use super::secrets::SecretsClient;
 use super::{AppSpec, Catalog, Files, Limits, Removals, Revision, Site};
@@ -53,7 +53,7 @@ pub struct BucketCatalog {
     /// The whole bucket was read at least once.
     loaded: std::sync::atomic::AtomicBool,
     /// Each app's `[log]` settings, and the version they're of.
-    log_rules: RwLock<HashMap<String, (String, Arc<LogRules>)>>,
+    request_rules: RwLock<HashMap<String, (String, Arc<RequestRules>)>>,
     /// Static files unpacked on disk, by id: requests check this, not the disk.
     assets_ready: RwLock<HashMap<String, Files>>,
     /// One download of each bundle at a time.
@@ -106,7 +106,7 @@ impl BucketCatalog {
                 env_key: Default::default(),
                 removals: Default::default(),
                 loaded: Default::default(),
-                log_rules: Default::default(),
+                request_rules: Default::default(),
                 assets_ready: Default::default(),
                 assets_fetching: Default::default(),
                 libs_fetching: Default::default(),
@@ -662,16 +662,16 @@ impl Catalog for BucketCatalog {
         index.iter().filter(|(_, m)| !m.is_static()).map(|(a, m)| (a.clone(), m.settings.clone())).collect()
     }
 
-    fn log_rules(&self, name: &str) -> Arc<LogRules> {
+    fn request_rules(&self, name: &str) -> Arc<RequestRules> {
         let index = self.index.read().unwrap();
         let Some(m) = index.get(name) else { return Default::default() };
-        if let Some((v, r)) = self.log_rules.read().unwrap().get(name) {
+        if let Some((v, r)) = self.request_rules.read().unwrap().get(name) {
             if *v == m.version {
                 return r.clone();
             }
         }
-        let rules = Arc::new(store::settings::log_rules(&m.settings));
-        let mut known = self.log_rules.write().unwrap();
+        let rules = Arc::new(store::settings::request_rules(&m.settings));
+        let mut known = self.request_rules.write().unwrap();
         known.retain(|app, _| index.contains_key(app));
         known.insert(name.to_string(), (m.version.clone(), rules.clone()));
         rules
@@ -894,17 +894,17 @@ mod tests {
     }
 
     #[test]
-    fn log_rules_follow_the_live_version() {
+    fn request_rules_follow_the_live_version() {
         let (b, root) = setup("logrules");
         let v1 = snapshot(&root, "v1.aot", b"one");
         b.deploy("shop", &v1, "[log]\nquery = false\n").unwrap();
         let c = BucketCatalog::open(b.store.clone(), root.join("cache"), Limits::default(), Built::default(), None).unwrap();
         c.refresh(false).unwrap();
-        assert!(!c.log_rules("shop").query && c.log_rules("shop").requests);
+        assert!(!c.request_rules("shop").log.query && c.request_rules("shop").log.requests);
         b.deploy("shop", &v1, "[log]\nrequests = false\n").unwrap();
         c.refresh(false).unwrap();
-        assert!(c.log_rules("shop").query && !c.log_rules("shop").requests);
-        assert_eq!(*c.log_rules("nope"), LogRules::default());
+        assert!(c.request_rules("shop").log.query && !c.request_rules("shop").log.requests);
+        assert_eq!(*c.request_rules("nope"), RequestRules::default());
         let _ = std::fs::remove_dir_all(&root);
     }
 

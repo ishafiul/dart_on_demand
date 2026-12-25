@@ -143,7 +143,7 @@ async fn route(node: &Node, ctx: &ConnCtx, req: Request<Incoming>, rl: &mut ReqL
         return Err((name.to_string(), not_found(node, name)));
     };
     app.counters.requests.fetch_add(1, Ordering::Relaxed);
-    rl.known(node.apps.catalog.log_rules(name));
+    rl.known(node.apps.catalog.request_rules(name));
     if let Some(resp) = to_main_domain(node, name, &req) {
         rl.note = "to its main address".into();
         return Err((name.to_string(), resp));
@@ -155,6 +155,10 @@ async fn route(node: &Node, ctx: &ConnCtx, req: Request<Incoming>, rl: &mut ReqL
         if site.only {
             return Err((name.to_string(), super::assets::missing(node, name, &site, &req, rl).await));
         }
+    }
+
+    if let Some(resp) = limited(&app, rl) {
+        return Err((name.to_string(), resp));
     }
 
     let deadline = tokio::time::Instant::now() + node.cfg.request_timeout;
@@ -212,6 +216,22 @@ fn to_main_domain<B>(node: &Node, name: &str, req: &Request<B>) -> Option<Respon
     let mut resp = text(StatusCode::PERMANENT_REDIRECT, String::new());
     resp.headers_mut().insert(hyper::header::LOCATION, to);
     resp.headers_mut().insert(hyper::header::CACHE_CONTROL, hyper::header::HeaderValue::from_static("max-age=600"));
+    Some(resp)
+}
+
+/// Counts the request against the app's `[rate_limit]`. Some: it's over, and
+/// this is the answer; the app isn't woken.
+pub(super) fn limited(app: &App, rl: &mut ReqLog) -> Option<Response<Full<Bytes>>> {
+    let rules = &rl.rules.rate_limit;
+    if *rules == Default::default() {
+        return None;
+    }
+    let over = app.rate.take(rules, rl.client, crate::apps::app::now_ns()).err()?;
+    rl.note = format!("over the rate limit of the {}", over.whose);
+    let mut resp = text(StatusCode::TOO_MANY_REQUESTS, "too many requests, try again later\n");
+    // Whole seconds, rounded up.
+    let secs = over.retry.as_secs_f64().ceil() as u64;
+    resp.headers_mut().insert(hyper::header::RETRY_AFTER, secs.max(1).into());
     Some(resp)
 }
 

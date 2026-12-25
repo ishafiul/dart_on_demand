@@ -2,6 +2,7 @@
 //!
 //! - [`gate`]: the lock-free "may a request enter?" state of one process.
 //! - [`app`]: one app: its copies (processes, each with a [`Gate`]), counters.
+//! - [`rate`]: `[rate_limit]`: requests a minute, per visitor and app.
 //! - [`registry`]: the apps the node knows, looked up by name.
 //! - [`scale`]: when a busy app gets more copies, and when they go.
 //! - [`supervisor`]: starts, stops and restarts processes; the idle reaper.
@@ -12,6 +13,7 @@
 
 pub mod app;
 pub mod gate;
+pub mod rate;
 pub mod registry;
 pub mod scale;
 pub mod supervisor;

@@ -11,6 +11,7 @@ use tokio::process::Child;
 use tokio::sync::Mutex;
 
 use super::gate::Gate;
+use super::rate::Rate;
 use super::scale::Scale;
 use crate::catalog::AppSpec;
 use crate::launcher::cgroup;
@@ -219,12 +220,19 @@ pub struct App {
     /// seen): what a start is expected to need.
     pub last_rss: AtomicU64,
     pub counters: Counters,
+    /// Its `[rate_limit]` counts.
+    pub rate: Rate,
 }
 
 /// Milliseconds since the node started, cheap to keep in an atomic.
 pub fn now_ms() -> u64 {
+    now_ns() / 1_000_000
+}
+
+/// Nanoseconds since the node started.
+pub fn now_ns() -> u64 {
     static T0: std::sync::OnceLock<Instant> = std::sync::OnceLock::new();
-    T0.get_or_init(Instant::now).elapsed().as_millis() as u64
+    T0.get_or_init(Instant::now).elapsed().as_nanos() as u64
 }
 
 impl App {
@@ -242,6 +250,7 @@ impl App {
             copies_noted: AtomicBool::new(false),
             last_rss: AtomicU64::new(0),
             counters: Counters::default(),
+            rate: Rate::default(),
         }
     }
 

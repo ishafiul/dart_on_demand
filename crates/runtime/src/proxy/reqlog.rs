@@ -6,7 +6,7 @@ use std::sync::atomic::Ordering;
 use std::sync::Arc;
 use std::time::Instant;
 
-use store::settings::LogRules;
+use store::settings::RequestRules;
 
 use crate::apps::App;
 use crate::config::ReqLogLevel;
@@ -26,8 +26,10 @@ pub struct ReqLog {
     pub proc: Option<Measured>,
     /// The app exists (requests for unknown names aren't summed up or kept).
     known: bool,
+    /// Who sent it.
+    pub(super) client: Option<std::net::IpAddr>,
     /// What its settings let the log keep.
-    rules: Arc<LogRules>,
+    pub(super) rules: Arc<RequestRules>,
     /// It started the app.
     pub cold: bool,
     /// What the request log keeps for every request, like Cloudflare's
@@ -117,6 +119,7 @@ impl ReqLog {
             note: String::new(),
             proc: None,
             known: false,
+            client,
             rules: Default::default(),
             cold: false,
             info,
@@ -126,11 +129,11 @@ impl ReqLog {
         }
     }
 
-    /// The request is for an app that exists, with these log settings.
-    pub fn known(&mut self, rules: Arc<LogRules>) {
+    /// The request is for an app that exists, with these settings.
+    pub fn known(&mut self, rules: Arc<RequestRules>) {
         self.known = true;
         if let Some(r) = &mut self.info.referer {
-            *r = mask(r, &rules).into_owned();
+            *r = mask(r, &rules.log).into_owned();
         }
         self.rules = rules;
     }
@@ -145,11 +148,11 @@ impl ReqLog {
             ReqLogLevel::Off => false,
             ReqLogLevel::Errors => self.status >= 400,
             ReqLogLevel::All => true,
-        } && self.rules.requests;
+        } && self.rules.log.requests;
         use std::fmt::Write;
         let wall = self.t0.elapsed();
         let path = self.path.as_ref().map(|p| p.as_str()).unwrap_or("/");
-        let path = &*mask(path, &self.rules);
+        let path = &*mask(path, &self.rules.log);
         let measured = self.proc.as_ref().and_then(|p| {
             let alone = p.app.counters.started_reqs.load(Ordering::SeqCst) == p.seq && p.app.in_flight() <= 1;
             alone.then(|| sample(p.pid).map(|after| (p.before, after))).flatten()
@@ -157,10 +160,10 @@ impl ReqLog {
         let cpu_us = measured.map(|(before, after)| after.cpu_us.saturating_sub(before.cpu_us));
         if self.known {
             let micros = wall.as_micros() as u64;
-            crate::telemetry::minutes::record(app, self.rules.requests.then_some(path), self.status, micros, self.cold, cpu_us);
+            crate::telemetry::minutes::record(app, self.rules.log.requests.then_some(path), self.status, micros, self.cold, cpu_us);
         }
         let watched = crate::telemetry::recent::watched(app);
-        if self.known && self.rules.requests {
+        if self.known && self.rules.log.requests {
             let r = crate::telemetry::recent::Request {
                 id: unique_id(),
                 app: app.to_string(),
@@ -190,8 +193,8 @@ impl ReqLog {
                 let mut live = r.clone();
                 if let Some(h) = &self.headers {
                     (live.request_headers, live.response_headers) = (h.request.clone(), h.response.clone());
-                    mask_headers(&mut live.request_headers, &self.rules);
-                    mask_headers(&mut live.response_headers, &self.rules);
+                    mask_headers(&mut live.request_headers, &self.rules.log);
+                    mask_headers(&mut live.response_headers, &self.rules.log);
                 }
                 crate::telemetry::recent::record(app, live);
             }

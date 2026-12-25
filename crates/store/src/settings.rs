@@ -269,6 +269,10 @@ pub enum Listen {
 /// hide = ["email"]     # more query parameters whose values are hidden
 /// requests = false     # no requests at all, only totals (default true)
 ///
+/// [rate_limit]         # requests a minute on each node; more get 429
+/// visitor = 300        # from one visitor (by address; default: no limit)
+/// app = 10000          # from all of them (default: no limit)
+///
 /// [env]
 /// DATABASE_URL = "postgres://..."
 /// # "${NAME}" in a value becomes a runtime variable, for servers that read it
@@ -308,6 +312,32 @@ pub struct AppFile {
     pub queue: Vec<QueueEntry>,
     #[serde(default)]
     pub log: LogRules,
+    #[serde(default)]
+    pub rate_limit: RateLimit,
+}
+
+/// `[rate_limit]`: requests a minute the app takes on each node; None: no
+/// limit. Static files don't count.
+#[derive(Deserialize, Clone, Debug, Default, PartialEq)]
+#[serde(deny_unknown_fields, default)]
+pub struct RateLimit {
+    /// From one visitor.
+    pub visitor: Option<u32>,
+    /// From all visitors together.
+    pub app: Option<u32>,
+}
+
+impl RateLimit {
+    const MOST: u32 = 10_000_000;
+
+    fn check(&self) -> Result<(), String> {
+        for (name, n) in [("visitor", self.visitor), ("app", self.app)] {
+            if n.is_some_and(|n| !(1..=RateLimit::MOST).contains(&n)) {
+                return Err(format!("rate_limit: {name} must be 1 to {} requests a minute, got {}", RateLimit::MOST, n.unwrap()));
+            }
+        }
+        Ok(())
+    }
 }
 
 /// `[log]`: what the request log keeps of the app's requests.
@@ -346,10 +376,17 @@ impl LogRules {
     }
 }
 
-/// Only the `[log]` section of a settings file; the defaults if the file can't
-/// be read (then its app doesn't start either).
-pub fn log_rules(text: &str) -> LogRules {
-    toml::from_str::<AppFile>(text).map(|f| f.log).unwrap_or_default()
+/// What the node needs of an app's settings on every request.
+#[derive(Clone, Debug, Default, PartialEq)]
+pub struct RequestRules {
+    pub log: LogRules,
+    pub rate_limit: RateLimit,
+}
+
+/// Only those sections of a settings file; the defaults if the file can't be
+/// read (then its app doesn't start either).
+pub fn request_rules(text: &str) -> RequestRules {
+    toml::from_str::<AppFile>(text).map(|f| RequestRules { log: f.log, rate_limit: f.rate_limit }).unwrap_or_default()
 }
 
 /// `[[queue]]`: messages the app sends and handles later.
@@ -470,6 +507,7 @@ pub struct Settings {
     pub spa: bool,
     /// What the request log keeps.
     pub log: LogRules,
+    pub rate_limit: RateLimit,
 }
 
 /// Settings text (empty for none) over `defaults`.
@@ -508,6 +546,7 @@ pub fn parse_settings(text: &str, defaults: &Limits) -> Result<Settings, String>
         }
     }
     file.log.check()?;
+    file.rate_limit.check()?;
     if let Some(a) = &file.assets {
         let a = a.trim_end_matches('/');
         // Not "." either: that would publish the project's source.
@@ -563,7 +602,7 @@ pub fn parse_settings(text: &str, defaults: &Limits) -> Result<Settings, String>
     }
     let cron = cron_jobs(file.cron)?;
     let queue = queues(file.queue)?;
-    Ok(Settings { limits, env: file.env, listen, args: file.args, idle_timeout, max_copies: file.max_copies, max_in_flight: file.max_in_flight, kv, objects, postgres, cron, queue, assets: file.assets, spa: file.spa.unwrap_or(false), log: file.log })
+    Ok(Settings { limits, env: file.env, listen, args: file.args, idle_timeout, max_copies: file.max_copies, max_in_flight: file.max_in_flight, kv, objects, postgres, cron, queue, assets: file.assets, spa: file.spa.unwrap_or(false), log: file.log, rate_limit: file.rate_limit })
 }
 
 fn cron_jobs(entries: Vec<CronEntry>) -> Result<Vec<CronJob>, String> {
@@ -769,8 +808,19 @@ mod tests {
         for bad in ["hide = [\"\"]", "hide = [\"a=b\"]", "hide = \"email\"", "path = false"] {
             assert!(parse(&format!("[log]\n{bad}\n")).is_err(), "{bad}");
         }
-        assert_eq!(log_rules("[log]\nquery = false\n"), LogRules { query: false, ..Default::default() });
-        assert_eq!(log_rules("not = [toml"), LogRules::default());
+        assert_eq!(request_rules("[log]\nquery = false\n").log, LogRules { query: false, ..Default::default() });
+        assert_eq!(request_rules("not = [toml"), RequestRules::default());
+    }
+
+    #[test]
+    fn rate_limits() {
+        let parse = |t: &str| parse_settings(t, &Limits::default()).map(|s| s.rate_limit);
+        assert_eq!(parse("").unwrap(), RateLimit::default());
+        assert_eq!(parse("[rate_limit]\nvisitor = 300\n").unwrap(), RateLimit { visitor: Some(300), app: None });
+        assert_eq!(request_rules("[rate_limit]\napp = 9\n").rate_limit.app, Some(9));
+        for bad in ["visitor = 0", "app = 10000001", "visitor = -1", "ip = 3"] {
+            assert!(parse(&format!("[rate_limit]\n{bad}\n")).is_err(), "{bad}");
+        }
     }
 
     #[test]

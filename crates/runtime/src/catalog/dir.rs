@@ -5,7 +5,7 @@
 use std::path::PathBuf;
 use std::sync::Arc;
 
-use store::settings::{parse_settings, LogRules};
+use store::settings::{parse_settings, RequestRules};
 
 use super::{AppSpec, Catalog, Limits};
 
@@ -34,10 +34,10 @@ impl Catalog for DirCatalog {
         self.names().into_iter().map(|n| (n.clone(), text(&n))).collect()
     }
 
-    fn log_rules(&self, name: &str) -> Arc<LogRules> {
+    fn request_rules(&self, name: &str) -> Arc<RequestRules> {
         // A small file, read again each time: this catalog is for development.
         let text = std::fs::read_to_string(self.dir.join(format!("{name}.toml"))).unwrap_or_default();
-        Arc::new(store::settings::log_rules(&text))
+        Arc::new(store::settings::request_rules(&text))
     }
 
     fn exists(&self, name: &str) -> bool {

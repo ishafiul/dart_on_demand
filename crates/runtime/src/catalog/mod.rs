@@ -16,7 +16,7 @@ use std::collections::BTreeMap;
 use std::path::PathBuf;
 use std::sync::Arc;
 
-use store::settings::LogRules;
+use store::settings::RequestRules;
 
 pub use bucket::BucketCatalog;
 pub use dir::DirCatalog;
@@ -139,9 +139,9 @@ pub trait Catalog: Send + Sync {
     /// Every app that has a server, and its live version's settings file
     /// (empty: none). Cheap: from memory, or from files next to the apps.
     fn all_settings(&self) -> BTreeMap<String, String>;
-    /// What the request log keeps of the app's requests, as its live version
-    /// says. Asked on every request.
-    fn log_rules(&self, name: &str) -> Arc<LogRules>;
+    /// What the request log keeps of the app's requests and how many it takes,
+    /// as its live version says. Asked on every request.
+    fn request_rules(&self, name: &str) -> Arc<RequestRules>;
     /// The app whose own domain this is (lower case, no port), from memory.
     fn by_domain(&self, _host: &str) -> Option<String> {
         None
