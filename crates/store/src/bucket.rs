@@ -8,6 +8,7 @@
 //! libs/<sha256>.tar                native libraries a build loads, also by hash
 //! apps/<name>/versions/<v>.json    a deployed version: build + settings
 //! apps/<name>/current.json         the live version (a copy of one above)
+//! apps/<name>/domains.json         its own domains, put into each version that goes live
 //! apps/<name>/erased               an offline app whose stored data was deleted
 //! ```
 //!
@@ -82,6 +83,23 @@ pub struct Manifest {
     /// read the settings on every request.
     #[serde(default, skip_serializing_if = "is_false")]
     pub spa: bool,
+    /// Its own domains (`www.example.com`), checked by the deploy service.
+    /// Only in the live manifest: they belong to the app, not to a version.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub domains: Vec<String>,
+    /// The one of them that is its main address: the others, and its address
+    /// under the apps' domain, lead there. Empty: none.
+    #[serde(default, skip_serializing_if = "String::is_empty")]
+    pub main_domain: String,
+}
+
+/// An app's own domains, kept beside its live version (`domains.json`).
+#[derive(Serialize, Deserialize, Clone, Debug, Default, PartialEq)]
+pub struct Domains {
+    pub all: Vec<String>,
+    /// The main address, one of `all`; empty for none.
+    #[serde(default)]
+    pub main: String,
 }
 
 /// A bundle of files (static files or native libraries) to deploy with a
@@ -113,14 +131,17 @@ impl Manifest {
     }
 
     /// What a node runs: the version, and the secrets revision if any
-    /// (`3368bf4e09af` or `3368bf4e09af+env2`). When it changes, the app is
-    /// restarted.
+    /// (`3368bf4e09af` or `3368bf4e09af+env2`), and its main domain, which it
+    /// gets as `APP_URL`. When it changes, the app is restarted.
     pub fn revision(&self) -> String {
-        if self.secrets == 0 {
-            self.version.clone()
-        } else {
-            format!("{}+env{}", self.version, self.secrets)
+        let mut r = self.version.clone();
+        if self.secrets != 0 {
+            r += &format!("+env{}", self.secrets);
         }
+        if !self.main_domain.is_empty() {
+            r += &format!("+{}", self.main_domain);
+        }
+        r
     }
 }
 
@@ -188,6 +209,9 @@ pub fn libs_key(sha: &str) -> String {
 }
 fn erased_key(app: &str) -> String {
     format!("apps/{app}/erased")
+}
+fn domains_key(app: &str) -> String {
+    format!("apps/{app}/domains.json")
 }
 fn env_prefix(app: &str) -> String {
     format!("apps/{app}/env/")
@@ -477,10 +501,12 @@ impl Bucket {
             libs: libs.map(|l| l.sha.clone()).unwrap_or_default(),
             libs_size: libs.map_or(0, |l| l.size),
             spa: parsed.spa,
+            domains: Vec::new(),
+            main_domain: String::new(),
         };
         let body = serde_json::to_vec_pretty(&manifest).map_err(|e| e.to_string())?;
         self.store.put(&version_key(app, &manifest.version), &body)?;
-        self.go_live(app, &body)?;
+        let manifest = self.go_live(app, manifest)?;
         Ok(Deployed { manifest, uploaded: false, previous })
     }
 
@@ -513,15 +539,40 @@ impl Bucket {
         }
         let mut target = target.clone();
         target.secrets = secrets.unwrap_or_else(|| current.as_ref().map_or(target.secrets, |c| c.secrets));
-        let body = serde_json::to_vec_pretty(&target).map_err(|e| e.to_string())?;
-        self.go_live(app, &body)?;
+        let target = self.go_live(app, target)?;
         Ok((current, target))
     }
 
-    fn go_live(&self, app: &str, manifest: &[u8]) -> Result<(), String> {
+    /// Makes `m` the live version, with the app's domains.
+    fn go_live(&self, app: &str, mut m: Manifest) -> Result<Manifest, String> {
+        let d = self.domains(app)?;
+        (m.domains, m.main_domain) = (d.all, d.main);
+        let body = serde_json::to_vec_pretty(&m).map_err(|e| e.to_string())?;
         // What it stores from now on is new: no node may delete that.
         self.store.delete(&erased_key(app))?;
-        self.store.put(&current_key(app), manifest)
+        self.store.put(&current_key(app), &body)?;
+        Ok(m)
+    }
+
+    /// The app's own domains.
+    pub fn domains(&self, app: &str) -> Result<Domains, String> {
+        let key = domains_key(app);
+        let Some(b) = self.store.get(&key)? else { return Ok(Domains::default()) };
+        serde_json::from_slice(&b).map_err(|e| format!("{key}: {e}"))
+    }
+
+    /// Saves the app's own domains, for this version and later ones.
+    /// Ok(false) if the app isn't live: they count once it is.
+    pub fn set_domains(&self, app: &str, d: &Domains) -> Result<bool, String> {
+        check_app(app)?;
+        match d.all.is_empty() {
+            true => self.store.delete(&domains_key(app))?,
+            false => self.store.put(&domains_key(app), &serde_json::to_vec_pretty(d).map_err(|e| e.to_string())?)?,
+        }
+        match self.current(app)? {
+            Some(m) => self.go_live(app, m).map(|_| true),
+            None => Ok(false),
+        }
     }
 
     /// Sets the live version's secrets revision, which makes nodes restart
@@ -604,6 +655,7 @@ impl Bucket {
         if !self.erase(app)? {
             return Ok(false);
         }
+        self.store.delete(&domains_key(app))?;
         for prefix in [env_prefix(app), format!("apps/{app}/versions/")] {
             let keys: Vec<String> = self.store.children(&prefix)?.into_iter().map(|f| format!("{prefix}{f}")).collect();
             if !keys.is_empty() {
@@ -689,6 +741,34 @@ mod tests {
         b.extend_from_slice(body);
         std::fs::write(&p, b).unwrap();
         p
+    }
+
+    #[test]
+    fn an_apps_domains_stay_with_it() {
+        let (b, root) = setup("domains");
+        let (one, two) = (snapshot(&root, "1.aot", b"one"), snapshot(&root, "2.aot", b"two"));
+        let v1 = b.deploy("shop", &one, "").unwrap().manifest;
+        let d = Domains { all: vec!["example.com".into(), "www.example.com".into()], main: "example.com".into() };
+        assert!(b.set_domains("shop", &d).unwrap());
+        let live = || b.current("shop").unwrap().unwrap();
+        assert_eq!((live().domains, live().main_domain), (d.all.clone(), d.main.clone()));
+        assert_eq!(live().revision(), format!("{}+example.com", v1.version), "restarts with its new APP_URL");
+        // Through a deploy, going offline and a rollback.
+        b.deploy("shop", &two, "").unwrap();
+        assert_eq!(live().domains, d.all);
+        b.remove("shop").unwrap();
+        b.rollback("shop", Some(&v1.version), None).unwrap();
+        assert_eq!(live().main_domain, "example.com");
+        // Offline, they change for later. None left: as if there never were.
+        b.remove("shop").unwrap();
+        assert!(!b.set_domains("shop", &Domains::default()).unwrap());
+        b.rollback("shop", None, None).unwrap();
+        assert!(live().domains.is_empty() && !live().revision().contains('+'));
+        b.set_domains("shop", &d).unwrap();
+        b.remove("shop").unwrap();
+        b.delete_app("shop").unwrap();
+        assert_eq!(b.domains("shop").unwrap(), Domains::default());
+        let _ = std::fs::remove_dir_all(&root);
     }
 
     #[test]

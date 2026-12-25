@@ -55,6 +55,16 @@ impl AppUrls {
         AppAddr { url, scheme: self.scheme.clone(), host, port: self.port }
     }
 
+    /// The address of an app's own domain: over HTTPS, except on a machine
+    /// for local use (`{app}.localhost`), which has no certificates.
+    pub fn for_domain(&self, domain: &str) -> AppAddr {
+        let u = match self.host.ends_with(".localhost") {
+            true => self.clone(),
+            false => AppUrls { scheme: "https".into(), port: 443, host: String::new() },
+        };
+        AppUrls { host: "{app}".into(), ..u }.for_app(domain)
+    }
+
     /// The pattern as given, for logs.
     pub fn pattern(&self) -> String {
         AppUrls { host: self.host.clone(), ..self.clone() }.for_app("{app}").url
@@ -73,6 +83,9 @@ mod tests {
         let a = AppUrls::parse("http://{app}.localhost:8090/").unwrap().for_app("chat");
         assert_eq!((a.url.as_str(), a.port), ("http://chat.localhost:8090", 8090));
         assert_eq!(u.pattern(), "https://{app}.dod.run");
+        let own = |p: &str| AppUrls::parse(p).unwrap().for_domain("www.shop.com").url;
+        assert_eq!(own("http://{app}.203.0.113.7.sslip.io"), "https://www.shop.com");
+        assert_eq!(own("http://{app}.localhost:8080"), "http://www.shop.com:8080");
         for bad in ["{app}.dod.run", "ftp://{app}.x", "https://dod.run", "https://{app}.x/api", "https://{app}.x:http"] {
             assert!(AppUrls::parse(bad).is_err(), "{bad}");
         }
