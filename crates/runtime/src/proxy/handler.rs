@@ -157,7 +157,7 @@ async fn route(node: &Node, ctx: &ConnCtx, req: Request<Incoming>, rl: &mut ReqL
     let mut retried = false;
     loop {
         let (instance, cold, before) = enter(node, &app, retried, rl).await?;
-        let in_flight = InFlight(app.clone(), instance.copy);
+        let in_flight = InFlight(app.clone(), instance.clone());
         measure(rl, &app, &instance, before);
         if cold {
             rl.note = "cold start".into();
@@ -229,11 +229,11 @@ pub(super) async fn enter(node: &Node, app: &Arc<App>, force_check: bool, rl: &m
 /// queue that slows every request down. Open WebSockets don't count.
 fn shed(node: &Node, app: &Arc<App>, i: Arc<Instance>, cold: bool, before: usize, rl: &mut ReqLog) -> Result<(Arc<Instance>, bool, usize), Fail> {
     let limit = i.spec.max_in_flight.unwrap_or(node.cfg.max_in_flight);
-    let busy = app.requests_of(i.copy, before);
+    let busy = i.requests_of(before);
     if busy < limit {
         return Ok((i, cold, before));
     }
-    app.leave(i.copy);
+    app.leave(&i);
     app.counters.shed.fetch_add(1, Ordering::Relaxed);
     rl.note = format!("busy: {busy} requests in flight in each copy (max_in_flight {limit})");
     let mut resp = text(StatusCode::SERVICE_UNAVAILABLE, format!("app '{}' is busy, try again\n", app.name()));

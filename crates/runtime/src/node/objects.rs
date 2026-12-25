@@ -31,13 +31,18 @@ struct Entered {
     app: Arc<App>,
     instance: Arc<Instance>,
     cron: bool,
+    /// The durable object it's for, claimed for this process.
+    object: Option<String>,
 }
 
 impl Drop for Entered {
     fn drop(&mut self) {
+        if let Some(key) = &self.object {
+            self.app.release(key);
+        }
         match self.cron {
             true => self.app.cron_done(&self.instance),
-            false => self.app.leave(0),
+            false => self.app.leave(&self.instance),
         }
     }
 }
@@ -86,7 +91,26 @@ async fn enter(node: &Node, name: &str, cron: bool) -> Result<Entered, String> {
     if cron {
         app.cron_started(&instance);
     }
-    Ok(Entered { app, instance, cron })
+    Ok(Entered { app, instance, cron, object: None })
+}
+
+/// Like `enter`, for a request to the durable object `key`. After a deploy, an
+/// object the version before still works on waits until that's done (at most
+/// as long as the old version gets to finish): it lives in one process.
+async fn enter_object(node: &Node, name: &str, key: String) -> Result<Entered, String> {
+    let until = Instant::now() + node.supervisor.drain_timeout + node.supervisor.stop_grace + Duration::from_secs(1);
+    loop {
+        let mut entered = enter(node, name, false).await?;
+        if entered.app.claim(&key, &entered.instance) {
+            entered.object = Some(key);
+            return Ok(entered);
+        }
+        drop(entered);
+        if Instant::now() > until {
+            return Err(format!("the version of {name} before the last deploy still works on this object"));
+        }
+        tokio::time::sleep(Duration::from_millis(5)).await;
+    }
 }
 
 async fn deliver(node: &Node, name: &str, req: ObjReq) -> Result<ObjResp, String> {
@@ -94,7 +118,13 @@ async fn deliver(node: &Node, name: &str, req: ObjReq) -> Result<ObjResp, String
     let queue = req.headers.iter().any(|(k, _)| k == "x-dod-queue");
     // Not taken: no attempt at the messages.
     let not_taken = |why: String| ObjResp { status: 503, headers: vec![(NOT_TAKEN.into(), "1".into())], body: why.into() };
-    let entered = match enter(node, name, cron || queue).await {
+    let header = |n: &str| req.headers.iter().find(|(k, _)| k == n).map(|(_, v)| v.as_str());
+    let object = header("x-dod-object-id").map(|id| format!("{}/{id}", header("x-dod-object-binding").unwrap_or_default()));
+    let entered = match object {
+        Some(key) => enter_object(node, name, key).await,
+        None => enter(node, name, cron || queue).await,
+    };
+    let entered = match entered {
         Err(e) if queue => return Ok(not_taken(e)),
         e => e?,
     };
