@@ -88,7 +88,7 @@ This is OAuth 2 with PKCE and a loopback redirect, which is what `gh`, `gcloud` 
 | Scope | Allows |
 |---|---|
 | `apps:read` | apps, versions, history, env names, usage |
-| `data:read` | what apps store (KV keys and values, queue messages) and their request logs. `dod login` doesn't ask for it; the console has it |
+| `data:read` | what apps store (KV keys and values, queue messages), their request logs and what they print. `dod login` doesn't ask for it; the console has it |
 | `apps:deploy` | upload, deploy, roll back, remove |
 | `env:write` | `dod env set` / `unset` |
 | `teams:write` | create teams, manage members |
@@ -143,6 +143,7 @@ How it works:
 | `DATABASE_URL` | `sqlite://.data/api.db?mode=rwc` | accounts, teams, tokens, audit log |
 | `RUNTIME_BUCKET` and the S3 settings | `.data/bucket` | the bucket the nodes serve: a directory, or `s3://name` with the S3 settings |
 | `API_MAX_BUILD` | `256MB` | largest build upload |
+| `API_KEEP_LOGS` | `7` | days the request log and what apps print are kept, 1 to 90. An app's output is also limited to its newest 20 MB |
 | `API_KEEP_EVENTS` | `365` | days the audit log (who deployed, changed secrets, added people, ...) goes back; older entries are deleted once a day. `forever` keeps all of it |
 | `API_TMP` | system temp dir | where uploads are staged |
 | `API_SECRET_KEY` | none | the master key for secrets, 64 hex digits (`openssl rand -hex 32`) |
