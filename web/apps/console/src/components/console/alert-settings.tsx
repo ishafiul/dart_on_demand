@@ -7,7 +7,6 @@ import {
   useRemoveAlertWebhook,
   useTestAlertWebhook,
 } from "@workspace/api/endpoints/alerts"
-import { useMe } from "@workspace/api/endpoints/users"
 import type { AlertWebhook } from "@workspace/api/model"
 import {
   AlertDialog,
@@ -30,60 +29,28 @@ import {
   FieldLabel,
 } from "@workspace/ui/components/field"
 import { Input } from "@workspace/ui/components/input"
-import {
-  Select,
-  SelectContent,
-  SelectItem,
-  SelectTrigger,
-  SelectValue,
-} from "@workspace/ui/components/select"
 import { Skeleton } from "@workspace/ui/components/skeleton"
 
 import { ApiErrorAlert } from "@/components/api-error"
+import { PlaceSelect, usePlace } from "@/components/console/place-select"
 import { ago } from "@/lib/format"
-import { useTeam } from "@/lib/team"
-
-// Not a name a team can have.
-const SERVER = "*"
 
 /** Who is told: for each team you own, and for admins the server. */
 export function AlertSettings() {
-  const me = useMe()
-  const { team } = useTeam()
-  const [picked, setPicked] = useState<string>()
-  const owned =
-    me.data?.teams.filter((t) => t.role === "owner").map((t) => t.name) ?? []
-  const places = [...owned, ...(me.data?.admin ? [SERVER] : [])]
-  const place = [picked, team, places[0]].find((p) => p && places.includes(p))
-  if (!place) return null
+  const of = usePlace()
+  if (!of.place) return null
 
   return (
     <section className="flex flex-col gap-4">
       <h2 className="font-heading text-lg font-semibold">Who is told</h2>
       <p className="max-w-xl text-sm text-muted-foreground">
-        A message when a problem starts, and one when it has been over for ten
-        minutes. A team's owners hear about its apps, admins about the server.
+        A message when a problem starts, and one when it has been over for ten minutes. A team's
+        owners hear about its apps, admins about the server.
       </p>
-      {places.length > 1 && (
-        <Field className="w-72">
-          <FieldLabel htmlFor="alerts-of">Alerts of</FieldLabel>
-          <Select value={place} onValueChange={setPicked}>
-            <SelectTrigger id="alerts-of">
-              <SelectValue />
-            </SelectTrigger>
-            <SelectContent>
-              {places.map((p) => (
-                <SelectItem key={p} value={p}>
-                  {p === SERVER ? "The server: nodes, HTTPS and backups" : p}
-                </SelectItem>
-              ))}
-            </SelectContent>
-          </Select>
-        </Field>
-      )}
+      <PlaceSelect label="Alerts of" server="The server: nodes, HTTPS and backups" of={of} />
       <Card>
         <CardContent>
-          <Settings key={place} team={place === SERVER ? undefined : place} />
+          <Settings key={of.place} team={of.team} />
         </CardContent>
       </Card>
     </section>
