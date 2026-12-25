@@ -5,7 +5,7 @@ import {
   createFileRoute,
   useRouter,
 } from "@tanstack/react-router"
-import { useSignIn } from "@workspace/api/endpoints/session"
+import { useSecondStep, useSignIn } from "@workspace/api/endpoints/session"
 import { useSetupStatus } from "@workspace/api/endpoints/setup"
 import { ApiError } from "@workspace/api/fetcher"
 import { Alert, AlertDescription } from "@workspace/ui/components/alert"
@@ -20,18 +20,83 @@ import { CircleAlert } from "lucide-react"
 
 import { CodeField } from "@/components/code-field"
 import { AuthPage, safeNext } from "@/components/auth-page"
+import { OtherSignIns, ssoProblem } from "@/components/other-sign-ins"
 
 export const Route = createFileRoute("/login")({
-  validateSearch: (s: Record<string, unknown>): { next?: string } =>
-    typeof s.next === "string" ? { next: s.next } : {},
+  // sso: back from another service. `code`: it worked, and the account takes
+  // a code too; anything else is why it didn't.
+  validateSearch: (s: Record<string, unknown>): { next?: string; sso?: string } => ({
+    ...(typeof s.next === "string" ? { next: s.next } : {}),
+    ...(typeof s.sso === "string" ? { sso: s.sso } : {}),
+  }),
   head: () => ({ meta: [{ title: "Sign in · Dart on Demand" }] }),
-  component: SignIn,
+  component: Login,
 })
 
-function SignIn() {
+function Login() {
+  const { sso } = Route.useSearch()
+  return sso === "code" ? <SecondStep /> : <SignIn />
+}
+
+/** Goes on to `next` once signed in. */
+function useGoOn() {
   const { next } = Route.useSearch()
   const router = useRouter()
   const queryClient = useQueryClient()
+  return () => {
+    queryClient.clear()
+    const to = safeNext(next)
+    // dod login's consent page is the API's, not the console's.
+    if (to.startsWith("/oauth/")) window.location.assign(to)
+    else void router.navigate({ href: to })
+  }
+}
+
+/** The code, after signing in with another service. */
+function SecondStep() {
+  const { next } = Route.useSearch()
+  const second = useSecondStep()
+  const goOn = useGoOn()
+  const submit = (e: React.FormEvent<HTMLFormElement>) => {
+    e.preventDefault()
+    const form = new FormData(e.currentTarget)
+    second.mutate({ data: { code: String(form.get("code") ?? "") } }, { onSuccess: goOn })
+  }
+  const over = second.error?.code === "unauthorized"
+  return (
+    <AuthPage
+      title="One more step"
+      description="Your account has two-step sign-in."
+      footer={
+        <Link to="/login" search={{ next }} className="text-xs underline underline-offset-4">
+          Sign in another way
+        </Link>
+      }
+    >
+      <form onSubmit={submit}>
+        <FieldGroup>
+          {second.isError && (
+            <Alert variant="destructive">
+              <CircleAlert />
+              <AlertDescription>
+                {over ? "That took too long. Sign in again." : second.error.message}
+              </AlertDescription>
+            </Alert>
+          )}
+          <CodeField autoFocus />
+          <Button type="submit" disabled={second.isPending}>
+            {second.isPending ? "Signing in…" : "Sign in"}
+          </Button>
+        </FieldGroup>
+      </form>
+    </AuthPage>
+  )
+}
+
+function SignIn() {
+  const { next, sso } = Route.useSearch()
+  const router = useRouter()
+  const goOn = useGoOn()
   const signIn = useSignIn()
   const [twoStep, setTwoStep] = useState(false)
   // A new server has no accounts: its first admin is made on /welcome.
@@ -57,17 +122,12 @@ function SignIn() {
         onError: (error) => {
           if (error.code === "two_step") setTwoStep(true)
         },
-        onSuccess: () => {
-          queryClient.clear()
-          const to = safeNext(next)
-          // dod login's consent page is the API's, not the console's.
-          if (to.startsWith("/oauth/")) window.location.assign(to)
-          else void router.navigate({ href: to })
-        },
+        onSuccess: goOn,
       }
     )
   }
 
+  const problem = ssoProblem(sso)
   const wrong =
     signIn.error instanceof ApiError && signIn.error.code === "unauthorized"
   // Asking for the code the first time isn't a mistake.
@@ -88,6 +148,12 @@ function SignIn() {
     >
       <form onSubmit={submit}>
         <FieldGroup>
+          {signIn.isIdle && problem && (
+            <Alert variant="destructive">
+              <CircleAlert />
+              <AlertDescription>{problem}</AlertDescription>
+            </Alert>
+          )}
           {signIn.isError && !asking && (
             <Alert variant="destructive">
               <CircleAlert />
@@ -121,6 +187,7 @@ function SignIn() {
           </Button>
         </FieldGroup>
       </form>
+      <OtherSignIns next={next} />
     </AuthPage>
   )
 }
