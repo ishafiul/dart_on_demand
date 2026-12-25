@@ -1,0 +1,72 @@
+name: Deploy to Dart on Demand
+description: Give each pull request a preview at its own address, and deploy the app from your main branch.
+
+inputs:
+  api:
+    description: Your deploy service, like https://deploy.example.com.
+    required: true
+  token:
+    description: An API token for the app, with the scopes apps:read and apps:deploy. Keep it in a secret.
+    required: true
+  path:
+    description: The project's folder.
+    default: "."
+  name:
+    description: "The app's name (default: from the project)."
+    default: ""
+  preview:
+    description: "The preview's name (default: pr-<number> on a pull request; otherwise the app itself is deployed)."
+    default: ""
+  share-data:
+    description: "true: the preview uses the app's env and KV stores."
+    default: "false"
+  days:
+    description: Days until a preview is deleted, from its last deploy (default 7).
+    default: ""
+  comment:
+    description: "Say the preview's address in a comment on the pull request. Needs `pull-requests: write`."
+    default: "true"
+  version:
+    description: "The version of dod to use, like v0.7.0 (default: the latest release)."
+    default: latest
+  github-token:
+    description: The token that comments.
+    default: ${{ github.token }}
+
+outputs:
+  url:
+    description: The address of what was deployed.
+    value: ${{ steps.run.outputs.url }}
+  version:
+    description: The version that is live there.
+    value: ${{ steps.run.outputs.version }}
+
+runs:
+  using: composite
+  steps:
+    - name: Install dod
+      shell: bash
+      run: bash "$GITHUB_ACTION_PATH/install.sh"
+      env:
+        DOD_VERSION: ${{ inputs.version }}
+
+    - id: run
+      name: Deploy
+      shell: bash
+      run: bash "$GITHUB_ACTION_PATH/run.sh"
+      # As variables, never inside the script: a pull request can't add
+      # commands to it.
+      env:
+        DOD_API: ${{ inputs.api }}
+        DOD_TOKEN: ${{ inputs.token }}
+        APP_PATH: ${{ inputs.path }}
+        APP_NAME: ${{ inputs.name }}
+        PREVIEW: ${{ inputs.preview }}
+        SHARE_DATA: ${{ inputs.share-data }}
+        DAYS: ${{ inputs.days }}
+        COMMENT: ${{ inputs.comment }}
+        GH_TOKEN: ${{ inputs.github-token }}
+        EVENT: ${{ github.event_name }}
+        EVENT_ACTION: ${{ github.event.action }}
+        PR: ${{ github.event.pull_request.number }}
+        COMMIT: ${{ github.event.pull_request.head.sha || github.sha }}

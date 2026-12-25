@@ -83,6 +83,30 @@ jobs:
             kill %1; wait || true
           done
 
+  action:
+    # The GitHub Action for previews: its script, then the action itself, up
+    # to where it needs a server. It installs dod from the latest release.
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+
+      - name: Its script
+        run: bash action/test.sh && shellcheck action/*.sh
+
+      - id: without
+        name: The action, without a token
+        uses: ./action
+        continue-on-error: true
+        with:
+          api: https://deploy.example.com
+          token: ""
+
+      - name: It installed dod and stopped at the token
+        run: dod --version && [[ "$OUTCOME" == failure ]]
+        env:
+          OUTCOME: ${{ steps.without.outcome }}
+
   dart:
     # The packages apps use.
     runs-on: ubuntu-latest

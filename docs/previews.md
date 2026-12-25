@@ -32,6 +32,62 @@ The app must be deployed once before it can have previews. A folder goes before 
 
 Choose the data with every deploy: one with `--share-data` that is deployed again without it goes back to its own stores and env.
 
+## A preview for every pull request
+
+The repository's GitHub Action deploys a preview for each pull request, says its address in a comment, updates it with every push, and deletes it when the pull request is closed. On your main branch it deploys the app itself.
+
+1. Deploy the app once, and make a token for only that app, best in the console (**Settings**, **Tokens**): `dod token create ci --app shop --scope "apps:read apps:deploy"`.
+2. In the GitHub repository's settings, under **Secrets and variables**, **Actions**, save it as the secret `DOD_TOKEN`.
+3. Add `.github/workflows/deploy.yml`:
+
+```yaml
+name: Deploy
+on:
+  pull_request:
+    types: [opened, reopened, synchronize, closed]
+  push:
+    branches: [main]
+
+concurrency:
+  group: deploy-${{ github.event.pull_request.number || github.ref }}
+
+permissions:
+  contents: read
+  pull-requests: write # for the comment
+
+jobs:
+  deploy:
+    # Pull requests from forks and from Dependabot get no secrets.
+    if: >-
+      github.event_name == 'push' ||
+      (github.event.pull_request.head.repo.full_name == github.repository && github.actor != 'dependabot[bot]')
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: dart-lang/setup-dart@v1
+        with:
+          sdk: 3.14.1 # what the server's nodes run
+      - uses: ishafiul/dart_on_demand/action@main
+        with:
+          api: https://deploy.example.com
+          token: ${{ secrets.DOD_TOKEN }}
+          name: shop
+```
+
+| Input | |
+|---|---|
+| `api`, `token` | the deploy service and the API token |
+| `path` | the project's folder (default: the repository's) |
+| `name` | the app's name (default: from the project) |
+| `preview` | the preview's name (default: `pr-<number>`; on a push, naming one deploys a preview instead of the app) |
+| `share-data`, `days` | as with `dod deploy` |
+| `comment` | `"false"`: no comment |
+| `version` | the `dod` release to use (default: the latest) |
+
+Its outputs `url` and `version` are for later steps, such as tests against the preview. Instead of `@main`, name a release's tag or a commit, so it changes only when you say so.
+
+Don't run it on `pull_request_target` with a fork's code: that hands your token to whoever opened the pull request. On a public repository, the comment tells everyone the preview's address.
+
 ## Good to know
 
 - **Anyone who knows its address can open it**, like the app. The address has a random part, but don't count on it staying secret.
