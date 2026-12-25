@@ -94,8 +94,14 @@ impl Framework {
         repo().join("bench/build")
     }
 
+    /// Its folder in bench/build/, laid out like an app's: `bin/`, and `lib/`
+    /// when it has native libraries.
+    fn built(self) -> PathBuf {
+        Self::build_dir().join(self.name())
+    }
+
     pub fn aot(self) -> PathBuf {
-        Self::build_dir().join(format!("{}.aot", self.name()))
+        self.built().join("bin").join(format!("{}.aot", self.name()))
     }
 
     /// Its app settings (app.toml), if it has any.
@@ -104,7 +110,7 @@ impl Framework {
         p.exists().then_some(p)
     }
 
-    /// `dod build` the project and copy the snapshot to bench/build/.
+    /// `dod build` the project and copy the result to bench/build/.
     pub fn build(self) -> Result<(), String> {
         let root = repo();
         let dod = root.join("target/release/dod");
@@ -120,11 +126,15 @@ impl Framework {
         if !status.success() {
             return Err(format!("dod build {} failed", self.project()));
         }
-        fs::create_dir_all(Self::build_dir()).map_err(|e| e.to_string())?;
-        // Only the snapshot: the node's RUST_HTTP_LIB serves every copy, so
-        // 1,000 apps share one library, as they share the Dart runtime.
-        let built = project.join(".dart_tool/dod").join(self.package()).join("bin").join(format!("{}.aot", self.package()));
+        let out = project.join(".dart_tool/dod").join(self.package());
+        let _ = fs::remove_dir_all(self.built());
+        fs::create_dir_all(self.built().join("bin")).map_err(|e| e.to_string())?;
+        let built = out.join("bin").join(format!("{}.aot", self.package()));
         fs::copy(&built, self.aot()).map_err(|e| format!("{}: {e}", built.display()))?;
+        // The snapshot looks for its native libraries in `../lib`.
+        if out.join("lib").exists() {
+            each_file(&out.join("lib"), &self.built().join("lib"), |from, to| fs::copy(from, to).map(|_| ()))?;
+        }
         let toml = project.join("app.toml");
         let out = Self::build_dir().join(format!("{}.toml", self.name()));
         if toml.exists() {
@@ -134,6 +144,15 @@ impl Framework {
         }
         Ok(())
     }
+}
+
+/// Puts each file of the folder `from` at the same name in `to`.
+fn each_file(from: &Path, to: &Path, put: impl Fn(&Path, &Path) -> std::io::Result<()>) -> Result<(), String> {
+    fs::create_dir_all(to).map_err(|e| format!("{}: {e}", to.display()))?;
+    for f in fs::read_dir(from).map_err(|e| format!("{}: {e}", from.display()))?.flatten() {
+        put(&f.path(), &to.join(f.file_name())).map_err(|e| format!("{}: {e}", f.path().display()))?;
+    }
+    Ok(())
 }
 
 pub struct NodeOpts {
@@ -228,15 +247,28 @@ impl Node {
         Ok(node)
     }
 
-    /// Adds `fw`'s snapshot as app `name` (a hard link, so 1,000 apps cost no disk).
+    /// Adds `fw`'s build as app `name`. Its files are hard links, so 1,000 apps
+    /// cost no disk and share the libraries' memory.
     pub fn add_app(&self, name: &str, fw: Framework) -> Result<(), String> {
         let src = fw.aot();
         if !src.exists() {
             return Err(format!("{} is missing: run `dod-bench build`", src.display()));
         }
-        let dst = self.apps.join(format!("{name}.aot"));
-        if !dst.exists() && fs::hard_link(&src, &dst).is_err() {
-            fs::copy(&src, &dst).map_err(|e| format!("{}: {e}", dst.display()))?;
+        let link = |from: &Path, to: &Path| match fs::hard_link(from, to) {
+            Err(_) if !to.exists() => fs::copy(from, to).map(|_| ()),
+            _ => Ok(()),
+        };
+        // The snapshot goes last: with it, the node sees the app.
+        let dst = self.apps.join(name);
+        let lib = fw.built().join("lib");
+        if lib.exists() {
+            let bin = dst.join("bin");
+            each_file(&lib, &dst.join("lib"), link)?;
+            fs::create_dir_all(&bin).map_err(|e| format!("{}: {e}", bin.display()))?;
+            link(&src, &bin.join(format!("{name}.aot"))).map_err(|e| format!("{}: {e}", bin.display()))?;
+        } else {
+            let aot = self.apps.join(format!("{name}.aot"));
+            link(&src, &aot).map_err(|e| format!("{}: {e}", aot.display()))?;
         }
         if let Some(toml) = fw.settings() {
             fs::copy(toml, self.apps.join(format!("{name}.toml"))).map_err(|e| e.to_string())?;
