@@ -97,10 +97,25 @@ pub struct Config {
     pub seccomp: bool,
     /// cgroup v2 directory the node may manage (Linux); default: its own.
     pub cgroup_root: Option<PathBuf>,
+    /// The apps with addresses of their own in RUNTIME_APPS_PRIVATE_ALLOW
+    /// (`app=address`): each gets a cgroup the firewall knows by its name.
+    pub net_apps: Vec<String>,
     /// Limits for apps whose `<name>.toml` doesn't set them.
     pub default_limits: Limits,
     /// `RUNTIME_MAX_*`: the most any app gets, whatever its settings say.
     pub maximums: store::settings::Maximums,
+}
+
+/// The apps named in `10.0.0.5,shop=10.0.0.6:5432`, once each. The firewall
+/// script reads the addresses, and refuses a list it can't read.
+fn net_apps(list: &str) -> Vec<String> {
+    let mut apps: Vec<String> = Vec::new();
+    for app in list.split([',', ' ']).filter_map(|e| Some(e.split_once('=')?.0)) {
+        if store::valid_name(app) && !apps.iter().any(|a| a == app) {
+            apps.push(app.to_string());
+        }
+    }
+    apps
 }
 
 impl Config {
@@ -366,9 +381,21 @@ impl Config {
             pool_max_idle: env_parse("RUNTIME_POOL_MAX_IDLE", 256),
             sandbox,
             seccomp: env_bool("RUNTIME_SECCOMP", true)?,
+            net_apps: net_apps(&std::env::var("RUNTIME_APPS_PRIVATE_ALLOW").unwrap_or_default()),
             cgroup_root: std::env::var_os("RUNTIME_CGROUP").map(PathBuf::from),
             default_limits,
             maximums: store::settings::Maximums::from_env()?,
         })
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn apps_with_addresses_of_their_own() {
+        assert_eq!(net_apps("10.0.0.5, shop=10.0.0.6:5432,shop=fd00::1,blog=10.0.0.7,../x=1"), ["shop", "blog"]);
+        assert!(net_apps("").is_empty());
     }
 }

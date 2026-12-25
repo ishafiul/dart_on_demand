@@ -471,6 +471,16 @@ public_ip() {
   is_ipv4 "$ip" && echo "$ip"
 }
 
+# For new installs' dod.env: what apps may reach on private networks.
+private_network() {
+  echo
+  echo "# Apps can't reach other machines on private networks (10.x, 192.168.x and"
+  echo "# such), except those listed here: addresses, networks or address:port,"
+  echo "# for all apps or for one by its id: 10.0.0.5,shop-k3f9x2=10.0.0.6:5432"
+  echo "RUNTIME_APPS_PRIVATE_NETWORK=off"
+  echo "RUNTIME_APPS_PRIVATE_ALLOW="
+}
+
 # A value for dod.env, quoted for both systemd and bash.
 quoted() { [[ "$1" != *"'"* ]] || die "a setting can't contain a single quote: $1"; printf "'%s'" "$1"; }
 
@@ -538,6 +548,7 @@ elif [[ -n "$JOIN" ]]; then
     echo "RUNTIME_AOT_BIN=$PREFIX/current/dart-sdk/bin/dartaotruntime"
     echo "RUST_HTTP_LIB=$PREFIX/current/lib/librust_http.so"
     echo "DART_SDK=$PREFIX/current/dart-sdk"
+    private_network
   } > "$ETC/dod.env"
   chown root:"$SERVICE_USER" "$ETC/dod.env"
   chmod 640 "$ETC/dod.env"
@@ -603,6 +614,7 @@ elif [[ ! -f "$ETC/dod.env" ]]; then
     echo "RUNTIME_AOT_BIN=$PREFIX/current/dart-sdk/bin/dartaotruntime"
     echo "RUST_HTTP_LIB=$PREFIX/current/lib/librust_http.so"
     echo "DART_SDK=$PREFIX/current/dart-sdk"
+    private_network
   } > "$ETC/dod.env"
   chown root:"$SERVICE_USER" "$ETC/dod.env"
   chmod 640 "$ETC/dod.env"
@@ -804,7 +816,10 @@ cat > "$FIREWALL" <<'SCRIPT'
 # Apps may not reach this machine's own addresses (the deploy service, other
 # apps' ports, databases on this machine), except DNS, the node's Postgres pool
 # (RUNTIME_PG_LISTEN) and RUNTIME_APPS_LOCAL_PORTS; nor link-local and cloud
-# metadata addresses (169.254.169.254: the server's cloud credentials).
+# metadata addresses (169.254.169.254: the server's cloud credentials). With
+# RUNTIME_APPS_PRIVATE_NETWORK=off, nor other machines on private networks,
+# except this machine's DNS servers and RUNTIME_APPS_PRIVATE_ALLOW:
+# "10.0.0.5,10.1.0.0/16,shop-k3f9x2=10.0.0.6:5432" (the last for one app only).
 # The rule names the apps' cgroup, which is new each start, so it's reloaded
 # then, and the node waits for this script's word (RUNTIME_APPS_FIREWALL)
 # before it starts any app.
@@ -825,6 +840,54 @@ done
 # Built here: a `}` inside ${allow:+...} would end the expansion early.
 allow_rule=""
 [[ -z "$allow" ]] || allow_rule="fib daddr type local tcp dport { $allow } accept"
+
+fail() { echo "apps-firewall: $*" >&2; exit 1; }
+# `10.0.0.5`, `10.1.0.0/16`, `10.0.0.5:5432`, `fd00::5`, `[fd00::5]:5432`,
+# as an nftables match.
+match() {
+  local v4='^([0-9]{1,3}(\.[0-9]{1,3}){3}(/[0-9]{1,2})?)(:([0-9]{1,5}))?$'
+  local v6='^([0-9a-fA-F:]*:[0-9a-fA-F:]*(/[0-9]{1,3})?)$' v6port='^\[([0-9a-fA-F:]+)\]:([0-9]{1,5})$'
+  local family to port=""
+  if [[ "$1" =~ $v4 ]]; then family=ip to="${BASH_REMATCH[1]}" port="${BASH_REMATCH[5]}"
+  elif [[ "$1" =~ $v6port ]]; then family=ip6 to="${BASH_REMATCH[1]}" port="${BASH_REMATCH[2]}"
+  elif [[ "$1" =~ $v6 ]]; then family=ip6 to="$1"
+  else fail "RUNTIME_APPS_PRIVATE_ALLOW: '$1' isn't an address, a network or address:port"; fi
+  [[ -z "$port" ]] || port=" meta l4proto { tcp, udp } th dport $port"
+  echo "$family daddr $to$port"
+}
+private_rules=""
+rule() { private_rules+="    $1"$'\n'; }
+case "${RUNTIME_APPS_PRIVATE_NETWORK:-on}" in
+  on) ;;
+  off)
+    IFS=', ' read -ra entries <<<"${RUNTIME_APPS_PRIVATE_ALLOW:-}"
+    for e in "${entries[@]}"; do
+      [[ -n "$e" ]] || continue
+      if [[ "$e" == *=* ]]; then
+        app="${e%%=*}"
+        [[ "$app" =~ ^[A-Za-z0-9_-]+$ ]] || fail "RUNTIME_APPS_PRIVATE_ALLOW: '$app' isn't an app's id"
+        # The node starts apps with a list of their own in a cgroup of theirs.
+        group="$apps/net-$app"
+        for _ in $(seq 100); do [[ -d "/sys/fs/cgroup/$group" ]] && break; sleep 0.1; done
+        [[ -d "/sys/fs/cgroup/$group" ]] || fail "no /sys/fs/cgroup/$group: this node is too old for lists per app"
+        m="$(match "${e#*=}")"
+        rule "socket cgroupv2 level $((level + 1)) \"$group\" $m accept"
+      else
+        m="$(match "$e")"
+        rule "$m accept"
+      fi
+    done
+    # Names must still resolve when the DNS server is on the private network.
+    while read -r key ns _; do
+      [[ "$key" == nameserver ]] || continue
+      if [[ "$ns" =~ ^[0-9.]+$ ]]; then rule "ip daddr $ns meta l4proto { tcp, udp } th dport 53 accept"
+      elif [[ "$ns" =~ ^[0-9a-fA-F:]+$ ]]; then rule "ip6 daddr $ns meta l4proto { tcp, udp } th dport 53 accept"; fi
+    done < /etc/resolv.conf
+    rule "ip daddr { 10.0.0.0/8, 100.64.0.0/10, 172.16.0.0/12, 192.168.0.0/16, 198.18.0.0/15 } counter reject"
+    rule "ip6 daddr { fc00::/7, fec0::/10 } counter reject"
+    ;;
+  *) fail "RUNTIME_APPS_PRIVATE_NETWORK is on or off, not '$RUNTIME_APPS_PRIVATE_NETWORK'" ;;
+esac
 nft -f - <<EOF
 table inet dod_apps
 delete table inet dod_apps
@@ -843,6 +906,7 @@ table inet dod_apps {
     fib daddr type local meta l4proto { tcp, udp } th dport 53 accept
     $allow_rule
     fib daddr type local counter reject
+$private_rules
   }
 }
 EOF
@@ -1060,7 +1124,7 @@ EnvironmentFile=$ETC/dod.env
 EnvironmentFile=-$ETC/node.env
 WorkingDirectory=$DATA
 ExecStart=$PREFIX/current/bin/runtime
-# As root: blocks this machine's own services and cloud metadata for apps.
+# As root: blocks this machine's own services, cloud metadata and private networks for apps.
 ExecStartPost=+$FIREWALL \$MAINPID
 Restart=on-failure
 RestartSec=2

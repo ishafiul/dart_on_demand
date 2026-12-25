@@ -8,6 +8,9 @@
 //! <root>/node/     the runtime itself (cgroup v2 allows no processes in a
 //!                  cgroup that hands controllers to children)
 //! <root>/apps/aN/  one per app process, with its limits
+//! <root>/apps/net-<app>/aN/  the same, for an app with addresses of its own
+//!                  in RUNTIME_APPS_PRIVATE_ALLOW: the firewall knows it by
+//!                  that name (install.sh)
 //! ```
 
 use std::os::fd::{IntoRawFd, RawFd};
@@ -20,6 +23,8 @@ const CONTROLLERS: &[&str] = &["memory", "cpu", "pids"];
 pub struct Cgroups {
     root: PathBuf,
     apps: PathBuf,
+    /// The apps with a group of their own in `apps`.
+    own: Vec<String>,
 }
 
 fn write(path: &Path, value: &str) -> Result<(), String> {
@@ -32,8 +37,12 @@ fn own_cgroup() -> Result<PathBuf, String> {
     Ok(Path::new("/sys/fs/cgroup").join(rel.trim_start_matches('/')))
 }
 
+fn net_group(app: &str) -> String {
+    format!("net-{app}")
+}
+
 impl Cgroups {
-    pub fn setup(root: Option<PathBuf>) -> Result<Cgroups, String> {
+    pub fn setup(root: Option<PathBuf>, own_groups: &[String]) -> Result<Cgroups, String> {
         let own = own_cgroup()?;
         let root = root.unwrap_or_else(|| own.clone());
         let available = std::fs::read_to_string(root.join("cgroup.controllers"))
@@ -53,7 +62,12 @@ impl Cgroups {
         let apps = root.join("apps");
         let _ = std::fs::create_dir(&apps);
         write(&apps.join("cgroup.subtree_control"), &enable)?;
-        Ok(Cgroups { root, apps })
+        for app in own_groups {
+            let group = apps.join(net_group(app));
+            let _ = std::fs::create_dir(&group);
+            write(&group.join("cgroup.subtree_control"), &enable)?;
+        }
+        Ok(Cgroups { root, apps, own: own_groups.to_vec() })
     }
 
     pub fn root(&self) -> &Path {
@@ -63,7 +77,8 @@ impl Cgroups {
     /// A fresh cgroup for one process of an app, named after its directory.
     pub fn create(&self, app: &str, dir: &Path, limits: &Limits) -> Result<Group, String> {
         let id = dir.file_name().and_then(|n| n.to_str()).unwrap_or(app);
-        let path = self.apps.join(id);
+        let parent = if self.own.iter().any(|a| a == app) { self.apps.join(net_group(app)) } else { self.apps.clone() };
+        let path = parent.join(id);
         if path.exists() {
             drop(Group { path: path.clone() }); // left over from a crash: kill and remove
         }
