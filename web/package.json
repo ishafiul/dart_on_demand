@@ -8,6 +8,7 @@
     "lint": "turbo lint",
     "format": "turbo format",
     "typecheck": "turbo typecheck",
+    "test": "turbo test",
     "gen:api": "pnpm --filter @workspace/api gen"
   },
   "devDependencies": {

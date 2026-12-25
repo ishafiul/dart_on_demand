@@ -33,6 +33,19 @@ export default [
       "shadcn/require-static-classes": "error",
     },
   },
+  // Also upstream's form: checks its types say aren't needed.
+  {
+    files: ["src/components/**/*.tsx"],
+    rules: {
+      "@typescript-eslint/no-unnecessary-condition": "off",
+      "@typescript-eslint/no-unnecessary-type-assertion": "off",
+    },
+  },
+  // Chart colors are data: they come from each chart's config.
+  {
+    files: ["src/components/chart.tsx"],
+    rules: { "shadcn/no-inline-styles": "off", "no-shadow": "off" },
+  },
   {
     ignores: ["eslint.config.js", ".prettierrc"],
   },
