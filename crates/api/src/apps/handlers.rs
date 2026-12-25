@@ -22,6 +22,7 @@ pub fn router() -> OpenApiRouter<AppState> {
         .routes(routes!(deploy))
         .routes(routes!(rollback))
         .routes(routes!(remove))
+        .routes(routes!(erase_data))
         .routes(routes!(list_events))
         .routes(routes!(get_build, upload_build))
         .routes(routes!(get_assets, upload_assets))
@@ -90,8 +91,19 @@ async fn rollback(
     Ok(Json(s.apps.rollback(&me, &name, version).await?))
 }
 
-/// Take an app offline. It keeps its name and versions: roll back to
-/// bring it back.
+/// Delete everything an offline app stored: its KV stores, durable objects
+/// and queues. This can't be undone.
+#[utoipa::path(delete, path = "/apps/{name}/data", tag = "apps", security(("token" = [])),
+    params(("name" = String, Path)),
+    responses((status = 204, description = "Done, no content"), (status = 404, description = "Not found", body = ErrorBody), (status = 409, description = "The app is live", body = ErrorBody)))]
+async fn erase_data(me: AuthUser, State(s): State<AppState>, Path(name): Path<String>) -> ApiResult<StatusCode> {
+    me.require(Scope::AppsDeploy)?;
+    s.apps.erase(&me, &name).await?;
+    Ok(StatusCode::NO_CONTENT)
+}
+
+/// Take an app offline. It keeps its name, versions and stored data: roll
+/// back to bring it back.
 #[utoipa::path(delete, path = "/apps/{name}/live", tag = "apps", security(("token" = [])),
     params(("name" = String, Path)),
     responses((status = 204, description = "Done, no content"), (status = 404, description = "Not found", body = ErrorBody), (status = 409, description = "Conflicts with the current state", body = ErrorBody)))]

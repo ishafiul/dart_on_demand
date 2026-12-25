@@ -218,15 +218,44 @@ fn many_writers_share_commits() {
 }
 
 #[test]
+fn going_offline_keeps_the_data() {
+    let d = tmp("offline");
+    let store = bucket(&d);
+    let (a, b) = (node(&d, &store, "a", Durability::Local, None), node(&d, &store, "b", Durability::Local, None));
+    put(&a, "k", "v");
+    a.rest("shop");
+    // Let go, so any node has it when the app is back.
+    assert_eq!(owner::read(&*store, "kv/cells/shop/CACHE/").unwrap().unwrap().0.node, "");
+    assert_eq!(get(&b, "k").as_deref(), Some("v"));
+}
+
+#[test]
+fn an_old_copy_never_passes_for_a_new_store() {
+    let d = tmp("reborn");
+    let store = bucket(&d);
+    // Given a node with a copy, that is down while the data is deleted
+    let a = node(&d, &store, "a", Durability::Bucket, None);
+    put(&a, "old", "1");
+    a.close_all();
+    log::erase(&*store, "shop").unwrap();
+    // And the app stores as much again, from another node
+    let b = node(&d, &store, "b", Durability::Bucket, None);
+    put(&b, "new", "2");
+    b.close_all();
+    // When the first node has the store again, then nothing old is in it
+    assert_eq!(names(&a), ["new"]);
+}
+
+#[test]
 fn removing_an_app_deletes_its_data() {
     let d = tmp("remove");
     let store = bucket(&d);
     let a = node(&d, &store, "a", Durability::Bucket, None);
     put(&a, "k", "v");
-    assert_eq!(a.apps().unwrap(), ["shop"]);
+    assert_eq!(a.local_apps(), ["shop"]);
     a.remove_app("shop").unwrap();
     assert!(store.children("kv/cells/").unwrap().is_empty());
-    assert!(a.apps().unwrap().is_empty());
+    assert!(a.local_apps().is_empty());
     assert_eq!(get(&a, "k"), None);
 }
 

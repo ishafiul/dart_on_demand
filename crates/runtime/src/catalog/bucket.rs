@@ -143,11 +143,35 @@ impl BucketCatalog {
         }
     }
 
-    /// Who to tell when apps are removed. Once the bucket was read, it hears
-    /// which apps exist now.
+    /// Who to tell when apps go offline or their data is deleted.
     pub fn set_removals(&self, r: Arc<dyn Removals>) {
         if self.removals.set(r).is_ok() && self.loaded.load(Ordering::SeqCst) {
-            self.removals.get().unwrap().keep_only(&self.names());
+            self.check_stored(true);
+        }
+    }
+
+    /// Deletes the data here of offline apps whose team deleted it, maybe
+    /// while this node was down. `first`: says so if the bucket looks wrong.
+    fn check_stored(&self, first: bool) {
+        let Some(r) = self.removals.get() else { return };
+        let (stored, live) = (r.stored(), self.names());
+        if first && live.is_empty() && !stored.is_empty() {
+            log(
+                Event::Warn,
+                "-",
+                format!(
+                    "{} lists no apps, but this node has data of {}: is RUNTIME_BUCKET right? The data is kept",
+                    self.bucket.store.describe(),
+                    stored.len()
+                ),
+            );
+        }
+        for app in stored.iter().filter(|a| store::valid_name(a) && !live.contains(a)) {
+            match self.bucket.erased(app) {
+                Ok(true) => r.erase(app),
+                Ok(false) => {}
+                Err(e) => log(Event::Warn, app, format!("{e}; asking again later whether its data was deleted")),
+            }
         }
     }
 
@@ -159,15 +183,11 @@ impl BucketCatalog {
             let index = self.index.read().unwrap();
             index.keys().filter(|a| !next.contains_key(*a)).cloned().collect()
         };
-        let live: Vec<String> = next.keys().cloned().collect();
         self.update(next, report);
-        if let Some(r) = self.removals.get() {
-            if first {
-                r.keep_only(&live);
-            } else if !removed.is_empty() {
-                r.removed(&removed);
-            }
+        if let (Some(r), false) = (self.removals.get(), removed.is_empty()) {
+            r.offline(&removed);
         }
+        self.check_stored(first);
         Ok(())
     }
 
@@ -195,8 +215,13 @@ impl BucketCatalog {
     /// them. Logs what changed.
     pub fn refresh_apps(&self, apps: &[String]) -> Result<(), String> {
         let mut read = Vec::with_capacity(apps.len());
+        let mut erased = Vec::new();
         for app in apps {
-            read.push((app.clone(), self.bucket.current(app)?));
+            let m = self.bucket.current(app)?;
+            if m.is_none() && self.removals.get().is_some() && self.bucket.erased(app)? {
+                erased.push(app);
+            }
+            read.push((app.clone(), m));
         }
         let mut gone = Vec::new();
         let mut index = self.index.write().unwrap();
@@ -224,7 +249,10 @@ impl BucketCatalog {
         }
         drop(index);
         if let (Some(r), false) = (self.removals.get(), gone.is_empty()) {
-            r.removed(&gone);
+            r.offline(&gone);
+        }
+        if let Some(r) = self.removals.get() {
+            erased.into_iter().for_each(|app| r.erase(app));
         }
         Ok(())
     }
@@ -913,18 +941,19 @@ mod tests {
     struct Heard(std::sync::Mutex<Vec<String>>);
 
     impl Removals for Heard {
-        fn removed(&self, apps: &[String]) {
-            self.0.lock().unwrap().push(format!("removed {}", apps.join(",")));
+        fn offline(&self, apps: &[String]) {
+            self.0.lock().unwrap().push(format!("offline {}", apps.join(",")));
         }
-        fn keep_only(&self, live: &[String]) {
-            let mut live = live.to_vec();
-            live.sort();
-            self.0.lock().unwrap().push(format!("keep {}", live.join(",")));
+        fn erase(&self, app: &str) {
+            self.0.lock().unwrap().push(format!("erase {app}"));
+        }
+        fn stored(&self) -> Vec<String> {
+            vec!["shop".into(), "chat".into(), "gone".into()]
         }
     }
 
     #[test]
-    fn tells_which_apps_were_removed() {
+    fn tells_which_apps_went_offline_and_whose_data_goes() {
         let (b, root) = setup("removals");
         let v1 = snapshot(&root, "v1.aot", b"one");
         b.deploy("shop", &v1, "").unwrap();
@@ -933,14 +962,25 @@ mod tests {
         let c = BucketCatalog::open(b.store.clone(), root.join("cache"), Limits::default(), node, None).unwrap();
         let heard = Arc::new(Heard::default());
         c.set_removals(heard.clone());
-        // Already read: it hears what exists, so data of apps removed while
-        // the node was down can go.
+        // `gone` isn't in the bucket: no reason to delete what it stored.
+        assert!(heard.0.lock().unwrap().is_empty());
+        assert!(!b.erase("chat").unwrap(), "live");
         b.remove("chat").unwrap();
         c.refresh_apps(&["chat".to_string()]).unwrap();
         b.deploy("blog", &v1, "").unwrap();
         b.remove("shop").unwrap();
         c.refresh(false).unwrap();
-        assert_eq!(*heard.0.lock().unwrap(), ["keep chat,shop", "removed chat", "removed shop"]);
+        assert_eq!(*heard.0.lock().unwrap(), ["offline chat", "offline shop"]);
+        // Its team deletes the data: only that does, here or after a restart.
+        assert!(b.erase("chat").unwrap());
+        c.refresh_apps(&["chat".to_string()]).unwrap();
+        c.refresh(false).unwrap();
+        assert_eq!(heard.0.lock().unwrap()[2..], ["erase chat", "erase chat"]);
+        // Back again: what it stores now is new.
+        b.deploy("chat", &v1, "").unwrap();
+        b.remove("chat").unwrap();
+        c.refresh(false).unwrap();
+        assert_eq!(heard.0.lock().unwrap().len(), 4);
         let _ = std::fs::remove_dir_all(&root);
     }
 
