@@ -8,7 +8,8 @@
 import * as zod from 'zod';
 
 export const UpdateUser = zod.object({
-  "admin": zod.boolean().nullish().describe('Make them an admin, or not. The last admin stays one.')
+  "admin": zod.boolean().nullish().describe('Make them an admin, or not. The last admin stays one.'),
+  "email": zod.string().nullish().describe('Their new email address, which they sign in with. It isn\'t checked:\nmake sure it\'s theirs.')
 }).describe('`PATCH /v1/users/{email}`: what to change.')
 
 export type UpdateUser = zod.input<typeof UpdateUser>;

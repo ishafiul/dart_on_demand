@@ -200,6 +200,36 @@ pub fn invite_email(to: &str, setup_url: &str, public_url: &str, new_account: bo
     Email { to: to.to_string(), subject: subject.into(), text }
 }
 
+/// The email for a forgotten password.
+pub fn reset_email(to: &str, link: &str, public_url: &str) -> Email {
+    let text = format!(
+        "Someone asked for a new password for {to} on {public_url}.\n\n\
+         Set it here (the link works once, for an hour):\n{link}\n\n\
+         It signs you out everywhere and revokes your API tokens.\n\n\
+         If it wasn't you, ignore this: your password stays as it is.\n"
+    );
+    Email { to: to.to_string(), subject: "Reset your Dart on Demand password".into(), text }
+}
+
+/// Sent to a new address, to check that it's theirs.
+pub fn confirm_email(to: &str, old: &str, link: &str, public_url: &str) -> Email {
+    let text = format!(
+        "{old} wants to sign in to {public_url} with this address from now on.\n\n\
+         To confirm it's yours, open this link (it works once, for a day):\n{link}\n\n\
+         If you didn't expect this, ignore it: nothing changes.\n"
+    );
+    Email { to: to.to_string(), subject: "Confirm your new email address".into(), text }
+}
+
+/// Sent to the old address once it's changed.
+pub fn email_changed(to: &str, new: &str, public_url: &str) -> Email {
+    let text = format!(
+        "Your account on {public_url} now signs in with {new} instead of {to}.\n\n\
+         If this wasn't you, ask the server's admin to change it back.\n"
+    );
+    Email { to: to.to_string(), subject: "Your email address was changed".into(), text }
+}
+
 /// The email admins get when someone asks for an invite.
 pub fn request_email(to: &str, from: &str, name: Option<&str>, note: Option<&str>, public_url: &str) -> Email {
     let who = match name {

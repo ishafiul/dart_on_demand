@@ -6,7 +6,10 @@ use axum::Json;
 use utoipa_axum::router::OpenApiRouter;
 use utoipa_axum::routes;
 
-use super::model::{Account, ChangePassword, CreateUser, CreatedUser, Invite, InviteRequest, Me, UpdateUser};
+use super::model::{
+    Account, ChangeEmail, ChangePassword, ConfirmEmail, CreateUser, CreatedUser, EmailChanged, Invite, InviteRequest, Me, ResetRequest,
+    UpdateUser,
+};
 use crate::auth::{AuthUser, SignedIn};
 use crate::error::{ApiResult, ErrorBody};
 use crate::login::session::MaybeSession;
@@ -17,6 +20,9 @@ pub fn router() -> OpenApiRouter<AppState> {
     OpenApiRouter::new()
         .routes(routes!(me))
         .routes(routes!(change_password))
+        .routes(routes!(change_email))
+        .routes(routes!(confirm_email))
+        .routes(routes!(request_reset))
         .routes(routes!(list_users, create_user))
         .routes(routes!(update_user, delete_user))
         .routes(routes!(invite_user))
@@ -85,6 +91,36 @@ async fn change_password(
     Ok(StatusCode::NO_CONTENT)
 }
 
+/// Change the email address you sign in with. A link goes to the new one;
+/// nothing changes until it's opened.
+#[utoipa::path(post, path = "/me/email", tag = "users", security(("token" = [])), request_body = ChangeEmail,
+    responses((status = 202, description = "Sent"), (status = 400, description = "Not an email address, or the password is wrong", body = ErrorBody),
+        (status = 409, description = "That address has an account", body = ErrorBody), (status = 429, description = "Too many attempts; see Retry-After", body = ErrorBody),
+        (status = 503, description = "This server doesn't send email, or it couldn't be sent", body = ErrorBody)))]
+async fn change_email(me: AuthUser, State(s): State<AppState>, ClientIp(ip): ClientIp, Json(req): Json<ChangeEmail>) -> ApiResult<StatusCode> {
+    s.users.change_email(&me, &req.email, &req.password, ip).await?;
+    Ok(StatusCode::ACCEPTED)
+}
+
+/// Confirm a new email address with the code from its link (no sign-in
+/// needed). The old address is told.
+#[utoipa::path(post, path = "/email-changes", tag = "users", request_body = ConfirmEmail,
+    responses((status = 200, description = "Changed", body = EmailChanged), (status = 404, description = "Invalid, used or expired", body = ErrorBody),
+        (status = 409, description = "The address got an account meanwhile", body = ErrorBody)))]
+async fn confirm_email(State(s): State<AppState>, Json(req): Json<ConfirmEmail>) -> ApiResult<Json<EmailChanged>> {
+    Ok(Json(EmailChanged { email: s.users.confirm_email(&req.code).await? }))
+}
+
+/// Email a link to set a new password, good for an hour (no sign-in
+/// needed). The answer doesn't say whether the address has an account.
+#[utoipa::path(post, path = "/password-resets", tag = "users", request_body = ResetRequest,
+    responses((status = 202, description = "Sent, if the address has an account"), (status = 400, description = "Not an email address", body = ErrorBody),
+        (status = 429, description = "Too many requests lately; see Retry-After", body = ErrorBody), (status = 503, description = "This server doesn't send email", body = ErrorBody)))]
+async fn request_reset(State(s): State<AppState>, ClientIp(ip): ClientIp, Json(req): Json<ResetRequest>) -> ApiResult<StatusCode> {
+    s.users.request_reset(&req.email, ip).await?;
+    Ok(StatusCode::ACCEPTED)
+}
+
 /// Every user, with their teams (admins only).
 #[utoipa::path(get, path = "/users", tag = "users", security(("token" = [])),
     responses((status = 200, description = "OK", body = Vec<Account>), (status = 403, description = "Not allowed", body = ErrorBody)))]
@@ -92,11 +128,12 @@ async fn list_users(me: AuthUser, State(s): State<AppState>) -> ApiResult<Json<V
     Ok(Json(s.users.list(&me).await?))
 }
 
-/// Make someone an admin, or not (admins only). The last admin stays one.
+/// Make someone an admin, or not, or change their email address (admins
+/// only). The last admin stays one.
 #[utoipa::path(patch, path = "/users/{email}", tag = "users", security(("token" = [])), params(("email" = String, Path)),
     request_body = UpdateUser,
     responses((status = 200, description = "OK", body = Account), (status = 403, description = "Not allowed", body = ErrorBody),
-        (status = 404, description = "Not found", body = ErrorBody), (status = 409, description = "They're the only admin", body = ErrorBody)))]
+        (status = 404, description = "Not found", body = ErrorBody), (status = 409, description = "They're the only admin, or the address has an account", body = ErrorBody)))]
 async fn update_user(
     me: AuthUser,
     State(s): State<AppState>,

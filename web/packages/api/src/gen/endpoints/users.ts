@@ -31,14 +31,18 @@ import type {
 import {
   Account,
   CreatedUser,
+  EmailChanged,
   Invite,
   Me
 } from '../model';
 import type {
+  ChangeEmail,
   ChangePassword,
+  ConfirmEmail,
   CreateUser,
   ErrorBody,
   InviteRequest,
+  ResetRequest,
   UpdateUser
 } from '../model';
 
@@ -88,7 +92,83 @@ const withQueryKey = <T extends object, K>(query: T, queryKey: K): T & { queryKe
   return result;
 };
 
-export const getRequestInviteUrl = () => {
+export const getConfirmEmailUrl = () => {
+
+
+
+
+  return `/v1/email-changes`
+}
+
+/**
+ * @summary Confirm a new email address with the code from its link (no sign-in
+needed). The old address is told.
+ */
+export const confirmEmail = async (confirmEmailBody: ConfirmEmail, options?: Parameters<typeof apiFetch>[1]): Promise<EmailChanged> => {
+
+  return apiFetch<EmailChanged>(getConfirmEmailUrl(),
+  {
+    ...options,
+    method: 'POST',
+    headers: getHeaders({ 'Content-Type': 'application/json' }, options?.headers),
+    body: JSON.stringify(confirmEmailBody),
+    schema: EmailChanged
+  }
+);}
+
+
+
+
+
+export const getConfirmEmailMutationKey = () => ['confirmEmail'] as const;
+
+export const getConfirmEmailMutationOptions = <TError = ErrorType<ErrorBody>,
+    TContext = unknown>(options?: { mutation?:UseMutationOptions<Awaited<ReturnType<typeof confirmEmail>>, TError,ConfirmEmailMutationVariables, TContext>, request?: SecondParameter<typeof apiFetch>}
+): UseMutationOptions<Awaited<ReturnType<typeof confirmEmail>>, TError,ConfirmEmailMutationVariables, TContext> => {
+
+const mutationKey = getConfirmEmailMutationKey();
+const {mutation: mutationOptions, request: requestOptions} = options ?
+      options.mutation && 'mutationKey' in options.mutation && options.mutation.mutationKey ?
+      options
+      : {...options, mutation: {...options.mutation, mutationKey}}
+      : {mutation: { mutationKey, }, request: undefined};
+
+
+
+
+      const mutationFn: MutationFunction<Awaited<ReturnType<typeof confirmEmail>>, ConfirmEmailMutationVariables> = (props) => {
+          const {data} = props ?? {};
+
+          return  confirmEmail(data,requestOptions)
+        }
+
+
+
+
+
+
+  return  { mutationFn, ...mutationOptions }}
+
+    export type ConfirmEmailMutationResult = NonNullable<Awaited<ReturnType<typeof confirmEmail>>>
+    export type ConfirmEmailMutationBody = ConfirmEmail
+    export type ConfirmEmailMutationError = ErrorType<ErrorBody>
+    export type ConfirmEmailMutationVariables = {data: ConfirmEmail}
+
+    /**
+ * @summary Confirm a new email address with the code from its link (no sign-in
+needed). The old address is told.
+ */
+export const useConfirmEmail = <TError = ErrorType<ErrorBody>,
+    TContext = unknown>(options?: { mutation?:UseMutationOptions<Awaited<ReturnType<typeof confirmEmail>>, TError,ConfirmEmailMutationVariables, TContext>, request?: SecondParameter<typeof apiFetch>}
+ , queryClient?: QueryClient): UseMutationResult<
+        Awaited<ReturnType<typeof confirmEmail>>,
+        TError,
+        ConfirmEmailMutationVariables,
+        TContext
+      > => {
+      return useMutation(getConfirmEmailMutationOptions(options), queryClient);
+    }
+    export const getRequestInviteUrl = () => {
 
 
 
@@ -321,7 +401,82 @@ export function useMeSuspense<TData = Awaited<ReturnType<typeof me>>, TError = E
 
 
 
-export const getChangePasswordUrl = () => {
+export const getChangeEmailUrl = () => {
+
+
+
+
+  return `/v1/me/email`
+}
+
+/**
+ * @summary Change the email address you sign in with. A link goes to the new one;
+nothing changes until it's opened.
+ */
+export const changeEmail = async (changeEmailBody: ChangeEmail, options?: Parameters<typeof apiFetch>[1]): Promise<void> => {
+
+  return apiFetch<void>(getChangeEmailUrl(),
+  {
+    ...options,
+    method: 'POST',
+    headers: getHeaders({ 'Content-Type': 'application/json' }, options?.headers),
+    body: JSON.stringify(changeEmailBody)
+  }
+);}
+
+
+
+
+
+export const getChangeEmailMutationKey = () => ['changeEmail'] as const;
+
+export const getChangeEmailMutationOptions = <TError = ErrorType<ErrorBody>,
+    TContext = unknown>(options?: { mutation?:UseMutationOptions<Awaited<ReturnType<typeof changeEmail>>, TError,ChangeEmailMutationVariables, TContext>, request?: SecondParameter<typeof apiFetch>}
+): UseMutationOptions<Awaited<ReturnType<typeof changeEmail>>, TError,ChangeEmailMutationVariables, TContext> => {
+
+const mutationKey = getChangeEmailMutationKey();
+const {mutation: mutationOptions, request: requestOptions} = options ?
+      options.mutation && 'mutationKey' in options.mutation && options.mutation.mutationKey ?
+      options
+      : {...options, mutation: {...options.mutation, mutationKey}}
+      : {mutation: { mutationKey, }, request: undefined};
+
+
+
+
+      const mutationFn: MutationFunction<Awaited<ReturnType<typeof changeEmail>>, ChangeEmailMutationVariables> = (props) => {
+          const {data} = props ?? {};
+
+          return  changeEmail(data,requestOptions)
+        }
+
+
+
+
+
+
+  return  { mutationFn, ...mutationOptions }}
+
+    export type ChangeEmailMutationResult = NonNullable<Awaited<ReturnType<typeof changeEmail>>>
+    export type ChangeEmailMutationBody = ChangeEmail
+    export type ChangeEmailMutationError = ErrorType<ErrorBody>
+    export type ChangeEmailMutationVariables = {data: ChangeEmail}
+
+    /**
+ * @summary Change the email address you sign in with. A link goes to the new one;
+nothing changes until it's opened.
+ */
+export const useChangeEmail = <TError = ErrorType<ErrorBody>,
+    TContext = unknown>(options?: { mutation?:UseMutationOptions<Awaited<ReturnType<typeof changeEmail>>, TError,ChangeEmailMutationVariables, TContext>, request?: SecondParameter<typeof apiFetch>}
+ , queryClient?: QueryClient): UseMutationResult<
+        Awaited<ReturnType<typeof changeEmail>>,
+        TError,
+        ChangeEmailMutationVariables,
+        TContext
+      > => {
+      return useMutation(getChangeEmailMutationOptions(options), queryClient);
+    }
+    export const getChangePasswordUrl = () => {
 
 
 
@@ -395,6 +550,81 @@ export const useChangePassword = <TError = ErrorType<ErrorBody>,
         TContext
       > => {
       return useMutation(getChangePasswordMutationOptions(options), queryClient);
+    }
+    export const getRequestResetUrl = () => {
+
+
+
+
+  return `/v1/password-resets`
+}
+
+/**
+ * @summary Email a link to set a new password, good for an hour (no sign-in
+needed). The answer doesn't say whether the address has an account.
+ */
+export const requestReset = async (resetRequest: ResetRequest, options?: Parameters<typeof apiFetch>[1]): Promise<void> => {
+
+  return apiFetch<void>(getRequestResetUrl(),
+  {
+    ...options,
+    method: 'POST',
+    headers: getHeaders({ 'Content-Type': 'application/json' }, options?.headers),
+    body: JSON.stringify(resetRequest)
+  }
+);}
+
+
+
+
+
+export const getRequestResetMutationKey = () => ['requestReset'] as const;
+
+export const getRequestResetMutationOptions = <TError = ErrorType<ErrorBody>,
+    TContext = unknown>(options?: { mutation?:UseMutationOptions<Awaited<ReturnType<typeof requestReset>>, TError,RequestResetMutationVariables, TContext>, request?: SecondParameter<typeof apiFetch>}
+): UseMutationOptions<Awaited<ReturnType<typeof requestReset>>, TError,RequestResetMutationVariables, TContext> => {
+
+const mutationKey = getRequestResetMutationKey();
+const {mutation: mutationOptions, request: requestOptions} = options ?
+      options.mutation && 'mutationKey' in options.mutation && options.mutation.mutationKey ?
+      options
+      : {...options, mutation: {...options.mutation, mutationKey}}
+      : {mutation: { mutationKey, }, request: undefined};
+
+
+
+
+      const mutationFn: MutationFunction<Awaited<ReturnType<typeof requestReset>>, RequestResetMutationVariables> = (props) => {
+          const {data} = props ?? {};
+
+          return  requestReset(data,requestOptions)
+        }
+
+
+
+
+
+
+  return  { mutationFn, ...mutationOptions }}
+
+    export type RequestResetMutationResult = NonNullable<Awaited<ReturnType<typeof requestReset>>>
+    export type RequestResetMutationBody = ResetRequest
+    export type RequestResetMutationError = ErrorType<ErrorBody>
+    export type RequestResetMutationVariables = {data: ResetRequest}
+
+    /**
+ * @summary Email a link to set a new password, good for an hour (no sign-in
+needed). The answer doesn't say whether the address has an account.
+ */
+export const useRequestReset = <TError = ErrorType<ErrorBody>,
+    TContext = unknown>(options?: { mutation?:UseMutationOptions<Awaited<ReturnType<typeof requestReset>>, TError,RequestResetMutationVariables, TContext>, request?: SecondParameter<typeof apiFetch>}
+ , queryClient?: QueryClient): UseMutationResult<
+        Awaited<ReturnType<typeof requestReset>>,
+        TError,
+        RequestResetMutationVariables,
+        TContext
+      > => {
+      return useMutation(getRequestResetMutationOptions(options), queryClient);
     }
     export const getListUsersUrl = () => {
 
@@ -716,7 +946,8 @@ export const useDeleteUser = <TError = ErrorType<ErrorBody>,
 }
 
 /**
- * @summary Make someone an admin, or not (admins only). The last admin stays one.
+ * @summary Make someone an admin, or not, or change their email address (admins
+only). The last admin stays one.
  */
 export const updateUser = async (email: string,
     updateUserBody: UpdateUser, options?: Parameters<typeof apiFetch>[1]): Promise<Account> => {
@@ -769,7 +1000,10 @@ const {mutation: mutationOptions, request: requestOptions} = options ?
     export type UpdateUserMutationError = ErrorType<ErrorBody>
     export type UpdateUserMutationVariables = {email: string;data: UpdateUser}
 
-    /** @summary Make someone an admin, or not (admins only). The last admin stays one. */
+    /**
+ * @summary Make someone an admin, or not, or change their email address (admins
+only). The last admin stays one.
+ */
 export const useUpdateUser = <TError = ErrorType<ErrorBody>,
     TContext = unknown>(options?: { mutation?:UseMutationOptions<Awaited<ReturnType<typeof updateUser>>, TError,UpdateUserMutationVariables, TContext>, request?: SecondParameter<typeof apiFetch>}
  , queryClient?: QueryClient): UseMutationResult<

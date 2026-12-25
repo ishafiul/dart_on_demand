@@ -21,6 +21,8 @@ const SESSION_FOR: Duration = Duration::hours(12);
 /// How exactly a session keeps when it was last used.
 const SEEN_EVERY: Duration = Duration::minutes(5);
 const INVITE_FOR: Duration = Duration::days(7);
+/// Someone asked for it just now, and is waiting for it.
+const RESET_FOR: Duration = Duration::hours(1);
 const CODE_FOR: Duration = Duration::minutes(5);
 
 /// The only client: the CLI.
@@ -50,7 +52,7 @@ pub enum Tokens {
     Only(i64),
 }
 
-fn random_hex(n: usize) -> String {
+pub(crate) fn random_hex(n: usize) -> String {
     let mut b = vec![0u8; n];
     getrandom::fill(&mut b).expect("the OS random number generator failed");
     b.iter().map(|x| format!("{x:02x}")).collect()
@@ -295,14 +297,24 @@ impl LoginService {
     /// A link to set a password, good for a week. `by`: the admin who gets
     /// to see it.
     pub async fn invite(&self, user_id: i64, by: Option<i64>) -> ApiResult<String> {
+        self.password_link(user_id, by, INVITE_FOR).await
+    }
+
+    /// A link to set a new password, good for an hour, for the account's own
+    /// inbox.
+    pub async fn reset_link(&self, user_id: i64) -> ApiResult<String> {
+        self.password_link(user_id, None, RESET_FOR).await
+    }
+
+    async fn password_link(&self, user_id: i64, by: Option<i64>, good_for: Duration) -> ApiResult<String> {
         let raw = random_hex(24);
-        repo::insert_invite(&self.db, user_id, &token::hash(&raw), Utc::now() + INVITE_FOR, by).await?;
+        repo::insert_invite(&self.db, user_id, &token::hash(&raw), Utc::now() + good_for, by).await?;
         Ok(format!("{}/setup?code={raw}", self.site.public_url()))
     }
 
     /// The account an unused, unexpired invite is for.
     pub async fn invite_user(&self, raw: &str) -> ApiResult<user::Model> {
-        let bad = || ApiError::NotFound("this link is invalid, used or expired: ask your admin for a new one".into());
+        let bad = || ApiError::NotFound("this link is invalid, used or expired: ask for a new one".into());
         let i = repo::invite(&self.db, &token::hash(raw)).await?.ok_or_else(bad)?;
         if i.used_at.is_some() || i.expires_at <= Utc::now() {
             return Err(bad());
@@ -345,7 +357,7 @@ impl LoginService {
         let tx = self.db.begin().await?;
         let i = repo::invite(&tx, &token::hash(raw)).await?.ok_or(ApiError::Unauthorized)?;
         if !repo::use_invite(&tx, i.id).await? {
-            return Err(ApiError::NotFound("this link was used already: ask your admin for a new one".into()));
+            return Err(ApiError::NotFound("this link was used already: ask for a new one".into()));
         }
         repo::end_access(&tx, u.id, None).await?;
         tokens::repo::delete_others(&tx, u.id, 0).await?;

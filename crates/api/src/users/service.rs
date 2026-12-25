@@ -8,6 +8,7 @@ use sea_orm::{DatabaseConnection, TransactionTrait};
 use super::model::{Account, ChangePassword, CreateUser, CreatedUser, InviteRequest, Me, UpdateUser};
 use super::repo;
 use crate::audit::{self, Event};
+use crate::auth::token::hash;
 use crate::auth::{password, AuthUser};
 use crate::entity::user;
 use crate::error::{ApiError, ApiResult};
@@ -17,23 +18,29 @@ use crate::mail::{self, Mailer};
 use crate::teams::{self, Role};
 use crate::{login, nodes, two_step};
 
-/// Invite requests per client address, and from everyone, per hour: enough
-/// for people, too few to flood the admins' inbox.
+/// Emails people can cause, per hour: enough for them, too few to flood an
+/// inbox. Invite requests per client address, and from everyone.
 const REQUESTS_PER_CLIENT: u32 = 3;
 const REQUESTS_PER_HOUR: u32 = 30;
+/// Password links per account's address, per client address, and in all.
+const RESETS_PER_EMAIL: u32 = 3;
+const RESETS_PER_CLIENT: u32 = 10;
+const RESETS_PER_HOUR: u32 = 100;
+/// Address changes per account.
+const EMAIL_CHANGES: u32 = 5;
 const HOUR: Duration = Duration::from_secs(3600);
+/// How long the link sent to a new address works.
+const CONFIRM_FOR: chrono::Duration = chrono::Duration::days(1);
 
-/// Invite requests per client address (None: everyone), each with when its
-/// hour started.
-type RequestCounts = HashMap<Option<IpAddr>, (u32, Instant)>;
+/// Emails asked for, per what's limited, each with when its hour started.
+type RequestCounts = HashMap<String, (u32, Instant)>;
 
 #[derive(Clone)]
 pub struct UserService {
     db: DatabaseConnection,
     login: LoginService,
     mailer: Mailer,
-    /// Invite requests lately: per client address (None: all of them),
-    /// with when the count started.
+    /// Emails asked for lately.
     requests: Arc<Mutex<RequestCounts>>,
     /// `API_SITE_ORIGINS`: other sites whose pages may send invite requests
     /// (`https://example.com`), such as a landing page on another domain.
@@ -134,7 +141,9 @@ impl UserService {
                 "this server doesn't send email, so it can't pass on requests: ask its admin directly".into(),
             ));
         }
-        self.count_request(client)?;
+        let mut keys = vec![("invites".to_string(), REQUESTS_PER_HOUR)];
+        keys.extend(client.map(|ip| (format!("invites from {}", client_key(ip)), REQUESTS_PER_CLIENT)));
+        self.count_requests(keys, "invite requests")?;
         let mut to: Vec<String> = self.mailer.notify().to_vec();
         if to.is_empty() {
             to = repo::all(&self.db).await?.into_iter().filter(|u| u.admin).map(|u| u.email).collect();
@@ -154,26 +163,111 @@ impl UserService {
         Ok(())
     }
 
-    /// Counts an invite request; refused over the hourly limits.
-    fn count_request(&self, client: Option<IpAddr>) -> ApiResult<()> {
-        let client = client.map(client_key);
+    /// Counts an email someone asked for against each of `keys` and its
+    /// hourly limit; refused over any of them.
+    fn count_requests(&self, keys: Vec<(String, u32)>, what: &str) -> ApiResult<()> {
         let mut m = self.requests.lock().unwrap();
         m.retain(|_, (_, since)| since.elapsed() < HOUR);
-        let mut keys = vec![(None, REQUESTS_PER_HOUR)];
-        if client.is_some() {
-            keys.push((client, REQUESTS_PER_CLIENT));
-        }
         for (key, limit) in &keys {
             if let Some((n, since)) = m.get(key) {
                 if n >= limit {
                     let wait = HOUR.saturating_sub(since.elapsed()).as_secs().max(1);
-                    return Err(ApiError::TooMany("too many invite requests: try again later".into(), wait));
+                    return Err(ApiError::TooMany(format!("too many {what}: try again later"), wait));
                 }
             }
         }
         for (key, _) in keys {
             m.entry(key).or_insert((0, Instant::now())).0 += 1;
         }
+        Ok(())
+    }
+
+    /// Emails a link to set a new password to `email`, if it has an account.
+    /// The answer is the same without one, and doesn't wait for the email, so
+    /// it can't be used to find accounts.
+    pub async fn request_reset(&self, email: &str, client: Option<IpAddr>) -> ApiResult<()> {
+        let email = normalize_email(email)?;
+        if !self.mailer.enabled() {
+            return Err(ApiError::Unavailable("this server doesn't send email: ask its admin for a password link".into()));
+        }
+        let mut keys = vec![("resets".to_string(), RESETS_PER_HOUR), (format!("resets for {email}"), RESETS_PER_EMAIL)];
+        keys.extend(client.map(|ip| (format!("resets from {}", client_key(ip)), RESETS_PER_CLIENT)));
+        self.count_requests(keys, "password links")?;
+        let me = self.clone();
+        tokio::spawn(async move {
+            if let Err(e) = me.send_reset(&email).await {
+                tracing::error!("password link: {e}");
+            }
+        });
+        Ok(())
+    }
+
+    async fn send_reset(&self, email: &str) -> ApiResult<()> {
+        let Some(u) = repo::by_email(&self.db, email).await? else { return Ok(()) };
+        let link = self.login.reset_link(u.id).await?;
+        let e = Event { user_id: None, team_id: None, app: None, action: "user.reset", detail: u.email.clone() };
+        audit::record(&self.db, e).await?;
+        self.mailer.try_send(mail::reset_email(&u.email, &link, &self.login.site.public_url())).await;
+        Ok(())
+    }
+
+    /// Starts changing your address: a link goes to the new one, and nothing
+    /// changes until it's opened. Takes your password.
+    pub async fn change_email(&self, me: &AuthUser, email: &str, pw: &str, client: Option<IpAddr>) -> ApiResult<()> {
+        if !me.is_full() {
+            return Err(ApiError::Forbidden("this needs the console, or a token with every scope that doesn't expire".into()));
+        }
+        let email = normalize_email(email)?;
+        if !self.mailer.enabled() {
+            return Err(ApiError::Unavailable("this server doesn't send email: ask an admin to change your address".into()));
+        }
+        let u = match self.login.password_login(&me.user.email, pw, client).await {
+            Err(ApiError::Unauthorized) => return Err(ApiError::BadRequest("your password isn't right".into())),
+            r => r?,
+        };
+        self.free_email(&email).await?;
+        self.count_requests(vec![(format!("address changes of {}", u.id), EMAIL_CHANGES)], "address changes")?;
+        let code = login::random_hex(24);
+        repo::ask_email(&self.db, u.id, &email, &hash(&code), chrono::Utc::now() + CONFIRM_FOR).await?;
+        let url = self.login.site.public_url();
+        let link = format!("{url}/confirm-email?code={code}");
+        if self.mailer.try_send(mail::confirm_email(&email, &u.email, &link, &url)).await {
+            Ok(())
+        } else {
+            Err(ApiError::Unavailable(format!("the email to {email} couldn't be sent: check the address, or try again later")))
+        }
+    }
+
+    async fn free_email(&self, email: &str) -> ApiResult<()> {
+        match repo::by_email(&self.db, email).await? {
+            Some(_) => Err(ApiError::Conflict(format!("{email} already has an account"))),
+            None => Ok(()),
+        }
+    }
+
+    /// The link sent to a new address was opened: it's the account's now.
+    pub async fn confirm_email(&self, code: &str) -> ApiResult<String> {
+        let gone = || ApiError::NotFound("this link is invalid, used or expired: change your address again on your Account page".into());
+        let c = repo::asked_email(&self.db, &hash(code)).await?.ok_or_else(gone)?;
+        if c.expires_at <= chrono::Utc::now() {
+            return Err(gone());
+        }
+        let u = repo::by_id(&self.db, c.user_id).await?.ok_or_else(gone)?;
+        self.set_email(&u, &c.email, Some(u.id)).await?;
+        Ok(c.email)
+    }
+
+    /// Changes the address, and tells the old one. Unused password links
+    /// stop working: they went to the old one.
+    async fn set_email(&self, u: &user::Model, email: &str, by: Option<i64>) -> ApiResult<()> {
+        self.free_email(email).await?;
+        let tx = self.db.begin().await?;
+        repo::set_email(&tx, u.id, email).await?;
+        login::repo::delete_invites_for(&tx, u.id).await?;
+        let detail = format!("{} is now {email}", u.email);
+        audit::record(&tx, Event { user_id: by, team_id: None, app: None, action: "user.email", detail }).await?;
+        tx.commit().await?;
+        self.mailer.try_send(mail::email_changed(&u.email, email, &self.login.site.public_url())).await;
         Ok(())
     }
 
@@ -224,9 +318,20 @@ impl UserService {
     /// Makes someone an admin, or not (admins). There's always one admin
     /// left. Who stops being one loses the password links they made; the
     /// tokens of nodes they added stay in use, and the Fleet page says so.
+    /// A new address is theirs at once: the admin vouches for it.
     pub async fn update(&self, me: &AuthUser, email: &str, req: UpdateUser) -> ApiResult<Account> {
         me.require_admin()?;
         let u = self.find(email).await?;
+        let new = req.email.as_deref().map(normalize_email).transpose()?.filter(|e| *e != u.email);
+        if let Some(new) = &new {
+            // Who has the address can reset the password.
+            if u.admin && !me.is_full() {
+                return Err(ApiError::Forbidden(
+                    "changing an admin's address needs the console, or a token with every scope that doesn't expire".into(),
+                ));
+            }
+            self.free_email(new).await?;
+        }
         let tx = self.db.begin().await?;
         if let Some(admin) = req.admin.filter(|a| *a != u.admin) {
             if !admin && repo::admins(&tx).await? <= 1 {
@@ -242,6 +347,9 @@ impl UserService {
             audit::record(&tx, Event { user_id: Some(me.id()), team_id: None, app: None, action: "user.admin", detail }).await?;
         }
         tx.commit().await?;
+        if let Some(new) = &new {
+            self.set_email(&u, new, Some(me.id())).await?;
+        }
         self.list(me).await?.into_iter().find(|a| a.user.id == u.id).ok_or_else(|| ApiError::NotFound(format!("no account for {email}")))
     }
 
