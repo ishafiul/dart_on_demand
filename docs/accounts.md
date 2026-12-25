@@ -65,7 +65,7 @@ Everything about accounts and teams is in the console. There are no CLI commands
 
 Every change is recorded: who made it, when, and to what.
 
-- **The server's log** (admins, **Audit log** in the console): sign-ins to the console and with `dod login`, accounts, teams, tokens, secrets (their names, never values), domains, nodes, updates, backups, and everything done to apps.
+- **The server's log** (admins, **Audit log** in the console): sign-ins to the console and with `dod login`, accounts, teams, tokens, secrets (their names, never values), changes to stored data (which store, not which keys), domains, nodes, updates, backups, and everything done to apps.
 - **A team's log** (its owners, **Audit log** on the Teams page): who changed the team, its members, its apps and their secrets and domains, and the tokens for only that team or its apps. Sign-ins aren't in it, nor are tokens for everything someone can reach: those are in the server's log.
 - **An app's history** is on its page and in `dod history`.
 
@@ -158,11 +158,12 @@ Put the settings in `/etc/dod/dod.env` and restart the deploy service. The sign-
 |---|---|
 | `apps:read` | apps, versions, history, env names, usage |
 | `data:read` | what apps store (KV keys and values, queue messages), their request logs and what they print. `dod login` doesn't ask for it; the console has it |
+| `data:write` | change what apps store: `dod kv set`, `delete` and `import`. `dod login --data` asks for both; the console has it |
 | `apps:deploy` | upload, deploy, roll back, remove |
 | `env:write` | `dod env set` / `unset` |
 | `teams:write` | create teams, manage members |
 | `tokens:write` | create and revoke tokens |
-| `admin` | accounts, nodes, and other people's teams and apps (only offered to admins). Adding a node, or giving one a new token, also takes every other scope except `data:read`, and no expiry: a node's token never expires and opens every app |
+| `admin` | accounts, nodes, and other people's teams and apps (only offered to admins). Adding a node, or giving one a new token, also takes every other scope except `data:read` and `data:write`, and no expiry: a node's token never expires and opens every app |
 
 **Inviting people** (invite-only): an admin's token with the `admin` scope creates the account, and the response has the link to send them. Making someone an admin, or a password link for an admin, takes the console or a token with every scope and no expiry:
 

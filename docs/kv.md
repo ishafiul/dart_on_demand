@@ -21,7 +21,7 @@ await cache.delete('user:1');
 ```
 
 - **Limits:** keys are 1 to 512 bytes, values up to 1 MB, and expiry (`ttl`) is 1 second to 100 years. Up to 1,000 keys per list page.
-- **In the console:** the KV page lists the stores of all your apps (keys, size, writes, which node serves each); open one to browse its keys and read values. The Durable objects page lists the namespaces, with their open WebSockets (reported by the nodes) and waiting alarms (from the wake entries). An app's Resources tab shows its writes this month against the limit, what it uses, and how many sockets it serves itself, which keep it awake. The deploy service reads them from the bucket, read-only, so it works while the app is asleep.
+- **In the console:** the KV page lists the stores of all your apps (keys, size, writes, which node serves each); open one to browse its keys, read values and [change them](#changing-data-from-outside). The Durable objects page lists the namespaces, with their open WebSockets (reported by the nodes) and waiting alarms (from the wake entries). An app's Resources tab shows its writes this month against the limit, what it uses, and how many sockets it serves itself, which keep it awake. The deploy service reads them from the bucket, so it works while the app is asleep.
 - **Writes per month:** each app may make 30,000 writes (puts and deletes, over all its stores) per calendar month, UTC. After that, writes get 429 until the 1st, and reads keep working. Writes are what cost bucket requests; reads come from the node's disk and are free. `RUNTIME_KV_WRITE_LIMIT` changes it (`none`: no limit). The count is kept with each store, so it survives restarts and moves between nodes. An admin can also limit the writes and the stored data of [a whole team](accounts.md#team-quotas).
 - **Stored data:** a store holds up to 256 MB of keys and values, and an app up to 1 GB over all its stores, objects and queues (counted by the node that runs it). A write that goes over gets 507; deletes and reads keep working. `RUNTIME_KV_STORE_MAX_MB` and `RUNTIME_KV_APP_MAX_MB` change it. A node has a whole store in memory for a moment when it makes a snapshot or takes the store over, so allow no more than its memory can take.
 - **Durable:** a write is in the bucket before `put` returns, so no acknowledged write is lost if the node dies, disk and all. Writes waiting at the same time go up together, so they add up: through a shelf app on an M4 Mac with the local RustFS, one connection writes in about 5 ms, 32 connections about 6,000 writes per second, 128 about 12,000; reads come from the node's disk, about 24,000 per second.
@@ -42,6 +42,31 @@ GET    /kv/CACHE?prefix=&cursor=&limit=   {"keys":[{"name","expires_at"}],"curso
 Keys are percent-encoded in the path. Errors are JSON `{"error": "..."}`: 400 a bad key or ttl, 403 a binding the settings don't declare, 413 a value over 1 MB, 429 the app's writes for the month are used up, 503 the store can't be reached right now (the bucket is down, or its node is being replaced); try again. A write forwarded to a node that stopped answering midway also gets 503, and isn't sent again: that node may have saved it, and sending it later could overwrite a newer write.
 
 Examples: `examples/shelf_kv` (a shelf server without the SDK) and `/greeting` in `examples/dart_frog_hello` (Dart Frog's `provider<Kv>`).
+
+## Changing data from outside
+
+Open a store on the console's KV page to add, edit and delete keys, and to export or import all of it. Or use `dod`, after `dod login --data`:
+
+```sh
+dod kv list                                 # the app's stores
+dod kv list CACHE --prefix user:            # keys
+dod kv get CACHE user:1                     # the value, as it is
+dod kv set CACHE user:1 '{"name": "Ada"}' --ttl 3600
+dod kv set CACHE logo --file logo.png       # or from stdin
+dod kv delete CACHE user:1
+dod kv export CACHE > cache.jsonl
+dod kv import CACHE cache.jsonl             # keys that aren't in the file stay
+```
+
+They work on the app of the project in this folder; `--app <name>` picks another.
+
+- **An export** is one key per line, as JSON: `{"key": "user:1", "value": "Ada", "expires_at": 1796083199000}`. A value that isn't text has `base64` instead of `value`. It isn't a snapshot of one moment: keys that change meanwhile may be in it as they were or as they are.
+- **An import isn't all or nothing.** If it stops halfway, the keys before that are written; run it again.
+- **These writes count as the app's own,** with its limits. The app can keep running or sleep.
+- **A node does the work,** so one must be online, and not paused. Nodes of a version from before this can't: update them. When the answer says that a change may or may not have been made, look before you repeat it.
+- **Who may:** everyone in the app's team, in the console. A token needs the `data:write` scope to change keys, `data:read` to read them. The [audit log](accounts.md#audit-log) says who changed which store and when, not which keys, since their names can hold visitors' data.
+
+In the API: `GET` and `PUT /v1/apps/{app}/kv/{store}/entries`, and `DELETE /v1/apps/{app}/kv/{store}/value?key=`.
 
 ## Where the data is
 
