@@ -21,9 +21,10 @@ export function counted(n: number, one: string) {
 }
 
 /** `45s`, `3m 07s`, `2h 05m` */
-export function seconds(s: number) {
-  if (s < 60) return `${Math.round(s)}s`
-  if (s < 3600) return `${Math.floor(s / 60)}m ${String(Math.round(s % 60)).padStart(2, "0")}s`
+export function seconds(secs: number) {
+  const s = Math.round(secs)
+  if (s < 60) return `${s}s`
+  if (s < 3600) return `${Math.floor(s / 60)}m ${String(s % 60).padStart(2, "0")}s`
   return `${Math.floor(s / 3600)}h ${String(Math.floor((s % 3600) / 60)).padStart(2, "0")}m`
 }
 
