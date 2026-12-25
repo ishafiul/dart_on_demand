@@ -184,6 +184,55 @@
         ]
       }
     },
+    "/v1/apps/{name}/data": {
+      "delete": {
+        "tags": [
+          "apps"
+        ],
+        "summary": "Delete everything an offline app stored: its KV stores, durable objects\nand queues. This can't be undone.",
+        "operationId": "erase_data",
+        "parameters": [
+          {
+            "name": "name",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "204": {
+            "description": "Done, no content"
+          },
+          "404": {
+            "description": "Not found",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "The app is live",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "token": []
+          }
+        ]
+      }
+    },
     "/v1/apps/{name}/deploys": {
       "post": {
         "tags": [
@@ -670,7 +719,7 @@
         "tags": [
           "apps"
         ],
-        "summary": "Take an app offline. It keeps its name and versions: roll back to\nbring it back.",
+        "summary": "Take an app offline. It keeps its name, versions and stored data: roll\nback to bring it back.",
         "operationId": "remove",
         "parameters": [
           {

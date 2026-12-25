@@ -308,25 +308,19 @@ async fn kv_request(
 }
 
 impl Platform {
-    /// Deletes what removed apps stored (in the background).
-    pub fn removed(&self, apps: &[String]) {
-        for app in apps {
-            let kv = self.kv.clone();
-            let app = app.clone();
-            // Bucket calls: off the async threads.
-            std::thread::spawn(move || match kv.remove_app(&app) {
-                Ok(()) => {}
-                Err(e) => log(Event::Warn, &app, format!("removed, but its kv data was not all deleted: {e}")),
-            });
-        }
+    /// Lets go of what offline apps store (in the background). It stays, for
+    /// when they come back.
+    pub fn offline(&self, apps: &[String]) {
+        let (kv, apps) = (self.kv.clone(), apps.to_vec());
+        // Bucket calls: off the async threads.
+        std::thread::spawn(move || apps.iter().for_each(|app| kv.rest(app)));
     }
 
-    /// Deletes what any app not in `live` stored: apps removed while the
-    /// node was down.
-    pub fn keep_only(&self, live: &[String]) {
-        match self.kv.apps() {
-            Ok(apps) => self.removed(&apps.into_iter().filter(|a| !live.contains(a)).collect::<Vec<_>>()),
-            Err(e) => log(Event::Warn, "-", format!("kv: {e}")),
+    /// Deletes what an offline app stored, as its team asked.
+    pub fn erase(&self, app: &str) {
+        match self.kv.remove_app(app) {
+            Ok(()) => log(Event::Info, app, "its stored data is deleted, as asked"),
+            Err(e) => log(Event::Warn, app, format!("its stored data was not all deleted: {e}")),
         }
     }
 }

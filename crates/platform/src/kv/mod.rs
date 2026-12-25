@@ -646,7 +646,8 @@ impl Kv {
         // Epochs before the newest snapshot no longer matter, even when
         // this claim caught up without reading it.
         let newest = snaps.iter().filter(|s| valid_snap(&history, s)).max().map(|s| (s.txid, s.epoch));
-        let next = owner::claimed(prev, &self.cfg.node, p.last + 1, newest);
+        let first = if prev.is_some() { 1 } else { log::first_epoch(&*self.store, &slot.app).map_err(unavailable)? };
+        let next = owner::claimed(prev, first, &self.cfg.node, p.last + 1, newest);
         if !owner::write(&*self.store, prefix, &next, tag).map_err(unavailable)? {
             return Ok(None);
         }
@@ -771,26 +772,21 @@ impl Kv {
         if dir.exists() {
             std::fs::remove_dir_all(&dir).map_err(|e| format!("{}: {e}", dir.display()))?;
         }
-        delete_tree(&*self.store, &format!("kv/cells/{app}/"))?;
-        self.store.delete(&format!("kv/cells/{app}"))?;
-        // Its alarms, so no node tries to wake it.
-        for name in self.store.children(log::ALARMS)? {
-            if log::parse_wake(&name).is_some_and(|(a, ..)| a == app) {
-                self.store.delete(&format!("{}{name}", log::ALARMS))?;
-            }
-        }
-        Ok(())
+        log::erase(&*self.store, app)
     }
 
-    /// Apps with data here or in the bucket.
-    pub fn apps(&self) -> Result<Vec<String>, String> {
-        let mut apps: Vec<String> = std::fs::read_dir(&self.cfg.dir)
-            .map(|d| d.flatten().filter(|e| e.path().is_dir()).filter_map(|e| e.file_name().into_string().ok()).collect())
-            .unwrap_or_default();
-        apps.extend(self.store.children("kv/cells/")?);
-        apps.sort();
-        apps.dedup();
-        Ok(apps)
+    /// Lets every cell of `app` go: it went offline. Nothing is deleted.
+    pub fn rest(&self, app: &str) {
+        let slots: Vec<Arc<Slot>> = self.slots.lock().unwrap().values().filter(|s| s.app == app).cloned().collect();
+        for s in slots {
+            self.release(&s, Duration::from_secs(5));
+        }
+    }
+
+    /// Apps with a copy of their data on this node's disk.
+    pub fn local_apps(&self) -> Vec<String> {
+        let dirs = std::fs::read_dir(&self.cfg.dir).into_iter().flatten().flatten().filter(|e| e.path().is_dir());
+        dirs.filter_map(|e| e.file_name().into_string().ok()).collect()
     }
 
     fn run(&self, app: &str, cell: &Cell, action: Action) -> Result<Outcome, KvError> {
@@ -810,15 +806,6 @@ impl Seen {
     fn writes_in(&self, month: &str) -> u64 {
         if self.month == month { self.writes } else { 0 }
     }
-}
-
-fn delete_tree(store: &dyn BlobStore, prefix: &str) -> Result<(), String> {
-    for name in store.children(prefix)? {
-        let key = format!("{prefix}{name}");
-        delete_tree(store, &format!("{key}/"))?;
-        store.delete(&key)?;
-    }
-    Ok(())
 }
 
 /// This node's id, kept in `dir/node-id` so it survives restarts (and its

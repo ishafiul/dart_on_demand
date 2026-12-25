@@ -393,7 +393,82 @@ export function useGetAppSuspense<TData = Awaited<ReturnType<typeof getApp>>, TE
 
 
 
-export const getDeployUrl = (name: string,) => {
+export const getEraseDataUrl = (name: string,) => {
+
+
+
+
+  return `/v1/apps/${name}/data`
+}
+
+/**
+ * @summary Delete everything an offline app stored: its KV stores, durable objects
+and queues. This can't be undone.
+ */
+export const eraseData = async (name: string, options?: Parameters<typeof apiFetch>[1]): Promise<void> => {
+
+  return apiFetch<void>(getEraseDataUrl(name),
+  {
+    ...options,
+    method: 'DELETE'
+
+
+  }
+);}
+
+
+
+
+
+export const getEraseDataMutationKey = () => ['eraseData'] as const;
+
+export const getEraseDataMutationOptions = <TError = ErrorType<ErrorBody>,
+    TContext = unknown>(options?: { mutation?:UseMutationOptions<Awaited<ReturnType<typeof eraseData>>, TError,EraseDataMutationVariables, TContext>, request?: SecondParameter<typeof apiFetch>}
+): UseMutationOptions<Awaited<ReturnType<typeof eraseData>>, TError,EraseDataMutationVariables, TContext> => {
+
+const mutationKey = getEraseDataMutationKey();
+const {mutation: mutationOptions, request: requestOptions} = options ?
+      options.mutation && 'mutationKey' in options.mutation && options.mutation.mutationKey ?
+      options
+      : {...options, mutation: {...options.mutation, mutationKey}}
+      : {mutation: { mutationKey, }, request: undefined};
+
+
+
+
+      const mutationFn: MutationFunction<Awaited<ReturnType<typeof eraseData>>, EraseDataMutationVariables> = (props) => {
+          const {name} = props ?? {};
+
+          return  eraseData(name,requestOptions)
+        }
+
+
+
+
+
+
+  return  { mutationFn, ...mutationOptions }}
+
+    export type EraseDataMutationResult = NonNullable<Awaited<ReturnType<typeof eraseData>>>
+
+    export type EraseDataMutationError = ErrorType<ErrorBody>
+    export type EraseDataMutationVariables = {name: string}
+
+    /**
+ * @summary Delete everything an offline app stored: its KV stores, durable objects
+and queues. This can't be undone.
+ */
+export const useEraseData = <TError = ErrorType<ErrorBody>,
+    TContext = unknown>(options?: { mutation?:UseMutationOptions<Awaited<ReturnType<typeof eraseData>>, TError,EraseDataMutationVariables, TContext>, request?: SecondParameter<typeof apiFetch>}
+ , queryClient?: QueryClient): UseMutationResult<
+        Awaited<ReturnType<typeof eraseData>>,
+        TError,
+        EraseDataMutationVariables,
+        TContext
+      > => {
+      return useMutation(getEraseDataMutationOptions(options), queryClient);
+    }
+    export const getDeployUrl = (name: string,) => {
 
 
 
@@ -816,8 +891,8 @@ export const getRemoveUrl = (name: string,) => {
 }
 
 /**
- * @summary Take an app offline. It keeps its name and versions: roll back to
-bring it back.
+ * @summary Take an app offline. It keeps its name, versions and stored data: roll
+back to bring it back.
  */
 export const remove = async (name: string, options?: Parameters<typeof apiFetch>[1]): Promise<void> => {
 
@@ -869,8 +944,8 @@ const {mutation: mutationOptions, request: requestOptions} = options ?
     export type RemoveMutationVariables = {name: string}
 
     /**
- * @summary Take an app offline. It keeps its name and versions: roll back to
-bring it back.
+ * @summary Take an app offline. It keeps its name, versions and stored data: roll
+back to bring it back.
  */
 export const useRemove = <TError = ErrorType<ErrorBody>,
     TContext = unknown>(options?: { mutation?:UseMutationOptions<Awaited<ReturnType<typeof remove>>, TError,RemoveMutationVariables, TContext>, request?: SecondParameter<typeof apiFetch>}

@@ -926,6 +926,37 @@ async fn a_failed_first_deploy_leaves_no_app() {
 }
 
 #[tokio::test]
+async fn data_outlives_going_offline_until_it_is_deleted() {
+    let (api, admin) = setup(1 << 20).await;
+    let bob = api.user(&admin, "bob@example.com").await;
+    let eve = api.user(&admin, "eve@example.com").await;
+    let (data, sha) = snapshot("keeps");
+    api.upload("bob", &bob, &sha, &data).await;
+    let (_, d) = api.send(Method::POST, "/v1/apps/shop/deploys", &bob, json!({ "build": sha })).await;
+    let shop = app_id(&d);
+    let bucket = api.bucket.store.clone();
+    let key = format!("kv/cells/{shop}/CACHE/owner.json");
+    bucket.put(&key, b"{}").unwrap();
+    let erase = format!("/v1/apps/{shop}/data");
+    // Given a live app, when its data is to be deleted, then it's refused
+    let (s, e) = api.send(Method::DELETE, &erase, &bob, json!({})).await;
+    assert_eq!(s, StatusCode::CONFLICT, "{e}");
+    // When it goes offline, then its data stays
+    api.send(Method::DELETE, "/v1/apps/shop/live", &bob, json!({})).await;
+    assert!(bucket.exists(&key).unwrap());
+    // And only its team can delete it, with a token that may deploy
+    assert_eq!(api.send(Method::DELETE, &erase, &eve, json!({})).await.0, StatusCode::NOT_FOUND);
+    let (reads, _) = token(&api, &bob, json!({ "name": "reads", "scopes": "apps:read data:read" })).await;
+    assert_eq!(api.send(Method::DELETE, &erase, &reads, json!({})).await.0, StatusCode::FORBIDDEN);
+    assert!(bucket.exists(&key).unwrap());
+    assert_eq!(api.send(Method::DELETE, "/v1/apps/shop/data", &bob, json!({})).await.0, StatusCode::NO_CONTENT);
+    assert!(!bucket.exists(&key).unwrap());
+    assert!(api.bucket.erased(&shop).unwrap(), "nodes delete their copies");
+    // And it can come back
+    assert_eq!(api.send(Method::POST, "/v1/apps/shop/rollback", &bob, json!({})).await.0, StatusCode::OK);
+}
+
+#[tokio::test]
 async fn every_request_is_logged_and_searchable() {
     let (api, admin) = setup(1 << 20).await;
     let bob = api.user(&admin, "bob@example.com").await;
