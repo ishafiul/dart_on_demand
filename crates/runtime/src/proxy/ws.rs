@@ -75,7 +75,7 @@ pub async fn handle(node: &Arc<Node>, ctx: &ConnCtx, mut req: Request<Incoming>,
     let client = hyper::upgrade::on(&mut req);
 
     let (instance, _cold, _) = enter(node, &app, false, rl).await?;
-    let in_flight = InFlight(app.clone(), instance.copy);
+    let in_flight = InFlight(app.clone(), instance.clone());
     let sent = tokio::time::timeout(node.cfg.request_timeout, send(&instance.pool.target, req)).await;
     let mut resp = match sent {
         Ok(Ok(r)) => r,
@@ -93,15 +93,15 @@ pub async fn handle(node: &Arc<Node>, ctx: &ConnCtx, mut req: Request<Incoming>,
         }
         let upstream = hyper::upgrade::on(&mut resp);
         let label = name.clone();
-        let (counted, copy) = (app.clone(), instance.copy);
+        let (counted, at) = (app.clone(), instance.clone());
         tokio::spawn(async move {
             // Held until the socket closes: the app stays awake meanwhile.
             let _awake = in_flight;
-            counted.socket(copy, true);
+            counted.socket(&at, true);
             if let (Ok(c), Ok(a)) = (client.await, upstream.await) {
                 let _ = tokio::io::copy_bidirectional(&mut TokioIo::new(c), &mut TokioIo::new(a)).await;
             }
-            counted.socket(copy, false);
+            counted.socket(&at, false);
             log(Event::Info, &label, "websocket closed");
         });
         return Ok((name, out.body(Full::new(Bytes::new())).unwrap()));

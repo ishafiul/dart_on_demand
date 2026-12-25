@@ -92,6 +92,7 @@ impl Node {
             apps_firewall: cfg.apps_firewall.clone(),
             firewall_ready: Default::default(),
             finishing: Default::default(),
+            growing: Default::default(),
             max_copies: cfg.max_copies,
             pg: Arc::new(crate::pg::Postgres::new(cfg.pg.clone())),
             extra_copies: cfg.extra_copies,

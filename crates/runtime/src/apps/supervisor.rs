@@ -4,14 +4,18 @@
 //! detection, a limit kill, an idle stop, adding or retiring a copy, a move to
 //! a new deploy, shutdown. Requests to a running app never take it.
 
+use std::collections::HashSet;
 use std::path::PathBuf;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::Arc;
 use std::time::{Duration, Instant};
 
+use futures_util::future::{join, join_all};
+use futures_util::stream::{FuturesUnordered, StreamExt};
+use futures_util::FutureExt;
 use tokio::io::AsyncReadExt;
 
-use super::app::{App, DirGuard, Instance, Procs, Running};
+use super::app::{App, DirGuard, Failed, Instance, Procs, Running};
 use super::registry::Registry;
 use super::scale::Step;
 use crate::catalog::{AppSpec, Catalog, Listen, Revision};
@@ -36,7 +40,8 @@ pub struct Supervisor {
     pub idle_timeout: Duration,
     /// All app processes together; over it, idle apps stop early.
     pub apps_memory: Option<u64>,
-    /// How long a move to a new version waits for requests in flight.
+    /// How long requests in flight get to finish when their process is
+    /// replaced by a new version, or the app or the node stops.
     pub drain_timeout: Duration,
     pub pool_max_idle: usize,
     /// For apps whose settings don't set their own `max_copies`.
@@ -46,15 +51,42 @@ pub struct Supervisor {
     /// RUNTIME_APPS_FIREWALL: no app starts until this file holds our pid.
     pub apps_firewall: Option<PathBuf>,
     pub firewall_ready: AtomicBool,
-    /// Processes of replaced versions that still work on cron runs. They get
-    /// no requests, and stop when the runs are done.
-    pub finishing: std::sync::Mutex<Vec<(Arc<App>, Running)>>,
+    /// Processes of replaced versions that still work on requests or cron
+    /// runs. They get no new ones, and stop when theirs are done.
+    pub finishing: std::sync::Mutex<Vec<Finishing>>,
+    /// Held while copies are added, so apps looked after at the same time
+    /// don't all take the last ones the node may run.
+    pub growing: tokio::sync::Mutex<()>,
     /// Set by `shutdown`: no app starts again while the node stops.
     pub stopping: AtomicBool,
     /// Paused by an admin in the console: apps are stopped and none starts
     /// until resumed.
     pub paused: AtomicBool,
 }
+
+/// A process a new version took over from.
+pub struct Finishing {
+    app: Arc<App>,
+    process: Running,
+    /// When its requests are cut off. Cron runs aren't: each ends at its job's
+    /// timeout.
+    until: Instant,
+    why: String,
+}
+
+impl Finishing {
+    fn done(&self) -> bool {
+        let i = &self.process.instance;
+        i.crons() == 0 && (i.requests() == 0 || Instant::now() >= self.until)
+    }
+}
+
+/// How often each app is looked after.
+const TICK: Duration = Duration::from_millis(500);
+
+/// Between tries to start a new version that didn't start while the one before
+/// still runs: doubled each time, up to the second one.
+const RETRY_START: (Duration, Duration) = (Duration::from_secs(2), Duration::from_secs(60));
 
 /// Percent of all cores in use above which no copies are added.
 const MACHINE_BUSY: f32 = 90.0;
@@ -136,23 +168,23 @@ impl Supervisor {
                     return Ensured::Failed(e);
                 }
             }
-        } else if !app.is_open(0) {
+        }
+        let instance = procs.copies[0].as_ref().unwrap().instance.clone();
+        if !instance.is_open() {
             // Closed while the lock was free only by a partial idle close.
-            app.open(procs, procs.copies[0].as_ref().unwrap().instance.clone());
+            app.open(procs, instance.clone());
         }
         // Enter while holding the lock, so the reaper cannot stop it in between.
-        let before = app.enter_locked(0);
-        Ensured::Ready { instance: procs.copies[0].as_ref().unwrap().instance.clone(), cold, before }
+        let before = app.enter_locked(&instance);
+        Ensured::Ready { instance, cold, before }
     }
 
-    /// The private directory for the next process of one copy (its sockets,
-    /// home, tmp).
-    fn copy_dir(&self, app: &App, k: usize) -> std::path::PathBuf {
-        self.socket_dir.join(match (k, app.left.load(Ordering::Relaxed)) {
-            (0, 0) => format!("a{}", app.id),
-            // A process before it may still be in the other ones.
-            (0, n) => format!("a{}n{n}", app.id),
-            (k, _) => format!("a{}c{k}", app.id),
+    /// The private directory for the app's next process (its sockets, home,
+    /// tmp).
+    fn next_dir(&self, app: &App) -> PathBuf {
+        self.socket_dir.join(match app.dirs.fetch_add(1, Ordering::Relaxed) {
+            0 => format!("a{}", app.id),
+            n => format!("a{}n{n}", app.id),
         })
     }
 
@@ -186,7 +218,9 @@ impl Supervisor {
                 (!rss.is_empty()).then_some((a, total))
             })
             .collect();
-        let mut used: u64 = running.iter().map(|(_, rss)| rss).sum();
+        let finishing: Vec<u32> = self.finishing.lock().unwrap().iter().map(|f| f.process.instance.pid).collect();
+        let finishing: u64 = finishing.into_iter().filter_map(sample).map(|u| u.rss).sum();
+        let mut used: u64 = finishing + running.iter().map(|(_, rss)| rss).sum::<u64>();
         if used + need <= budget {
             return true;
         }
@@ -218,8 +252,8 @@ impl Supervisor {
 
     fn crashed(app: &App, procs: &mut Procs, k: usize) {
         app.counters.crashes.fetch_add(1, Ordering::Relaxed);
-        app.close(k);
         if let Some(r) = procs.copies[k].take() {
+            r.instance.close();
             r.instance.pool.clear();
         }
         app.shrink(procs);
@@ -248,8 +282,8 @@ impl Supervisor {
     /// Starts copy `k`. `why` ends its log line.
     async fn start(&self, app: &App, k: usize, spec: AppSpec, why: &str) -> Result<Running, String> {
         self.firewall_in_place().await?;
-        // Private directory: a<id>/{s.sock, home/, tmp/}, fresh for each start.
-        let dir = self.copy_dir(app, k);
+        // Private directory: a<id>n<n>/{s.sock, home/, tmp/}, one for each start.
+        let dir = self.next_dir(app);
         let _ = std::fs::remove_dir_all(&dir);
         std::fs::create_dir_all(&dir).map_err(|e| format!("create {}: {e}", dir.display()))?;
         let dir_guard = DirGuard(dir.clone());
@@ -341,85 +375,177 @@ impl Supervisor {
         let stops: Vec<_> = procs.copies.iter_mut().filter_map(Option::take).map(|r| self.stop(app, r, why)).collect();
         app.shrink(procs);
         procs.scale.reset();
-        futures_util::future::join_all(stops).await;
+        join_all(stops).await;
     }
 
-    /// Every 500ms: notice crashed processes, enforce memory limits the kernel
-    /// doesn't, move apps to a new deploy, stop idle processes, and add or
-    /// retire copies of busy apps.
+    /// Every 500ms, for each app on its own (one that takes long holds up no
+    /// other): notice crashed processes, enforce memory limits the kernel
+    /// doesn't, move to a new deploy, stop idle processes, and add or retire
+    /// copies when busy.
     pub async fn reap(&self, registry: &Registry) {
         // The whole machine's CPU: no copies are added while it's all in use.
         let mut sys = sysinfo::System::new();
+        // What still runs from the ticks before, by app id (0: not an app's).
+        let mut busy: HashSet<u64> = HashSet::new();
+        let mut work = FuturesUnordered::new();
+        let mut tick = tokio::time::interval(TICK);
+        tick.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Delay);
         loop {
-            tokio::time::sleep(Duration::from_millis(500)).await;
+            tokio::select! {
+                Some(id) = work.next() => {
+                    busy.remove(&id);
+                    continue;
+                }
+                _ = tick.tick() => {}
+            }
             sys.refresh_cpu_usage();
             let machine_cpu = sys.global_cpu_usage();
             for app in registry.all() {
-                let Ok(mut guard) = app.proc.try_lock() else { continue }; // starting/stopping
-                let procs = &mut *guard;
-                if !procs.any() {
-                    procs.scale.reset();
-                    continue;
+                let id = app.id;
+                if busy.insert(id) {
+                    work.push(async move { self.look_after(&app, registry, machine_cpu).await; id }.boxed());
                 }
-                self.check_copies(&app, procs);
-                let Some(spec) = procs.running().next().map(|r| r.instance.spec.clone()) else { continue };
-                match self.catalog.revision(app.name()) {
-                    Revision::Is(v) if spec.version.as_deref() != Some(v.as_str()) => {
-                        // New requests wait on the lock, then start the new version.
-                        self.drain(&app, procs, false).await;
-                        self.leave_crons(&app, procs, &v);
-                        self.stop_all(&app, procs, &format!("replaced by version {v}")).await;
-                        continue;
-                    }
-                    Revision::Missing => {
-                        self.drain(&app, procs, true).await;
-                        self.stop_all(&app, procs, "removed").await;
-                        registry.forget(&app);
-                        self.pg.forget(app.name());
-                        continue;
-                    }
-                    _ => {}
-                }
-                self.stop_idle(&app, procs).await;
-                self.scale(&app, procs, registry, &spec, machine_cpu).await;
             }
-            self.stop_finished(false).await;
-            self.make_room(registry, None).await;
+            if busy.insert(0) {
+                work.push(async move { join(self.stop_finished(false), self.make_room(registry, None)).await; 0 }.boxed());
+            }
         }
     }
 
-    /// A new version takes over: a process with cron runs is left to finish
-    /// them, however long they take (each ends at its job's timeout).
-    fn leave_crons(&self, app: &Arc<App>, procs: &mut Procs, version: &str) {
-        for k in 0..procs.copies.len() {
-            let runs = procs.copies[k].as_ref().map_or(0, |r| r.instance.crons());
-            if runs == 0 {
-                continue;
-            }
-            let r = procs.copies[k].take().unwrap();
-            log(Event::Info, app.name(), format!("version {version} takes over; pid {} first finishes {runs} cron job(s) or queue batch(es)", r.instance.pid));
-            r.instance.pool.clear();
-            app.left.fetch_add(1, Ordering::Relaxed);
-            self.finishing.lock().unwrap().push((app.clone(), r));
+    async fn look_after(&self, app: &Arc<App>, registry: &Registry, machine_cpu: f32) {
+        let Ok(mut guard) = app.proc.try_lock() else { return }; // starting/stopping
+        let procs = &mut *guard;
+        if !procs.any() {
+            procs.scale.reset();
+            return;
         }
+        self.check_copies(app, procs);
+        let Some(spec) = procs.running().next().map(|r| r.instance.spec.clone()) else { return };
+        match self.catalog.revision(app.name()) {
+            Revision::Is(v) if spec.version.as_deref() != Some(v.as_str()) => {
+                if self.replace(app, procs, registry, &v).await {
+                    return;
+                }
+            }
+            Revision::Missing => {
+                self.drain(app, procs).await;
+                self.stop_all(app, procs, "removed").await;
+                registry.forget(app);
+                self.pg.forget(app.name());
+                return;
+            }
+            _ => {}
+        }
+        self.stop_idle(app, procs).await;
+        self.scale(app, procs, registry, &spec, machine_cpu).await;
+    }
+
+    /// Moves the app to `version`: starts it beside the running one, which
+    /// answers requests until the new one is ready, and then only finishes its
+    /// own (`finishing`). False if the running one stays: the new one didn't
+    /// start (it's tried again later), or the node is stopping.
+    async fn replace(&self, app: &Arc<App>, procs: &mut Procs, registry: &Registry, version: &str) -> bool {
+        if app.idle_for() >= EARLY_STOP_MIN_IDLE && app.close_all_if_idle(procs) {
+            // Nobody to answer meanwhile: the next request starts it.
+            self.stop_all(app, procs, &format!("replaced by version {version}")).await;
+            return true;
+        }
+        let tries = match &procs.failed {
+            Some(f) if f.version == version && Instant::now() < f.retry_at => return false,
+            Some(f) if f.version == version => f.tries,
+            _ => 0,
+        };
+        if self.stopping.load(Ordering::SeqCst) || self.paused.load(Ordering::SeqCst) {
+            return false;
+        }
+        let started = self.start_beside(app, procs, registry).await;
+        let new = match started {
+            Ok(Some(new)) => new,
+            Ok(None) => return false, // removed meanwhile: the next look sees it
+            Err(e) => {
+                let wait = RETRY_START.1.min(RETRY_START.0 * 2u32.pow(tries.min(10)));
+                log(
+                    Event::Crash,
+                    app.name(),
+                    format!("version {version} didn't start: {e}. The version before keeps running; next try in {}s", wait.as_secs()),
+                );
+                procs.failed = Some(Failed { version: version.into(), tries: tries + 1, retry_at: Instant::now() + wait });
+                return false;
+            }
+        };
+        procs.failed = None;
+        let old: Vec<Running> = procs.copies.iter_mut().filter_map(Option::take).collect();
+        for r in new {
+            let i = r.instance.clone();
+            procs.copies[i.copy] = Some(r);
+            app.open(procs, i);
+        }
+        // The new one is there to enter: only now does the old one close.
         app.shrink(procs);
+        procs.scale.reset();
+        let mut finishing = Vec::new();
+        for process in old {
+            let i = &process.instance;
+            i.close();
+            if i.in_flight() > 0 {
+                let what = format!("{} requests and {} cron jobs or queue batches", i.requests(), i.crons());
+                log(Event::Info, app.name(), format!("version {version} takes over; {}pid {} first finishes {what}", copy_note(i.copy), i.pid));
+            }
+            finishing.push(Finishing {
+                app: app.clone(),
+                process,
+                until: Instant::now() + self.drain_timeout,
+                why: format!("replaced by version {version}"),
+            });
+        }
+        self.finishing.lock().unwrap().extend(finishing);
+        true
     }
 
-    /// Stops processes of replaced versions whose cron runs are done, or
-    /// all of them.
+    /// Starts the live version beside the running one, with as many copies as
+    /// that has open. None if the app is gone.
+    async fn start_beside(&self, app: &App, procs: &Procs, registry: &Registry) -> Result<Option<Vec<Running>>, String> {
+        // May download a build: keep it off the async worker threads.
+        let (catalog, name) = (self.catalog.clone(), app.name().to_string());
+        let loaded = tokio::task::spawn_blocking(move || catalog.load(&name)).await;
+        let Some(spec) = loaded.unwrap_or_else(|e| Err(format!("catalog: {e}")))? else { return Ok(None) };
+        let open = procs.running().filter(|r| r.instance.is_open()).count();
+        let copies = open.clamp(1, self.max_copies_for(&spec).max(1));
+        let need = app.last_rss.load(Ordering::Relaxed) * copies as u64;
+        if !self.make_room(registry, Some((app.name(), need))).await {
+            if let Some(budget) = self.apps_memory {
+                log(Event::Warn, app.name(), format!("starting a new version over the {} apps memory budget, until the one before is done", mb(budget)));
+            }
+        }
+        let mut new = vec![self.start(app, 0, spec.clone(), "").await?];
+        for r in join_all((1..copies).map(|k| self.start(app, k, spec.clone(), ""))).await {
+            match r {
+                Ok(r) => new.push(r),
+                // `scale` adds it when it's needed.
+                Err(e) => log(Event::Crash, app.name(), format!("a copy didn't start: {e}")),
+            }
+        }
+        Ok(Some(new))
+    }
+
+    /// Stops processes of replaced versions whose work is done or out of time,
+    /// or all of them.
     async fn stop_finished(&self, all: bool) {
-        let done: Vec<_> = self.finishing.lock().unwrap().extract_if(.., |(_, r)| all || r.instance.crons() == 0).collect();
-        futures_util::future::join_all(done.into_iter().map(|(app, r)| async move {
-            self.stop(&app, r, "replaced, its cron jobs and queue batches are done").await;
+        let done: Vec<_> = self.finishing.lock().unwrap().extract_if(.., |f| all || f.done()).collect();
+        join_all(done.into_iter().map(|f| async move {
+            let left = f.process.instance.in_flight();
+            if left > 0 {
+                log(Event::Warn, f.app.name(), format!("{left} requests still running after {:?}, stopping anyway", self.drain_timeout));
+            }
+            self.stop(&f.app, f.process, &f.why).await;
         }))
         .await;
     }
 
-    /// The node stops running apps: replaced versions get up to
-    /// `drain_timeout` for their cron runs too.
-    async fn finish_crons(&self) {
-        let deadline = Instant::now() + self.drain_timeout;
-        while self.finishing.lock().unwrap().iter().any(|(_, r)| r.instance.crons() > 0) && Instant::now() < deadline {
+    /// The node stops running apps: replaced versions get until `deadline` for
+    /// their requests and cron runs too.
+    async fn finish_replaced(&self, deadline: Instant) {
+        while self.finishing.lock().unwrap().iter().any(|f| !f.done()) && Instant::now() < deadline {
             tokio::time::sleep(Duration::from_millis(10)).await;
         }
         self.stop_finished(true).await;
@@ -466,13 +592,14 @@ impl Supervisor {
         let mut higher = false;
         for k in (0..procs.copies.len()).rev() {
             let Some(r) = procs.copies[k].as_ref() else { continue };
-            let why = if !app.is_open(k) {
+            let i = &r.instance;
+            let why = if !i.is_open() {
                 // Retiring: no new requests; it stops once its own are done
                 // (open WebSockets included, so they aren't cut off).
-                (app.copy_in_flight(k) == 0).then(|| "not needed: the other copies keep up".to_string())
+                (i.in_flight() == 0).then(|| "not needed: the other copies keep up".to_string())
             } else {
-                let idle = app.copy_idle_for(k);
-                (!higher && idle >= self.idle_timeout_for(&r.instance.spec) && app.close_if_idle(k))
+                let idle = i.idle_for();
+                (!higher && idle >= self.idle_timeout_for(&i.spec) && i.close_if_idle())
                     .then(|| format!("idle {:.0}s", idle.as_secs_f64()))
             };
             match why {
@@ -489,11 +616,8 @@ impl Supervisor {
     /// Adds copies while the open ones are busy, retires one when fewer would
     /// do (see `scale`).
     async fn scale(&self, app: &App, procs: &mut Procs, registry: &Registry, spec: &Arc<AppSpec>, machine_cpu: f32) {
-        let open: Vec<(usize, u32)> = procs
-            .running()
-            .map(|r| (r.instance.copy, r.instance.pid))
-            .filter(|(k, _)| app.is_open(*k))
-            .collect();
+        let open: Vec<(usize, u32)> =
+            procs.running().filter(|r| r.instance.is_open()).map(|r| (r.instance.copy, r.instance.pid)).collect();
         let cpu = open.iter().filter_map(|(_, pid)| Some((*pid, sample(*pid)?.cpu_us))).collect();
         let requests = app.counters.requests.load(Ordering::Relaxed);
         // A copy runs requests on one thread: one core at most, less with a cpu limit.
@@ -503,6 +627,8 @@ impl Supervisor {
         match procs.scale.decide(busy, served, open.len(), per_copy, max) {
             Step::Hold => {}
             Step::Grow(n) => {
+                // Another app is growing: look again when still busy.
+                let Ok(_growing) = self.growing.try_lock() else { return };
                 let Some(n) = self.may_grow(app, procs, registry, spec, machine_cpu, n) else { return };
                 if !app.copies_noted.swap(true, Ordering::Relaxed) {
                     log(
@@ -538,7 +664,9 @@ impl Supervisor {
                 // The highest open copy, never the last one: no new requests
                 // from now; `stop_idle` stops it once its requests are done.
                 if let Some(&(k, _)) = open.iter().filter(|(k, _)| *k > 0).max_by_key(|(k, _)| *k) {
-                    app.close(k);
+                    if let Some(r) = &procs.copies[k] {
+                        r.instance.close();
+                    }
                 }
             }
         }
@@ -572,16 +700,15 @@ impl Supervisor {
         Some(n.min(left))
     }
 
-    /// Closes every copy and waits for requests in flight to finish, up to
-    /// `drain_timeout`; with `crons`, for cron runs too. Under the app's lock.
-    async fn drain(&self, app: &App, procs: &Procs, crons: bool) {
+    /// Closes every copy and waits for requests in flight and cron runs to
+    /// finish, up to `drain_timeout`. Under the app's lock.
+    async fn drain(&self, app: &App, procs: &Procs) {
         for r in procs.running() {
-            app.close(r.instance.copy);
+            r.instance.close();
         }
         let deadline = Instant::now() + self.drain_timeout;
         loop {
-            let runs: usize = if crons { procs.running().map(|r| r.instance.crons()).sum() } else { 0 };
-            let left = app.in_flight() + runs;
+            let left: usize = procs.running().map(|r| r.instance.in_flight()).sum();
             if left == 0 {
                 return;
             }
@@ -598,14 +725,17 @@ impl Supervisor {
     /// durable objects stay where they are.
     pub async fn pause(&self, registry: &Registry) {
         self.paused.store(true, Ordering::SeqCst);
+        let deadline = Instant::now() + self.drain_timeout;
         let stops = registry.all().into_iter().map(|app| async move {
             let mut g = app.proc.lock().await;
             if g.any() {
-                self.drain(&app, &g, true).await;
+                self.drain(&app, &g).await;
                 self.stop_all(&app, &mut g, "node paused").await;
             }
         });
-        tokio::join!(futures_util::future::join_all(stops), self.finish_crons());
+        join(join_all(stops), self.finish_replaced(deadline)).await;
+        // One that was just being replaced when this began.
+        self.finish_replaced(deadline).await;
     }
 
     /// Resumes a paused node: apps start again on their next request.
@@ -618,11 +748,12 @@ impl Supervisor {
     /// meanwhile get 503 instead of starting an app.
     pub async fn shutdown(&self, registry: &Registry) {
         self.stopping.store(true, Ordering::SeqCst);
+        let deadline = Instant::now() + self.drain_timeout;
         let stops = registry.all().into_iter().map(|app| async move {
             let mut g = app.proc.lock().await;
             if g.any() {
                 let in_flight = app.in_flight();
-                self.drain(&app, &g, true).await;
+                self.drain(&app, &g).await;
                 let why = match in_flight {
                     0 => "runtime exiting".to_string(),
                     1 => "runtime exiting, finished 1 request first".to_string(),
@@ -631,7 +762,9 @@ impl Supervisor {
                 self.stop_all(&app, &mut g, &why).await;
             }
         });
-        tokio::join!(futures_util::future::join_all(stops), self.finish_crons());
+        join(join_all(stops), self.finish_replaced(deadline)).await;
+        // One that was just being replaced when this began.
+        self.finish_replaced(deadline).await;
         let _ = std::fs::remove_dir_all(&self.socket_dir);
     }
 }

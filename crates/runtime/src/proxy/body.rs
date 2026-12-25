@@ -25,13 +25,13 @@ pub fn text(status: StatusCode, msg: impl Into<String>) -> Response<Full<Bytes>>
         .unwrap()
 }
 
-/// Counts a request as in flight in one copy of the app until its response
+/// Counts a request as in flight in one process of the app until its response
 /// body is fully sent (or dropped).
-pub struct InFlight(pub Arc<App>, pub usize);
+pub struct InFlight(pub Arc<App>, pub Arc<Instance>);
 
 impl Drop for InFlight {
     fn drop(&mut self) {
-        self.0.leave(self.1);
+        self.0.leave(&self.1);
     }
 }
 
