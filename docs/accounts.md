@@ -158,7 +158,7 @@ Put the settings in `/etc/dod/dod.env` and restart the deploy service. The sign-
 |---|---|
 | `apps:read` | apps, versions, history, env names, usage |
 | `data:read` | what apps store (KV keys and values, queue messages), their request logs and what they print. `dod login` doesn't ask for it; the console has it |
-| `data:write` | change what apps store: `dod kv set`, `delete` and `import`, and `dod queue send`, `retry`, `delete`, `pause` and `resume`. `dod login --data` asks for both; the console has it |
+| `data:write` | change what apps store: `dod kv set`, `delete` and `import`, and `dod queue send`, `retry`, `delete`, `pause` and `resume`; and run or pause their cron jobs. `dod login --data` asks for both; the console has it |
 | `apps:deploy` | upload, deploy, roll back, remove |
 | `env:write` | `dod env set` / `unset` |
 | `teams:write` | create teams, manage members |
