@@ -26,6 +26,7 @@ pub struct AppState {
     /// What teams may use in all.
     pub quotas: crate::quotas::QuotaService,
     pub secrets: SecretService,
+    pub previews: crate::previews::PreviewService,
     pub login: LoginService,
     /// Signing in with GitHub, Google or another provider.
     pub sso: crate::sso::SsoService,
@@ -84,7 +85,9 @@ impl AppState {
             site.clone(),
             crate::domains::DomainConfig { public_url: public_url.to_string(), app_url: site.app_url(), ..Default::default() },
         );
+        let secrets = SecretService::new(db.clone(), master.clone(), apps.clone());
         AppState {
+            previews: crate::previews::PreviewService::new(db.clone(), apps.clone(), secrets.clone()),
             app_domains: crate::app_domains::AppDomainService::new(db.clone(), apps.clone(), domains.clone(), site.clone()),
             updates,
             drains: crate::drains::DrainService::new(db.clone(), teams.clone(), master.clone()),
@@ -100,7 +103,7 @@ impl AppState {
             tokens: TokenService::new(db.clone()),
             nodes: NodeService::new(db.clone(), site.clone()),
             domains,
-            secrets: SecretService::new(db.clone(), master, apps.clone()),
+            secrets,
             live,
             quotas: apps.quotas.clone(),
             apps,

@@ -39,6 +39,24 @@ pub struct EnvChanged {
     pub vars: Vec<EnvVar>,
 }
 
+/// A change to the variables for an app's previews.
+#[derive(Deserialize, ToSchema)]
+pub struct PreviewEnvChange {
+    /// Variables to add or replace.
+    #[serde(default)]
+    pub set: BTreeMap<String, String>,
+    /// Variables to remove.
+    #[serde(default)]
+    pub unset: Vec<String>,
+}
+
+#[derive(Serialize, ToSchema)]
+pub struct PreviewEnvChanged {
+    /// Names that were asked to be removed but weren't set.
+    pub not_set: Vec<String>,
+    pub vars: Vec<EnvVar>,
+}
+
 /// What a node gets: the values.
 #[derive(Serialize, ToSchema)]
 pub struct NodeEnv {

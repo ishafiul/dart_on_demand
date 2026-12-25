@@ -84,6 +84,9 @@ impl AppDomainService {
     /// Adds a domain, still to be checked. Adding it again changes nothing.
     pub async fn add(&self, me: &AuthUser, name: &str, domain: &str) -> ApiResult<AppDomainDto> {
         let (app, team) = self.apps.access(me, name).await?;
+        if app.preview_of.is_some() {
+            return Err(ApiError::Conflict("a preview can't have a domain of its own: give it to the app".into()));
+        }
         let domain = normalize_domain("the domain", domain)?.ok_or_else(|| ApiError::BadRequest("give a domain, like www.example.com".into()))?;
         if self.domains.is_ours(&domain).await? {
             return Err(ApiError::BadRequest(format!("{domain} is one of this server's own addresses")));

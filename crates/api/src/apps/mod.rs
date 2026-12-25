@@ -5,7 +5,7 @@
 mod handlers;
 pub mod model;
 pub mod repo;
-mod service;
+pub(crate) mod service;
 mod tidy;
 mod transfer;
 

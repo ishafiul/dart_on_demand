@@ -42,6 +42,12 @@ impl AppService {
     pub async fn change(&self, me: &AuthUser, name: &str, req: ChangeApp) -> ApiResult<AppDto> {
         let (a, from) = self.access(me, name).await?;
         self.teams.access_id(me, from.id, Role::Owner).await?;
+        if let Some(preview) = &a.preview_name {
+            return Err(ApiError::Conflict(format!("{preview} is a preview: it can't be renamed or moved")));
+        }
+        if req.team.is_some() && !repo::previews(&self.db, a.id).await?.is_empty() {
+            return Err(ApiError::Conflict(format!("{} has previews: delete them before you move it", a.label)));
+        }
         let label = req.label.as_deref().map_or(a.label.as_str(), str::trim).to_string();
         check_name(&label)?;
         // Like a first deploy there, which any member can do.

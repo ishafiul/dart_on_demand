@@ -2335,6 +2335,353 @@
         ]
       }
     },
+    "/v1/apps/{name}/preview-env": {
+      "get": {
+        "tags": [
+          "env"
+        ],
+        "summary": "The env variables an app's previews get: names, never values.",
+        "operationId": "list_preview_env",
+        "parameters": [
+          {
+            "name": "name",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "OK",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "array",
+                  "items": {
+                    "$ref": "#/components/schemas/EnvVar"
+                  }
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "Not found",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "token": []
+          }
+        ]
+      },
+      "patch": {
+        "tags": [
+          "env"
+        ],
+        "summary": "Set and remove env variables for an app's previews. A preview gets them\nwith its next deploy.",
+        "operationId": "change_preview_env",
+        "parameters": [
+          {
+            "name": "name",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/PreviewEnvChange"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "description": "OK",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/PreviewEnvChanged"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "The request is invalid",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "Not found",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "token": []
+          }
+        ]
+      }
+    },
+    "/v1/apps/{name}/previews": {
+      "get": {
+        "tags": [
+          "previews"
+        ],
+        "summary": "An app's previews, by name.",
+        "operationId": "list_previews",
+        "parameters": [
+          {
+            "name": "name",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "OK",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "array",
+                  "items": {
+                    "$ref": "#/components/schemas/PreviewDto"
+                  }
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "Not found",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "token": []
+          }
+        ]
+      },
+      "post": {
+        "tags": [
+          "previews"
+        ],
+        "summary": "Deploy a version of an app at an address of its own, to try it. The app\nitself stays as it is.",
+        "operationId": "deploy_preview",
+        "parameters": [
+          {
+            "name": "name",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/DeployPreview"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "201": {
+            "description": "Created",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/PreviewDeployed"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "The request is invalid",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "Not found",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "Conflicts with the current state",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "token": []
+          }
+        ]
+      }
+    },
+    "/v1/apps/{name}/previews/{preview}": {
+      "delete": {
+        "tags": [
+          "previews"
+        ],
+        "summary": "Delete a preview, with all it stored.",
+        "operationId": "delete_preview",
+        "parameters": [
+          {
+            "name": "name",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "preview",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "204": {
+            "description": "Deleted"
+          },
+          "404": {
+            "description": "Not found",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "token": []
+          }
+        ]
+      }
+    },
+    "/v1/apps/{name}/previews/{preview}/promote": {
+      "post": {
+        "tags": [
+          "previews"
+        ],
+        "summary": "Make what a preview runs the app's live version, without building it\nagain. The app keeps its own secrets and data; the preview stays.",
+        "operationId": "promote_preview",
+        "parameters": [
+          {
+            "name": "name",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "preview",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "OK",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/DeployResult"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "Not found",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "The preview isn't live",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "token": []
+          }
+        ]
+      }
+    },
     "/v1/apps/{name}/queues": {
       "get": {
         "tags": [
@@ -7769,6 +8116,17 @@
             "type": "string",
             "description": "Its id, unique on the server and part of its address: `shop-k3f9x2`\n(apps from before ids have their name)."
           },
+          "preview": {
+            "oneOf": [
+              {
+                "$ref": "#/components/schemas/PreviewOf",
+                "description": "Set for a preview of another app."
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
           "runtime": {
             "oneOf": [
               {
@@ -8869,6 +9227,53 @@
             "format": "int32",
             "description": "Attempts that failed.",
             "minimum": 0
+          }
+        }
+      },
+      "DeployPreview": {
+        "type": "object",
+        "required": [
+          "preview"
+        ],
+        "properties": {
+          "assets": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "sha256 of its static files' bundle."
+          },
+          "build": {
+            "type": "string",
+            "description": "sha256 of a build this team uploaded; empty for a static site."
+          },
+          "days": {
+            "type": [
+              "integer",
+              "null"
+            ],
+            "format": "int32",
+            "description": "Days until it's deleted, from now (1 to 90; default 7).",
+            "minimum": 0
+          },
+          "libs": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "sha256 of its native libraries' bundle."
+          },
+          "preview": {
+            "type": "string",
+            "description": "What it's called, unique for the app: `pr-12`. Lower-case letters,\ndigits and `-`, at most 30. Deploying to the same name again changes\nthat preview."
+          },
+          "settings": {
+            "type": "string",
+            "description": "The app's settings file (TOML); empty for defaults."
+          },
+          "shared_data": {
+            "type": "boolean",
+            "description": "Use the app's secrets and KV stores. Otherwise the preview starts with\nempty stores, and only the variables set for previews."
           }
         }
       },
@@ -10623,6 +11028,168 @@
           }
         }
       },
+      "PreviewDeployed": {
+        "allOf": [
+          {
+            "$ref": "#/components/schemas/DeployResult"
+          },
+          {
+            "type": "object",
+            "required": [
+              "preview",
+              "expires_at",
+              "missing_env"
+            ],
+            "properties": {
+              "expires_at": {
+                "type": "string",
+                "format": "date-time"
+              },
+              "missing_env": {
+                "type": "array",
+                "items": {
+                  "type": "string"
+                },
+                "description": "Variables the app has and this preview doesn't."
+              },
+              "preview": {
+                "type": "string"
+              }
+            }
+          }
+        ]
+      },
+      "PreviewDto": {
+        "type": "object",
+        "required": [
+          "preview",
+          "app",
+          "label",
+          "shared_data"
+        ],
+        "properties": {
+          "app": {
+            "type": "string",
+            "description": "Its id, to look at its logs and numbers like any app's."
+          },
+          "expires_at": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "format": "date-time"
+          },
+          "label": {
+            "type": "string",
+            "description": "What it's called among the team's apps: `shop--pr-12`."
+          },
+          "live": {
+            "oneOf": [
+              {
+                "$ref": "#/components/schemas/VersionDto",
+                "description": "None: it was taken offline."
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "preview": {
+            "type": "string",
+            "description": "`pr-12`."
+          },
+          "shared_data": {
+            "type": "boolean"
+          },
+          "url": {
+            "type": [
+              "string",
+              "null"
+            ]
+          }
+        }
+      },
+      "PreviewEnvChange": {
+        "type": "object",
+        "description": "A change to the variables for an app's previews.",
+        "properties": {
+          "set": {
+            "type": "object",
+            "description": "Variables to add or replace.",
+            "additionalProperties": {
+              "type": "string"
+            },
+            "propertyNames": {
+              "type": "string"
+            }
+          },
+          "unset": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            },
+            "description": "Variables to remove."
+          }
+        }
+      },
+      "PreviewEnvChanged": {
+        "type": "object",
+        "required": [
+          "not_set",
+          "vars"
+        ],
+        "properties": {
+          "not_set": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            },
+            "description": "Names that were asked to be removed but weren't set."
+          },
+          "vars": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/EnvVar"
+            }
+          }
+        }
+      },
+      "PreviewOf": {
+        "type": "object",
+        "description": "What an app that is a preview belongs to.",
+        "required": [
+          "app",
+          "label",
+          "name",
+          "shared_data"
+        ],
+        "properties": {
+          "app": {
+            "type": "string",
+            "description": "The app's id: `shop-k3f9x2`."
+          },
+          "expires_at": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "format": "date-time",
+            "description": "When it's deleted, unless it's deployed again."
+          },
+          "label": {
+            "type": "string",
+            "description": "What its team calls that app."
+          },
+          "name": {
+            "type": "string",
+            "description": "The preview's name: `pr-12`."
+          },
+          "shared_data": {
+            "type": "boolean",
+            "description": "It uses the app's secrets and KV stores."
+          }
+        }
+      },
       "QueueMessage": {
         "type": "object",
         "required": [
@@ -12225,6 +12792,10 @@
     {
       "name": "alerts",
       "description": "Problems, and who is told about them"
+    },
+    {
+      "name": "previews",
+      "description": "Versions of an app to try, each at its own address"
     },
     {
       "name": "log-drains",

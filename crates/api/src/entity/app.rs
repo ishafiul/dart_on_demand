@@ -20,6 +20,14 @@ pub struct Model {
     /// Bumped on every secrets change; written to the bucket so nodes
     /// restart the app. 0: never had secrets.
     pub secrets_rev: i64,
+    /// The app it is a preview of; None for an app of its own.
+    pub preview_of: Option<i64>,
+    /// What the preview is called (`pr-12`), unique for that app.
+    pub preview_name: Option<String>,
+    /// The preview uses that app's secrets and KV stores.
+    pub shared_data: bool,
+    /// When the preview is deleted, unless it's deployed again.
+    pub expires_at: Option<DateTimeUtc>,
 }
 
 impl ActiveModelBehavior for ActiveModel {}

@@ -30,11 +30,13 @@ import type {
 
 import {
   EnvChanged,
-  EnvVar
+  EnvVar,
+  PreviewEnvChanged
 } from '../model';
 import type {
   EnvChange,
-  ErrorBody
+  ErrorBody,
+  PreviewEnvChange
 } from '../model';
 
 import * as zod from 'zod';
@@ -315,4 +317,237 @@ export const useChangeEnv = <TError = ErrorType<ErrorBody>,
         TContext
       > => {
       return useMutation(getChangeEnvMutationOptions(options), queryClient);
+    }
+    export const getListPreviewEnvUrl = (name: string,) => {
+
+
+
+
+  return `/v1/apps/${name}/preview-env`
+}
+
+/**
+ * @summary The env variables an app's previews get: names, never values.
+ */
+export const listPreviewEnv = async (name: string, options?: Parameters<typeof apiFetch>[1]): Promise<EnvVar[]> => {
+
+  return apiFetch<EnvVar[]>(getListPreviewEnvUrl(name),
+  {
+    ...options,
+    method: 'GET'
+
+    ,
+    schema: zod.array(EnvVar)
+  }
+);}
+
+
+
+
+
+export const getListPreviewEnvQueryKey = (name: string,) => {
+    return [
+    `/v1/apps/${name}/preview-env`
+    ] as const;
+    }
+
+
+export const getListPreviewEnvQueryOptions = <TData = Awaited<ReturnType<typeof listPreviewEnv>>, TError = ErrorType<ErrorBody>>(name: string, options?: { query?:Partial<UseQueryOptions<Awaited<ReturnType<typeof listPreviewEnv>>, TError, TData>>, request?: SecondParameter<typeof apiFetch>}
+) => {
+
+const {query: queryOptions, request: requestOptions} = options ?? {};
+
+  const queryKey =  queryOptions?.queryKey ?? getListPreviewEnvQueryKey(name);
+
+
+
+    const queryFn: QueryFunction<Awaited<ReturnType<typeof listPreviewEnv>>> = ({ signal }) => listPreviewEnv(name, { signal, ...requestOptions });
+
+
+
+
+
+   return  { queryKey, queryFn, enabled: name !== null && name !== undefined, ...queryOptions} as UseQueryOptions<Awaited<ReturnType<typeof listPreviewEnv>>, TError, TData> & { queryKey: DataTag<QueryKey, TData, TError> }
+}
+
+export type ListPreviewEnvQueryResult = NonNullable<Awaited<ReturnType<typeof listPreviewEnv>>>
+export type ListPreviewEnvQueryError = ErrorType<ErrorBody>
+
+
+/** @summary The env variables an app's previews get: names, never values. */
+export function useListPreviewEnv<TData = Awaited<ReturnType<typeof listPreviewEnv>>, TError = ErrorType<ErrorBody>>(
+ name: string, options: { query:Partial<UseQueryOptions<Awaited<ReturnType<typeof listPreviewEnv>>, TError, TData>> & Pick<
+        DefinedInitialDataOptions<
+          Awaited<ReturnType<typeof listPreviewEnv>>,
+          TError,
+          Awaited<ReturnType<typeof listPreviewEnv>>
+        > , 'initialData'
+      >, request?: SecondParameter<typeof apiFetch>}
+ , queryClient?: QueryClient
+  ):  DefinedUseQueryResult<TData, TError> & { queryKey: DataTag<QueryKey, TData, TError> }
+/** @summary The env variables an app's previews get: names, never values. */
+export function useListPreviewEnv<TData = Awaited<ReturnType<typeof listPreviewEnv>>, TError = ErrorType<ErrorBody>>(
+ name: string, options?: { query?:Partial<UseQueryOptions<Awaited<ReturnType<typeof listPreviewEnv>>, TError, TData>> & Pick<
+        UndefinedInitialDataOptions<
+          Awaited<ReturnType<typeof listPreviewEnv>>,
+          TError,
+          Awaited<ReturnType<typeof listPreviewEnv>>
+        > , 'initialData'
+      >, request?: SecondParameter<typeof apiFetch>}
+ , queryClient?: QueryClient
+  ):  UseQueryResult<TData, TError> & { queryKey: DataTag<QueryKey, TData, TError> }
+/** @summary The env variables an app's previews get: names, never values. */
+export function useListPreviewEnv<TData = Awaited<ReturnType<typeof listPreviewEnv>>, TError = ErrorType<ErrorBody>>(
+ name: string, options?: { query?:Partial<UseQueryOptions<Awaited<ReturnType<typeof listPreviewEnv>>, TError, TData>>, request?: SecondParameter<typeof apiFetch>}
+ , queryClient?: QueryClient
+  ):  UseQueryResult<TData, TError> & { queryKey: DataTag<QueryKey, TData, TError> }
+/** @summary The env variables an app's previews get: names, never values. */
+export function useListPreviewEnv<TData = Awaited<ReturnType<typeof listPreviewEnv>>, TError = ErrorType<ErrorBody>>(
+ name: string, options?: { query?:Partial<UseQueryOptions<Awaited<ReturnType<typeof listPreviewEnv>>, TError, TData>>, request?: SecondParameter<typeof apiFetch>}
+ , queryClient?: QueryClient
+ ):  UseQueryResult<TData, TError> & { queryKey: DataTag<QueryKey, TData, TError> } {
+
+  const queryOptions = getListPreviewEnvQueryOptions(name,options)
+
+  const query = useQuery(queryOptions, queryClient) as  UseQueryResult<TData, TError> & { queryKey: DataTag<QueryKey, TData, TError> };
+
+  return withQueryKey(query, queryOptions.queryKey);
+}
+
+
+
+
+
+
+export const getListPreviewEnvSuspenseQueryOptions = <TData = Awaited<ReturnType<typeof listPreviewEnv>>, TError = ErrorType<ErrorBody>>(name: string, options?: { query?:Partial<UseSuspenseQueryOptions<Awaited<ReturnType<typeof listPreviewEnv>>, TError, TData>>, request?: SecondParameter<typeof apiFetch>}
+) => {
+
+const {query: queryOptions, request: requestOptions} = options ?? {};
+
+  const queryKey =  queryOptions?.queryKey ?? getListPreviewEnvQueryKey(name);
+
+
+
+    const queryFn: QueryFunction<Awaited<ReturnType<typeof listPreviewEnv>>> = ({ signal }) => listPreviewEnv(name, { signal, ...requestOptions });
+
+
+
+
+
+   return  queryOptionsBuilder({ queryKey, ...queryOptions, queryFn: queryOptions?.queryFn ?? queryFn}) as UseSuspenseQueryOptions<Awaited<ReturnType<typeof listPreviewEnv>>, TError, TData> & { queryKey: DataTag<QueryKey, TData, TError> } & { throwOnError?: ((this: never, error: TError) => boolean) & { readonly __inferenceOnly: never } }
+}
+
+export type ListPreviewEnvSuspenseQueryResult = NonNullable<Awaited<ReturnType<typeof listPreviewEnv>>>
+export type ListPreviewEnvSuspenseQueryError = ErrorType<ErrorBody>
+
+
+/** @summary The env variables an app's previews get: names, never values. */
+export function useListPreviewEnvSuspense<TData = Awaited<ReturnType<typeof listPreviewEnv>>, TError = ErrorType<ErrorBody>>(
+ name: string, options: { query:Partial<UseSuspenseQueryOptions<Awaited<ReturnType<typeof listPreviewEnv>>, TError, TData>>, request?: SecondParameter<typeof apiFetch>}
+ , queryClient?: QueryClient
+  ):  UseSuspenseQueryResult<TData, TError> & { queryKey: DataTag<QueryKey, TData, TError> }
+/** @summary The env variables an app's previews get: names, never values. */
+export function useListPreviewEnvSuspense<TData = Awaited<ReturnType<typeof listPreviewEnv>>, TError = ErrorType<ErrorBody>>(
+ name: string, options?: { query?:Partial<UseSuspenseQueryOptions<Awaited<ReturnType<typeof listPreviewEnv>>, TError, TData>>, request?: SecondParameter<typeof apiFetch>}
+ , queryClient?: QueryClient
+  ):  UseSuspenseQueryResult<TData, TError> & { queryKey: DataTag<QueryKey, TData, TError> }
+/** @summary The env variables an app's previews get: names, never values. */
+export function useListPreviewEnvSuspense<TData = Awaited<ReturnType<typeof listPreviewEnv>>, TError = ErrorType<ErrorBody>>(
+ name: string, options?: { query?:Partial<UseSuspenseQueryOptions<Awaited<ReturnType<typeof listPreviewEnv>>, TError, TData>>, request?: SecondParameter<typeof apiFetch>}
+ , queryClient?: QueryClient
+  ):  UseSuspenseQueryResult<TData, TError> & { queryKey: DataTag<QueryKey, TData, TError> }
+/** @summary The env variables an app's previews get: names, never values. */
+export function useListPreviewEnvSuspense<TData = Awaited<ReturnType<typeof listPreviewEnv>>, TError = ErrorType<ErrorBody>>(
+ name: string, options?: { query?:Partial<UseSuspenseQueryOptions<Awaited<ReturnType<typeof listPreviewEnv>>, TError, TData>>, request?: SecondParameter<typeof apiFetch>}
+ , queryClient?: QueryClient
+ ):  UseSuspenseQueryResult<TData, TError> & { queryKey: DataTag<QueryKey, TData, TError> } {
+
+  const queryOptions = getListPreviewEnvSuspenseQueryOptions(name,options)
+
+  const query = useSuspenseQuery(queryOptions, queryClient) as  UseSuspenseQueryResult<TData, TError> & { queryKey: DataTag<QueryKey, TData, TError> };
+
+  return withQueryKey(query, queryOptions.queryKey);
+}
+
+
+
+
+
+
+export const getChangePreviewEnvUrl = (name: string,) => {
+
+
+
+
+  return `/v1/apps/${name}/preview-env`
+}
+
+/**
+ * @summary Set and remove env variables for an app's previews. A preview gets them
+with its next deploy.
+ */
+export const changePreviewEnv = async (name: string,
+    previewEnvChange: PreviewEnvChange, options?: Parameters<typeof apiFetch>[1]): Promise<PreviewEnvChanged> => {
+
+  return apiFetch<PreviewEnvChanged>(getChangePreviewEnvUrl(name),
+  {
+    ...options,
+    method: 'PATCH',
+    headers: getHeaders({ 'Content-Type': 'application/json' }, options?.headers),
+    body: JSON.stringify(previewEnvChange),
+    schema: PreviewEnvChanged
+  }
+);}
+
+
+
+
+
+export const getChangePreviewEnvMutationKey = () => ['changePreviewEnv'] as const;
+
+export const getChangePreviewEnvMutationOptions = <TError = ErrorType<ErrorBody>,
+    TContext = unknown>(options?: { mutation?:UseMutationOptions<Awaited<ReturnType<typeof changePreviewEnv>>, TError,ChangePreviewEnvMutationVariables, TContext>, request?: SecondParameter<typeof apiFetch>}
+): UseMutationOptions<Awaited<ReturnType<typeof changePreviewEnv>>, TError,ChangePreviewEnvMutationVariables, TContext> => {
+
+const mutationKey = getChangePreviewEnvMutationKey();
+const {mutation: mutationOptions, request: requestOptions} = options ?
+      options.mutation && 'mutationKey' in options.mutation && options.mutation.mutationKey ?
+      options
+      : {...options, mutation: {...options.mutation, mutationKey}}
+      : {mutation: { mutationKey, }, request: undefined};
+
+
+
+
+      const mutationFn: MutationFunction<Awaited<ReturnType<typeof changePreviewEnv>>, ChangePreviewEnvMutationVariables> = (props) => {
+          const {name,data} = props ?? {};
+
+          return  changePreviewEnv(name,data,requestOptions)
+        }
+
+
+
+
+
+
+  return  { mutationFn, ...mutationOptions }}
+
+    export type ChangePreviewEnvMutationResult = NonNullable<Awaited<ReturnType<typeof changePreviewEnv>>>
+    export type ChangePreviewEnvMutationBody = PreviewEnvChange
+    export type ChangePreviewEnvMutationError = ErrorType<ErrorBody>
+    export type ChangePreviewEnvMutationVariables = {name: string;data: PreviewEnvChange}
+
+    /**
+ * @summary Set and remove env variables for an app's previews. A preview gets them
+with its next deploy.
+ */
+export const useChangePreviewEnv = <TError = ErrorType<ErrorBody>,
+    TContext = unknown>(options?: { mutation?:UseMutationOptions<Awaited<ReturnType<typeof changePreviewEnv>>, TError,ChangePreviewEnvMutationVariables, TContext>, request?: SecondParameter<typeof apiFetch>}
+ , queryClient?: QueryClient): UseMutationResult<
+        Awaited<ReturnType<typeof changePreviewEnv>>,
+        TError,
+        ChangePreviewEnvMutationVariables,
+        TContext
+      > => {
+      return useMutation(getChangePreviewEnvMutationOptions(options), queryClient);
     }

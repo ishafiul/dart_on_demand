@@ -4,10 +4,33 @@ use sea_orm::{
     QueryOrder, Set,
 };
 
-use crate::entity::{app, app_key, secret};
+use crate::entity::{app, app_key, preview_var, secret};
 
 pub async fn for_app<C: ConnectionTrait>(db: &C, app_id: i64) -> Result<Vec<secret::Model>, DbErr> {
     secret::Entity::find().filter(secret::Column::AppId.eq(app_id)).order_by_asc(secret::Column::Name).all(db).await
+}
+
+/// The variables for an app's previews.
+pub async fn for_previews<C: ConnectionTrait>(db: &C, app_id: i64) -> Result<Vec<preview_var::Model>, DbErr> {
+    preview_var::Entity::find().filter(preview_var::Column::AppId.eq(app_id)).order_by_asc(preview_var::Column::Name).all(db).await
+}
+
+pub async fn set_for_previews<C: ConnectionTrait>(db: &C, app_id: i64, name: &str, sealed: Vec<u8>, by: i64) -> Result<(), DbErr> {
+    delete_for_previews(db, app_id, name).await?;
+    let row = preview_var::ActiveModel {
+        app_id: Set(app_id),
+        name: Set(name.to_string()),
+        sealed: Set(sealed),
+        updated_at: Set(Utc::now()),
+        updated_by: Set(Some(by)),
+        ..Default::default()
+    };
+    row.insert(db).await.map(|_| ())
+}
+
+pub async fn delete_for_previews<C: ConnectionTrait>(db: &C, app_id: i64, name: &str) -> Result<bool, DbErr> {
+    let of = preview_var::Entity::delete_many().filter(preview_var::Column::AppId.eq(app_id)).filter(preview_var::Column::Name.eq(name));
+    Ok(of.exec(db).await?.rows_affected > 0)
 }
 
 pub async fn count<C: ConnectionTrait>(db: &C, app_id: i64) -> Result<u64, DbErr> {

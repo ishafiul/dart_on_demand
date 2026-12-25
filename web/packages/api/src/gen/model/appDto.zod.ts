@@ -99,6 +99,13 @@ export const AppDto = zod.object({
   "version": zod.string()
 }).describe('What\'s serving now; none if the app was removed.'),zod.null()]).optional(),
   "name": zod.string().describe('Its id, unique on the server and part of its address: `shop-k3f9x2`\n(apps from before ids have their name).'),
+  "preview": zod.union([zod.object({
+  "app": zod.string().describe('The app\'s id: `shop-k3f9x2`.'),
+  "expires_at": zod.iso.datetime({"offset":true}).nullish().describe('When it\'s deleted, unless it\'s deployed again.'),
+  "label": zod.string().describe('What its team calls that app.'),
+  "name": zod.string().describe('The preview\'s name: `pr-12`.'),
+  "shared_data": zod.boolean().describe('It uses the app\'s secrets and KV stores.')
+}).describe('Set for a preview of another app.'),zod.null()]).optional(),
   "runtime": zod.union([zod.object({
   "copies": zod.int().min(appDtoRuntimeOneCopiesMin).describe('Processes running it over all nodes: more than one per node while one\nisn\'t enough.'),
   "cpu_percent": zod.number().nullish().describe('CPU over all its processes; per core (100 = one core).'),

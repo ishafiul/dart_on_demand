@@ -27,6 +27,7 @@ pub mod mail;
 pub mod metrics;
 pub mod nodes;
 pub mod outbound;
+pub mod previews;
 pub mod queues;
 pub mod quotas;
 pub mod secrets;

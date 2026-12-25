@@ -57,7 +57,8 @@ pub async fn problems(s: &AppState, certificates: &Certificates, now: DateTime<U
         }
     }
 
-    let apps = app::Entity::find().all(&s.db).await?;
+    // Not previews: people try things there.
+    let apps = app::Entity::find().filter(app::Column::PreviewOf.is_null()).all(&s.db).await?;
     let mut of_app = |a: &app::Model, kind: AlertKind, what: &str, title: String, detail: String| {
         out.push(Problem { id: format!("{what}:{}", a.name), team_id: Some(a.team_id), kind, app: Some(a.name.clone()), title, detail })
     };

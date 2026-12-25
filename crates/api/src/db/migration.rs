@@ -7,7 +7,7 @@ pub struct Migrator;
 #[async_trait::async_trait]
 impl MigratorTrait for Migrator {
     fn migrations() -> Vec<Box<dyn MigrationTrait>> {
-        vec![Box::new(M0001Accounts), Box::new(M0002Secrets), Box::new(M0003BrowserLogin), Box::new(M0004AppMinutes), Box::new(M0005RequestLogs), Box::new(M0006AppUsage), Box::new(M0007AssetBundles), Box::new(M0008LibBundles), Box::new(M0009NodePause), Box::new(M0010NodeMain), Box::new(M0011Settings), Box::new(M0012AppLabels), Box::new(M0013FirstTokens), Box::new(M0014Makers), Box::new(M0015ReportOnce), Box::new(M0016AppOutput), Box::new(M0017UnusedFiles), Box::new(M0018AppDomains), Box::new(M0019TeamQuotas), Box::new(M0020TokenReach), Box::new(M0021SessionDevices), Box::new(M0022TwoStep), Box::new(M0023EmailChanges), Box::new(M0024Identities), Box::new(M0025TeamEvents), Box::new(M0026Alerts), Box::new(M0027LogDrains)]
+        vec![Box::new(M0001Accounts), Box::new(M0002Secrets), Box::new(M0003BrowserLogin), Box::new(M0004AppMinutes), Box::new(M0005RequestLogs), Box::new(M0006AppUsage), Box::new(M0007AssetBundles), Box::new(M0008LibBundles), Box::new(M0009NodePause), Box::new(M0010NodeMain), Box::new(M0011Settings), Box::new(M0012AppLabels), Box::new(M0013FirstTokens), Box::new(M0014Makers), Box::new(M0015ReportOnce), Box::new(M0016AppOutput), Box::new(M0017UnusedFiles), Box::new(M0018AppDomains), Box::new(M0019TeamQuotas), Box::new(M0020TokenReach), Box::new(M0021SessionDevices), Box::new(M0022TwoStep), Box::new(M0023EmailChanges), Box::new(M0024Identities), Box::new(M0025TeamEvents), Box::new(M0026Alerts), Box::new(M0027LogDrains), Box::new(M0028Previews)]
     }
 }
 
@@ -1032,5 +1032,50 @@ impl MigrationTrait for M0027LogDrains {
 
     async fn down(&self, m: &SchemaManager) -> Result<(), DbErr> {
         m.drop_table(Table::drop().table("log_drains").to_owned()).await
+    }
+}
+
+/// Previews: apps that try a version of another app for a while, and env
+/// variables for them.
+pub struct M0028Previews;
+
+impl MigrationName for M0028Previews {
+    fn name(&self) -> &str {
+        "m0028_previews"
+    }
+}
+
+#[async_trait::async_trait]
+impl MigrationTrait for M0028Previews {
+    async fn up(&self, m: &SchemaManager) -> Result<(), DbErr> {
+        // One column at a time: SQLite takes no more.
+        m.alter_table(Table::alter().table("apps").add_column(big_integer_null("preview_of")).to_owned()).await?;
+        m.alter_table(Table::alter().table("apps").add_column(string_null("preview_name")).to_owned()).await?;
+        m.alter_table(Table::alter().table("apps").add_column(boolean("shared_data").default(false)).to_owned()).await?;
+        m.alter_table(Table::alter().table("apps").add_column(timestamp_with_time_zone_null("expires_at")).to_owned()).await?;
+        m.create_index(Index::create().name("apps_preview").table("apps").col("preview_of").col("preview_name").unique().to_owned()).await?;
+        m.create_table(
+            Table::create()
+                .table("preview_vars")
+                .col(big_pk_auto("id"))
+                .col(big_integer("app_id"))
+                .col(string("name"))
+                .col(binary("sealed"))
+                .col(timestamp_with_time_zone("updated_at"))
+                .col(big_integer_null("updated_by"))
+                .foreign_key(&mut fk("preview_vars", "app_id", "apps"))
+                .to_owned(),
+        )
+        .await?;
+        m.create_index(Index::create().name("preview_vars_app_name").table("preview_vars").col("app_id").col("name").unique().to_owned()).await
+    }
+
+    async fn down(&self, m: &SchemaManager) -> Result<(), DbErr> {
+        m.drop_table(Table::drop().table("preview_vars").to_owned()).await?;
+        m.drop_index(Index::drop().name("apps_preview").table("apps").to_owned()).await?;
+        for column in ["preview_of", "preview_name", "shared_data", "expires_at"] {
+            m.alter_table(Table::alter().table("apps").drop_column(column).to_owned()).await?;
+        }
+        Ok(())
     }
 }
