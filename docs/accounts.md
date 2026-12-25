@@ -46,12 +46,14 @@ Everything about accounts and teams is in the console. There are no CLI commands
 - **Users** (admins only): everyone who can sign in, whether they've set a password yet, and their teams.
   - **Invite someone:** their email, and whether they're an admin. They get an account with a personal team and a link to set their password (emailed when the server sends email, and shown to copy either way). The link works once, for 7 days.
   - **New invite link / Reset password:** a fresh link, for an expired invite or a forgotten password. Using it ends the account's other sessions and links, and revokes its API tokens.
+  - **Change email:** gives someone another address to sign in with, at once and without a link. Check that it's theirs: whoever reads its mail can reset the password.
   - **Make admin / Remove admin:** there's always at least one admin. Password links a former admin made for others stop working. The nodes they added keep their tokens, which they have seen: the Fleet page marks those, and **New token** replaces one (run the command it shows on the machine).
   - **Require two-step sign-in:** for nobody, admins or everyone (see [Two-step sign-in](#two-step-sign-in)). **Reset two-step** turns it off for someone who lost their app and their recovery codes.
   - **Remove:** signs them out everywhere and revokes their tokens. It's refused for yourself, for the only owner of a team others are in (make someone else an owner first), and for the only member of a team that still has apps. Their personal team goes too when nothing is left in it.
 - **Teams:** your teams and their members. Owners (and admins) add people who have an account, switch them between member and owner, and remove them; anyone can leave. Someone an owner adds is in the team once they accept, on their Teams page or with `dod team accept`; until then nothing they deploy can go to it. Someone an admin adds is in at once. A team always keeps one owner. The switcher at the top of the sidebar picks whose apps, stores, queues and jobs the console shows: one team's, or all of yours.
 - **Account:** the browsers you're signed in with (which browser, from which address, when last used), and a button to sign out one or all the others. Do that if you see one you don't know, and change your password. API tokens are on the Tokens page.
 - **Account, two-step sign-in:** set it up, make new recovery codes, or turn it off.
+- **Account, email address:** change the address you sign in with. A link goes to the new one, and nothing changes until you open it (within a day). The old address is told, and unused password links stop working. It needs a server that [sends email](#email).
 - **Account, password:** change your password. That signs you out everywhere else and cancels unused password links; tick **Also revoke my API tokens** if someone else may know the old one.
 - **Tokens:** tokens for CI and other machines, for all your teams' apps, one team's or one app.
 
@@ -196,15 +198,17 @@ How it works:
 
 ## Email
 
-With `API_SMTP_HOST` set, the deploy service sends three emails:
+With `API_SMTP_HOST` set, the deploy service sends these emails:
 
 - **A new account:** inviting someone in the console emails them the link to set their password. The console still shows the link, and says it was emailed.
 - **A new link:** a new invite link or password reset is emailed too.
+- **A forgotten password:** **Forgot your password?** on the console's sign-in page emails a link to set a new one, good for an hour. The answer is the same whether or not the address has an account. Each address gets at most 3 an hour, and each client address may ask for 10. Using the link signs the account out everywhere and revokes its API tokens. Two-step sign-in stays on.
+- **A new address:** a link to the new one to confirm it, and a note to the old one once it's changed.
 - **Invite requests:** the console's sign-in page links to **Request an invite** (`/request-invite`), where someone without an account leaves their email, name and a note. The admins (`API_NOTIFY_EMAIL`, else every admin account) get an email saying who asked, with a link that opens the console's invite form for them. The answer is the same whether or not the address has an account, so the form can't be used to find accounts. Each client address may send 3 requests an hour, and everyone together 30, so it can't flood your inbox. A line break in the name can't add email headers.
 
 **From a landing page on another domain:** the public site's **Request an invite** page (`web/apps/site`) has the same form and sends to `VITE_DEPLOY_API_URL` (set at build time). The deploy service only lets pages on `API_SITE_ORIGINS` call it from the browser, and only this endpoint; every other site gets no permission.
 
-A failed send never fails the invite: the link is still shown, and the log says why the email didn't go. Without `API_SMTP_HOST`, links are only shown in the console, and the request form answers that the server can't pass on requests.
+A failed send never fails the invite: the link is still shown, and the log says why the email didn't go. Without `API_SMTP_HOST`, links are only shown in the console, and the request form answers that the server can't pass on requests. An admin then resets forgotten passwords and changes addresses, on the **Users** page.
 
 With Resend, the SMTP password is an API key, and `API_MAIL_FROM` must be on a domain you verified in Resend:
 
