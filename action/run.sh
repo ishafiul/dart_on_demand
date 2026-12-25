@@ -8,15 +8,15 @@ if [[ -z "$DOD_TOKEN" ]]; then
   exit 1
 fi
 
-preview="$PREVIEW"
-[[ -z "$preview" && -n "$PR" ]] && preview="pr-$PR"
+slot="$PREVIEW"
+[[ -z "$slot" && -n "$PR" ]] && slot="pr-$PR"
 out="$RUNNER_TEMP/dod-deployed.json"
 cd "$APP_PATH"
 
 # One comment for each app and preview, changed by each run.
 comment() {
   [[ "$COMMENT" == true && -n "$PR" ]] || return 0
-  local mark="<!-- dod-preview $preview $APP_NAME $APP_PATH -->" id text
+  local mark="<!-- dod-preview $slot $APP_NAME $APP_PATH -->" id text
   text="$1"$'\n\n'"$mark"
   local all="repos/$GITHUB_REPOSITORY/issues/$PR/comments"
   # The mark goes in as data, so it can't change the filter.
@@ -32,21 +32,21 @@ comment() {
 }
 
 if [[ "$EVENT" == pull_request* && "$EVENT_ACTION" == closed ]]; then
-  args=(preview delete "$preview")
+  args=(preview delete "$slot")
   [[ -n "$APP_NAME" ]] && args+=(--app "$APP_NAME")
   if ! said="$(dod "${args[@]}" 2>&1)"; then
     # Deleted by hand, or its time was over.
     [[ "$said" == *"has no preview"* ]] || { echo "::error::$said"; exit 1; }
   fi
   echo "$said"
-  comment "The preview **$preview** is deleted." only-change
+  comment "The preview **$slot** is deleted." only-change
   exit 0
 fi
 
 args=(deploy --json "$out")
 [[ -n "$APP_NAME" ]] && args+=(--name "$APP_NAME")
-if [[ -n "$preview" ]]; then
-  args+=(--preview "$preview")
+if [[ -n "$slot" ]]; then
+  args+=(--preview "$slot")
   [[ "$SHARE_DATA" == true ]] && args+=(--share-data)
   [[ -n "$DAYS" ]] && args+=(--days "$DAYS")
 fi
@@ -58,8 +58,8 @@ version="$(jq -r .version "$out")"
   echo "url=$url"
   echo "version=$version"
 } >> "$GITHUB_OUTPUT"
-if [[ -n "$preview" ]]; then
-  text="Preview **$preview**: ${url:-$(jq -r .app "$out")}"$'\n\n'"Version \`$version\` of commit ${COMMIT:0:7}. Deleted on $(jq -r '.expires_at[:10]' "$out"), or when this pull request is closed."
+if [[ -n "$slot" ]]; then
+  text="Preview **$slot**: ${url:-$(jq -r .app "$out")}"$'\n\n'"Version \`$version\` of commit ${COMMIT:0:7}. Deleted on $(jq -r '.expires_at[:10]' "$out"), or when this pull request is closed."
   comment "$text"
 else
   text="Version \`$version\` is live: $url"
