@@ -141,6 +141,10 @@ pub struct ReportAnswer {
     pub watch: Vec<String>,
     /// An admin paused this node: stop every app and serve none.
     pub paused: bool,
+    /// Apps whose team has no room left: they can't store more.
+    pub full: Vec<String>,
+    /// Apps whose team used its KV writes for the month.
+    pub no_writes: Vec<String>,
     /// Where apps are reached now (`https://{app}.example.com`), for their
     /// `APP_URL`: changes when an admin sets the apps' domain.
     pub apps_url: Option<String>,
@@ -254,6 +258,10 @@ pub struct AppReport {
     /// kv and durable object writes this month in the cells the node knows.
     #[serde(default)]
     pub kv_writes: u64,
+    /// Bytes its KV stores, durable objects and queues take, in the cells
+    /// the node knows.
+    #[serde(default)]
+    pub stored_bytes: u64,
     /// WebSockets the app serves itself, open now on the node.
     #[serde(default)]
     pub ws_open: u64,

@@ -49,6 +49,8 @@ export const appLiveNodesItemOneShedMin = 0;
 
 export const appLiveNodesItemOneStartsMin = 0;
 
+export const appLiveNodesItemOneStoredBytesMin = 0;
+
 export const appLiveNodesItemOneUptimeSecsMin = 0;
 
 export const appLiveNodesItemOneWsOpenMin = 0;
@@ -89,6 +91,7 @@ export const AppLive = zod.object({
   "shed": zod.int().min(appLiveNodesItemOneShedMin).optional().describe('Requests answered 503 because every copy was at `max_in_flight`,\nsince the node started.'),
   "starts": zod.int().min(appLiveNodesItemOneStartsMin),
   "state": zod.string().describe('`serving` (requests in flight), `idle` (running, waiting) or `stopped`.'),
+  "stored_bytes": zod.int().min(appLiveNodesItemOneStoredBytesMin).optional().describe('Bytes its KV stores, durable objects and queues take, in the cells\nthe node knows.'),
   "uptime_secs": zod.int().min(appLiveNodesItemOneUptimeSecsMin).nullish(),
   "version": zod.string().nullish(),
   "ws_open": zod.int().min(appLiveNodesItemOneWsOpenMin).optional().describe('WebSockets the app serves itself, open now on the node.')

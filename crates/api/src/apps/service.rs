@@ -22,6 +22,7 @@ use crate::audit::{self, Event};
 use crate::auth::AuthUser;
 use crate::entity::{app, app_minute, app_output, request_log, team};
 use crate::error::{blocking, ApiError, ApiResult};
+use crate::quotas::QuotaService;
 use crate::teams::{self, Role, TeamService};
 use crate::users;
 
@@ -41,6 +42,7 @@ pub struct AppService {
     pub(super) files: Arc<tokio::sync::RwLock<()>>,
     /// What a deploy can't ask more of.
     maximums: Maximums,
+    pub(crate) quotas: QuotaService,
     /// Tells nodes about every change to what's live.
     changes: Arc<ChangeFeed>,
 }
@@ -99,11 +101,13 @@ impl AppService {
         max_build: u64,
         site: crate::site::Site,
     ) -> AppService {
-        AppService { db, bucket, teams, tmp_dir, max_build, site, locks: Default::default(), files: Default::default(), maximums: Maximums::default(), changes: Default::default() }
+        let quotas = QuotaService::new(db.clone(), bucket.clone(), teams.clone());
+        AppService { quotas, db, bucket, teams, tmp_dir, max_build, site, locks: Default::default(), files: Default::default(), maximums: Maximums::default(), changes: Default::default() }
     }
 
     /// The most any app may use (`RUNTIME_MAX_*`).
-    pub fn with_maximums(mut self, maximums: Maximums) -> AppService {
+    pub fn with_maximums(mut self, memory: Option<u64>, maximums: Maximums) -> AppService {
+        self.quotas = self.quotas.with_limits(memory, maximums.clone());
         self.maximums = maximums;
         self
     }
@@ -261,6 +265,7 @@ impl AppService {
         store::bucket::check_snapshot(tmp.path()).map_err(|_| ApiError::BadRequest("that's not an AOT snapshot".into()))?;
 
         let _files = self.files.read().await;
+        let _team = self.room_for(&t, tmp.path()).await?;
         self.in_use(&build_key(sha)).await?;
         let (b, path) = (self.bucket.clone(), tmp.path().to_path_buf());
         let (stored, size, _) = blocking(move || b.upload_build(&path)).await?;
@@ -272,6 +277,17 @@ impl AppService {
                 .await?;
         }
         Ok(row.into())
+    }
+
+    /// Checks that the team has room for this upload. Hold what it returns
+    /// until the upload is stored, so two at once don't both get the last
+    /// room. Always after `files`, as a deploy does: the other way round, the
+    /// two could wait for each other.
+    async fn room_for(&self, team: &team::Model, upload: &std::path::Path) -> ApiResult<OwnedMutexGuard<()>> {
+        let size = std::fs::metadata(upload).map_err(|e| ApiError::Internal(format!("{}: {e}", upload.display())))?.len();
+        let guard = self.lock(&format!("team:{}", team.id)).await;
+        self.quotas.check_upload(team, size).await?;
+        Ok(guard)
     }
 
     /// Writes an upload to a temporary file, at most `max` bytes, and checks
@@ -325,6 +341,7 @@ impl AppService {
         }
         let (tmp, files) = self.receive_bundle(body, sha, &store::assets::ASSETS, "assets").await?;
         let _files = self.files.read().await;
+        let _team = self.room_for(&t, tmp.path()).await?;
         self.in_use(&assets_key(sha)).await?;
         let (b, path) = (self.bucket.clone(), tmp.path().to_path_buf());
         let (_, size, _) = blocking(move || b.upload_assets(&path)).await?;
@@ -357,6 +374,7 @@ impl AppService {
         }
         let (tmp, files) = self.receive_bundle(body, sha, &store::assets::LIBS, "native libraries").await?;
         let _files = self.files.read().await;
+        let _team = self.room_for(&t, tmp.path()).await?;
         self.in_use(&libs_key(sha)).await?;
         let (b, path) = (self.bucket.clone(), tmp.path().to_path_buf());
         let (_, size, _) = blocking(move || b.upload_libs(&path)).await?;
@@ -491,6 +509,12 @@ impl AppService {
         let built = build.as_ref().map(|b| Built { dart: b.dart.clone(), target: b.target.clone() }).unwrap_or_default();
         let (sha, size) = build.map(|b| (b.sha256, b.size as u64)).unwrap_or_default();
         let secrets = existing.as_ref().map_or(0, |a| a.secrets_rev as u64);
+        // Two deploys of one team at once don't both get its last room.
+        let _team = self.lock(&format!("team:{}", team.id)).await;
+        if existing.is_none() {
+            self.quotas.check_new_app(&team).await?;
+        }
+        self.quotas.check_memory(&team, name, (!req.build.is_empty()).then_some(settings.as_str())).await?;
         // Its row first: an app that is live always has a team.
         let new = match existing {
             None => Some(repo::insert(&self.db, name, &label, team.id).await?),
@@ -538,6 +562,8 @@ impl AppService {
                 .ok_or_else(|| ApiError::Conflict(format!("{name} has no earlier version to roll back to")))?,
         };
         let version = target.version.clone();
+        let _team = self.lock(&format!("team:{}", team.id)).await;
+        self.quotas.check_memory(&team, name, (!target.is_static()).then_some(target.settings.as_str())).await?;
         let (b, n, v) = (self.bucket.clone(), name.to_string(), version.clone());
         // Secrets don't roll back: the app keeps its current ones.
         let secrets = app.secrets_rev as u64;

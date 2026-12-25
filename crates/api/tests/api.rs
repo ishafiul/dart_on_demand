@@ -303,7 +303,7 @@ async fn a_deploy_cannot_ask_for_more_than_the_server_allows() {
     let db = api::db::open("sqlite::memory:").await.unwrap();
     let master = api::secrets::crypto::MasterKey::from_hex(&"5e".repeat(32)).unwrap();
     let state = AppState::new(db, bucket.clone(), master, dir.path().to_path_buf(), 1 << 20, "http://deploy.test", None)
-        .with_maximums(store::settings::Maximums { memory: Some(256 << 20), ..Default::default() });
+        .with_maximums(None, store::settings::Maximums { memory: Some(256 << 20), ..Default::default() });
     let admin = first_admin(&state).await;
     let api = Api { tokens: state.tokens.clone(), apps: state.apps.clone(), router: api::app::router(state), bucket, _dir: dir };
     let (build, sha) = snapshot("one");
@@ -2393,4 +2393,94 @@ async fn what_an_admin_made_ends_with_their_rights() {
     assert_eq!(api.send(Method::POST, "/v1/node/report", &old, report()).await.0, StatusCode::UNAUTHORIZED);
     assert_eq!(api.send(Method::POST, "/v1/node/report", new, report()).await.0, StatusCode::OK);
     assert_eq!(node(api.get("/v1/nodes", &admin).await.1)["replace_token"], json!(false));
+}
+
+#[tokio::test]
+async fn a_team_keeps_within_its_quotas() {
+    let (api, admin) = setup(8 << 20).await;
+    let bob = api.user(&admin, "bob@example.com").await;
+    let quota = |api: &Api, who: &str, path: &str, q: Value| {
+        let (router, who, path) = (api.router.clone(), who.to_string(), path.to_string());
+        async move {
+            let req = Request::builder().method(Method::PUT).uri(path).header("content-type", "application/json");
+            let req = req.header("authorization", format!("Bearer {who}")).body(Body::from(q.to_string())).unwrap();
+            router.oneshot(req).await.unwrap().status()
+        }
+    };
+    let team = "/v1/teams/bob/quota";
+    assert_eq!(quota(&api, &bob, team, json!({ "apps": 100 })).await, StatusCode::FORBIDDEN);
+    assert_eq!(api.get("/v1/quotas", &bob).await.0, StatusCode::FORBIDDEN);
+    assert_eq!(quota(&api, &admin, team, json!({ "apps": -2 })).await, StatusCode::BAD_REQUEST);
+    assert_eq!(quota(&api, &admin, team, json!({ "app": 2 })).await, StatusCode::UNPROCESSABLE_ENTITY);
+    assert_eq!(api.get("/v1/teams/admin/quota", &bob).await.0, StatusCode::NOT_FOUND);
+
+    // One app for every team, two for bob's.
+    assert_eq!(quota(&api, &admin, "/v1/quotas", json!({ "apps": 1, "memory_mb": 600 })).await, StatusCode::OK);
+    assert_eq!(quota(&api, &admin, team, json!({ "apps": 2 })).await, StatusCode::OK);
+    let (_, q) = api.get(team, &bob).await;
+    assert_eq!((&q["own"]["memory_mb"], &q["limits"]["memory_mb"], &q["limits"]["apps"]), (&Value::Null, &json!(600), &json!(2)));
+
+    let (build, sha) = snapshot("one");
+    assert_eq!(api.upload("bob", &bob, &sha, &build).await.0, StatusCode::OK);
+    let deploy = |memory: &str| json!({ "build": sha, "settings": format!("memory = \"{memory}\"\n") });
+    let post = |name: &str, body: Value| {
+        let path = format!("/v1/apps/{name}/deploys");
+        let (api, bob) = (&api, &bob);
+        async move { api.send(Method::POST, &path, bob, body).await }
+    };
+    let says = |v: &Value, what: &str| assert!(v["error"].as_str().unwrap_or_default().contains(what), "{v}");
+    let (s, v) = post("one", deploy("none")).await;
+    assert_eq!(s, StatusCode::FORBIDDEN);
+    says(&v, "set memory in app.toml");
+    let (s, one) = post("one", deploy("400MB")).await;
+    assert_eq!(s, StatusCode::CREATED, "{one}");
+    let (s, v) = post("two", deploy("201MB")).await;
+    assert_eq!(s, StatusCode::FORBIDDEN);
+    says(&v, "at most 600 MB");
+    assert_eq!(api.get("/v1/apps", &bob).await.1.as_array().unwrap().len(), 1, "a refused app isn't made");
+    assert_eq!(post("two", deploy("200MB")).await.0, StatusCode::CREATED);
+    let (s, v) = post("three", deploy("1MB")).await;
+    assert_eq!(s, StatusCode::FORBIDDEN);
+    says(&v, "bob has 2 apps, and can have 2");
+
+    // Lowered below what it uses: apps still deploy, with no more than now.
+    assert_eq!(quota(&api, &admin, team, json!({ "apps": 1, "memory_mb": 100 })).await, StatusCode::OK);
+    assert_eq!(post("one", deploy("399MB")).await.0, StatusCode::CREATED);
+    assert_eq!(post("one", deploy("401MB")).await.0, StatusCode::FORBIDDEN);
+
+    // Builds.
+    assert_eq!(quota(&api, &admin, team, json!({ "apps": -1, "memory_mb": -1, "builds_mb": 1 })).await, StatusCode::OK);
+    let (_, q) = api.get(team, &bob).await;
+    assert_eq!((&q["limits"]["apps"], &q["used"]["apps"]), (&Value::Null, &json!(2)), "-1 is no limit");
+    let (big, big_sha) = snapshot(&"x".repeat(1 << 20));
+    let (s, v) = api.upload("bob", &bob, &big_sha, &big).await;
+    assert_eq!(s, StatusCode::FORBIDDEN);
+    says(&v, "delete old versions");
+    assert!(!api.bucket.has_build(&big_sha).unwrap());
+
+    // Data and writes: the node says, and hears who must stop.
+    let app = app_id(&one);
+    let (_, n) = api.send(Method::POST, "/v1/nodes", &admin, json!({ "name": "node-1", "allow_http": true })).await;
+    let node = n["token"].as_str().unwrap().to_string();
+    let report = |stored: u64, writes: u64| {
+        let apps = json!([{ "name": app, "state": "stopped", "in_flight": 0, "idle_secs": 1, "requests": 0, "starts": 0, "crashes": 0,
+            "stored_bytes": stored, "kv_writes": writes }]);
+        json!({ "cores": 8, "idle_timeout_secs": 60, "apps": apps })
+    };
+    let say = |stored: u64, writes: u64| {
+        let (api, node, r) = (&api, &node, report(stored, writes));
+        async move {
+            let (s, v) = api.send(Method::POST, "/v1/node/report", node, r).await;
+            assert_eq!(s, StatusCode::OK, "{v}");
+            (v["full"].clone(), v["no_writes"].clone())
+        }
+    };
+    assert_eq!(say(5 << 20, 10).await, (json!([]), json!([])), "no quota for these yet");
+    assert_eq!(quota(&api, &admin, "/v1/quotas", json!({ "stored_mb": 5, "kv_writes": 11 })).await, StatusCode::OK);
+    assert_eq!(say(5 << 20, 10).await, (json!([app]), json!([])));
+    assert_eq!(say(1 << 20, 11).await, (json!([]), json!([app])));
+    let (_, q) = api.get(team, &bob).await;
+    assert_eq!((&q["used"]["stored_bytes"], &q["used"]["kv_writes"]), (&json!(1 << 20), &json!(11)));
+    let (_, all) = api.get("/v1/quotas", &admin).await;
+    assert_eq!((&all["default"]["kv_writes"], all["teams"].as_array().unwrap().len()), (&json!(11), 2));
 }

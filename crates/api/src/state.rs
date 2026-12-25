@@ -23,6 +23,8 @@ pub struct AppState {
     pub app_domains: crate::app_domains::AppDomainService,
     pub apps: AppService,
     pub nodes: NodeService,
+    /// What teams may use in all.
+    pub quotas: crate::quotas::QuotaService,
     pub secrets: SecretService,
     pub login: LoginService,
     /// The first admin, on a server with no accounts yet.
@@ -82,6 +84,7 @@ impl AppState {
             domains,
             secrets: SecretService::new(db.clone(), master, apps.clone()),
             live,
+            quotas: apps.quotas.clone(),
             apps,
             teams,
             kv,
@@ -100,8 +103,10 @@ impl AppState {
 
     /// The most any app may use (`RUNTIME_MAX_*`): deploys that ask for more
     /// are refused.
-    pub fn with_maximums(mut self, maximums: store::settings::Maximums) -> AppState {
-        self.apps = self.apps.with_maximums(maximums);
+    /// `memory`: what an app gets that doesn't say (`RUNTIME_MEMORY`).
+    pub fn with_maximums(mut self, memory: Option<u64>, maximums: store::settings::Maximums) -> AppState {
+        self.apps = self.apps.with_maximums(memory, maximums);
+        self.quotas = self.apps.quotas.clone();
         self
     }
 

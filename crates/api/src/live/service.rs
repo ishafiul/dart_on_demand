@@ -168,6 +168,23 @@ impl LiveService {
         self.seen.read().unwrap().get(app).and_then(|nodes| nodes.values().map(|s| s.app.kv_writes).max())
     }
 
+    /// What these apps store and wrote this month, by the node that says the
+    /// most, of those that reported lately: an app's cells are normally all
+    /// on one.
+    pub fn usage(&self, apps: Vec<String>) -> Vec<crate::quotas::Said> {
+        let seen = self.seen.read().unwrap();
+        let since = Utc::now() - chrono::Duration::seconds(STALE_SECS);
+        let said = apps.into_iter().filter_map(|app| {
+            let nodes: Vec<&Seen> = seen.get(&app)?.values().filter(|s| s.at > since).collect();
+            Some(crate::quotas::Said {
+                stored_bytes: nodes.iter().map(|s| s.app.stored_bytes).max()?,
+                kv_writes: nodes.iter().map(|s| s.app.kv_writes).max()?,
+                app,
+            })
+        });
+        said.collect()
+    }
+
     /// Open WebSockets of `app` over all nodes: those the app serves itself,
     /// and its objects' per binding (each socket is on one node).
     pub fn sockets(&self, app: &str) -> (u64, std::collections::BTreeMap<String, u64>) {

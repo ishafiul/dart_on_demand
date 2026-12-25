@@ -34,6 +34,8 @@ pub struct Config {
     pub bucket: String,
     pub max_build: u64,
     pub tmp_dir: PathBuf,
+    /// `RUNTIME_MEMORY`: what an app gets that doesn't say, on the nodes too.
+    pub memory: Option<u64>,
     /// `RUNTIME_MAX_*`, which the nodes read too.
     pub maximums: store::settings::Maximums,
     /// `API_KEEP_LOGS`: days the request log and apps' output are kept.
@@ -133,6 +135,10 @@ impl Config {
             // A directory beside the database: one machine needs nothing else.
             bucket: var("RUNTIME_BUCKET").unwrap_or_else(|| ".data/bucket".into()),
             max_build,
+            memory: match var("RUNTIME_MEMORY") {
+                Some(v) => store::settings::parse_size(&v).map_err(|e| format!("RUNTIME_MEMORY: {e}"))?,
+                None => Some(512 << 20),
+            },
             maximums: store::settings::Maximums::from_env()?,
             keep_logs: match var("API_KEEP_LOGS") {
                 None => 7,

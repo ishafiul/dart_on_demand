@@ -179,7 +179,7 @@ async fn run(cmd: Cmd) -> Result<(), String> {
     let state = AppState::new(db, bucket, master, cfg.tmp_dir.clone(), cfg.max_build, &cfg.public_url, cfg.app_url.clone())
         .with_fleet(fleet)
         .with_kept_logs(cfg.keep_logs)
-        .with_maximums(cfg.maximums.clone())
+        .with_maximums(cfg.memory, cfg.maximums.clone())
         .with_updates(api::updates::UpdateConfig { repo: cfg.releases_repo.clone(), current: store::VERSION.to_string() })
         .with_backups(backups)
         .with_domains(api::domains::DomainConfig {

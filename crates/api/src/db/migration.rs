@@ -7,7 +7,7 @@ pub struct Migrator;
 #[async_trait::async_trait]
 impl MigratorTrait for Migrator {
     fn migrations() -> Vec<Box<dyn MigrationTrait>> {
-        vec![Box::new(M0001Accounts), Box::new(M0002Secrets), Box::new(M0003BrowserLogin), Box::new(M0004AppMinutes), Box::new(M0005RequestLogs), Box::new(M0006AppUsage), Box::new(M0007AssetBundles), Box::new(M0008LibBundles), Box::new(M0009NodePause), Box::new(M0010NodeMain), Box::new(M0011Settings), Box::new(M0012AppLabels), Box::new(M0013FirstTokens), Box::new(M0014Makers), Box::new(M0015ReportOnce), Box::new(M0016AppOutput), Box::new(M0017UnusedFiles), Box::new(M0018AppDomains)]
+        vec![Box::new(M0001Accounts), Box::new(M0002Secrets), Box::new(M0003BrowserLogin), Box::new(M0004AppMinutes), Box::new(M0005RequestLogs), Box::new(M0006AppUsage), Box::new(M0007AssetBundles), Box::new(M0008LibBundles), Box::new(M0009NodePause), Box::new(M0010NodeMain), Box::new(M0011Settings), Box::new(M0012AppLabels), Box::new(M0013FirstTokens), Box::new(M0014Makers), Box::new(M0015ReportOnce), Box::new(M0016AppOutput), Box::new(M0017UnusedFiles), Box::new(M0018AppDomains), Box::new(M0019TeamQuotas)]
     }
 }
 
@@ -729,5 +729,42 @@ impl MigrationTrait for M0018AppDomains {
 
     async fn down(&self, m: &SchemaManager) -> Result<(), DbErr> {
         m.drop_table(Table::drop().table("app_domains").to_owned()).await
+    }
+}
+
+/// Teams' quotas, and what apps store and write.
+pub struct M0019TeamQuotas;
+
+impl MigrationName for M0019TeamQuotas {
+    fn name(&self) -> &str {
+        "m0019_team_quotas"
+    }
+}
+
+#[async_trait::async_trait]
+impl MigrationTrait for M0019TeamQuotas {
+    async fn up(&self, m: &SchemaManager) -> Result<(), DbErr> {
+        // No foreign key: 0 is the default for every team.
+        let mut quotas = Table::create().table("team_quotas").col(big_integer("team_id").primary_key()).to_owned();
+        for col in ["apps", "memory_mb", "builds_mb", "stored_mb", "kv_writes"] {
+            quotas.col(big_integer_null(col));
+        }
+        m.create_table(quotas).await?;
+        m.create_table(
+            Table::create()
+                .table("app_usage")
+                .col(big_integer("app_id").primary_key())
+                .col(big_integer("stored_bytes"))
+                .col(big_integer("kv_writes"))
+                .col(string("month"))
+                .foreign_key(&mut fk("app_usage", "app_id", "apps"))
+                .to_owned(),
+        )
+        .await
+    }
+
+    async fn down(&self, m: &SchemaManager) -> Result<(), DbErr> {
+        m.drop_table(Table::drop().table("app_usage").to_owned()).await?;
+        m.drop_table(Table::drop().table("team_quotas").to_owned()).await
     }
 }
