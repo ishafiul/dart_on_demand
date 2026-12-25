@@ -17,8 +17,9 @@
 use std::collections::HashMap;
 use std::path::PathBuf;
 use std::sync::atomic::{AtomicU64, Ordering};
+use std::sync::mpsc::SyncSender;
 use std::sync::{Arc, RwLock};
-use std::time::Duration;
+use std::time::{Duration, Instant};
 
 use store::blob::BlobStore;
 use store::bucket::{sha256_file, Bucket, Built, Manifest};
@@ -71,6 +72,9 @@ fn run_name(m: &Manifest) -> String {
 const FULL_EVERY: Duration = Duration::from_secs(300);
 /// With a deploy service that can't be reached: re-read the bucket this often.
 const FALLBACK_EVERY: Duration = Duration::from_secs(30);
+/// And ask the service again after this long, twice as long each time, up to
+/// [`FALLBACK_EVERY`]. A restart takes it a second or two.
+const RETRY_FIRST: Duration = Duration::from_secs(1);
 /// Cached builds that aren't live are kept this long after their last use.
 const KEEP_UNUSED: Duration = Duration::from_secs(7 * 24 * 3600);
 /// The cache is pruned at most this often.
@@ -260,45 +264,65 @@ impl BucketCatalog {
     /// Keeps the index current on its own thread: told by the deploy service
     /// when it has one, else re-reading the bucket every `every`.
     pub fn watch(self: &Arc<Self>, every: Duration) {
+        let cache = self.keep_cache();
         if self.secrets.is_some() {
             let c = self.clone();
             std::thread::Builder::new()
                 .name("deploy-changes".into())
-                .spawn(move || c.follow_service())
+                .spawn(move || c.follow_service(cache))
                 .expect("spawn deploy watcher");
         } else {
-            self.poll(every);
+            self.poll(every, cache);
         }
+    }
+
+    /// Downloads new builds and prunes old ones each time it's told to, on a
+    /// thread of its own: a big download doesn't keep the node from hearing
+    /// about other deploys. Told several times meanwhile, it looks once more.
+    fn keep_cache(self: &Arc<Self>) -> SyncSender<()> {
+        let (tell, told) = std::sync::mpsc::sync_channel(1);
+        let c = self.clone();
+        std::thread::Builder::new()
+            .name("build-cache".into())
+            .spawn(move || {
+                let mut pruned: Option<Instant> = None;
+                while told.recv().is_ok() {
+                    c.prefetch(); // only builds not on disk: a file check each
+                    if pruned.is_none_or(|t| t.elapsed() >= PRUNE_EVERY) {
+                        c.prune();
+                        pruned = Some(Instant::now());
+                    }
+                }
+            })
+            .expect("spawn build cache");
+        tell
     }
 
     /// Waits on the deploy service for changes and reads only the apps it
     /// names. The whole bucket every [`FULL_EVERY`] as a safety net, and
     /// every [`FALLBACK_EVERY`] while the service can't be reached.
-    fn follow_service(&self) {
+    fn follow_service(&self, cache: SyncSender<()>) {
         let Some(client) = &self.secrets else { return };
         let mut cursor: Option<(String, u64)> = None;
-        let mut last_full = std::time::Instant::now();
-        let mut pruned: Option<std::time::Instant> = None;
+        let mut last_full = Instant::now();
         let mut down: Option<String> = None;
+        let mut retry = RETRY_FIRST;
         loop {
             match client.changes(cursor.as_ref().map(|(e, _)| e.as_str()), cursor.as_ref().map(|(_, s)| *s), 25) {
                 Ok(c) => {
                     if down.take().is_some() {
                         log(Event::Info, "-", "the deploy service is reachable again");
                     }
+                    retry = RETRY_FIRST;
                     let full = c.full || last_full.elapsed() >= FULL_EVERY;
                     let read = if full { self.refresh(true) } else if c.apps.is_empty() { Ok(()) } else { self.refresh_apps(&c.apps) };
                     match read {
                         Ok(()) => {
                             if full || !c.apps.is_empty() {
-                                self.prefetch();
+                                let _ = cache.try_send(());
                             }
                             if full {
-                                last_full = std::time::Instant::now();
-                                if pruned.is_none_or(|t| t.elapsed() >= PRUNE_EVERY) {
-                                    self.prune();
-                                    pruned = Some(std::time::Instant::now());
-                                }
+                                last_full = Instant::now();
                             }
                             cursor = Some((c.epoch, c.seq));
                         }
@@ -309,17 +333,19 @@ impl BucketCatalog {
                         }
                     }
                 }
+                // The cursor stays: if the service restarted, it says to read
+                // everything again.
                 Err(e) => {
                     if down.as_deref() != Some(e.as_str()) {
                         log(Event::Warn, "-", format!("{e}; re-reading the bucket every {}s until it's back", FALLBACK_EVERY.as_secs()));
                         down = Some(e);
                     }
-                    std::thread::sleep(FALLBACK_EVERY);
-                    if self.refresh(true).is_ok() {
-                        self.prefetch();
-                        last_full = std::time::Instant::now();
+                    std::thread::sleep(retry);
+                    retry = (retry * 2).min(FALLBACK_EVERY);
+                    if last_full.elapsed() >= FALLBACK_EVERY && self.refresh(true).is_ok() {
+                        let _ = cache.try_send(());
+                        last_full = Instant::now();
                     }
-                    cursor = None; // start over: the service may have restarted
                 }
             }
         }
@@ -328,22 +354,17 @@ impl BucketCatalog {
     /// Refreshes the index every `every`, on its own thread. While the bucket
     /// can't be read, apps keep their last known version; an error is logged
     /// when it changes, and once when the bucket is back.
-    fn poll(self: &Arc<Self>, every: Duration) {
+    fn poll(self: &Arc<Self>, every: Duration, cache: SyncSender<()>) {
         let c = self.clone();
         std::thread::Builder::new()
             .name("deploy-poll".into())
             .spawn(move || {
                 let mut last_err: Option<String> = None;
-                let mut pruned: Option<std::time::Instant> = None;
                 loop {
                     std::thread::sleep(every);
                     match c.refresh(true) {
                         Ok(()) => {
-                            c.prefetch(); // only builds not on disk: a file check each
-                            if pruned.is_none_or(|t| t.elapsed() >= PRUNE_EVERY) {
-                                c.prune();
-                                pruned = Some(std::time::Instant::now());
-                            }
+                            let _ = cache.try_send(());
                             if last_err.take().is_some() {
                                 log(Event::Info, "-", format!("{} is reachable again", c.bucket.store.describe()));
                             }
@@ -397,7 +418,7 @@ impl BucketCatalog {
             .map(|(a, m)| (a.clone(), m.clone()))
             .collect();
         for (app, m) in assets {
-            let t0 = std::time::Instant::now();
+            let t0 = Instant::now();
             match self.fetch_assets(&m.assets) {
                 Ok(_) => log(
                     Event::Info,
@@ -413,7 +434,7 @@ impl BucketCatalog {
             }
         }
         for (app, m) in missing {
-            let t0 = std::time::Instant::now();
+            let t0 = Instant::now();
             match self.local_run(&m) {
                 Ok(_) => log(
                     Event::Info,
@@ -754,6 +775,37 @@ mod tests {
         b.extend_from_slice(body);
         std::fs::write(&p, b).unwrap();
         p
+    }
+
+    #[test]
+    fn hears_of_a_deploy_soon_after_the_service_failed_once() {
+        use std::io::{Read, Write};
+        let (b, root) = setup("retry");
+        let node = Built { dart: String::new(), target: String::new() };
+        // Given a deploy service whose first answer is an error
+        let l = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+        let url = format!("http://{}", l.local_addr().unwrap());
+        std::thread::spawn(move || {
+            let answers = [
+                "HTTP/1.1 502 Bad Gateway\r\ncontent-length: 0\r\nconnection: close\r\n\r\n",
+                "HTTP/1.1 200 OK\r\ncontent-length: 44\r\nconnection: close\r\n\r\n{\"epoch\":\"e\",\"seq\":1,\"apps\":[],\"full\":true }",
+            ];
+            for a in answers {
+                let (mut s, _) = l.accept().unwrap();
+                let _ = s.read(&mut [0u8; 4096]);
+                s.write_all(a.as_bytes()).unwrap();
+            }
+        });
+        let c = BucketCatalog::open(b.store.clone(), root.join("cache"), Limits::default(), node, Some(SecretsClient::new(url.as_str(), "t"))).unwrap();
+        let d = b.deploy("shop", &snapshot(&root, "v1.aot", b"one"), "").unwrap();
+        // When the node follows it, then it knows the app and has its build long before 30 s
+        c.watch(Duration::from_secs(60));
+        let (t0, build) = (Instant::now(), root.join("cache").join(format!("{}.aot", d.manifest.build)));
+        while !(c.exists("shop") && build.exists()) {
+            assert!(t0.elapsed() < Duration::from_secs(10), "not told");
+            std::thread::sleep(Duration::from_millis(20));
+        }
+        let _ = std::fs::remove_dir_all(&root);
     }
 
     #[test]
