@@ -29,6 +29,13 @@ pub fn generate_with(prefix: &str) -> NewToken {
     NewToken { hash: hash(&raw), prefix: raw[..prefix.len() + 8].to_string(), raw }
 }
 
+/// An id nobody can guess.
+pub fn random_id() -> String {
+    let mut bytes = [0u8; 16];
+    getrandom::fill(&mut bytes).expect("the OS random number generator failed");
+    hex(&bytes)
+}
+
 pub fn hash(raw: &str) -> String {
     hex(&Sha256::digest(raw.as_bytes()))
 }

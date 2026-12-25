@@ -8,7 +8,7 @@
 import * as zod from 'zod';
 
 export const AuditLogParams = zod.object({
-  "about": zod.enum(['signins', 'people', 'teams', 'tokens', 'secrets', 'domains', 'server', 'apps']).optional().describe('What entries are about.'),
+  "about": zod.enum(['signins', 'people', 'teams', 'tokens', 'secrets', 'domains', 'server', 'apps', 'data']).optional().describe('What entries are about.'),
   "by": zod.string().optional(),
   "before": zod.int().optional()
 })

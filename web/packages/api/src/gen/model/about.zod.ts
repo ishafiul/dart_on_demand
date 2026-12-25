@@ -7,7 +7,7 @@
  */
 import * as zod from 'zod';
 
-export const About = zod.enum(['signins', 'people', 'teams', 'tokens', 'secrets', 'domains', 'server', 'apps']).describe('What entries are about.')
+export const About = zod.enum(['signins', 'people', 'teams', 'tokens', 'secrets', 'domains', 'server', 'apps', 'data']).describe('What entries are about.')
 
 export type About = zod.input<typeof About>;
 export type AboutOutput = zod.output<typeof About>;

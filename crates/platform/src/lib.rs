@@ -22,6 +22,7 @@ pub mod cron;
 pub mod objects;
 pub mod queue;
 pub mod sockets;
+mod work;
 
 use std::path::Path;
 use std::sync::Arc;

@@ -931,6 +931,209 @@
         ]
       }
     },
+    "/v1/apps/{name}/kv/{binding}/entries": {
+      "get": {
+        "tags": [
+          "kv"
+        ],
+        "summary": "A page of a store's keys with their whole values, in order: for an\nexport, or one key (its name as `prefix`, `limit` 1).",
+        "operationId": "kv_entries",
+        "parameters": [
+          {
+            "name": "name",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "binding",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "prefix",
+            "in": "query",
+            "description": "Only keys starting with this.",
+            "required": false,
+            "schema": {
+              "type": [
+                "string",
+                "null"
+              ]
+            }
+          },
+          {
+            "name": "cursor",
+            "in": "query",
+            "description": "The `cursor` of the previous page.",
+            "required": false,
+            "schema": {
+              "type": [
+                "string",
+                "null"
+              ]
+            }
+          },
+          {
+            "name": "limit",
+            "in": "query",
+            "description": "Keys per page, 1 to 1000 (default 100).",
+            "required": false,
+            "schema": {
+              "type": [
+                "integer",
+                "null"
+              ],
+              "minimum": 0
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "OK",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/KvEntryPage"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "Not found",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "token": []
+          }
+        ]
+      },
+      "put": {
+        "tags": [
+          "kv"
+        ],
+        "summary": "Set keys of a store. A node writes them, so one must be online; they\ncount as the app's own writes. Not all or nothing: after an error, some\nmay be written.",
+        "operationId": "kv_set",
+        "parameters": [
+          {
+            "name": "name",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "binding",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/SetKeys"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "description": "OK",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/KeysSet"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "A bad key or value",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "Not found",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "The app stores as much as it can",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
+          "413": {
+            "description": "Too many at once, or a value over 1 MB",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
+          "429": {
+            "description": "The month's writes are used up",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
+          "503": {
+            "description": "No node can do it now",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "token": []
+          }
+        ]
+      }
+    },
     "/v1/apps/{name}/kv/{binding}/keys": {
       "get": {
         "tags": [
@@ -1027,7 +1230,7 @@
         "tags": [
           "kv"
         ],
-        "summary": "One value, to read. Values are shown, never changed, from here.",
+        "summary": "One value, to show: its start, if it is long.",
         "operationId": "kv_value",
         "parameters": [
           {
@@ -1068,6 +1271,79 @@
           },
           "404": {
             "description": "No such key",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "token": []
+          }
+        ]
+      },
+      "delete": {
+        "tags": [
+          "kv"
+        ],
+        "summary": "Delete a key of a store (also OK if there is none). Counts as a write.",
+        "operationId": "kv_delete",
+        "parameters": [
+          {
+            "name": "name",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "binding",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "key",
+            "in": "query",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "204": {
+            "description": "Done, no content"
+          },
+          "404": {
+            "description": "Not found",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
+          "429": {
+            "description": "The month's writes are used up",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
+          "503": {
+            "description": "No node can do it now",
             "content": {
               "application/json": {
                 "schema": {
@@ -3344,6 +3620,122 @@
                 }
               }
             }
+          }
+        },
+        "security": [
+          {
+            "node_token": []
+          }
+        ]
+      }
+    },
+    "/v1/node/work": {
+      "get": {
+        "tags": [
+          "nodes"
+        ],
+        "summary": "For nodes (node token): the next change to make to what an app stores.\nWaits up to `wait` seconds for one. Each is handed out once.",
+        "operationId": "node_work",
+        "parameters": [
+          {
+            "name": "node",
+            "in": "query",
+            "description": "What this node calls itself in the bucket (its `node-id`).",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "wait",
+            "in": "query",
+            "description": "Seconds to wait for work (default 25, at most 50).",
+            "required": false,
+            "schema": {
+              "type": [
+                "integer",
+                "null"
+              ],
+              "format": "int64",
+              "minimum": 0
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "OK",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/NodeJob"
+                }
+              }
+            }
+          },
+          "204": {
+            "description": "Nothing to do"
+          },
+          "401": {
+            "description": "Not a node token",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "node_token": []
+          }
+        ]
+      }
+    },
+    "/v1/node/work/{id}": {
+      "post": {
+        "tags": [
+          "nodes"
+        ],
+        "summary": "For nodes (node token): how a change it was handed went.",
+        "operationId": "node_work_done",
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/NodeJobDone"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "204": {
+            "description": "Told to whoever asked"
+          },
+          "401": {
+            "description": "Not a node token",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "Nobody waits for it any more"
           }
         },
         "security": [
@@ -5935,7 +6327,8 @@
           "secrets",
           "domains",
           "server",
-          "apps"
+          "apps",
+          "data"
         ]
       },
       "AcceptInvite": {
@@ -7602,6 +7995,90 @@
           }
         }
       },
+      "KeysSet": {
+        "type": "object",
+        "required": [
+          "written",
+          "expired"
+        ],
+        "properties": {
+          "expired": {
+            "type": "integer",
+            "format": "int64",
+            "description": "Left out: they had expired already.",
+            "minimum": 0
+          },
+          "written": {
+            "type": "integer",
+            "format": "int64",
+            "minimum": 0
+          }
+        }
+      },
+      "KvEntry": {
+        "type": "object",
+        "description": "A key with its whole value, as text or else in base64.",
+        "required": [
+          "key"
+        ],
+        "properties": {
+          "base64": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "The value in base64, if it isn't."
+          },
+          "expires_at": {
+            "type": [
+              "integer",
+              "null"
+            ],
+            "format": "int64",
+            "description": "When it expires, ms since the epoch; none if it doesn't.",
+            "minimum": 0
+          },
+          "key": {
+            "type": "string"
+          },
+          "ttl": {
+            "type": [
+              "number",
+              "null"
+            ],
+            "format": "double",
+            "description": "When setting a key: seconds until it expires, instead of `expires_at`."
+          },
+          "value": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "The value, if it is text (UTF-8)."
+          }
+        }
+      },
+      "KvEntryPage": {
+        "type": "object",
+        "required": [
+          "entries"
+        ],
+        "properties": {
+          "cursor": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "Where the next page starts; none on the last page."
+          },
+          "entries": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/KvEntry"
+            }
+          }
+        }
+      },
       "KvKey": {
         "type": "object",
         "required": [
@@ -8254,6 +8731,47 @@
           "revision": {
             "type": "integer",
             "format": "int64"
+          }
+        }
+      },
+      "NodeJob": {
+        "type": "object",
+        "description": "A change to make to what an app stores.",
+        "required": [
+          "id",
+          "app",
+          "task"
+        ],
+        "properties": {
+          "app": {
+            "type": "string"
+          },
+          "id": {
+            "type": "string"
+          },
+          "task": {
+            "type": "object",
+            "description": "`{\"do\": \"kv_put\", ...}`."
+          }
+        }
+      },
+      "NodeJobDone": {
+        "type": "object",
+        "description": "How a change went.",
+        "required": [
+          "status",
+          "body"
+        ],
+        "properties": {
+          "body": {
+            "type": "object",
+            "description": "The result, or `{\"error\": \"...\"}`."
+          },
+          "status": {
+            "type": "integer",
+            "format": "int32",
+            "description": "An HTTP status: 200, or why not.",
+            "minimum": 0
           }
         }
       },
@@ -9230,6 +9748,21 @@
           }
         }
       },
+      "SetKeys": {
+        "type": "object",
+        "required": [
+          "entries"
+        ],
+        "properties": {
+          "entries": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/KvEntry"
+            },
+            "description": "At most 1000, and 8 MB with their values. Of a key that is in it more\nthan once, the last counts."
+          }
+        }
+      },
       "SetMainDomain": {
         "type": "object",
         "properties": {
@@ -10195,7 +10728,7 @@
     },
     {
       "name": "kv",
-      "description": "Apps' key-value stores: usage, keys and values (read-only)"
+      "description": "Apps' key-value stores: usage, keys and values"
     },
     {
       "name": "queues",

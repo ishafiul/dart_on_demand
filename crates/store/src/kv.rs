@@ -385,11 +385,17 @@ pub struct Found {
     pub txid: u64,
 }
 
+/// Who has a cell; None if it was never written.
+pub fn owner(store: &dyn crate::blob::BlobStore, app: &str, binding: &str) -> Result<Option<Owner>, String> {
+    let key = format!("{}owner.json", cell_prefix(app, binding));
+    let Some(b) = store.get(&key)? else { return Ok(None) };
+    serde_json::from_slice(&b).map(Some).map_err(|e| format!("{key}: {e}"))
+}
+
 /// Finds a cell's segments; None if it was never written.
 pub fn find(store: &dyn crate::blob::BlobStore, app: &str, binding: &str) -> Result<Option<Found>, String> {
     let prefix = cell_prefix(app, binding);
-    let Some(b) = store.get(&format!("{prefix}owner.json"))? else { return Ok(None) };
-    let owner: Owner = serde_json::from_slice(&b).map_err(|e| format!("{prefix}owner.json: {e}"))?;
+    let Some(owner) = owner(store, app, binding)? else { return Ok(None) };
     let logs: Vec<LogName> = store.children(&format!("{prefix}log/"))?.iter().filter_map(|n| LogName::parse(n)).collect();
     let snaps: Vec<SnapName> = store.children(&format!("{prefix}snap/"))?.iter().filter_map(|n| SnapName::parse(n)).collect();
     let p = plan(&owner.history, &snaps, &logs, None)?;

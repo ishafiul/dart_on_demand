@@ -7,6 +7,7 @@ publish = false
 
 [dependencies]
 aes-gcm = "0.11.1"
+base64 = "0.23.1"
 getrandom = "0.4.3"
 percent-encoding = "2"
 rusty-s3 = "0.12.0"

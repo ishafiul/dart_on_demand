@@ -7,6 +7,7 @@
  */
 import {
   queryOptions as queryOptionsBuilder,
+  useMutation,
   useQuery,
   useSuspenseQuery
 } from '@tanstack/react-query';
@@ -14,10 +15,13 @@ import type {
   DataTag,
   DefinedInitialDataOptions,
   DefinedUseQueryResult,
+  MutationFunction,
   QueryClient,
   QueryFunction,
   QueryKey,
   UndefinedInitialDataOptions,
+  UseMutationOptions,
+  UseMutationResult,
   UseQueryOptions,
   UseQueryResult,
   UseSuspenseQueryOptions,
@@ -25,14 +29,19 @@ import type {
 } from '@tanstack/react-query';
 
 import {
+  KeysSet,
+  KvEntryPage,
   KvKeyPage,
   KvOverview,
   KvValue
 } from '../model';
 import type {
   ErrorBody,
+  KvDeleteParams,
+  KvEntriesParams,
   KvKeysParams,
-  KvValueParams
+  KvValueParams,
+  SetKeys
 } from '../model';
 
 import { apiFetch } from '../../fetcher';
@@ -42,6 +51,26 @@ import type { ErrorType } from '../../fetcher';
 
 type SecondParameter<T extends (...args: never) => unknown> = Parameters<T>[1];
 
+
+const getHeaders = (...sources: (RequestInit['headers'] | Record<string, string | number | boolean | bigint | readonly string[] | undefined>)[]) => {
+  const seen = new Set<string>();
+  const layers: [string, string | readonly string[]][][] = [];
+  for (const source of sources.reverse()) {
+    if (!source) continue;
+    const entries = source instanceof Headers
+      ? source.entries()
+      : Symbol.iterator in source
+        ? Array.from(source as Iterable<Iterable<string>>, (entry) => Array.from(entry) as [string, string])
+        : Object.entries<string | number | boolean | bigint | readonly string[] | undefined>(source);
+    const layer: [string, string | readonly string[]][] = [];
+    for (const [name, value] of entries) {
+      if (value !== undefined && !seen.has(name.toLowerCase())) layer.push([name, typeof value === 'object' ? value : String(value)]);
+    }
+    for (const [name] of layer) seen.add(name.toLowerCase());
+    layers.push(layer);
+  }
+  return Object.fromEntries(layers.reverse().flat()) as Extract<RequestInit['headers'], Record<string, unknown>>;
+};
 
 
 const withQueryKey = <T extends object, K>(query: T, queryKey: K): T & { queryKey: K } => {
@@ -215,7 +244,302 @@ export function useKvOverviewSuspense<TData = Awaited<ReturnType<typeof kvOvervi
 
 
 
-export const getKvKeysUrl = (name: string,
+export const getKvEntriesUrl = (name: string,
+    binding: string,
+    params?: KvEntriesParams,) => {
+  const normalizedParams = new URLSearchParams();
+
+  Object.entries(params || {}).forEach(([key, value]) => {
+
+    if (value !== undefined) {
+      normalizedParams.append(key, value === null ? 'null' : String(value))
+    }
+  });
+
+  const stringifiedParams = normalizedParams.toString();
+
+  return stringifiedParams.length > 0 ? `/v1/apps/${name}/kv/${binding}/entries?${stringifiedParams}` : `/v1/apps/${name}/kv/${binding}/entries`
+}
+
+/**
+ * @summary A page of a store's keys with their whole values, in order: for an
+export, or one key (its name as `prefix`, `limit` 1).
+ */
+export const kvEntries = async (name: string,
+    binding: string,
+    params?: KvEntriesParams, options?: Parameters<typeof apiFetch>[1]): Promise<KvEntryPage> => {
+
+  return apiFetch<KvEntryPage>(getKvEntriesUrl(name,binding,params),
+  {
+    ...options,
+    method: 'GET'
+
+    ,
+    schema: KvEntryPage
+  }
+);}
+
+
+
+
+
+export const getKvEntriesQueryKey = (name: string,
+    binding: string,
+    params?: KvEntriesParams,) => {
+    return [
+    `/v1/apps/${name}/kv/${binding}/entries`, ...(params ? [params] : [])
+    ] as const;
+    }
+
+
+export const getKvEntriesQueryOptions = <TData = Awaited<ReturnType<typeof kvEntries>>, TError = ErrorType<ErrorBody>>(name: string,
+    binding: string,
+    params?: KvEntriesParams, options?: { query?:Partial<UseQueryOptions<Awaited<ReturnType<typeof kvEntries>>, TError, TData>>, request?: SecondParameter<typeof apiFetch>}
+) => {
+
+const {query: queryOptions, request: requestOptions} = options ?? {};
+
+  const queryKey =  queryOptions?.queryKey ?? getKvEntriesQueryKey(name,binding,params);
+
+
+
+    const queryFn: QueryFunction<Awaited<ReturnType<typeof kvEntries>>> = ({ signal }) => kvEntries(name,binding,params, { signal, ...requestOptions });
+
+
+
+
+
+   return  { queryKey, queryFn, enabled: name !== null && name !== undefined && binding !== null && binding !== undefined, ...queryOptions} as UseQueryOptions<Awaited<ReturnType<typeof kvEntries>>, TError, TData> & { queryKey: DataTag<QueryKey, TData, TError> }
+}
+
+export type KvEntriesQueryResult = NonNullable<Awaited<ReturnType<typeof kvEntries>>>
+export type KvEntriesQueryError = ErrorType<ErrorBody>
+
+
+/**
+ * @summary A page of a store's keys with their whole values, in order: for an
+export, or one key (its name as `prefix`, `limit` 1).
+ */
+export function useKvEntries<TData = Awaited<ReturnType<typeof kvEntries>>, TError = ErrorType<ErrorBody>>(
+ name: string,
+    binding: string,
+    params: undefined |  KvEntriesParams, options: { query:Partial<UseQueryOptions<Awaited<ReturnType<typeof kvEntries>>, TError, TData>> & Pick<
+        DefinedInitialDataOptions<
+          Awaited<ReturnType<typeof kvEntries>>,
+          TError,
+          Awaited<ReturnType<typeof kvEntries>>
+        > , 'initialData'
+      >, request?: SecondParameter<typeof apiFetch>}
+ , queryClient?: QueryClient
+  ):  DefinedUseQueryResult<TData, TError> & { queryKey: DataTag<QueryKey, TData, TError> }
+/**
+ * @summary A page of a store's keys with their whole values, in order: for an
+export, or one key (its name as `prefix`, `limit` 1).
+ */
+export function useKvEntries<TData = Awaited<ReturnType<typeof kvEntries>>, TError = ErrorType<ErrorBody>>(
+ name: string,
+    binding: string,
+    params?: KvEntriesParams, options?: { query?:Partial<UseQueryOptions<Awaited<ReturnType<typeof kvEntries>>, TError, TData>> & Pick<
+        UndefinedInitialDataOptions<
+          Awaited<ReturnType<typeof kvEntries>>,
+          TError,
+          Awaited<ReturnType<typeof kvEntries>>
+        > , 'initialData'
+      >, request?: SecondParameter<typeof apiFetch>}
+ , queryClient?: QueryClient
+  ):  UseQueryResult<TData, TError> & { queryKey: DataTag<QueryKey, TData, TError> }
+/**
+ * @summary A page of a store's keys with their whole values, in order: for an
+export, or one key (its name as `prefix`, `limit` 1).
+ */
+export function useKvEntries<TData = Awaited<ReturnType<typeof kvEntries>>, TError = ErrorType<ErrorBody>>(
+ name: string,
+    binding: string,
+    params?: KvEntriesParams, options?: { query?:Partial<UseQueryOptions<Awaited<ReturnType<typeof kvEntries>>, TError, TData>>, request?: SecondParameter<typeof apiFetch>}
+ , queryClient?: QueryClient
+  ):  UseQueryResult<TData, TError> & { queryKey: DataTag<QueryKey, TData, TError> }
+/**
+ * @summary A page of a store's keys with their whole values, in order: for an
+export, or one key (its name as `prefix`, `limit` 1).
+ */
+export function useKvEntries<TData = Awaited<ReturnType<typeof kvEntries>>, TError = ErrorType<ErrorBody>>(
+ name: string,
+    binding: string,
+    params?: KvEntriesParams, options?: { query?:Partial<UseQueryOptions<Awaited<ReturnType<typeof kvEntries>>, TError, TData>>, request?: SecondParameter<typeof apiFetch>}
+ , queryClient?: QueryClient
+ ):  UseQueryResult<TData, TError> & { queryKey: DataTag<QueryKey, TData, TError> } {
+
+  const queryOptions = getKvEntriesQueryOptions(name,binding,params,options)
+
+  const query = useQuery(queryOptions, queryClient) as  UseQueryResult<TData, TError> & { queryKey: DataTag<QueryKey, TData, TError> };
+
+  return withQueryKey(query, queryOptions.queryKey);
+}
+
+
+
+
+
+
+export const getKvEntriesSuspenseQueryOptions = <TData = Awaited<ReturnType<typeof kvEntries>>, TError = ErrorType<ErrorBody>>(name: string,
+    binding: string,
+    params?: KvEntriesParams, options?: { query?:Partial<UseSuspenseQueryOptions<Awaited<ReturnType<typeof kvEntries>>, TError, TData>>, request?: SecondParameter<typeof apiFetch>}
+) => {
+
+const {query: queryOptions, request: requestOptions} = options ?? {};
+
+  const queryKey =  queryOptions?.queryKey ?? getKvEntriesQueryKey(name,binding,params);
+
+
+
+    const queryFn: QueryFunction<Awaited<ReturnType<typeof kvEntries>>> = ({ signal }) => kvEntries(name,binding,params, { signal, ...requestOptions });
+
+
+
+
+
+   return  queryOptionsBuilder({ queryKey, ...queryOptions, queryFn: queryOptions?.queryFn ?? queryFn}) as UseSuspenseQueryOptions<Awaited<ReturnType<typeof kvEntries>>, TError, TData> & { queryKey: DataTag<QueryKey, TData, TError> } & { throwOnError?: ((this: never, error: TError) => boolean) & { readonly __inferenceOnly: never } }
+}
+
+export type KvEntriesSuspenseQueryResult = NonNullable<Awaited<ReturnType<typeof kvEntries>>>
+export type KvEntriesSuspenseQueryError = ErrorType<ErrorBody>
+
+
+/**
+ * @summary A page of a store's keys with their whole values, in order: for an
+export, or one key (its name as `prefix`, `limit` 1).
+ */
+export function useKvEntriesSuspense<TData = Awaited<ReturnType<typeof kvEntries>>, TError = ErrorType<ErrorBody>>(
+ name: string,
+    binding: string,
+    params: undefined |  KvEntriesParams, options: { query:Partial<UseSuspenseQueryOptions<Awaited<ReturnType<typeof kvEntries>>, TError, TData>>, request?: SecondParameter<typeof apiFetch>}
+ , queryClient?: QueryClient
+  ):  UseSuspenseQueryResult<TData, TError> & { queryKey: DataTag<QueryKey, TData, TError> }
+/**
+ * @summary A page of a store's keys with their whole values, in order: for an
+export, or one key (its name as `prefix`, `limit` 1).
+ */
+export function useKvEntriesSuspense<TData = Awaited<ReturnType<typeof kvEntries>>, TError = ErrorType<ErrorBody>>(
+ name: string,
+    binding: string,
+    params?: KvEntriesParams, options?: { query?:Partial<UseSuspenseQueryOptions<Awaited<ReturnType<typeof kvEntries>>, TError, TData>>, request?: SecondParameter<typeof apiFetch>}
+ , queryClient?: QueryClient
+  ):  UseSuspenseQueryResult<TData, TError> & { queryKey: DataTag<QueryKey, TData, TError> }
+/**
+ * @summary A page of a store's keys with their whole values, in order: for an
+export, or one key (its name as `prefix`, `limit` 1).
+ */
+export function useKvEntriesSuspense<TData = Awaited<ReturnType<typeof kvEntries>>, TError = ErrorType<ErrorBody>>(
+ name: string,
+    binding: string,
+    params?: KvEntriesParams, options?: { query?:Partial<UseSuspenseQueryOptions<Awaited<ReturnType<typeof kvEntries>>, TError, TData>>, request?: SecondParameter<typeof apiFetch>}
+ , queryClient?: QueryClient
+  ):  UseSuspenseQueryResult<TData, TError> & { queryKey: DataTag<QueryKey, TData, TError> }
+/**
+ * @summary A page of a store's keys with their whole values, in order: for an
+export, or one key (its name as `prefix`, `limit` 1).
+ */
+export function useKvEntriesSuspense<TData = Awaited<ReturnType<typeof kvEntries>>, TError = ErrorType<ErrorBody>>(
+ name: string,
+    binding: string,
+    params?: KvEntriesParams, options?: { query?:Partial<UseSuspenseQueryOptions<Awaited<ReturnType<typeof kvEntries>>, TError, TData>>, request?: SecondParameter<typeof apiFetch>}
+ , queryClient?: QueryClient
+ ):  UseSuspenseQueryResult<TData, TError> & { queryKey: DataTag<QueryKey, TData, TError> } {
+
+  const queryOptions = getKvEntriesSuspenseQueryOptions(name,binding,params,options)
+
+  const query = useSuspenseQuery(queryOptions, queryClient) as  UseSuspenseQueryResult<TData, TError> & { queryKey: DataTag<QueryKey, TData, TError> };
+
+  return withQueryKey(query, queryOptions.queryKey);
+}
+
+
+
+
+
+
+export const getKvSetUrl = (name: string,
+    binding: string,) => {
+
+
+
+
+  return `/v1/apps/${name}/kv/${binding}/entries`
+}
+
+/**
+ * @summary Set keys of a store. A node writes them, so one must be online; they
+count as the app's own writes. Not all or nothing: after an error, some
+may be written.
+ */
+export const kvSet = async (name: string,
+    binding: string,
+    setKeys: SetKeys, options?: Parameters<typeof apiFetch>[1]): Promise<KeysSet> => {
+
+  return apiFetch<KeysSet>(getKvSetUrl(name,binding),
+  {
+    ...options,
+    method: 'PUT',
+    headers: getHeaders({ 'Content-Type': 'application/json' }, options?.headers),
+    body: JSON.stringify(setKeys),
+    schema: KeysSet
+  }
+);}
+
+
+
+
+
+export const getKvSetMutationKey = () => ['kvSet'] as const;
+
+export const getKvSetMutationOptions = <TError = ErrorType<ErrorBody>,
+    TContext = unknown>(options?: { mutation?:UseMutationOptions<Awaited<ReturnType<typeof kvSet>>, TError,KvSetMutationVariables, TContext>, request?: SecondParameter<typeof apiFetch>}
+): UseMutationOptions<Awaited<ReturnType<typeof kvSet>>, TError,KvSetMutationVariables, TContext> => {
+
+const mutationKey = getKvSetMutationKey();
+const {mutation: mutationOptions, request: requestOptions} = options ?
+      options.mutation && 'mutationKey' in options.mutation && options.mutation.mutationKey ?
+      options
+      : {...options, mutation: {...options.mutation, mutationKey}}
+      : {mutation: { mutationKey, }, request: undefined};
+
+
+
+
+      const mutationFn: MutationFunction<Awaited<ReturnType<typeof kvSet>>, KvSetMutationVariables> = (props) => {
+          const {name,binding,data} = props ?? {};
+
+          return  kvSet(name,binding,data,requestOptions)
+        }
+
+
+
+
+
+
+  return  { mutationFn, ...mutationOptions }}
+
+    export type KvSetMutationResult = NonNullable<Awaited<ReturnType<typeof kvSet>>>
+    export type KvSetMutationBody = SetKeys
+    export type KvSetMutationError = ErrorType<ErrorBody>
+    export type KvSetMutationVariables = {name: string;binding: string;data: SetKeys}
+
+    /**
+ * @summary Set keys of a store. A node writes them, so one must be online; they
+count as the app's own writes. Not all or nothing: after an error, some
+may be written.
+ */
+export const useKvSet = <TError = ErrorType<ErrorBody>,
+    TContext = unknown>(options?: { mutation?:UseMutationOptions<Awaited<ReturnType<typeof kvSet>>, TError,KvSetMutationVariables, TContext>, request?: SecondParameter<typeof apiFetch>}
+ , queryClient?: QueryClient): UseMutationResult<
+        Awaited<ReturnType<typeof kvSet>>,
+        TError,
+        KvSetMutationVariables,
+        TContext
+      > => {
+      return useMutation(getKvSetMutationOptions(options), queryClient);
+    }
+    export const getKvKeysUrl = (name: string,
     binding: string,
     params?: KvKeysParams,) => {
   const normalizedParams = new URLSearchParams();
@@ -422,7 +746,7 @@ export const getKvValueUrl = (name: string,
 }
 
 /**
- * @summary One value, to read. Values are shown, never changed, from here.
+ * @summary One value, to show: its start, if it is long.
  */
 export const kvValue = async (name: string,
     binding: string,
@@ -475,7 +799,7 @@ export type KvValueQueryResult = NonNullable<Awaited<ReturnType<typeof kvValue>>
 export type KvValueQueryError = ErrorType<ErrorBody>
 
 
-/** @summary One value, to read. Values are shown, never changed, from here. */
+/** @summary One value, to show: its start, if it is long. */
 export function useKvValue<TData = Awaited<ReturnType<typeof kvValue>>, TError = ErrorType<ErrorBody>>(
  name: string,
     binding: string,
@@ -488,7 +812,7 @@ export function useKvValue<TData = Awaited<ReturnType<typeof kvValue>>, TError =
       >, request?: SecondParameter<typeof apiFetch>}
  , queryClient?: QueryClient
   ):  DefinedUseQueryResult<TData, TError> & { queryKey: DataTag<QueryKey, TData, TError> }
-/** @summary One value, to read. Values are shown, never changed, from here. */
+/** @summary One value, to show: its start, if it is long. */
 export function useKvValue<TData = Awaited<ReturnType<typeof kvValue>>, TError = ErrorType<ErrorBody>>(
  name: string,
     binding: string,
@@ -501,14 +825,14 @@ export function useKvValue<TData = Awaited<ReturnType<typeof kvValue>>, TError =
       >, request?: SecondParameter<typeof apiFetch>}
  , queryClient?: QueryClient
   ):  UseQueryResult<TData, TError> & { queryKey: DataTag<QueryKey, TData, TError> }
-/** @summary One value, to read. Values are shown, never changed, from here. */
+/** @summary One value, to show: its start, if it is long. */
 export function useKvValue<TData = Awaited<ReturnType<typeof kvValue>>, TError = ErrorType<ErrorBody>>(
  name: string,
     binding: string,
     params: KvValueParams, options?: { query?:Partial<UseQueryOptions<Awaited<ReturnType<typeof kvValue>>, TError, TData>>, request?: SecondParameter<typeof apiFetch>}
  , queryClient?: QueryClient
   ):  UseQueryResult<TData, TError> & { queryKey: DataTag<QueryKey, TData, TError> }
-/** @summary One value, to read. Values are shown, never changed, from here. */
+/** @summary One value, to show: its start, if it is long. */
 export function useKvValue<TData = Awaited<ReturnType<typeof kvValue>>, TError = ErrorType<ErrorBody>>(
  name: string,
     binding: string,
@@ -552,28 +876,28 @@ export type KvValueSuspenseQueryResult = NonNullable<Awaited<ReturnType<typeof k
 export type KvValueSuspenseQueryError = ErrorType<ErrorBody>
 
 
-/** @summary One value, to read. Values are shown, never changed, from here. */
+/** @summary One value, to show: its start, if it is long. */
 export function useKvValueSuspense<TData = Awaited<ReturnType<typeof kvValue>>, TError = ErrorType<ErrorBody>>(
  name: string,
     binding: string,
     params: KvValueParams, options: { query:Partial<UseSuspenseQueryOptions<Awaited<ReturnType<typeof kvValue>>, TError, TData>>, request?: SecondParameter<typeof apiFetch>}
  , queryClient?: QueryClient
   ):  UseSuspenseQueryResult<TData, TError> & { queryKey: DataTag<QueryKey, TData, TError> }
-/** @summary One value, to read. Values are shown, never changed, from here. */
+/** @summary One value, to show: its start, if it is long. */
 export function useKvValueSuspense<TData = Awaited<ReturnType<typeof kvValue>>, TError = ErrorType<ErrorBody>>(
  name: string,
     binding: string,
     params: KvValueParams, options?: { query?:Partial<UseSuspenseQueryOptions<Awaited<ReturnType<typeof kvValue>>, TError, TData>>, request?: SecondParameter<typeof apiFetch>}
  , queryClient?: QueryClient
   ):  UseSuspenseQueryResult<TData, TError> & { queryKey: DataTag<QueryKey, TData, TError> }
-/** @summary One value, to read. Values are shown, never changed, from here. */
+/** @summary One value, to show: its start, if it is long. */
 export function useKvValueSuspense<TData = Awaited<ReturnType<typeof kvValue>>, TError = ErrorType<ErrorBody>>(
  name: string,
     binding: string,
     params: KvValueParams, options?: { query?:Partial<UseSuspenseQueryOptions<Awaited<ReturnType<typeof kvValue>>, TError, TData>>, request?: SecondParameter<typeof apiFetch>}
  , queryClient?: QueryClient
   ):  UseSuspenseQueryResult<TData, TError> & { queryKey: DataTag<QueryKey, TData, TError> }
-/** @summary One value, to read. Values are shown, never changed, from here. */
+/** @summary One value, to show: its start, if it is long. */
 export function useKvValueSuspense<TData = Awaited<ReturnType<typeof kvValue>>, TError = ErrorType<ErrorBody>>(
  name: string,
     binding: string,
@@ -593,3 +917,85 @@ export function useKvValueSuspense<TData = Awaited<ReturnType<typeof kvValue>>, 
 
 
 
+export const getKvDeleteUrl = (name: string,
+    binding: string,
+    params: KvDeleteParams,) => {
+  const normalizedParams = new URLSearchParams();
+
+  Object.entries(params || {}).forEach(([key, value]) => {
+
+    if (value !== undefined) {
+      normalizedParams.append(key, value === null ? 'null' : String(value))
+    }
+  });
+
+  const stringifiedParams = normalizedParams.toString();
+
+  return stringifiedParams.length > 0 ? `/v1/apps/${name}/kv/${binding}/value?${stringifiedParams}` : `/v1/apps/${name}/kv/${binding}/value`
+}
+
+/**
+ * @summary Delete a key of a store (also OK if there is none). Counts as a write.
+ */
+export const kvDelete = async (name: string,
+    binding: string,
+    params: KvDeleteParams, options?: Parameters<typeof apiFetch>[1]): Promise<void> => {
+
+  return apiFetch<void>(getKvDeleteUrl(name,binding,params),
+  {
+    ...options,
+    method: 'DELETE'
+
+
+  }
+);}
+
+
+
+
+
+export const getKvDeleteMutationKey = () => ['kvDelete'] as const;
+
+export const getKvDeleteMutationOptions = <TError = ErrorType<ErrorBody>,
+    TContext = unknown>(options?: { mutation?:UseMutationOptions<Awaited<ReturnType<typeof kvDelete>>, TError,KvDeleteMutationVariables, TContext>, request?: SecondParameter<typeof apiFetch>}
+): UseMutationOptions<Awaited<ReturnType<typeof kvDelete>>, TError,KvDeleteMutationVariables, TContext> => {
+
+const mutationKey = getKvDeleteMutationKey();
+const {mutation: mutationOptions, request: requestOptions} = options ?
+      options.mutation && 'mutationKey' in options.mutation && options.mutation.mutationKey ?
+      options
+      : {...options, mutation: {...options.mutation, mutationKey}}
+      : {mutation: { mutationKey, }, request: undefined};
+
+
+
+
+      const mutationFn: MutationFunction<Awaited<ReturnType<typeof kvDelete>>, KvDeleteMutationVariables> = (props) => {
+          const {name,binding,params} = props ?? {};
+
+          return  kvDelete(name,binding,params,requestOptions)
+        }
+
+
+
+
+
+
+  return  { mutationFn, ...mutationOptions }}
+
+    export type KvDeleteMutationResult = NonNullable<Awaited<ReturnType<typeof kvDelete>>>
+
+    export type KvDeleteMutationError = ErrorType<ErrorBody>
+    export type KvDeleteMutationVariables = {name: string;binding: string;params: KvDeleteParams}
+
+    /** @summary Delete a key of a store (also OK if there is none). Counts as a write. */
+export const useKvDelete = <TError = ErrorType<ErrorBody>,
+    TContext = unknown>(options?: { mutation?:UseMutationOptions<Awaited<ReturnType<typeof kvDelete>>, TError,KvDeleteMutationVariables, TContext>, request?: SecondParameter<typeof apiFetch>}
+ , queryClient?: QueryClient): UseMutationResult<
+        Awaited<ReturnType<typeof kvDelete>>,
+        TError,
+        KvDeleteMutationVariables,
+        TContext
+      > => {
+      return useMutation(getKvDeleteMutationOptions(options), queryClient);
+    }

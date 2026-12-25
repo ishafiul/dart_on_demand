@@ -9,6 +9,7 @@ pub mod cron;
 pub mod objects;
 pub mod report;
 pub mod stats;
+pub mod work;
 
 use std::sync::Arc;
 
@@ -334,6 +335,7 @@ pub async fn run(mut cfg: Config) -> Result<(), String> {
     tokio::spawn(cron::follow(node.clone()));
     tokio::spawn(stats::report(node.clone()));
     if let (Some(api), Some(token)) = (node.service.clone(), node.cfg.node_token.clone()) {
+        tokio::spawn(work::run(node.clone(), api.clone(), token.clone()));
         tokio::spawn(report::run(node.clone(), api, token));
     }
     proxy::serve(node.clone(), listeners);
