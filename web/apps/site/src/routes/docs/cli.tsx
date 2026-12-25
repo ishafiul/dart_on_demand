@@ -60,6 +60,9 @@ dod team create acme
 dod team add acme friend@example.com   # --owner to let them add people
 dod team accept acme                   # join a team that added you
 dod team members acme
+dod team rename acme acme-inc
+dod team delete acme-inc               # one without apps
+dod move shop --to acme                # an app, with its address, secrets and data
 dod deploy --team acme                 # a new app goes to this team
 `}</Code>
 

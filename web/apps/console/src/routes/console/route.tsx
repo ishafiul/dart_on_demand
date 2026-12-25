@@ -23,6 +23,7 @@ import { Skeleton } from "@workspace/ui/components/skeleton"
 import {
   AppWindow,
   Archive,
+  Building2,
   Box,
   Clock,
   Database,
@@ -82,6 +83,7 @@ const groups = [
     label: "Settings",
     links: [
       { to: "/console/teams", label: "Teams", icon: UsersRound, exact: false, admin: false },
+      { to: "/console/all-teams", label: "All teams", icon: Building2, exact: false, admin: true },
       { to: "/console/users", label: "Users", icon: Users, exact: false, admin: true },
       { to: "/console/tokens", label: "Tokens", icon: KeyRound, exact: false, admin: false },
       { to: "/console/account", label: "Account", icon: UserRound, exact: false, admin: false },
