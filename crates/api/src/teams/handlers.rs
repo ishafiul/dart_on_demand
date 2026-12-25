@@ -4,7 +4,7 @@ use axum::Json;
 use utoipa_axum::router::OpenApiRouter;
 use utoipa_axum::routes;
 
-use super::model::{AddMember, CreateTeam, InvitationDto, MemberDto, TeamDto};
+use super::model::{AddMember, CreateTeam, InvitationDto, MemberDto, RenameTeam, TeamDto, TeamOverview};
 use crate::auth::scope::Scope;
 use crate::auth::AuthUser;
 use crate::error::{ApiResult, ErrorBody};
@@ -13,6 +13,8 @@ use crate::state::AppState;
 pub fn router() -> OpenApiRouter<AppState> {
     OpenApiRouter::new()
         .routes(routes!(list_teams, create_team))
+        .routes(routes!(rename_team, delete_team))
+        .routes(routes!(list_all_teams))
         .routes(routes!(list_members, add_member))
         .routes(routes!(remove_member))
         .routes(routes!(list_invitations))
@@ -36,6 +38,39 @@ async fn create_team(
 ) -> ApiResult<(StatusCode, Json<TeamDto>)> {
     me.require(Scope::TeamsWrite)?;
     Ok((StatusCode::CREATED, Json(s.teams.create(&me, req).await?)))
+}
+
+/// Rename a team (owners only). Its apps keep their addresses.
+#[utoipa::path(patch, path = "/teams/{team}", tag = "teams", security(("token" = [])),
+    params(("team" = String, Path)), request_body = RenameTeam,
+    responses((status = 200, description = "OK", body = TeamDto), (status = 400, description = "The request is invalid", body = ErrorBody), (status = 403, description = "Not allowed", body = ErrorBody),
+        (status = 404, description = "Not found", body = ErrorBody), (status = 409, description = "The name is taken", body = ErrorBody)))]
+async fn rename_team(
+    me: AuthUser,
+    State(s): State<AppState>,
+    Path(team): Path<String>,
+    Json(req): Json<RenameTeam>,
+) -> ApiResult<Json<TeamDto>> {
+    me.require(Scope::TeamsWrite)?;
+    Ok(Json(s.teams.rename(&me, &team, &req.name).await?))
+}
+
+/// Delete a team without apps (owners only). Tokens for it stop working.
+#[utoipa::path(delete, path = "/teams/{team}", tag = "teams", security(("token" = [])),
+    params(("team" = String, Path)),
+    responses((status = 204, description = "Done, no content"), (status = 403, description = "Not allowed", body = ErrorBody), (status = 404, description = "Not found", body = ErrorBody),
+        (status = 409, description = "It still has apps", body = ErrorBody)))]
+async fn delete_team(me: AuthUser, State(s): State<AppState>, Path(team): Path<String>) -> ApiResult<StatusCode> {
+    me.require(Scope::TeamsWrite)?;
+    s.teams.delete(&me, &team).await?;
+    Ok(StatusCode::NO_CONTENT)
+}
+
+/// Every team on the server with its apps (admins only).
+#[utoipa::path(get, path = "/all-teams", tag = "teams", security(("token" = [])),
+    responses((status = 200, description = "OK", body = Vec<TeamOverview>), (status = 403, description = "Not an admin", body = ErrorBody)))]
+async fn list_all_teams(me: AuthUser, State(s): State<AppState>) -> ApiResult<Json<Vec<TeamOverview>>> {
+    Ok(Json(s.apps.all_teams(&me).await?))
 }
 
 /// A team's members.

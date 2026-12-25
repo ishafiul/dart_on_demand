@@ -1,10 +1,10 @@
 use chrono::Utc;
 use sea_orm::{
-    ActiveModelTrait, ColumnTrait, ConnectionTrait, DbErr, EntityTrait, PaginatorTrait, QueryFilter, QueryOrder, Set,
+    ActiveModelTrait, ColumnTrait, ConnectionTrait, DbErr, EntityTrait, PaginatorTrait, QueryFilter, QueryOrder, Set, Unchanged,
 };
 
 use super::Role;
-use crate::entity::{app, asset_bundle, build, lib_bundle, member, team, token, user};
+use crate::entity::{app, asset_bundle, build, lib_bundle, member, team, team_quota, token, user};
 
 pub async fn by_name<C: ConnectionTrait>(db: &C, name: &str) -> Result<Option<team::Model>, DbErr> {
     team::Entity::find().filter(team::Column::Name.eq(name)).one(db).await
@@ -141,6 +141,26 @@ pub async fn app_names<C: ConnectionTrait>(db: &C, team_id: i64) -> Result<Vec<S
     Ok(apps.into_iter().map(|a| a.name).collect())
 }
 
+pub async fn all<C: ConnectionTrait>(db: &C) -> Result<Vec<team::Model>, DbErr> {
+    team::Entity::find().order_by_asc(team::Column::Name).all(db).await
+}
+
+pub async fn rename<C: ConnectionTrait>(db: &C, team_id: i64, name: &str) -> Result<(), DbErr> {
+    team::ActiveModel { id: Unchanged(team_id), name: Set(name.to_string()), ..Default::default() }.update(db).await.map(|_| ())
+}
+
+/// Deletes a team without apps, with everything that's only for it. The
+/// files it uploaded leave the bucket once no team uses them.
+pub async fn delete<C: ConnectionTrait>(db: &C, team_id: i64) -> Result<(), DbErr> {
+    build::Entity::delete_many().filter(build::Column::TeamId.eq(team_id)).exec(db).await?;
+    asset_bundle::Entity::delete_many().filter(asset_bundle::Column::TeamId.eq(team_id)).exec(db).await?;
+    lib_bundle::Entity::delete_many().filter(lib_bundle::Column::TeamId.eq(team_id)).exec(db).await?;
+    team_quota::Entity::delete_by_id(team_id).exec(db).await?;
+    token::Entity::delete_many().filter(token::Column::TeamId.eq(team_id)).exec(db).await?;
+    member::Entity::delete_many().filter(member::Column::TeamId.eq(team_id)).exec(db).await?;
+    team::Entity::delete_by_id(team_id).exec(db).await.map(|_| ())
+}
+
 /// Deletes a team with no members, apps or uploads; keeps it otherwise
 /// (admins can still open it). True if it's gone.
 pub async fn delete_if_unused<C: ConnectionTrait>(db: &C, team_id: i64) -> Result<bool, DbErr> {
@@ -153,9 +173,7 @@ pub async fn delete_if_unused<C: ConnectionTrait>(db: &C, team_id: i64) -> Resul
         return Ok(false);
     }
     // Only people who never accepted are left, and tokens for the team.
-    token::Entity::delete_many().filter(token::Column::TeamId.eq(team_id)).exec(db).await?;
-    member::Entity::delete_many().filter(member::Column::TeamId.eq(team_id)).exec(db).await?;
-    team::Entity::delete_by_id(team_id).exec(db).await?;
+    delete(db, team_id).await?;
     Ok(true)
 }
 

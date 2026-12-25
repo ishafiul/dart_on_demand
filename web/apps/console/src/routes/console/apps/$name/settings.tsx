@@ -1,8 +1,10 @@
-import { useId, useState } from "react"
+import { useState } from "react"
 import { useQueryClient } from "@tanstack/react-query"
 import { createFileRoute, useNavigate } from "@tanstack/react-router"
 import { useDeleteApp, useEraseData, useGetApp, useRemove } from "@workspace/api/endpoints/apps"
 import { useChangeEnv, useListEnv } from "@workspace/api/endpoints/env"
+import { useMe } from "@workspace/api/endpoints/users"
+import type { AppDto } from "@workspace/api/model"
 import { Alert, AlertDescription, AlertTitle } from "@workspace/ui/components/alert"
 import {
   AlertDialog,
@@ -26,12 +28,7 @@ import {
   DialogTitle,
   DialogTrigger,
 } from "@workspace/ui/components/dialog"
-import {
-  Field,
-  FieldDescription,
-  FieldGroup,
-  FieldLabel,
-} from "@workspace/ui/components/field"
+import { Field, FieldDescription, FieldGroup, FieldLabel } from "@workspace/ui/components/field"
 import { Input } from "@workspace/ui/components/input"
 import { Skeleton } from "@workspace/ui/components/skeleton"
 import {
@@ -46,6 +43,8 @@ import { CircleCheck, Lock, Plus, Undo2 } from "lucide-react"
 
 import { ApiErrorAlert } from "@/components/api-error"
 import { AppDomains } from "@/components/console/app-domains"
+import { ByName } from "@/components/console/by-name"
+import { MoveApp, RenameApp } from "@/components/console/change-app"
 import { RollbackDialog } from "@/components/console/rollback-dialog"
 import { ago } from "@/lib/format"
 
@@ -61,6 +60,7 @@ function Settings() {
     <div className="flex flex-col gap-10">
       <Env />
       <AppDomains app={name} />
+      {app.data && <NameAndTeam app={app.data} />}
       <section className="flex flex-col gap-4">
         <h2 className="font-heading text-lg font-semibold">Live version</h2>
         {rolledBack && (
@@ -364,6 +364,42 @@ function RemoveVariable({ app, name }: { app: string; name: string }) {
   )
 }
 
+/** What the app is called and whose it is; its owners can change both. */
+function NameAndTeam({ app }: { app: AppDto }) {
+  const me = useMe()
+  const mine = me.data?.teams.find((t) => t.name === app.team)
+  const canChange = mine?.role === "owner" || me.data?.admin === true
+  return (
+    <section className="flex flex-col gap-4">
+      <h2 className="font-heading text-lg font-semibold">Name and team</h2>
+      <Card>
+        <CardContent>
+          <div className="flex flex-wrap items-center justify-between gap-4">
+            <dl className="flex flex-wrap gap-8">
+              <div>
+                <dt className="text-sm text-muted-foreground">Name</dt>
+                <dd className="font-medium">{app.label}</dd>
+              </div>
+              <div>
+                <dt className="text-sm text-muted-foreground">Team</dt>
+                <dd className="font-medium">{app.team}</dd>
+              </div>
+            </dl>
+            {canChange ? (
+              <div className="flex flex-wrap gap-2">
+                <RenameApp app={app} />
+                <MoveApp app={app} />
+              </div>
+            ) : (
+              <p className="text-sm text-muted-foreground">Only an owner of its team can change these.</p>
+            )}
+          </div>
+        </CardContent>
+      </Card>
+    </section>
+  )
+}
+
 function TakeOffline({ app }: { app: string }) {
   const remove = useRemove()
   const queryClient = useQueryClient()
@@ -409,7 +445,7 @@ function DeleteData({ app }: { app: string }) {
   const queryClient = useQueryClient()
   return (
     <ByName
-      app={app}
+      name={app}
       action="Delete data"
       title={`Delete what ${app} stored?`}
       text="This deletes its KV stores, durable objects and queues for good. A roll back starts it with nothing stored."
@@ -437,7 +473,7 @@ function DeleteApp({ app }: { app: string }) {
   const navigate = useNavigate()
   return (
     <ByName
-      app={app}
+      name={app}
       action="Delete app"
       title={`Delete ${app}?`}
       text="This deletes its versions, secrets, logs and everything it stored for good. Its address stops working, and a new deploy gets a new one."
@@ -457,73 +493,5 @@ function DeleteApp({ app }: { app: string }) {
         )
       }
     />
-  )
-}
-
-/** Something that can't be undone, after typing the app's name. */
-function ByName({
-  app,
-  action,
-  title,
-  text,
-  pending,
-  error,
-  reset,
-  run,
-}: {
-  app: string
-  action: string
-  title: string
-  text: string
-  pending: boolean
-  error: unknown
-  reset: () => void
-  run: (done: () => void) => void
-}) {
-  const id = useId()
-  const [open, setOpen] = useState(false)
-  const [typed, setTyped] = useState("")
-  return (
-    <Dialog
-      open={open}
-      onOpenChange={(o) => {
-        setOpen(o)
-        setTyped("")
-        reset()
-      }}
-    >
-      <DialogTrigger asChild>
-        <Button variant="outline">{action}</Button>
-      </DialogTrigger>
-      <DialogContent>
-        <DialogHeader>
-          <DialogTitle>{title}</DialogTitle>
-          <DialogDescription>{text}</DialogDescription>
-        </DialogHeader>
-        <form
-          className="flex flex-col gap-4"
-          onSubmit={(e) => {
-            e.preventDefault()
-            run(() => setOpen(false))
-          }}
-        >
-          <Field>
-            <FieldLabel htmlFor={id}>Type {app} to go on</FieldLabel>
-            <Input
-              id={id}
-              autoComplete="off"
-              value={typed}
-              onChange={(e) => setTyped(e.target.value)}
-            />
-          </Field>
-          {error != null && <ApiErrorAlert error={error} />}
-          <DialogFooter>
-            <Button type="submit" variant="destructive" disabled={typed !== app || pending}>
-              {action}
-            </Button>
-          </DialogFooter>
-        </form>
-      </DialogContent>
-    </Dialog>
   )
 }

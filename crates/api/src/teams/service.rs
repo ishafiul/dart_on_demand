@@ -9,6 +9,14 @@ use crate::entity::team;
 use crate::error::{ApiError, ApiResult};
 use crate::users;
 
+fn check_name(name: &str) -> ApiResult<&str> {
+    let name = name.trim();
+    match valid_name(name) {
+        true => Ok(name),
+        false => Err(ApiError::BadRequest(format!("bad team name {name:?}: use letters, digits, - and _ (at most 64)"))),
+    }
+}
+
 #[derive(Clone)]
 pub struct TeamService {
     db: DatabaseConnection,
@@ -73,11 +81,43 @@ impl TeamService {
         Ok(self.mine(me).await?.into_iter().map(Into::into).collect())
     }
 
-    pub async fn create(&self, me: &AuthUser, req: CreateTeam) -> ApiResult<TeamDto> {
-        let name = req.name.trim();
-        if !valid_name(name) {
-            return Err(ApiError::BadRequest(format!("bad team name {name:?}: use letters, digits, - and _ (at most 64)")));
+    /// Its apps and builds go by the team's id, so nothing else changes.
+    pub async fn rename(&self, me: &AuthUser, team: &str, name: &str) -> ApiResult<TeamDto> {
+        let t = self.access(me, team, Role::Owner).await?;
+        let name = check_name(name)?;
+        let tx = self.db.begin().await?;
+        if repo::by_name(&tx, name).await?.is_some_and(|other| other.id != t.id) {
+            return Err(ApiError::Conflict(format!("the team name {name} is taken")));
         }
+        repo::rename(&tx, t.id, name).await?;
+        if t.name != name {
+            let detail = format!("{} to {name}", t.name);
+            audit::record(&tx, Event { user_id: Some(me.id()), team_id: Some(t.id), app: None, action: "team.rename", detail }).await?;
+        }
+        let role = repo::role(&tx, t.id, me.id()).await?.unwrap_or(Role::Owner);
+        tx.commit().await?;
+        Ok(TeamDto { name: name.into(), role })
+    }
+
+    /// Refused while it has apps: those are deleted or moved first, one by
+    /// one, each on purpose.
+    pub async fn delete(&self, me: &AuthUser, team: &str) -> ApiResult<()> {
+        let t = self.access(me, team, Role::Owner).await?;
+        let tx = self.db.begin().await?;
+        let apps = repo::app_names(&tx, t.id).await?;
+        if !apps.is_empty() {
+            let msg = format!("{} still has apps ({}): move them to another team or delete them first", t.name, apps.join(", "));
+            return Err(ApiError::Conflict(msg));
+        }
+        repo::delete(&tx, t.id).await?;
+        audit::record(&tx, Event { user_id: Some(me.id()), team_id: Some(t.id), app: None, action: "team.delete", detail: t.name })
+            .await?;
+        tx.commit().await?;
+        Ok(())
+    }
+
+    pub async fn create(&self, me: &AuthUser, req: CreateTeam) -> ApiResult<TeamDto> {
+        let name = check_name(&req.name)?;
         let tx = self.db.begin().await?;
         if repo::by_name(&tx, name).await?.is_some() {
             return Err(ApiError::Conflict(format!("the team name {name} is taken")));

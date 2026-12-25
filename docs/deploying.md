@@ -24,6 +24,8 @@ dod apps                              # live version of each app
 dod versions hello                    # every version, * = live
 dod rollback hello [VERSION]          # the previous version, or a given one (a prefix is enough)
 dod logs hello --follow               # what it prints, and its starts and crashes (see Logs)
+dod rename hello greet                # another name; its address stays
+dod move hello --to acme              # to another of your teams, with all it has
 dod remove hello                      # take it offline; versions and stored data stay for rollback
 dod erase hello                       # delete what an offline app stored (it asks for the name)
 dod delete hello                      # delete an offline app for good (it asks for the name)
@@ -50,6 +52,8 @@ What happens:
 - **The cache cleans itself:** once an hour it removes builds that aren't live and weren't used for 7 days (a rollback to one downloads it again), and leftover partial downloads. Live builds are always kept.
 - **Old versions go by themselves:** once a day the deploy service deletes each app's versions beyond its newest 20 (`API_KEEP_VERSIONS`; `all` keeps every one). The live version always stays, however old.
 - **So do files nobody uses:** builds, static files and native libraries that no version of any app needs any more are deleted from the bucket after 7 days. Deploying one again within that time uploads nothing.
+- **Renaming an app** (`dod rename`, or Settings in the console) changes what its team calls it, not its address. `dod deploy` finds a project's app by its name, so deploy with `--name <new name>` from then on, also in CI: under the old name it would make a new app.
+- **Moving an app** (`dod move`, or Settings) gives it to another team you're in. It stays live at its address and keeps its domains, versions, secrets, logs and stored data. An API token for only this app keeps working if the person who made it is in the new team too. The new team's [quotas](accounts.md#team-quotas) must have room for it. Renaming and moving are for an owner of its team.
 - **Deleting an app** (`dod delete`, or Settings in the console) is for an owner of its team, and only while it's offline. Its versions, secrets, logs and everything it stored are gone for good. The audit log keeps who did it. Its address isn't given to another app, and deploying the project again makes a new app with a new address. A node that is off deletes its copy of the data when it's back, within 30 days.
 - If the bucket server is down, running apps keep serving their last known version and the node logs one warning, then one line when it's back. A node can also start before the bucket exists (it's created on the first `dod deploy`).
 - `dod deploy` refuses a file that isn't an AOT snapshot, bad app names, and invalid settings (unknown keys, reserved env vars), before uploading anything. `dod versions` shows settings keys but never env values.

@@ -7,6 +7,7 @@ pub mod model;
 pub mod repo;
 mod service;
 mod tidy;
+mod transfer;
 
 pub use handlers::router;
 pub use service::AppService;

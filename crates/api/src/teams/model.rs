@@ -24,6 +24,33 @@ pub struct CreateTeam {
     pub name: String,
 }
 
+#[derive(Deserialize, ToSchema)]
+pub struct RenameTeam {
+    /// Letters, digits, - and _.
+    pub name: String,
+}
+
+/// A team as admins see it, whether they're in it or not.
+#[derive(Serialize, ToSchema)]
+pub struct TeamOverview {
+    pub name: String,
+    pub created_at: DateTime<Utc>,
+    pub owners: Vec<String>,
+    /// How many people are in it, owners too.
+    pub members: u64,
+    pub apps: Vec<TeamApp>,
+}
+
+#[derive(Serialize, ToSchema)]
+pub struct TeamApp {
+    /// Its id: `shop-k3f9x2`.
+    pub name: String,
+    /// What the team calls it: `shop`.
+    pub label: String,
+    /// When what's serving now was deployed; none if it's offline.
+    pub live_since: Option<DateTime<Utc>>,
+}
+
 #[derive(Serialize, ToSchema)]
 pub struct MemberDto {
     pub email: String,

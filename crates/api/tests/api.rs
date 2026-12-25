@@ -1101,6 +1101,116 @@ async fn an_app_is_deleted_for_good_by_an_owner() {
 }
 
 #[tokio::test]
+async fn an_app_moves_to_another_team_with_all_it_has() {
+    // Given bob's two apps on one build, and acme, which has a shop already
+    let (api, admin) = setup(1 << 20).await;
+    let bob = api.user(&admin, "bob@example.com").await;
+    let ann = api.user(&admin, "ann@example.com").await;
+    let (s, e) = api.send(Method::POST, "/v1/teams", &bob, json!({ "name": "acme" })).await;
+    assert_eq!(s, StatusCode::CREATED, "{e}");
+    let (data, sha) = snapshot("one");
+    let (data2, sha2) = snapshot("two");
+    for (team, sha, data) in [("bob", &sha, &data), ("bob", &sha2, &data2), ("acme", &sha, &data)] {
+        api.upload(team, &bob, sha, data).await;
+    }
+    let deploy = |label: &str, team: &str, sha: &str| {
+        let (path, body) = (format!("/v1/apps/{label}/deploys"), json!({ "build": sha, "team": team }));
+        let (api, bob) = (&api, &bob);
+        async move { app_id(&api.send(Method::POST, &path, bob, body).await.1) }
+    };
+    let shop = deploy("shop", "bob", &sha).await;
+    deploy("shop", "bob", &sha2).await;
+    deploy("blog", "bob", &sha).await;
+    deploy("shop", "acme", &sha).await;
+    let path = format!("/v1/apps/{shop}");
+    api.patch(&format!("{path}/env"), &bob, json!({ "set": { "KEY": "v" } })).await;
+    let (_, t) = api.send(Method::POST, "/v1/tokens", &bob, json!({ "name": "ci", "scopes": "apps:read apps:deploy", "app": shop })).await;
+    let ci = t["token"].as_str().unwrap();
+
+    // Then someone outside the team, or a token for the app, can't change it
+    assert_eq!(api.patch(&path, &ann, json!({ "label": "x" })).await.0, StatusCode::NOT_FOUND);
+    assert_eq!(api.patch(&path, ci, json!({ "team": "acme" })).await.0, StatusCode::FORBIDDEN);
+    // Nor to a team they're not in, one with an app of that name, or a bad name
+    assert_eq!(api.patch(&path, &bob, json!({ "team": "ann" })).await.0, StatusCode::NOT_FOUND);
+    let (s, e) = api.patch(&path, &bob, json!({ "team": "acme" })).await;
+    assert!(s == StatusCode::CONFLICT && e["error"].as_str().unwrap().contains("already has an app named shop"), "{e}");
+    assert_eq!(api.patch(&path, &bob, json!({ "label": "a b" })).await.0, StatusCode::BAD_REQUEST);
+    assert_eq!(api.patch(&path, &bob, json!({ "label": "blog" })).await.0, StatusCode::CONFLICT);
+    // Nor over the team's quota
+    api.send(Method::PUT, "/v1/teams/acme/quota", &admin, json!({ "apps": 1 })).await;
+    let to = json!({ "label": "store", "team": "acme" });
+    assert_eq!(api.patch(&path, &bob, to.clone()).await.0, StatusCode::FORBIDDEN);
+    api.send(Method::PUT, "/v1/teams/acme/quota", &admin, json!({})).await;
+
+    // When it moves under another name
+    let (s, a) = api.patch(&path, &bob, to).await;
+    assert_eq!((s, &a["name"], &a["label"], &a["team"]), (StatusCode::OK, &json!(shop), &json!("store"), &json!("acme")), "{a}");
+
+    // Then it's live as before, with its versions and secrets
+    assert!(a["live"].is_object());
+    assert_eq!(api.get(&format!("{path}/versions"), &bob).await.1.as_array().unwrap().len(), 2);
+    assert_eq!(api.get(&format!("{path}/env"), &bob).await.1[0]["name"], "KEY");
+    // Its uploads are acme's; bob's team keeps the one its other app runs
+    let has = |team: &'static str, sha: &str| {
+        let path = format!("/v1/teams/{team}/builds/{sha}");
+        let (api, bob) = (&api, &bob);
+        async move { api.get(&path, bob).await.0 == StatusCode::OK }
+    };
+    assert!(has("acme", &sha).await && has("acme", &sha2).await && has("bob", &sha).await && !has("bob", &sha2).await);
+    // Its token still deploys it, and the old name is free
+    let (s, d) = api.send(Method::POST, &format!("{path}/deploys"), ci, json!({ "build": sha })).await;
+    assert_eq!(s, StatusCode::CREATED, "{d}");
+    assert_ne!(deploy("shop", "bob", &sha).await, shop);
+}
+
+#[tokio::test]
+async fn teams_are_renamed_and_deleted() {
+    // Given bob's team acme with ann in it, an app, and a token for it
+    let (api, admin) = setup(1 << 20).await;
+    let bob = api.user(&admin, "bob@example.com").await;
+    let ann = api.user(&admin, "ann@example.com").await;
+    api.send(Method::POST, "/v1/teams", &bob, json!({ "name": "acme" })).await;
+    api.send(Method::POST, "/v1/teams/acme/members", &admin, json!({ "email": "ann@example.com" })).await;
+    let (data, sha) = snapshot("team");
+    api.upload("acme", &bob, &sha, &data).await;
+    let (_, d) = api.send(Method::POST, "/v1/apps/shop/deploys", &bob, json!({ "build": sha, "team": "acme" })).await;
+    let shop = app_id(&d);
+    let (_, t) = api.send(Method::POST, "/v1/tokens", &bob, json!({ "name": "ci", "scopes": "apps:read", "team": "acme" })).await;
+    let ci = t["token"].as_str().unwrap();
+
+    // Then only an owner renames it, to a name that's free
+    assert_eq!(api.patch("/v1/teams/acme", &ann, json!({ "name": "x" })).await.0, StatusCode::FORBIDDEN);
+    assert_eq!(api.patch("/v1/teams/acme", &bob, json!({ "name": "ann" })).await.0, StatusCode::CONFLICT);
+    assert_eq!(api.patch("/v1/teams/acme", &bob, json!({ "name": "a b" })).await.0, StatusCode::BAD_REQUEST);
+    let (s, t) = api.patch("/v1/teams/acme", &bob, json!({ "name": "acme-inc" })).await;
+    assert_eq!((s, t), (StatusCode::OK, json!({ "name": "acme-inc", "role": "owner" })));
+    assert_eq!(api.get(&format!("/v1/apps/{shop}"), ci).await.1["team"], "acme-inc");
+    assert_eq!(api.get("/v1/teams/acme/members", &bob).await.0, StatusCode::NOT_FOUND);
+
+    // And admins, who aren't in it, see it with its apps
+    assert_eq!(api.get("/v1/all-teams", &bob).await.0, StatusCode::FORBIDDEN);
+    let (_, all) = api.get("/v1/all-teams", &admin).await;
+    let team = all.as_array().unwrap().iter().find(|t| t["name"] == "acme-inc").unwrap();
+    assert_eq!((&team["owners"], &team["members"]), (&json!(["bob@example.com"]), &json!(2)));
+    assert_eq!(team["apps"][0]["label"], "shop");
+    assert!(team["apps"][0]["live_since"].is_string());
+
+    // When it's deleted, then only by an owner, once it has no apps
+    let gone = |who: String| {
+        let api = &api;
+        async move { api.send(Method::DELETE, "/v1/teams/acme-inc", &who, json!({})).await.0 }
+    };
+    assert_eq!(gone(ann.clone()).await, StatusCode::FORBIDDEN);
+    assert_eq!(gone(bob.clone()).await, StatusCode::CONFLICT);
+    api.send(Method::DELETE, &format!("/v1/apps/{shop}/live"), &bob, json!({})).await;
+    api.send(Method::DELETE, &format!("/v1/apps/{shop}"), &bob, json!({})).await;
+    assert_eq!(gone(bob.clone()).await, StatusCode::NO_CONTENT);
+    // Then nobody is in it, and its token is gone
+    assert_eq!(api.get("/v1/teams", &ann).await.1.as_array().unwrap().len(), 1);
+    assert_eq!(api.get("/v1/apps", ci).await.0, StatusCode::UNAUTHORIZED);
+}
+
+#[tokio::test]
 async fn old_versions_and_files_nobody_uses_go() {
     let (api, admin) = setup(1 << 20).await;
     let bob = api.user(&admin, "bob@example.com").await;

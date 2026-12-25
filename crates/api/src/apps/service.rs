@@ -30,7 +30,7 @@ use crate::{tokens, users};
 pub struct AppService {
     pub(super) db: DatabaseConnection,
     pub(super) bucket: Arc<Bucket>,
-    teams: TeamService,
+    pub(super) teams: TeamService,
     tmp_dir: PathBuf,
     max_build: u64,
     /// Where apps are reached, if known.
@@ -47,7 +47,7 @@ pub struct AppService {
     changes: Arc<ChangeFeed>,
 }
 
-fn check_name(name: &str) -> ApiResult<()> {
+pub(super) fn check_name(name: &str) -> ApiResult<()> {
     if valid_name(name) {
         Ok(())
     } else {
@@ -496,8 +496,12 @@ impl AppService {
         let label = existing.as_ref().map_or(name, |a| a.label.as_str()).to_string();
         let name = id.as_str();
         let _guard = self.lock(name).await;
-        if existing.is_some() && repo::by_name(&self.db, name).await?.is_none() {
-            return Err(ApiError::Conflict(format!("{label} was just deleted: deploy again to make a new app")));
+        if let Some(was) = &existing {
+            let now = repo::by_name(&self.db, name).await?;
+            let now = now.ok_or_else(|| ApiError::Conflict(format!("{label} was just deleted: deploy again to make a new app")))?;
+            if now.team_id != was.team_id {
+                return Err(ApiError::Conflict(format!("{label} was just moved to another team: deploy again")));
+            }
         }
         let _files = self.files.read().await;
         let wanted = [(Some(&req.build).filter(|b| !b.is_empty()), build_key as fn(&str) -> String), (req.assets.as_ref(), assets_key), (req.libs.as_ref(), libs_key)];

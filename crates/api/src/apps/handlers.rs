@@ -6,7 +6,7 @@ use utoipa_axum::router::OpenApiRouter;
 use utoipa_axum::routes;
 
 use super::model::{
-    AppDto, AssetsDto, BuildDto, BuildQuery, DeployRequest, DeployResult, EventDto, LibsDto, RollbackRequest, RollbackResult,
+    AppDto, AssetsDto, BuildDto, BuildQuery, ChangeApp, DeployRequest, DeployResult, EventDto, LibsDto, RollbackRequest, RollbackResult,
     VersionDto,
 };
 use crate::auth::scope::Scope;
@@ -17,7 +17,7 @@ use crate::state::AppState;
 pub fn router() -> OpenApiRouter<AppState> {
     OpenApiRouter::new()
         .routes(routes!(list_apps))
-        .routes(routes!(get_app, delete_app))
+        .routes(routes!(get_app, change_app, delete_app))
         .routes(routes!(list_versions))
         .routes(routes!(delete_version))
         .routes(routes!(deploy))
@@ -127,6 +127,27 @@ async fn delete_app(me: AuthUser, State(s): State<AppState>, Path(name): Path<St
     s.apps.delete(&me, &name).await?;
     s.app_domains.deleted().await;
     Ok(StatusCode::NO_CONTENT)
+}
+
+/// Rename an app, or move it to another of your teams (owners of its team
+/// only). Its id, address, versions, secrets and data stay.
+#[utoipa::path(patch, path = "/apps/{name}", tag = "apps", security(("token" = [])),
+    params(("name" = String, Path)), request_body = ChangeApp,
+    responses((status = 200, description = "OK", body = AppDto), (status = 400, description = "The request is invalid", body = ErrorBody), (status = 403, description = "Not an owner of the team", body = ErrorBody),
+        (status = 404, description = "Not found", body = ErrorBody), (status = 409, description = "The team has an app of that name, or no room for this one", body = ErrorBody)))]
+async fn change_app(
+    me: AuthUser,
+    State(s): State<AppState>,
+    Path(name): Path<String>,
+    Json(req): Json<ChangeApp>,
+) -> ApiResult<Json<AppDto>> {
+    me.require(Scope::AppsDeploy)?;
+    if req.team.is_some() {
+        me.require(Scope::TeamsWrite)?;
+    }
+    let mut app = s.apps.change(&me, &name, req).await?;
+    app.runtime = Some(s.live.summary(&app.name));
+    Ok(Json(app))
 }
 
 /// Take an app offline. It keeps its name, versions and stored data: roll
