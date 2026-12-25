@@ -237,3 +237,40 @@ fn applies_headers_and_redirects_without_starting_the_app() {
     assert_eq!(get("blog", &format!("/{}", "a".repeat(5000))).status().as_u16(), 414);
     let _ = std::fs::remove_dir_all(&dir);
 }
+
+#[test]
+fn an_apps_own_domains_reach_it_and_lead_to_the_main_one() {
+    // Given a static site with two domains of its own
+    let dir = std::env::temp_dir().join(format!("runtime-domains-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&dir);
+    std::fs::create_dir_all(&dir).unwrap();
+    deploy_site(&dir, "shop", &[("index.html", "<h1>shop</h1>")], "", false);
+    let bucket = Bucket::new(Arc::new(FsStore::open(&dir.join("bucket")).unwrap()) as Arc<dyn BlobStore>);
+    let all = vec!["shop.com".to_string(), "www.shop.com".to_string()];
+    bucket.set_domains("shop", &store::bucket::Domains { all: all.clone(), main: String::new() }).unwrap();
+    let (_node, base) = start(&dir);
+    let a = agent();
+    let get = |host: &str| {
+        let mut r = a.get(format!("{base}/?a=1")).header("host", host).call().unwrap();
+        let to = r.headers().get("location").and_then(|v| v.to_str().ok()).unwrap_or_default().to_string();
+        (r.status().as_u16(), to, r.body_mut().read_to_string().unwrap())
+    };
+    // Then each address serves it, and no other name does
+    for host in ["shop.com", "WWW.shop.com", "shop.localhost"] {
+        assert_eq!(get(host), (200, String::new(), "<h1>shop</h1>".into()), "{host}");
+    }
+    assert_eq!(get("www.other.com").0, 404);
+    // When one is the main address, then the others lead there
+    bucket.set_domains("shop", &store::bucket::Domains { all, main: "shop.com".into() }).unwrap();
+    let t0 = Instant::now();
+    while get("www.shop.com").0 != 308 {
+        assert!(t0.elapsed() < Duration::from_secs(10), "the node didn't notice");
+        std::thread::sleep(Duration::from_millis(50));
+    }
+    for host in ["www.shop.com", "shop.localhost"] {
+        let (status, to, _) = get(host);
+        assert_eq!((status, to.starts_with("http://shop.com"), to.ends_with("/?a=1")), (308, true, true), "{host}: {to}");
+    }
+    assert_eq!(get("shop.com").0, 200);
+    let _ = std::fs::remove_dir_all(&dir);
+}

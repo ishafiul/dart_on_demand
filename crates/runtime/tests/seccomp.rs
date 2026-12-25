@@ -106,6 +106,7 @@ async fn the_sandbox_program_never_sees_the_apps_variables() {
         env: [("LD_PRELOAD".to_string(), "/none.so".to_string())].into(),
         listen: store::settings::Listen::Socket,
         args: vec![],
+        main_domain: None,
         version: None,
         idle_timeout: None,
         max_copies: None,

@@ -442,6 +442,7 @@ mod tests {
             env: Default::default(),
             listen: store::settings::Listen::Socket,
             args: vec![],
+            main_domain: None,
             version: None,
             idle_timeout: None,
             max_copies: None,

@@ -14,7 +14,7 @@ use super::body::{text, AppBody, InFlight, RespBody};
 use super::conn::ConnCtx;
 use super::forward::{forward, FwdErr};
 use super::reqlog::{Measured, ReqLog};
-use super::resolve::{app_name, valid_name};
+use super::resolve::{app_name, host_of, valid_name};
 use crate::apps::supervisor::Ensured;
 use crate::apps::{App, Instance};
 use crate::node::Node;
@@ -122,7 +122,7 @@ pub(super) fn failed(node: &Node, app: &str, what: &str, why: &str, rl: &mut Req
 }
 
 async fn route(node: &Node, ctx: &ConnCtx, req: Request<Incoming>, rl: &mut ReqLog) -> Result<Forwarded, Fail> {
-    let Some(name) = app_name(&req, || node.is_local()) else {
+    let Some(name) = app_name(&req, || node.is_local(), |h| node.apps.catalog.by_domain(h)) else {
         rl.note = "no app selected".into();
         let msg = match node.is_local() {
             true => format!(
@@ -133,6 +133,7 @@ async fn route(node: &Node, ctx: &ConnCtx, req: Request<Incoming>, rl: &mut ReqL
         };
         return Err(("-".into(), text(StatusCode::BAD_REQUEST, msg)));
     };
+    let name = name.as_str();
     if !valid_name(name) {
         rl.note = format!("invalid app name {name:?}");
         return Err((name.chars().take(64).collect(), text(StatusCode::BAD_REQUEST, "invalid app name\n")));
@@ -143,6 +144,10 @@ async fn route(node: &Node, ctx: &ConnCtx, req: Request<Incoming>, rl: &mut ReqL
     };
     app.counters.requests.fetch_add(1, Ordering::Relaxed);
     rl.known(node.apps.catalog.log_rules(name));
+    if let Some(resp) = to_main_domain(node, name, &req) {
+        rl.note = "to its main address".into();
+        return Err((name.to_string(), resp));
+    }
     if let Some(site) = node.apps.catalog.site(name) {
         if let Some(resp) = super::assets::serve(node, name, &site, &req, rl).await {
             return Err((name.to_string(), resp));
@@ -190,6 +195,24 @@ async fn route(node: &Node, ctx: &ConnCtx, req: Request<Incoming>, rl: &mut ReqL
             }
         }
     }
+}
+
+/// A redirect to the app's main domain, if it has one and the request came to
+/// another of its addresses. The method and body stay (308). Browsers keep it
+/// for ten minutes only, so another main domain can be picked later.
+fn to_main_domain<B>(node: &Node, name: &str, req: &Request<B>) -> Option<Response<Full<Bytes>>> {
+    let main = node.apps.catalog.main_domain(name)?;
+    if host_of(req)? == main || (node.is_local() && req.headers().contains_key("x-app")) {
+        return None;
+    }
+    let to = node.app_urls.read().unwrap().for_domain(&main).url;
+    let path = req.uri().path_and_query().map_or("/", |p| p.as_str());
+    // `OPTIONS *` and the like have no path to go to.
+    let to = hyper::header::HeaderValue::from_str(&format!("{to}{}", if path.starts_with('/') { path } else { "/" })).ok()?;
+    let mut resp = text(StatusCode::PERMANENT_REDIRECT, String::new());
+    resp.headers_mut().insert(hyper::header::LOCATION, to);
+    resp.headers_mut().insert(hyper::header::CACHE_CONTROL, hyper::header::HeaderValue::from_static("max-age=600"));
+    Some(resp)
 }
 
 /// Enters a running instance: lock-free if one runs, else via the supervisor

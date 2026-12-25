@@ -68,6 +68,7 @@ impl Catalog for DirCatalog {
             objects: s.objects,
             queues: s.queue.into_iter().map(|q| q.name).collect(),
             postgres: s.postgres,
+            main_domain: None,
             version: None,
         }))
     }

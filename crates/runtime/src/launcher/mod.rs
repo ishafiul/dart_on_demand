@@ -165,7 +165,11 @@ impl DartAot {
     /// The environment an app gets: nothing inherited.
     fn env(&self, ctx: &LaunchCtx) -> BTreeMap<String, String> {
         let mut env = ctx.spec.env.clone();
-        let addr = self.public_url.read().unwrap().for_app(&ctx.spec.name);
+        let urls = self.public_url.read().unwrap().clone();
+        let addr = match &ctx.spec.main_domain {
+            Some(d) => urls.for_domain(d),
+            None => urls.for_app(&ctx.spec.name),
+        };
         let mut runtime: BTreeMap<String, String> = BTreeMap::from([
             ("APP_NAME".into(), ctx.spec.name.clone()),
             ("APP_URL".into(), addr.url),
