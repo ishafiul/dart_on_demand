@@ -65,11 +65,11 @@ pub async fn report(node: Arc<Node>) {
             let (c, m) = usage(pid);
             cpu += c;
             mem += m;
-            let active = a.copy_in_flight(l.copy);
+            let active = l.in_flight();
             let state = if active > 0 {
                 format!("serving {active}")
             } else {
-                let left = st.supervisor.idle_timeout_for(&l.spec).saturating_sub(a.copy_idle_for(l.copy));
+                let left = st.supervisor.idle_timeout_for(&l.spec).saturating_sub(l.idle_for());
                 format!("idle, stops in {}", dur(left))
             };
             let crashes = a.counters.crashes.load(Ordering::Relaxed);
