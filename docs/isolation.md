@@ -64,6 +64,8 @@ The rule names the apps' cgroup, which is new each time the node starts, so syst
 
 Without bubblewrap, apps run as one user, unconfined: any app can read the others' secrets (in `/proc`) and files, and reach their kv stores and databases through their sockets. So the installer refuses to install without a working sandbox unless you pass `--no-sandbox`, and sets `RUNTIME_SANDBOX=required` when it works, which makes the node refuse to start rather than run apps without one. With `RUNTIME_SANDBOX=none` the node logs a warning at every start.
 
+The node connects to a socket in an app's directory only if the app made it there: a link to another app's socket is refused. An app's `[env]` and secrets reach only the app, inside the sandbox, never the programs that set the sandbox up.
+
 The apps' sockets live in a private folder: `/run/dod-node/apps` under systemd (its `RuntimeDirectory`, mode 0700), else a new `/tmp/runtime-<pid>` (0700). The node refuses a folder that already exists and isn't its own.
 
 ### The seccomp filter (Linux)

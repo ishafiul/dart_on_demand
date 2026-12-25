@@ -38,6 +38,7 @@ pub struct Client {
 impl Client {
     pub fn new(token: Option<String>) -> Client {
         let agent = ureq::Agent::config_builder()
+            .max_redirects(0)
             .http_status_as_error(false)
             .timeout_connect(Some(Duration::from_secs(2)))
             .timeout_global(Some(Duration::from_secs(15)))

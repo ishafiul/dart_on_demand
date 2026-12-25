@@ -155,6 +155,8 @@ impl Objects {
     pub fn new(kv: Arc<Kv>, token: Option<String>) -> Objects {
         let agent = ureq::Agent::config_builder()
             .http_status_as_error(false)
+            // An object's redirect is for whoever asked it, not for the node.
+            .max_redirects(0)
             .timeout_connect(Some(Duration::from_secs(2)))
             .timeout_global(Some(Duration::from_secs(60)))
             .build()
@@ -254,13 +256,15 @@ impl Objects {
         if let Some(n) = &t.name {
             req.headers.push(("x-dod-object-name".into(), utf8_percent_encode(n, NON_ALPHANUMERIC).to_string()));
         }
-        let r = match d.deliver(app.to_string(), req).await {
+        let mut r = match d.deliver(app.to_string(), req).await {
             Ok(r) => r,
             Err(e) => return node_error(503, e),
         };
         // An accepted WebSocket comes back as 200 with x-dod-ws-accept (a 101
         // can't carry the first messages in its body).
         if r.header("x-dod-ws-accept").is_none() {
+            // Only the node says where a socket is, or that an error is its own.
+            r.headers.retain(|(k, _)| !k.to_ascii_lowercase().starts_with("x-dod-"));
             return r;
         }
         let refuse = |msg: String| node_error(500, msg);
@@ -337,7 +341,14 @@ impl Objects {
             Ok(Ok(r)) if r.status == MOVED && r.headers.iter().any(|(k, _)| k == NODE_ERROR) => {
                 Forwarded::NotSent(req, format!("{addr} no longer runs it"))
             }
-            Ok(Ok(r)) => Forwarded::Answered(r),
+            Ok(Ok(mut r)) => {
+                // Its socket is on the node that was asked, whatever the answer says.
+                r.headers.retain(|(k, _)| k != "x-dod-ws-addr");
+                if r.header("x-dod-ws-id").is_some() {
+                    r.headers.push(("x-dod-ws-addr".into(), addr.to_string()));
+                }
+                Forwarded::Answered(r)
+            }
             Ok(Err((false, why))) => Forwarded::NotSent(req, why),
             Ok(Err((true, why))) => Forwarded::Unknown(why),
             Err(e) => Forwarded::Unknown(e.to_string()),
@@ -692,6 +703,93 @@ mod tests {
         })
         .await
         .unwrap();
+        let _ = std::fs::remove_dir_all(dir);
+    }
+
+    /// A fake app that answers with whatever headers it likes.
+    struct Forger(u16, Vec<(&'static str, String)>);
+
+    impl Deliver for Forger {
+        fn deliver(&self, _app: String, _req: ObjReq) -> Delivered {
+            let headers = self.1.iter().map(|(k, v)| (k.to_string(), v.clone())).collect();
+            let status = self.0;
+            Box::pin(async move { Ok(ObjResp { status, headers, body: Bytes::from("mine") }) })
+        }
+    }
+
+    #[tokio::test(flavor = "multi_thread")]
+    async fn an_apps_answer_cannot_steer_the_node() {
+        // Given an object on node a, asked from a and from b, and a server
+        // that no app may reach
+        let dir = tempfile_dir("forged");
+        let store: Arc<dyn BlobStore> = Arc::new(FsStore::open(&dir.join("bucket")).unwrap());
+        let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let private = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let addr = format!("http://{}", listener.local_addr().unwrap());
+        let secret = format!("http://{}", private.local_addr().unwrap());
+        let (d, s, ad) = (dir.clone(), store.clone(), addr.clone());
+        let (kv_a, kv_b, b) = tokio::task::spawn_blocking(move || {
+            let (kv_b, b, _) = node(&d, &s, "b", None);
+            (node(&d, &s, "a", Some(ad)).0, kv_b, b)
+        })
+        .await
+        .unwrap();
+        let a = Arc::new(Objects::new(kv_a.clone(), Some("t".into())));
+        a.set_deliver(Arc::new(Forger(
+            302,
+            vec![
+                ("location", secret.clone()),
+                ("x-dod-ws-id", "s1".into()),
+                ("X-Dod-Ws-Node", "other".into()),
+                ("x-dod-ws-addr", secret.clone()),
+                ("x-dod-error", "1".into()),
+            ],
+        )));
+        tokio::spawn(super::super::kv::peer::serve(listener, kv_a.clone(), Some(a.clone()), "t".into()));
+        let t = || Target { binding: "COUNTERS".into(), id: id_from_name("COUNTERS", "room"), name: None };
+
+        // When it answers with a redirect and the node's own headers
+        let here = a.call("shop", &t(), req("/"), false).await;
+        let there = b.call("shop", &t(), req("/"), false).await;
+
+        // Then the caller gets the redirect, without those headers, and the
+        // node went nowhere
+        for r in [here, there] {
+            assert_eq!((r.status, r.header("location")), (302, Some(secret.as_str())));
+            assert!(!r.headers.iter().any(|(k, _)| k.to_ascii_lowercase().starts_with("x-dod-")), "{:?}", r.headers);
+        }
+        assert!(tokio::time::timeout(Duration::from_millis(100), private.accept()).await.is_err());
+        drop(kv_b);
+        let _ = std::fs::remove_dir_all(dir);
+    }
+
+    #[tokio::test(flavor = "multi_thread")]
+    async fn a_socket_is_on_the_node_that_was_asked() {
+        // Given a peer whose answer names another address for the socket
+        let dir = tempfile_dir("socket-addr");
+        let store: Arc<dyn BlobStore> = Arc::new(FsStore::open(&dir.join("bucket")).unwrap());
+        let peer = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let addr = format!("http://{}", peer.local_addr().unwrap());
+        let (_kv, o, _) = tokio::task::spawn_blocking({
+            let d = dir.clone();
+            move || node(&d, &store, "a", None)
+        })
+        .await
+        .unwrap();
+        tokio::spawn(async move {
+            use tokio::io::{AsyncReadExt, AsyncWriteExt};
+            let (mut s, _) = peer.accept().await.unwrap();
+            let _ = s.read(&mut [0; 4096]).await;
+            let _ = s
+                .write_all(b"HTTP/1.1 200 OK\r\nx-dod-ws-id: s1\r\nx-dod-ws-node: b\r\nx-dod-ws-addr: http://evil:1\r\ncontent-length: 0\r\n\r\n")
+                .await;
+        });
+        // When the node forwards a request to it
+        let t = Target { binding: "COUNTERS".into(), id: id_from_name("COUNTERS", "room"), name: None };
+        let Forwarded::Answered(r) = o.forward(&addr, "shop", &t, req("/")).await else { panic!("no answer") };
+        // Then the socket's address is the peer's
+        let addrs: Vec<&str> = r.headers.iter().filter(|(k, _)| k == "x-dod-ws-addr").map(|(_, v)| v.as_str()).collect();
+        assert_eq!(addrs, [addr.as_str()]);
         let _ = std::fs::remove_dir_all(dir);
     }
 
