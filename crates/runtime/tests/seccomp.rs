@@ -55,3 +55,71 @@ fn the_runtime_fd_is_out_of_reach() {
     let inside: u64 = String::from_utf8_lossy(&o.stdout).trim().parse().unwrap_or_else(|_| panic!("{}", text(&o)));
     assert_eq!(inside, outside - 1, "{}", text(&o));
 }
+
+#[test]
+fn the_app_gets_only_its_own_variables() {
+    for extra in [&[][..], &["--no-filter"]] {
+        // Given a variable meant for the app, and one of the confine step's own
+        let o = Command::new(env!("CARGO_BIN_EXE_runtime"))
+            .args(["__dod-confine", "--subprocess"])
+            .args(extra)
+            .args(["--", "/usr/bin/env"])
+            .env_clear()
+            .envs([("DOD_APP_ENV_LD_PRELOAD", "/none.so"), ("DOD_APP_ENV_A", "1=2"), ("NODE", "x"), ("PWD", "/")])
+            .output()
+            .expect("run the confine step");
+        // Then the app has the first, under its own name, and not the second
+        let out = String::from_utf8_lossy(&o.stdout);
+        let mut vars: Vec<&str> = out.lines().collect();
+        vars.sort();
+        assert_eq!(vars, ["A=1=2", "LD_PRELOAD=/none.so", "PWD=/"], "{}", text(&o));
+    }
+}
+
+#[tokio::test]
+async fn the_sandbox_program_never_sees_the_apps_variables() {
+    use runtime::launcher::{DartAot, LaunchCtx, Launcher, Sandbox};
+    use std::os::unix::fs::PermissionsExt;
+
+    // Given a stand-in for bubblewrap that prints its own variables
+    let dir = std::env::temp_dir().join(format!("launch-{}", std::process::id()));
+    std::fs::create_dir_all(&dir).unwrap();
+    let bwrap = dir.join("bwrap");
+    std::fs::write(&bwrap, "#!/bin/sh\nexec /usr/bin/env\n").unwrap();
+    std::fs::set_permissions(&bwrap, std::fs::Permissions::from_mode(0o755)).unwrap();
+    let launcher = DartAot {
+        aot_runtime: "/bin/true".into(),
+        rust_http_lib: None,
+        sandbox: Sandbox::Bubblewrap { bwrap, node: env!("CARGO_BIN_EXE_runtime").into(), seccomp: true },
+        cgroups: None,
+        notes: vec![],
+        public_url: std::sync::Arc::new(std::sync::RwLock::new(store::url::AppUrls::parse("http://{app}.localhost").unwrap())),
+    };
+    // When an app starts with LD_PRELOAD in its settings
+    let spec = runtime::catalog::AppSpec {
+        name: "shop".into(),
+        artifact: "/bin/true".into(),
+        root: None,
+        limits: Default::default(),
+        env: [("LD_PRELOAD".to_string(), "/none.so".to_string())].into(),
+        listen: store::settings::Listen::Socket,
+        args: vec![],
+        version: None,
+        idle_timeout: None,
+        max_copies: None,
+        max_in_flight: None,
+        kv: vec![],
+        objects: vec![],
+        queues: vec![],
+        postgres: vec![],
+    };
+    let target = runtime::upstream::Target::Unix(dir.join("s.sock"));
+    let started = launcher.spawn(&LaunchCtx { spec: &spec, dir: &dir, target: &target, copy: 0, extra: &Default::default() }).unwrap();
+    let o = started.child.wait_with_output().await.unwrap();
+    let _ = std::fs::remove_dir_all(&dir);
+    // Then every variable of the app is marked, so the loader ignores them
+    let out = String::from_utf8_lossy(&o.stdout);
+    assert!(out.contains("DOD_APP_ENV_LD_PRELOAD=/none.so"), "{}", text(&o));
+    let own: Vec<&str> = out.lines().filter(|l| !l.starts_with("DOD_APP_ENV_") && !l.starts_with("PWD=") && !l.starts_with("_=")).collect();
+    assert!(own.is_empty(), "{own:?}");
+}

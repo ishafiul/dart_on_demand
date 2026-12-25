@@ -26,10 +26,14 @@
 use std::ffi::{CString, OsString};
 use std::os::unix::ffi::OsStrExt;
 
+use super::APP_ENV;
+
 /// The node runs as the confine step when this is its first argument.
 pub const CONFINE_ARG: &str = "__dod-confine";
 /// Passed after [`CONFINE_ARG`] to allow running other programs.
 pub const SUBPROCESS_ARG: &str = "--subprocess";
+/// Passed after [`CONFINE_ARG`] to install no filter (`RUNTIME_SECCOMP=false`).
+pub const NO_FILTER_ARG: &str = "--no-filter";
 
 /// The open-files limit an app gets when none is set (and the most
 /// [`confine_main`] uses: the kernel sizes an fd table for the highest fd).
@@ -190,8 +194,9 @@ pub fn program(subprocess: bool, exec_fd: u32) -> Vec<libc::sock_filter> {
     p
 }
 
-/// The confine step: `<node> __dod-confine [--subprocess] -- <program> <args...>`.
-/// Installs the filter and execs `program`; never returns.
+/// The confine step: `<node> __dod-confine [--no-filter] [--subprocess] -- <program> <args...>`.
+/// Installs the filter and execs `program` with the app's variables (those
+/// that start with [`APP_ENV`], without it); never returns.
 pub fn confine_main(args: Vec<OsString>) -> ! {
     match confine(args) {
         Ok(never) => match never {},
@@ -206,10 +211,11 @@ enum Never {}
 
 fn confine(args: Vec<OsString>) -> Result<Never, String> {
     let mut it = args.into_iter();
-    let mut subprocess = false;
+    let (mut subprocess, mut filter) = (false, true);
     loop {
         match it.next() {
             Some(a) if a == SUBPROCESS_ARG => subprocess = true,
+            Some(a) if a == NO_FILTER_ARG => filter = false,
             Some(a) if a == "--" => break,
             a => return Err(format!("unexpected argument {a:?}")),
         }
@@ -218,11 +224,24 @@ fn confine(args: Vec<OsString>) -> Result<Never, String> {
         .map(|a| CString::new(a.as_bytes()).map_err(|_| "an argument holds a NUL byte".to_string()))
         .collect::<Result<_, _>>()?;
     let Some(path) = argv.first() else { return Err("no program to run".into()) };
+    let vars: Vec<CString> = std::env::vars_os()
+        .filter_map(|(k, v)| {
+            // PWD is bubblewrap's, for the directory it starts the app in.
+            let name = if k == "PWD" { k.as_bytes() } else { k.as_bytes().strip_prefix(APP_ENV.as_bytes())? };
+            CString::new([name, b"=", v.as_bytes()].concat()).ok()
+        })
+        .collect();
+    let pointers = |v: &[CString]| -> Vec<*const libc::c_char> { v.iter().map(|a| a.as_ptr()).chain([std::ptr::null()]).collect() };
+    let (args, env) = (pointers(&argv), pointers(&vars));
     let os = |what: &str| format!("{what}: {}", std::io::Error::last_os_error());
 
     // SAFETY: plain system calls on values that outlive them; this process is
     // single-threaded (no runtime started yet) and execs or exits below.
     unsafe {
+        if !filter {
+            libc::execve(path.as_ptr(), args.as_ptr(), env.as_ptr());
+            return Err(os(&format!("exec {path:?}")));
+        }
         let fd = libc::open(path.as_ptr(), libc::O_RDONLY | libc::O_CLOEXEC);
         if fd < 0 {
             return Err(os(&format!("open {path:?}")));
@@ -257,12 +276,7 @@ fn confine(args: Vec<OsString>) -> Result<Never, String> {
             return Err(os("seccomp"));
         }
 
-        let mut ptrs: Vec<*const libc::c_char> = argv.iter().map(|a| a.as_ptr()).collect();
-        ptrs.push(std::ptr::null());
-        extern "C" {
-            static environ: *const *const libc::c_char;
-        }
-        libc::syscall(libc::SYS_execveat, exec_fd, c"".as_ptr(), ptrs.as_ptr(), environ, libc::AT_EMPTY_PATH);
+        libc::syscall(libc::SYS_execveat, exec_fd, c"".as_ptr(), args.as_ptr(), env.as_ptr(), libc::AT_EMPTY_PATH);
         Err(os(&format!("exec {path:?}")))
     }
 }

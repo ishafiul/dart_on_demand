@@ -112,10 +112,15 @@ pub enum Sandbox {
     None,
     /// macOS `sandbox-exec` with a generated profile.
     SandboxExec,
-    /// Linux bubblewrap, at this path; with `seccomp`, inside it the node's
-    /// own binary (at that path) installs a seccomp filter, then runs the app.
-    Bubblewrap { bwrap: PathBuf, seccomp: Option<PathBuf> },
+    /// Linux bubblewrap, at this path. Inside it the `node`'s own binary
+    /// installs a seccomp filter (with `seccomp`), then runs the app.
+    Bubblewrap { bwrap: PathBuf, node: PathBuf, seccomp: bool },
 }
+
+/// Starts the name of each of the app's variables until the app itself
+/// starts: under its own name, one like `LD_PRELOAD` would load the app's code
+/// into bubblewrap, before there is a sandbox.
+pub const APP_ENV: &str = "DOD_APP_ENV_";
 
 /// Runs `dartaotruntime <artifact>`, confined as configured.
 /// The platform socket's name in an app's directory (`DOD_PLATFORM_SOCKET`).
@@ -235,14 +240,17 @@ impl Launcher for DartAot {
                 c.arg("-p").arg(profile).arg(&self.aot_runtime);
                 c
             }
-            Sandbox::Bubblewrap { bwrap, seccomp } => {
+            Sandbox::Bubblewrap { bwrap, node, .. } => {
                 let mut reads = self.read_paths(ctx.spec);
-                reads.extend(seccomp.clone());
+                reads.push(node.clone());
                 let mut c = Command::new(bwrap);
                 c.args(linux::bwrap_args(ctx.dir, &reads, limits)).arg("--");
                 #[cfg(target_os = "linux")]
-                if let Some(node) = seccomp {
+                {
                     c.arg(node).arg(seccomp::CONFINE_ARG);
+                    if !matches!(self.sandbox, Sandbox::Bubblewrap { seccomp: true, .. }) {
+                        c.arg(seccomp::NO_FILTER_ARG);
+                    }
                     if limits.subprocess {
                         c.arg(seccomp::SUBPROCESS_ARG);
                     }
@@ -252,10 +260,14 @@ impl Launcher for DartAot {
                 c
             }
         };
+        let mut env = self.env(ctx);
+        if matches!(self.sandbox, Sandbox::Bubblewrap { .. }) {
+            env = env.into_iter().map(|(k, v)| (format!("{APP_ENV}{k}"), v)).collect();
+        }
         cmd.arg(&artifact)
             .args(&ctx.spec.args)
             .env_clear()
-            .envs(self.env(ctx))
+            .envs(env)
             .current_dir(ctx.dir.join("home"))
             .stdin(Stdio::null())
             .stdout(Stdio::piped())
@@ -323,11 +335,11 @@ impl Launcher for DartAot {
             (Sandbox::Bubblewrap { seccomp, .. }, Some(cg)) => format!(
                 "sandbox  bubblewrap + cgroups ({}){}: files, processes, network, memory, cpu",
                 cg.root().display(),
-                if seccomp.is_some() { " + seccomp" } else { "" }
+                if *seccomp { " + seccomp" } else { "" }
             ),
             (Sandbox::Bubblewrap { seccomp, .. }, None) => format!(
                 "sandbox  bubblewrap{}: files, network; memory by watchdog, cpu not limited",
-                if seccomp.is_some() { " + seccomp" } else { "" }
+                if *seccomp { " + seccomp" } else { "" }
             ),
             (Sandbox::None, Some(cg)) => format!("sandbox  cgroups only ({}): memory, cpu, processes", cg.root().display()),
         });
@@ -374,19 +386,18 @@ fn detect(cfg: &Config, notes: &mut Vec<String>) -> (Sandbox, Option<cgroup::Cgr
                 None
             }
         };
-        let seccomp = if !cfg.seccomp {
+        if !cfg.seccomp {
             notes.push("no seccomp filter (RUNTIME_SECCOMP=false): apps can run programs they write, and reach more of the kernel".into());
-            None
-        } else {
-            match std::env::current_exe().and_then(std::fs::canonicalize) {
-                Ok(p) => Some(p),
-                Err(e) => {
-                    notes.push(format!("no seccomp filter: can't find the node's own binary ({e})"));
-                    None
-                }
-            }
+        }
+        let node = std::env::current_exe().and_then(std::fs::canonicalize);
+        if let Err(e) = &node {
+            notes.push(format!("no sandbox: can't find the node's own binary ({e})"));
+        }
+        let sandbox = match (bwrap, node) {
+            (Some(bwrap), Ok(node)) => Sandbox::Bubblewrap { bwrap, node, seccomp: cfg.seccomp },
+            _ => Sandbox::None,
         };
-        return (bwrap.map(|bwrap| Sandbox::Bubblewrap { bwrap, seccomp }).unwrap_or(Sandbox::None), cgroups);
+        return (sandbox, cgroups);
     }
     notes.push("no sandbox for this OS".into());
     (Sandbox::None, None)
