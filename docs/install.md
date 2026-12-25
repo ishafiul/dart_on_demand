@@ -81,6 +81,10 @@ Nodes that joined using the server's IP move to the new address by themselves wi
 
 **What it writes:** the domains are kept in the deploy service's database, and it gives Caddy its whole configuration through Caddy's admin socket (`/run/dod-caddy/admin.sock`, readable only by the `dod` user). Caddy keeps the last one it got, and its certificates, in `/var/lib/dod/caddy`. Don't edit `/etc/dod/Caddyfile`: it's only Caddy's very first configuration.
 
+### Domains for single apps
+
+An app can also have domains of its own, like `www.shop.com`: see [Your own domain](deploying.md#your-own-domain). Its team adds them, no admin needed. Caddy gets a certificate only for those that were checked.
+
 ### Your own proxy
 
 With `--no-caddy`, the installer adds no Caddy, and both services listen on 127.0.0.1 (or `--listen`). Put your own proxy or tunnel in front, and point:
@@ -88,7 +92,7 @@ With `--no-caddy`, the installer adds no Caddy, and both services listen on 127.
 - your console address (`deploy.example.com`) to `127.0.0.1:8100`
 - your apps' addresses (`*.example.com`) to `127.0.0.1:8080`
 
-Then set `API_PUBLIC_URL`, `API_APP_URL` and `RUNTIME_PUBLIC_URL` in `/etc/dod/dod.env` (or `--public-url` and `--apps-url` on the first install) and run `sudo systemctl restart dod-api dod-node`. nginx and Cloudflare Tunnel both work; apps need a wildcard DNS record and certificate. `--listen 0.0.0.0` serves both ports on every interface instead, over plain HTTP, which is fine for a private network.
+Then set `API_PUBLIC_URL`, `API_APP_URL` and `RUNTIME_PUBLIC_URL` in `/etc/dod/dod.env` (or `--public-url` and `--apps-url` on the first install) and run `sudo systemctl restart dod-api dod-node`. nginx and Cloudflare Tunnel both work; apps need a wildcard DNS record and certificate. For [an app's own domain](deploying.md#your-own-domain), pass that name to the node as well, with its `Host` header unchanged and a certificate for it. `--listen 0.0.0.0` serves both ports on every interface instead, over plain HTTP, which is fine for a private network.
 
 A server installed before Caddy came with dod keeps its own proxy on updates. To switch, stop that proxy and run the installer with `--caddy`, then add your domains in the console.
 
