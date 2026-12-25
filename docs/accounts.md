@@ -219,7 +219,7 @@ How it works:
 | `API_TMP` | system temp dir | where uploads are staged |
 | `API_SECRET_KEY` | none | the master key for secrets, 64 hex digits (`openssl rand -hex 32`) |
 | `API_SECRET_KEY_FILE` | `.data/secret.key` | used when `API_SECRET_KEY` isn't set; created on first start (it's in every [backup](install.md#backups)) |
-| `API_BACKUP` | `daily` | an encrypted [backup](install.md#backups) of the database and the secrets key every day; `off` makes none |
+| `API_BACKUP` | `daily` | an encrypted [backup](install.md#backups) of the database and the secrets key every day, and a copy of the latest changes when backups are off this machine; `off` makes neither |
 | `API_BACKUP_BUCKET` | `RUNTIME_BUCKET` | where backups go, under `backups/`: `s3://name` or a directory. Another S3 service's settings are `BACKUP_S3_ENDPOINT`, `BACKUP_AWS_REGION`, `BACKUP_AWS_ACCESS_KEY_ID` and `BACKUP_AWS_SECRET_ACCESS_KEY`; without them, the usual ones are used |
 | `API_KEEP_BACKUPS` | `14` | how many backups stay |
 | `API_BACKUP_KEY` | none | the recovery key that opens backups, 64 hex digits |

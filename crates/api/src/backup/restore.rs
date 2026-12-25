@@ -113,6 +113,8 @@ impl Restore<'_> {
         // Whoever was signed in then may have signed out since.
         session::Entity::delete_many().exec(db).await.map_err(failed)?;
         oauth_code::Entity::delete_many().exec(db).await.map_err(failed)?;
+        // This server has the bucket from now on, and the old one stops.
+        crate::main_server::claim(db).await.map_err(failed)?;
         let (mut main_node, mut unknown) = (None, false);
         if let Some(token) = &self.node_token {
             let hash = auth::token::hash(token);

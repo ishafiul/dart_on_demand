@@ -153,12 +153,7 @@ The node shows up on the Fleet page within seconds, with its version, platform, 
 
 The **main** node, the one on the machine with the deploy service and console, can't be paused or removed: the installer marks it. Only machines that joined can be.
 
-**When the main server is down,** joined machines keep serving:
-
-- apps without secrets, as usual; they re-read the bucket every few seconds instead of hearing about changes;
-- apps with secrets (`dod env`) too: their values are in the bucket, sealed, and each machine keeps the key that opens them (see [secrets](secrets.md)). That holds for a machine that restarts during the outage.
-
-Deploys, rollbacks and pausing wait for it.
+When the main server is down, joined machines keep serving: see [When the main server is down](#when-the-main-server-is-down).
 
 `dod node list`, `dod node pause <name>` and `dod node resume <name>` do the same from the CLI.
 
@@ -172,6 +167,49 @@ A machine that joined holds the bucket's S3 keys, and could read the secrets of 
 4. On each machine that joined, get them too: `curl -fsSL https://raw.githubusercontent.com/ishafiul/dart_on_demand/main/install.sh | sudo bash -s -- --join https://deploy.example.com`. It uses the token it has.
 5. Delete the old keys at the provider. Only now is the machine cut off from the bucket.
 6. Change the secrets themselves (`dod env set`), such as database passwords: the machine may have read the old values. If you set `RUNTIME_PEER_TOKEN`, change it on every node too.
+
+## When the main server is down
+
+The deploy service, the console and Caddy run on one machine, the main server. The machines that joined need it for changes, not for serving:
+
+| | On machines that joined, while the main server is down |
+|---|---|
+| Requests to apps | Work, also for apps that must be started first |
+| KV, durable objects, queues, cron jobs | Work: they are in the bucket. What the main server was working on moves to another machine once its claim on it runs out |
+| Apps with secrets (`dod env`) | Work: the values are in the bucket, sealed, and each machine keeps the key ([secrets](secrets.md)) |
+| A machine that restarts | Comes back with all of the above |
+| Deploys, rollbacks, `dod env`, sign-in, the console | Wait |
+| Adding, pausing or updating machines | Wait |
+| Alerts and log drains | Nothing is sent, also not about the outage: watch `https://<your console>/health` from elsewhere |
+| Logs and numbers of apps | Kept in each node's memory and sent when it's back. A long outage loses some of them |
+
+There is no time limit: nothing a node needs to serve expires. Without the service it reads the bucket every 30 seconds.
+
+**What makes requests reach them:** a load balancer or DNS that knows every machine. If your apps' domain leads only to the main server, its Caddy is down too, and visitors get nothing until you point it elsewhere or [take over](#take-over-from-a-lost-main-server). With one machine, everything is down with it.
+
+### Take over from a lost main server
+
+A machine that joined can become the main server in a few minutes, with the accounts, tokens, domains and secrets of the old one. You need the **recovery key**, so [save it](#backups) before you need it.
+
+On that machine:
+
+```sh
+curl -fsSL https://raw.githubusercontent.com/ishafiul/dart_on_demand/main/install.sh | sudo bash -s -- --take-over
+```
+
+It asks for the recovery key, puts back the newest backup from the bucket, and starts the deploy service, the console and Caddy. Its node goes on serving. Then:
+
+1. Point the console's domain at this machine, and the apps' domain if it led to the old one. Certificates come by themselves once DNS has changed. A low TTL on these records (such as 5 minutes) makes that quick.
+2. The other machines find it through the console's domain. If they joined by IP address, run the join command from the Fleet page on them again.
+3. Copy your own changes in `/etc/dod/dod.env` from the old server, like the email settings, if you have them: they aren't in the backup.
+
+With your own proxy instead of Caddy, add `--no-caddy --public-url https://deploy.example.com --apps-url 'https://{app}.example.com'`. If your backups go to another bucket, put the `API_BACKUP_BUCKET` settings into this machine's `dod.env` first.
+
+**What you lose:** with S3, changes from the last minute or so. The deploy service copies its data to the bucket within a minute of a change (less often when its database is large), beside the daily backups. A deploy from that last minute still runs, as the apps themselves are in the bucket; a new app from then belongs to no team until `sudo dod-server app adopt <team>`.
+
+**If the old server comes back,** its deploy service sees in the bucket that another one took over, and stops within a minute, so the two never work on the same apps for long. `journalctl -u dod-api` says so. To use the machine again, uninstall (`install.sh --uninstall --purge`) and join it like any other. To go back to it instead, stop the new one (`sudo systemctl disable --now dod-api`), then on the old one `sudo dod-server take-over` and `sudo systemctl restart dod-api`: changes made meanwhile are lost, unless you run `sudo dod-server restore latest --replace` there instead.
+
+**Why no automatic takeover?** One machine can't tell a server that is down from one it can't reach, and two deploy services at once do more harm than a few minutes without deploys. Your apps don't wait for it either way.
 
 ## Updates
 
@@ -191,7 +229,7 @@ Machines installed before this feature have no update unit, and show *Update by 
 
 ## Backups
 
-The deploy service has data that is nowhere else: accounts, teams, tokens, domains, the encrypted app secrets, and the key that opens those. It makes a backup of all that every day, in `backups/` in the bucket, and keeps the last 14. Apps and their stored data aren't part of it, as they are in the bucket itself. What apps logged isn't either.
+The deploy service has data that is nowhere else: accounts, teams, tokens, domains, the encrypted app secrets, and the key that opens those. It makes a backup of all that every day, in `backups/` in the bucket, and keeps the last 14. With S3 it also keeps a copy of the latest changes there, at most a minute or so old, which `restore latest` uses when it's newer. Apps and their stored data aren't part of it, as they are in the bucket itself. What apps logged isn't either.
 
 Each backup is encrypted with this server's **recovery key**. Print it once and keep it somewhere else, like a password manager:
 
@@ -228,6 +266,8 @@ Everything is as it was when the backup was made: a password changed, a token re
 5. Copy any changes you made in `/etc/dod/dod.env`, like the email settings. They aren't in the backup.
 
 Machines that joined find the new server through its domain. If they joined by IP address, run the join command from the Fleet page on them again.
+
+If the new server is a machine that joined already, [one command](#take-over-from-a-lost-main-server) does steps 2 and 3.
 
 ## Your first deploy
 
@@ -270,7 +310,7 @@ cd my_server && dod deploy                     # prints the app's address when i
 | `/opt/dod/releases` | it and the two before it |
 | `/opt/dod/caddy` | Caddy, downloaded from its releases and checked against their SHA-512 |
 | `/opt/dod/src` | the source, with `--from-source` |
-| `/usr/local/bin/dod-server` | the deploy service's server commands: `bucket move`, `bucket keys`, `backup`, `restore`, `node add`, `app adopt`, `user recover` (`dod-server --help`) |
+| `/usr/local/bin/dod-server` | the deploy service's server commands: `bucket move`, `bucket keys`, `backup`, `restore`, `node add`, `app adopt`, `user recover`, `take-over` (`dod-server --help`) |
 | `/usr/local/bin/dod` | the CLI |
 | `/usr/local/lib/dod/update` | run by `dod-update.service` when the console asks this machine to update |
 

@@ -8738,6 +8738,14 @@
             "type": "boolean",
             "description": "They should be daily, but the last one is older than two days."
           },
+          "latest_at": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "format": "date-time",
+            "description": "When the copy of the latest changes was made, which `restore latest`\ntakes when it's newer. It's made within a minute of a change, unless\nbackups are on the same machine."
+          },
           "place": {
             "type": "string",
             "description": "Where they go: `s3://apps at https://...`, or a folder."

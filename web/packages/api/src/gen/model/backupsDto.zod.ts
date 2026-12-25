@@ -18,6 +18,7 @@ export const BackupsDto = zod.object({
   "last_at": zod.iso.datetime({"offset":true}).nullish(),
   "last_error": zod.string().nullish().describe('Why the latest try failed.'),
   "late": zod.boolean().describe('They should be daily, but the last one is older than two days.'),
+  "latest_at": zod.iso.datetime({"offset":true}).nullish().describe('When the copy of the latest changes was made, which `restore latest`\ntakes when it\'s newer. It\'s made within a minute of a change, unless\nbackups are on the same machine.'),
   "place": zod.string().describe('Where they go: `s3://apps at https://...`, or a folder.'),
   "same_machine": zod.boolean().describe('That is a folder on the deploy service\'s own machine: they\'re lost\nwith it.')
 }).describe('`GET /v1/backups`: how the deploy service\'s own data is backed up.')

@@ -12,6 +12,7 @@
 //! api backup list                the backups there are
 //! api backup key                 print the recovery key, which opens them
 //! api restore <backup>           put one back: `latest`, a name, or a file
+//! api take-over                  this server has the bucket again, not the one that replaced it
 //! api openapi                    print the OpenAPI document
 //! ```
 //!
@@ -24,6 +25,7 @@ use std::sync::Arc;
 use clap::{Parser, Subcommand};
 
 use api::config::Config;
+use api::main_server::Place;
 use api::nodes::model::CreateNode;
 use api::state::AppState;
 use store::bucket::Bucket;
@@ -85,6 +87,10 @@ enum Cmd {
         #[arg(long)]
         replace: bool,
     },
+    /// Take the bucket back from a deploy service that replaced this one
+    /// (after a restore on another machine). Stop the other one first; this
+    /// one has the bucket from its next start.
+    TakeOver,
     /// Print the OpenAPI document (JSON).
     Openapi,
 }
@@ -169,6 +175,7 @@ async fn run(cmd: Cmd) -> Result<(), String> {
     let db = api::db::open(&cfg.database_url).await.map_err(|e| format!("database {}: {e}", cfg.database_url))?;
     let bucket = Bucket::new(store::blob::open(&cfg.bucket)?);
     let describe = bucket.store.describe();
+    let main = api::main_server::MainServer::new(db.clone(), bucket.store.clone(), &cfg.public_url);
     let (master, key_from) = cfg.master_key()?;
     let mail = api::mail::MailConfig::from_env()?;
     let sso = api::sso::SsoConfig::from_env()?;
@@ -265,7 +272,30 @@ async fn run(cmd: Cmd) -> Result<(), String> {
             println!("it's shown only now. On the node, set RUNTIME_API to this service's address (https://, or anyone on the way can read the bucket's keys) and RUNTIME_NODE_TOKEN=<token>");
             Ok(())
         }
+        Cmd::TakeOver => {
+            api::main_server::claim(&database).await.map_err(|e| e.to_string())?;
+            println!("this server has the bucket from its next start (systemctl restart dod-api)");
+            Ok(())
+        }
         Cmd::Serve => {
+            // A folder is this machine's alone.
+            if cfg.bucket.starts_with("s3://") {
+                match main.look().await {
+                    Ok(Place::Main) => {}
+                    Ok(Place::Replaced { by }) => stop_replaced(&by),
+                    Ok(Place::New { other }) => {
+                        let why = format!(
+                            "this bucket has a deploy service already: {other}. To replace it with this server, with its accounts: \
+                             dod-server restore latest. To start over without them: dod-server take-over, and restart this one"
+                        );
+                        println!("  {why}");
+                        state.setup.refuse(&why);
+                    }
+                    // Then the bucket is down, and this may well be its server.
+                    Err(e) => eprintln!("  can't check whose the bucket is: {e}"),
+                }
+                tokio::spawn(async move { stop_replaced(&main.replaced().await) });
+            }
             let code_file = cfg.secret_key_file.parent().map(|d| d.join(api::setup::CODE_FILE));
             let setup_code = state.setup.prepare(code_file.as_deref()).await.map_err(|e| e.to_string())?;
             state.domains.load().await.map_err(|e| e.to_string())?;
@@ -336,6 +366,12 @@ async fn run(cmd: Cmd) -> Result<(), String> {
             }
         }
     }
+}
+
+/// Everything stops with it: also the daily work that deletes things.
+fn stop_replaced(by: &str) -> ! {
+    eprintln!("{}", api::main_server::stopped(by));
+    std::process::exit(api::main_server::REPLACED)
 }
 
 fn list_backups(cfg: &Config) -> Result<(), String> {

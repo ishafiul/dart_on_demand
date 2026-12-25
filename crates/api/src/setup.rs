@@ -37,6 +37,8 @@ pub struct SetupService {
     code: Arc<Mutex<Code>>,
     /// One setup at a time, so two people can't both become the first admin.
     gate: Arc<tokio::sync::Mutex<()>>,
+    /// Why no admin may be made here.
+    refused: Arc<Mutex<Option<String>>>,
 }
 
 fn random_code() -> String {
@@ -52,7 +54,12 @@ fn same(a: &str, b: &str) -> bool {
 
 impl SetupService {
     pub fn new(users: UserService) -> SetupService {
-        SetupService { users, code: Default::default(), gate: Default::default() }
+        SetupService { users, code: Default::default(), gate: Default::default(), refused: Default::default() }
+    }
+
+    /// No first admin from now on: `why` is the answer.
+    pub fn refuse(&self, why: &str) {
+        *self.refused.lock().unwrap() = Some(why.to_string());
     }
 
     /// At start. With no accounts yet: the setup code, the one an earlier
@@ -103,6 +110,9 @@ impl SetupService {
             return Err(ApiError::Forbidden(
                 "that setup code isn't right: use the link the server printed (or the code in its setup-code file)".into(),
             ));
+        }
+        if let Some(why) = self.refused.lock().unwrap().clone() {
+            return Err(ApiError::Conflict(why));
         }
         let u = self.users.first_admin(email, password).await?;
         *self.code.lock().unwrap() = None;

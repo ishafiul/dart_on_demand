@@ -88,6 +88,8 @@ function Made({ b }: { b: BackupsDto }) {
             ? "One is made every day"
             : "Daily backups are off (API_BACKUP=off)"}
           , in <code className="font-mono break-all">{b.place}</code>.
+          {b.latest_at &&
+            ` What changed since is in a copy from ${ago(b.latest_at)}, for a server that takes over.`}
         </CardDescription>
       </CardHeader>
       <CardContent>
