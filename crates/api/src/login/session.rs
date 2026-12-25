@@ -5,7 +5,7 @@ use std::net::IpAddr;
 
 use axum::extract::FromRequestParts;
 use axum::http::request::Parts;
-use axum::http::{header, HeaderValue};
+use axum::http::{header, HeaderMap, HeaderValue};
 
 use super::throttle::ClientIp;
 use crate::entity::{session, user};
@@ -24,7 +24,7 @@ pub fn name(secure: bool) -> &'static str {
 
 /// The session cookie this request carries.
 pub fn sent(parts: &Parts, secure: bool) -> Option<String> {
-    cookie(parts, name(secure)).filter(|v| !v.is_empty() && v.len() <= 128)
+    cookie(&parts.headers, name(secure)).filter(|v| !v.is_empty() && v.len() <= 128)
 }
 
 /// The signed-in browser, if any.
@@ -39,8 +39,8 @@ impl MaybeSession {
     }
 }
 
-fn cookie(parts: &Parts, name: &str) -> Option<String> {
-    parts.headers.get_all(header::COOKIE).iter().filter_map(|v| v.to_str().ok()).find_map(|v| {
+fn cookie(headers: &HeaderMap, name: &str) -> Option<String> {
+    headers.get_all(header::COOKIE).iter().filter_map(|v| v.to_str().ok()).find_map(|v| {
         v.split(';').find_map(|kv| {
             let (k, val) = kv.trim().split_once('=')?;
             (k == name).then(|| val.to_string())
@@ -97,18 +97,37 @@ pub fn describe(agent: &str) -> Option<String> {
     }
 }
 
-fn header(raw: &str, max_age: u32, secure: bool) -> HeaderValue {
-    let name = name(secure);
+fn header(name: &str, raw: &str, max_age: u32, secure: bool) -> HeaderValue {
     let secure = if secure { "; Secure" } else { "" };
     HeaderValue::from_str(&format!("{name}={raw}; Path=/; HttpOnly; SameSite=Lax; Max-Age={max_age}{secure}")).unwrap()
 }
 
 pub fn set(raw: &str, secure: bool) -> HeaderValue {
-    header(raw, 43200, secure)
+    header(name(secure), raw, 43200, secure)
 }
 
 pub fn clear(secure: bool) -> HeaderValue {
-    header("", 0, secure)
+    header(name(secure), "", 0, secure)
+}
+
+/// The cookie of a browser on its way through another service's sign-in.
+fn sso_name(secure: bool) -> &'static str {
+    match secure {
+        true => "__Host-dod_sso",
+        false => "dod_sso",
+    }
+}
+
+pub fn sso(headers: &HeaderMap, secure: bool) -> Option<String> {
+    cookie(headers, sso_name(secure)).filter(|v| !v.is_empty())
+}
+
+pub fn set_sso(raw: &str, secure: bool) -> HeaderValue {
+    header(sso_name(secure), raw, 600, secure)
+}
+
+pub fn clear_sso(secure: bool) -> HeaderValue {
+    header(sso_name(secure), "", 0, secure)
 }
 
 #[cfg(test)]

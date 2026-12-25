@@ -63,33 +63,30 @@ export function TwoStep({ email }: { email: string }) {
               {twoStep.data.required && " This server requires two-step sign-in for your account."}
             </p>
             <div className="flex flex-wrap gap-2">
-              <NewCodes email={email} />
-              {!twoStep.data.required && <TurnOff email={email} />}
+              <NewCodes email={email} hasPassword={twoStep.data.password} />
+              {!twoStep.data.required && <TurnOff email={email} hasPassword={twoStep.data.password} />}
             </div>
           </div>
         ) : (
-          <SetUp email={email} />
+          <SetUp email={email} hasPassword={twoStep.data.password} />
         )}
       </CardContent>
     </Card>
   )
 }
 
-/** For password managers: which account a password is for. */
-function Username({ email }: { email: string }) {
-  return <input type="email" name="username" autoComplete="username" value={email} readOnly hidden />
-}
-
-function Password({ id }: { id: string }) {
+function Password({ id, email }: { id: string; email: string }) {
   return (
     <Field>
+      {/* For password managers: which account this password is for. */}
+      <input type="email" name="username" autoComplete="username" value={email} readOnly hidden />
       <FieldLabel htmlFor={id}>Your password</FieldLabel>
       <Input id={id} name="password" type="password" autoComplete="current-password" required />
     </Field>
   )
 }
 
-function SetUp({ email }: { email: string }) {
+function SetUp({ email, hasPassword }: { email: string; hasPassword: boolean }) {
   const [open, setOpen] = useState(false)
   const start = useStartTwoStep()
   const confirm = useConfirmTwoStep()
@@ -127,7 +124,9 @@ function SetUp({ email }: { email: string }) {
               <DialogDescription>
                 {start.isSuccess
                   ? "Scan this with an authenticator app, then enter the code it shows."
-                  : "Any authenticator app works. First, confirm it's you."}
+                  : hasPassword
+                    ? "Any authenticator app works. First, confirm it's you."
+                    : "You need an authenticator app on your phone. Any works."}
               </DialogDescription>
             </DialogHeader>
             {start.isError && <ApiErrorAlert error={start.error} />}
@@ -148,10 +147,7 @@ function SetUp({ email }: { email: string }) {
                   <CodeField recovery={false} autoFocus />
                 </>
               ) : (
-                <>
-                  <Username email={email} />
-                  <Password id="two-step-password" />
-                </>
+                hasPassword && <Password id="two-step-password" email={email} />
               )}
             </FieldGroup>
             <DialogFooter>
@@ -216,7 +212,7 @@ function proof(e: React.FormEvent<HTMLFormElement>) {
   return { password: String(form.get("password") ?? ""), code: String(form.get("code") ?? "") }
 }
 
-function NewCodes({ email }: { email: string }) {
+function NewCodes({ email, hasPassword }: { email: string; hasPassword: boolean }) {
   const [open, setOpen] = useState(false)
   const renew = useNewRecoveryCodes()
   const queryClient = useQueryClient()
@@ -245,8 +241,7 @@ function NewCodes({ email }: { email: string }) {
             </DialogHeader>
             {renew.isError && <ApiErrorAlert error={renew.error} />}
             <FieldGroup>
-              <Username email={email} />
-              <Password id="codes-password" />
+              {hasPassword && <Password id="codes-password" email={email} />}
               <CodeField />
             </FieldGroup>
             <DialogFooter>
@@ -264,7 +259,7 @@ function NewCodes({ email }: { email: string }) {
   )
 }
 
-function TurnOff({ email }: { email: string }) {
+function TurnOff({ email, hasPassword }: { email: string; hasPassword: boolean }) {
   const [open, setOpen] = useState(false)
   const off = useTurnOffTwoStep()
   const queryClient = useQueryClient()
@@ -293,8 +288,7 @@ function TurnOff({ email }: { email: string }) {
           </DialogHeader>
           {off.isError && <ApiErrorAlert error={off.error} />}
           <FieldGroup>
-            <Username email={email} />
-            <Password id="off-password" />
+            {hasPassword && <Password id="off-password" email={email} />}
             <CodeField />
           </FieldGroup>
           <DialogFooter>

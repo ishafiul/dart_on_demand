@@ -151,11 +151,16 @@ function UserRow({ user, isMe }: { user: Account; isMe: boolean }) {
       <TableCell>
         <div className="flex flex-wrap gap-1">
           {user.admin && <Badge>Admin</Badge>}
-          {user.has_password ? (
+          {user.has_password || user.signs_in_with.length > 0 ? (
             <Badge variant="outline">Active</Badge>
           ) : (
             <Badge variant="secondary">Invited</Badge>
           )}
+          {user.signs_in_with.map((s) => (
+            <Badge key={s} variant="outline">
+              {s}
+            </Badge>
+          ))}
           {user.two_step && <Badge variant="outline">Two-step</Badge>}
         </div>
       </TableCell>

@@ -69,6 +69,7 @@ pub async fn asked_email<C: ConnectionTrait>(db: &C, hash: &str) -> Result<Optio
 pub async fn delete<C: ConnectionTrait>(db: &C, id: i64) -> Result<(), DbErr> {
     crate::two_step::repo::delete(db, id).await?;
     email_change::Entity::delete_by_id(id).exec(db).await?;
+    crate::sso::repo::delete_for(db, id).await?;
     token::Entity::delete_many().filter(token::Column::UserId.eq(id)).exec(db).await?;
     session::Entity::delete_many().filter(session::Column::UserId.eq(id)).exec(db).await?;
     invite::Entity::delete_many().filter(invite::Column::UserId.eq(id)).exec(db).await?;

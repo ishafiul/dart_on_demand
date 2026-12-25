@@ -7,7 +7,7 @@ pub struct Migrator;
 #[async_trait::async_trait]
 impl MigratorTrait for Migrator {
     fn migrations() -> Vec<Box<dyn MigrationTrait>> {
-        vec![Box::new(M0001Accounts), Box::new(M0002Secrets), Box::new(M0003BrowserLogin), Box::new(M0004AppMinutes), Box::new(M0005RequestLogs), Box::new(M0006AppUsage), Box::new(M0007AssetBundles), Box::new(M0008LibBundles), Box::new(M0009NodePause), Box::new(M0010NodeMain), Box::new(M0011Settings), Box::new(M0012AppLabels), Box::new(M0013FirstTokens), Box::new(M0014Makers), Box::new(M0015ReportOnce), Box::new(M0016AppOutput), Box::new(M0017UnusedFiles), Box::new(M0018AppDomains), Box::new(M0019TeamQuotas), Box::new(M0020TokenReach), Box::new(M0021SessionDevices), Box::new(M0022TwoStep), Box::new(M0023EmailChanges)]
+        vec![Box::new(M0001Accounts), Box::new(M0002Secrets), Box::new(M0003BrowserLogin), Box::new(M0004AppMinutes), Box::new(M0005RequestLogs), Box::new(M0006AppUsage), Box::new(M0007AssetBundles), Box::new(M0008LibBundles), Box::new(M0009NodePause), Box::new(M0010NodeMain), Box::new(M0011Settings), Box::new(M0012AppLabels), Box::new(M0013FirstTokens), Box::new(M0014Makers), Box::new(M0015ReportOnce), Box::new(M0016AppOutput), Box::new(M0017UnusedFiles), Box::new(M0018AppDomains), Box::new(M0019TeamQuotas), Box::new(M0020TokenReach), Box::new(M0021SessionDevices), Box::new(M0022TwoStep), Box::new(M0023EmailChanges), Box::new(M0024Identities)]
     }
 }
 
@@ -885,5 +885,42 @@ impl MigrationTrait for M0023EmailChanges {
 
     async fn down(&self, m: &SchemaManager) -> Result<(), DbErr> {
         m.drop_table(Table::drop().table("email_changes").to_owned()).await
+    }
+}
+
+/// Accounts at other services that sign in to one here.
+pub struct M0024Identities;
+
+impl MigrationName for M0024Identities {
+    fn name(&self) -> &str {
+        "m0024_identities"
+    }
+}
+
+#[async_trait::async_trait]
+impl MigrationTrait for M0024Identities {
+    async fn up(&self, m: &SchemaManager) -> Result<(), DbErr> {
+        m.create_table(
+            Table::create()
+                .table("identities")
+                .col(pk_auto("id"))
+                .col(big_integer("user_id"))
+                .col(string("issuer"))
+                .col(string("subject"))
+                .col(string("label"))
+                .col(timestamp_with_time_zone("created_at"))
+                .foreign_key(&mut fk("identities", "user_id", "users"))
+                .to_owned(),
+        )
+        .await?;
+        for (name, col) in [("idx_identities_who", "subject"), ("idx_identities_user", "user_id")] {
+            let index = Index::create().name(name).table("identities").col("issuer").col(col).unique().to_owned();
+            m.create_index(index).await?;
+        }
+        Ok(())
+    }
+
+    async fn down(&self, m: &SchemaManager) -> Result<(), DbErr> {
+        m.drop_table(Table::drop().table("identities").to_owned()).await
     }
 }

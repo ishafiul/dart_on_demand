@@ -13,6 +13,7 @@ export const twoStepDtoRecoveryCodesMin = 0;
 export const TwoStepDto = zod.object({
   "on": zod.boolean().describe('Signing in takes a code from your authenticator app.'),
   "on_since": zod.iso.datetime({"offset":true}).nullish(),
+  "password": zod.boolean().describe('Your account has a password, which changing this takes.'),
   "recovery_codes": zod.int().min(twoStepDtoRecoveryCodesMin).describe('Recovery codes you haven\'t used yet.'),
   "required": zod.boolean().describe('An admin requires it for your account, so you can\'t turn it off.')
 }).describe('Your two-step sign-in.')

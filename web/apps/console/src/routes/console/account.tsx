@@ -39,6 +39,7 @@ import {
 import { CircleAlert, CircleCheck } from "lucide-react"
 
 import { ApiErrorAlert } from "@/components/api-error"
+import { Connections } from "@/components/console/connections"
 import { TwoStep } from "@/components/console/two-step"
 import { PageHeader } from "@/components/page-header"
 import { ago } from "@/lib/format"
@@ -47,11 +48,15 @@ const MIN_PASSWORD = 10
 
 export const Route = createFileRoute("/console/account")({
   head: () => ({ meta: [{ title: "Account · Dart on Demand" }] }),
+  // ?sso=...: why connecting another service didn't work.
+  validateSearch: (s: Record<string, unknown>): { sso?: string } =>
+    typeof s.sso === "string" ? { sso: s.sso } : {},
   component: Account,
 })
 
 function Account() {
   const me = useMe()
+  const { sso } = Route.useSearch()
   return (
     <div className="flex flex-col gap-6">
       <PageHeader title="Account" description="Your sign-in and teams." />
@@ -76,6 +81,7 @@ function Account() {
         </CardContent>
       </Card>
       <TwoStep email={me.data?.email ?? ""} />
+      <Connections problem={sso} />
       <Sessions />
       <ChangeEmail />
       <ChangePassword email={me.data?.email ?? ""} />

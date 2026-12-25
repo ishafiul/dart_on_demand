@@ -29,12 +29,16 @@ import type {
 } from '@tanstack/react-query';
 
 import {
+  ConnectAt,
+  ConnectionDto,
   InviteInfo,
-  SessionDto
+  SessionDto,
+  SignInOption
 } from '../model';
 import type {
   AcceptInvite,
   ErrorBody,
+  SecondStep,
   SignIn
 } from '../model';
 
@@ -317,6 +321,305 @@ export const useAcceptInvite = <TError = ErrorType<ErrorBody>,
         TContext
       > => {
       return useMutation(getAcceptInviteMutationOptions(options), queryClient);
+    }
+    export const getListConnectionsUrl = () => {
+
+
+
+
+  return `/v1/me/connections`
+}
+
+/**
+ * @summary The services you can sign in with, and which you connected.
+ */
+export const listConnections = async ( options?: Parameters<typeof apiFetch>[1]): Promise<ConnectionDto[]> => {
+
+  return apiFetch<ConnectionDto[]>(getListConnectionsUrl(),
+  {
+    ...options,
+    method: 'GET'
+
+    ,
+    schema: zod.array(ConnectionDto)
+  }
+);}
+
+
+
+
+
+export const getListConnectionsQueryKey = () => {
+    return [
+    `/v1/me/connections`
+    ] as const;
+    }
+
+
+export const getListConnectionsQueryOptions = <TData = Awaited<ReturnType<typeof listConnections>>, TError = ErrorType<ErrorBody>>( options?: { query?:Partial<UseQueryOptions<Awaited<ReturnType<typeof listConnections>>, TError, TData>>, request?: SecondParameter<typeof apiFetch>}
+) => {
+
+const {query: queryOptions, request: requestOptions} = options ?? {};
+
+  const queryKey =  queryOptions?.queryKey ?? getListConnectionsQueryKey();
+
+
+
+    const queryFn: QueryFunction<Awaited<ReturnType<typeof listConnections>>> = ({ signal }) => listConnections({ signal, ...requestOptions });
+
+
+
+
+
+   return  { queryKey, queryFn, ...queryOptions} as UseQueryOptions<Awaited<ReturnType<typeof listConnections>>, TError, TData> & { queryKey: DataTag<QueryKey, TData, TError> }
+}
+
+export type ListConnectionsQueryResult = NonNullable<Awaited<ReturnType<typeof listConnections>>>
+export type ListConnectionsQueryError = ErrorType<ErrorBody>
+
+
+/** @summary The services you can sign in with, and which you connected. */
+export function useListConnections<TData = Awaited<ReturnType<typeof listConnections>>, TError = ErrorType<ErrorBody>>(
+  options: { query:Partial<UseQueryOptions<Awaited<ReturnType<typeof listConnections>>, TError, TData>> & Pick<
+        DefinedInitialDataOptions<
+          Awaited<ReturnType<typeof listConnections>>,
+          TError,
+          Awaited<ReturnType<typeof listConnections>>
+        > , 'initialData'
+      >, request?: SecondParameter<typeof apiFetch>}
+ , queryClient?: QueryClient
+  ):  DefinedUseQueryResult<TData, TError> & { queryKey: DataTag<QueryKey, TData, TError> }
+/** @summary The services you can sign in with, and which you connected. */
+export function useListConnections<TData = Awaited<ReturnType<typeof listConnections>>, TError = ErrorType<ErrorBody>>(
+  options?: { query?:Partial<UseQueryOptions<Awaited<ReturnType<typeof listConnections>>, TError, TData>> & Pick<
+        UndefinedInitialDataOptions<
+          Awaited<ReturnType<typeof listConnections>>,
+          TError,
+          Awaited<ReturnType<typeof listConnections>>
+        > , 'initialData'
+      >, request?: SecondParameter<typeof apiFetch>}
+ , queryClient?: QueryClient
+  ):  UseQueryResult<TData, TError> & { queryKey: DataTag<QueryKey, TData, TError> }
+/** @summary The services you can sign in with, and which you connected. */
+export function useListConnections<TData = Awaited<ReturnType<typeof listConnections>>, TError = ErrorType<ErrorBody>>(
+  options?: { query?:Partial<UseQueryOptions<Awaited<ReturnType<typeof listConnections>>, TError, TData>>, request?: SecondParameter<typeof apiFetch>}
+ , queryClient?: QueryClient
+  ):  UseQueryResult<TData, TError> & { queryKey: DataTag<QueryKey, TData, TError> }
+/** @summary The services you can sign in with, and which you connected. */
+export function useListConnections<TData = Awaited<ReturnType<typeof listConnections>>, TError = ErrorType<ErrorBody>>(
+  options?: { query?:Partial<UseQueryOptions<Awaited<ReturnType<typeof listConnections>>, TError, TData>>, request?: SecondParameter<typeof apiFetch>}
+ , queryClient?: QueryClient
+ ):  UseQueryResult<TData, TError> & { queryKey: DataTag<QueryKey, TData, TError> } {
+
+  const queryOptions = getListConnectionsQueryOptions(options)
+
+  const query = useQuery(queryOptions, queryClient) as  UseQueryResult<TData, TError> & { queryKey: DataTag<QueryKey, TData, TError> };
+
+  return withQueryKey(query, queryOptions.queryKey);
+}
+
+
+
+
+
+
+export const getListConnectionsSuspenseQueryOptions = <TData = Awaited<ReturnType<typeof listConnections>>, TError = ErrorType<ErrorBody>>( options?: { query?:Partial<UseSuspenseQueryOptions<Awaited<ReturnType<typeof listConnections>>, TError, TData>>, request?: SecondParameter<typeof apiFetch>}
+) => {
+
+const {query: queryOptions, request: requestOptions} = options ?? {};
+
+  const queryKey =  queryOptions?.queryKey ?? getListConnectionsQueryKey();
+
+
+
+    const queryFn: QueryFunction<Awaited<ReturnType<typeof listConnections>>> = ({ signal }) => listConnections({ signal, ...requestOptions });
+
+
+
+
+
+   return  queryOptionsBuilder({ queryKey, ...queryOptions, queryFn: queryOptions?.queryFn ?? queryFn}) as UseSuspenseQueryOptions<Awaited<ReturnType<typeof listConnections>>, TError, TData> & { queryKey: DataTag<QueryKey, TData, TError> } & { throwOnError?: ((this: never, error: TError) => boolean) & { readonly __inferenceOnly: never } }
+}
+
+export type ListConnectionsSuspenseQueryResult = NonNullable<Awaited<ReturnType<typeof listConnections>>>
+export type ListConnectionsSuspenseQueryError = ErrorType<ErrorBody>
+
+
+/** @summary The services you can sign in with, and which you connected. */
+export function useListConnectionsSuspense<TData = Awaited<ReturnType<typeof listConnections>>, TError = ErrorType<ErrorBody>>(
+  options: { query:Partial<UseSuspenseQueryOptions<Awaited<ReturnType<typeof listConnections>>, TError, TData>>, request?: SecondParameter<typeof apiFetch>}
+ , queryClient?: QueryClient
+  ):  UseSuspenseQueryResult<TData, TError> & { queryKey: DataTag<QueryKey, TData, TError> }
+/** @summary The services you can sign in with, and which you connected. */
+export function useListConnectionsSuspense<TData = Awaited<ReturnType<typeof listConnections>>, TError = ErrorType<ErrorBody>>(
+  options?: { query?:Partial<UseSuspenseQueryOptions<Awaited<ReturnType<typeof listConnections>>, TError, TData>>, request?: SecondParameter<typeof apiFetch>}
+ , queryClient?: QueryClient
+  ):  UseSuspenseQueryResult<TData, TError> & { queryKey: DataTag<QueryKey, TData, TError> }
+/** @summary The services you can sign in with, and which you connected. */
+export function useListConnectionsSuspense<TData = Awaited<ReturnType<typeof listConnections>>, TError = ErrorType<ErrorBody>>(
+  options?: { query?:Partial<UseSuspenseQueryOptions<Awaited<ReturnType<typeof listConnections>>, TError, TData>>, request?: SecondParameter<typeof apiFetch>}
+ , queryClient?: QueryClient
+  ):  UseSuspenseQueryResult<TData, TError> & { queryKey: DataTag<QueryKey, TData, TError> }
+/** @summary The services you can sign in with, and which you connected. */
+export function useListConnectionsSuspense<TData = Awaited<ReturnType<typeof listConnections>>, TError = ErrorType<ErrorBody>>(
+  options?: { query?:Partial<UseSuspenseQueryOptions<Awaited<ReturnType<typeof listConnections>>, TError, TData>>, request?: SecondParameter<typeof apiFetch>}
+ , queryClient?: QueryClient
+ ):  UseSuspenseQueryResult<TData, TError> & { queryKey: DataTag<QueryKey, TData, TError> } {
+
+  const queryOptions = getListConnectionsSuspenseQueryOptions(options)
+
+  const query = useSuspenseQuery(queryOptions, queryClient) as  UseSuspenseQueryResult<TData, TError> & { queryKey: DataTag<QueryKey, TData, TError> };
+
+  return withQueryKey(query, queryOptions.queryKey);
+}
+
+
+
+
+
+
+export const getConnectUrl = (provider: string,) => {
+
+
+
+
+  return `/v1/me/connections/${provider}`
+}
+
+/**
+ * @summary Connect a service to your account: send the browser to the answer's `url`.
+ */
+export const connect = async (provider: string, options?: Parameters<typeof apiFetch>[1]): Promise<ConnectAt> => {
+
+  return apiFetch<ConnectAt>(getConnectUrl(provider),
+  {
+    ...options,
+    method: 'POST'
+
+    ,
+    schema: ConnectAt
+  }
+);}
+
+
+
+
+
+export const getConnectMutationKey = () => ['connect'] as const;
+
+export const getConnectMutationOptions = <TError = ErrorType<ErrorBody>,
+    TContext = unknown>(options?: { mutation?:UseMutationOptions<Awaited<ReturnType<typeof connect>>, TError,ConnectMutationVariables, TContext>, request?: SecondParameter<typeof apiFetch>}
+): UseMutationOptions<Awaited<ReturnType<typeof connect>>, TError,ConnectMutationVariables, TContext> => {
+
+const mutationKey = getConnectMutationKey();
+const {mutation: mutationOptions, request: requestOptions} = options ?
+      options.mutation && 'mutationKey' in options.mutation && options.mutation.mutationKey ?
+      options
+      : {...options, mutation: {...options.mutation, mutationKey}}
+      : {mutation: { mutationKey, }, request: undefined};
+
+
+
+
+      const mutationFn: MutationFunction<Awaited<ReturnType<typeof connect>>, ConnectMutationVariables> = (props) => {
+          const {provider} = props ?? {};
+
+          return  connect(provider,requestOptions)
+        }
+
+
+
+
+
+
+  return  { mutationFn, ...mutationOptions }}
+
+    export type ConnectMutationResult = NonNullable<Awaited<ReturnType<typeof connect>>>
+
+    export type ConnectMutationError = ErrorType<ErrorBody>
+    export type ConnectMutationVariables = {provider: string}
+
+    /** @summary Connect a service to your account: send the browser to the answer's `url`. */
+export const useConnect = <TError = ErrorType<ErrorBody>,
+    TContext = unknown>(options?: { mutation?:UseMutationOptions<Awaited<ReturnType<typeof connect>>, TError,ConnectMutationVariables, TContext>, request?: SecondParameter<typeof apiFetch>}
+ , queryClient?: QueryClient): UseMutationResult<
+        Awaited<ReturnType<typeof connect>>,
+        TError,
+        ConnectMutationVariables,
+        TContext
+      > => {
+      return useMutation(getConnectMutationOptions(options), queryClient);
+    }
+    export const getDisconnectUrl = (provider: string,) => {
+
+
+
+
+  return `/v1/me/connections/${provider}`
+}
+
+/**
+ * @summary Disconnect a service. Refused when it's your only way to sign in.
+ */
+export const disconnect = async (provider: string, options?: Parameters<typeof apiFetch>[1]): Promise<void> => {
+
+  return apiFetch<void>(getDisconnectUrl(provider),
+  {
+    ...options,
+    method: 'DELETE'
+
+
+  }
+);}
+
+
+
+
+
+export const getDisconnectMutationKey = () => ['disconnect'] as const;
+
+export const getDisconnectMutationOptions = <TError = ErrorType<ErrorBody>,
+    TContext = unknown>(options?: { mutation?:UseMutationOptions<Awaited<ReturnType<typeof disconnect>>, TError,DisconnectMutationVariables, TContext>, request?: SecondParameter<typeof apiFetch>}
+): UseMutationOptions<Awaited<ReturnType<typeof disconnect>>, TError,DisconnectMutationVariables, TContext> => {
+
+const mutationKey = getDisconnectMutationKey();
+const {mutation: mutationOptions, request: requestOptions} = options ?
+      options.mutation && 'mutationKey' in options.mutation && options.mutation.mutationKey ?
+      options
+      : {...options, mutation: {...options.mutation, mutationKey}}
+      : {mutation: { mutationKey, }, request: undefined};
+
+
+
+
+      const mutationFn: MutationFunction<Awaited<ReturnType<typeof disconnect>>, DisconnectMutationVariables> = (props) => {
+          const {provider} = props ?? {};
+
+          return  disconnect(provider,requestOptions)
+        }
+
+
+
+
+
+
+  return  { mutationFn, ...mutationOptions }}
+
+    export type DisconnectMutationResult = NonNullable<Awaited<ReturnType<typeof disconnect>>>
+
+    export type DisconnectMutationError = ErrorType<ErrorBody>
+    export type DisconnectMutationVariables = {provider: string}
+
+    /** @summary Disconnect a service. Refused when it's your only way to sign in. */
+export const useDisconnect = <TError = ErrorType<ErrorBody>,
+    TContext = unknown>(options?: { mutation?:UseMutationOptions<Awaited<ReturnType<typeof disconnect>>, TError,DisconnectMutationVariables, TContext>, request?: SecondParameter<typeof apiFetch>}
+ , queryClient?: QueryClient): UseMutationResult<
+        Awaited<ReturnType<typeof disconnect>>,
+        TError,
+        DisconnectMutationVariables,
+        TContext
+      > => {
+      return useMutation(getDisconnectMutationOptions(options), queryClient);
     }
     export const getListSessionsUrl = () => {
 
@@ -758,3 +1061,234 @@ export const useSignOut = <TError = ErrorType<ErrorBody>,
       > => {
       return useMutation(getSignOutMutationOptions(options), queryClient);
     }
+    export const getSecondStepUrl = () => {
+
+
+
+
+  return `/v1/session/code`
+}
+
+/**
+ * @summary The second step after signing in with another service, on an account with
+two-step sign-in. The browser's cookie says whose.
+ */
+export const secondStep = async (secondStepBody: SecondStep, options?: Parameters<typeof apiFetch>[1]): Promise<void> => {
+
+  return apiFetch<void>(getSecondStepUrl(),
+  {
+    ...options,
+    method: 'POST',
+    headers: getHeaders({ 'Content-Type': 'application/json' }, options?.headers),
+    body: JSON.stringify(secondStepBody)
+  }
+);}
+
+
+
+
+
+export const getSecondStepMutationKey = () => ['secondStep'] as const;
+
+export const getSecondStepMutationOptions = <TError = ErrorType<ErrorBody>,
+    TContext = unknown>(options?: { mutation?:UseMutationOptions<Awaited<ReturnType<typeof secondStep>>, TError,SecondStepMutationVariables, TContext>, request?: SecondParameter<typeof apiFetch>}
+): UseMutationOptions<Awaited<ReturnType<typeof secondStep>>, TError,SecondStepMutationVariables, TContext> => {
+
+const mutationKey = getSecondStepMutationKey();
+const {mutation: mutationOptions, request: requestOptions} = options ?
+      options.mutation && 'mutationKey' in options.mutation && options.mutation.mutationKey ?
+      options
+      : {...options, mutation: {...options.mutation, mutationKey}}
+      : {mutation: { mutationKey, }, request: undefined};
+
+
+
+
+      const mutationFn: MutationFunction<Awaited<ReturnType<typeof secondStep>>, SecondStepMutationVariables> = (props) => {
+          const {data} = props ?? {};
+
+          return  secondStep(data,requestOptions)
+        }
+
+
+
+
+
+
+  return  { mutationFn, ...mutationOptions }}
+
+    export type SecondStepMutationResult = NonNullable<Awaited<ReturnType<typeof secondStep>>>
+    export type SecondStepMutationBody = SecondStep
+    export type SecondStepMutationError = ErrorType<ErrorBody>
+    export type SecondStepMutationVariables = {data: SecondStep}
+
+    /**
+ * @summary The second step after signing in with another service, on an account with
+two-step sign-in. The browser's cookie says whose.
+ */
+export const useSecondStep = <TError = ErrorType<ErrorBody>,
+    TContext = unknown>(options?: { mutation?:UseMutationOptions<Awaited<ReturnType<typeof secondStep>>, TError,SecondStepMutationVariables, TContext>, request?: SecondParameter<typeof apiFetch>}
+ , queryClient?: QueryClient): UseMutationResult<
+        Awaited<ReturnType<typeof secondStep>>,
+        TError,
+        SecondStepMutationVariables,
+        TContext
+      > => {
+      return useMutation(getSecondStepMutationOptions(options), queryClient);
+    }
+    export const getSignInOptionsUrl = () => {
+
+
+
+
+  return `/v1/sign-in-options`
+}
+
+/**
+ * @summary The services people can sign in with, besides a password.
+ */
+export const signInOptions = async ( options?: Parameters<typeof apiFetch>[1]): Promise<SignInOption[]> => {
+
+  return apiFetch<SignInOption[]>(getSignInOptionsUrl(),
+  {
+    ...options,
+    method: 'GET'
+
+    ,
+    schema: zod.array(SignInOption)
+  }
+);}
+
+
+
+
+
+export const getSignInOptionsQueryKey = () => {
+    return [
+    `/v1/sign-in-options`
+    ] as const;
+    }
+
+
+export const getSignInOptionsQueryOptions = <TData = Awaited<ReturnType<typeof signInOptions>>, TError = ErrorType<unknown>>( options?: { query?:Partial<UseQueryOptions<Awaited<ReturnType<typeof signInOptions>>, TError, TData>>, request?: SecondParameter<typeof apiFetch>}
+) => {
+
+const {query: queryOptions, request: requestOptions} = options ?? {};
+
+  const queryKey =  queryOptions?.queryKey ?? getSignInOptionsQueryKey();
+
+
+
+    const queryFn: QueryFunction<Awaited<ReturnType<typeof signInOptions>>> = ({ signal }) => signInOptions({ signal, ...requestOptions });
+
+
+
+
+
+   return  { queryKey, queryFn, ...queryOptions} as UseQueryOptions<Awaited<ReturnType<typeof signInOptions>>, TError, TData> & { queryKey: DataTag<QueryKey, TData, TError> }
+}
+
+export type SignInOptionsQueryResult = NonNullable<Awaited<ReturnType<typeof signInOptions>>>
+export type SignInOptionsQueryError = ErrorType<unknown>
+
+
+/** @summary The services people can sign in with, besides a password. */
+export function useSignInOptions<TData = Awaited<ReturnType<typeof signInOptions>>, TError = ErrorType<unknown>>(
+  options: { query:Partial<UseQueryOptions<Awaited<ReturnType<typeof signInOptions>>, TError, TData>> & Pick<
+        DefinedInitialDataOptions<
+          Awaited<ReturnType<typeof signInOptions>>,
+          TError,
+          Awaited<ReturnType<typeof signInOptions>>
+        > , 'initialData'
+      >, request?: SecondParameter<typeof apiFetch>}
+ , queryClient?: QueryClient
+  ):  DefinedUseQueryResult<TData, TError> & { queryKey: DataTag<QueryKey, TData, TError> }
+/** @summary The services people can sign in with, besides a password. */
+export function useSignInOptions<TData = Awaited<ReturnType<typeof signInOptions>>, TError = ErrorType<unknown>>(
+  options?: { query?:Partial<UseQueryOptions<Awaited<ReturnType<typeof signInOptions>>, TError, TData>> & Pick<
+        UndefinedInitialDataOptions<
+          Awaited<ReturnType<typeof signInOptions>>,
+          TError,
+          Awaited<ReturnType<typeof signInOptions>>
+        > , 'initialData'
+      >, request?: SecondParameter<typeof apiFetch>}
+ , queryClient?: QueryClient
+  ):  UseQueryResult<TData, TError> & { queryKey: DataTag<QueryKey, TData, TError> }
+/** @summary The services people can sign in with, besides a password. */
+export function useSignInOptions<TData = Awaited<ReturnType<typeof signInOptions>>, TError = ErrorType<unknown>>(
+  options?: { query?:Partial<UseQueryOptions<Awaited<ReturnType<typeof signInOptions>>, TError, TData>>, request?: SecondParameter<typeof apiFetch>}
+ , queryClient?: QueryClient
+  ):  UseQueryResult<TData, TError> & { queryKey: DataTag<QueryKey, TData, TError> }
+/** @summary The services people can sign in with, besides a password. */
+export function useSignInOptions<TData = Awaited<ReturnType<typeof signInOptions>>, TError = ErrorType<unknown>>(
+  options?: { query?:Partial<UseQueryOptions<Awaited<ReturnType<typeof signInOptions>>, TError, TData>>, request?: SecondParameter<typeof apiFetch>}
+ , queryClient?: QueryClient
+ ):  UseQueryResult<TData, TError> & { queryKey: DataTag<QueryKey, TData, TError> } {
+
+  const queryOptions = getSignInOptionsQueryOptions(options)
+
+  const query = useQuery(queryOptions, queryClient) as  UseQueryResult<TData, TError> & { queryKey: DataTag<QueryKey, TData, TError> };
+
+  return withQueryKey(query, queryOptions.queryKey);
+}
+
+
+
+
+
+
+export const getSignInOptionsSuspenseQueryOptions = <TData = Awaited<ReturnType<typeof signInOptions>>, TError = ErrorType<unknown>>( options?: { query?:Partial<UseSuspenseQueryOptions<Awaited<ReturnType<typeof signInOptions>>, TError, TData>>, request?: SecondParameter<typeof apiFetch>}
+) => {
+
+const {query: queryOptions, request: requestOptions} = options ?? {};
+
+  const queryKey =  queryOptions?.queryKey ?? getSignInOptionsQueryKey();
+
+
+
+    const queryFn: QueryFunction<Awaited<ReturnType<typeof signInOptions>>> = ({ signal }) => signInOptions({ signal, ...requestOptions });
+
+
+
+
+
+   return  queryOptionsBuilder({ queryKey, ...queryOptions, queryFn: queryOptions?.queryFn ?? queryFn}) as UseSuspenseQueryOptions<Awaited<ReturnType<typeof signInOptions>>, TError, TData> & { queryKey: DataTag<QueryKey, TData, TError> } & { throwOnError?: ((this: never, error: TError) => boolean) & { readonly __inferenceOnly: never } }
+}
+
+export type SignInOptionsSuspenseQueryResult = NonNullable<Awaited<ReturnType<typeof signInOptions>>>
+export type SignInOptionsSuspenseQueryError = ErrorType<unknown>
+
+
+/** @summary The services people can sign in with, besides a password. */
+export function useSignInOptionsSuspense<TData = Awaited<ReturnType<typeof signInOptions>>, TError = ErrorType<unknown>>(
+  options: { query:Partial<UseSuspenseQueryOptions<Awaited<ReturnType<typeof signInOptions>>, TError, TData>>, request?: SecondParameter<typeof apiFetch>}
+ , queryClient?: QueryClient
+  ):  UseSuspenseQueryResult<TData, TError> & { queryKey: DataTag<QueryKey, TData, TError> }
+/** @summary The services people can sign in with, besides a password. */
+export function useSignInOptionsSuspense<TData = Awaited<ReturnType<typeof signInOptions>>, TError = ErrorType<unknown>>(
+  options?: { query?:Partial<UseSuspenseQueryOptions<Awaited<ReturnType<typeof signInOptions>>, TError, TData>>, request?: SecondParameter<typeof apiFetch>}
+ , queryClient?: QueryClient
+  ):  UseSuspenseQueryResult<TData, TError> & { queryKey: DataTag<QueryKey, TData, TError> }
+/** @summary The services people can sign in with, besides a password. */
+export function useSignInOptionsSuspense<TData = Awaited<ReturnType<typeof signInOptions>>, TError = ErrorType<unknown>>(
+  options?: { query?:Partial<UseSuspenseQueryOptions<Awaited<ReturnType<typeof signInOptions>>, TError, TData>>, request?: SecondParameter<typeof apiFetch>}
+ , queryClient?: QueryClient
+  ):  UseSuspenseQueryResult<TData, TError> & { queryKey: DataTag<QueryKey, TData, TError> }
+/** @summary The services people can sign in with, besides a password. */
+export function useSignInOptionsSuspense<TData = Awaited<ReturnType<typeof signInOptions>>, TError = ErrorType<unknown>>(
+  options?: { query?:Partial<UseSuspenseQueryOptions<Awaited<ReturnType<typeof signInOptions>>, TError, TData>>, request?: SecondParameter<typeof apiFetch>}
+ , queryClient?: QueryClient
+ ):  UseSuspenseQueryResult<TData, TError> & { queryKey: DataTag<QueryKey, TData, TError> } {
+
+  const queryOptions = getSignInOptionsSuspenseQueryOptions(options)
+
+  const query = useSuspenseQuery(queryOptions, queryClient) as  UseSuspenseQueryResult<TData, TError> & { queryKey: DataTag<QueryKey, TData, TError> };
+
+  return withQueryKey(query, queryOptions.queryKey);
+}
+
+
+
+
+
+

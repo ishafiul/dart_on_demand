@@ -15,7 +15,7 @@ use crate::entity::{oauth_code, session, user};
 use crate::error::{ApiError, ApiResult};
 use crate::two_step::model::{RecoveryCodes, Required, TwoStepDto, TwoStepProof, TwoStepRule, TwoStepSecret};
 use crate::two_step::TwoStep;
-use crate::{tokens, users};
+use crate::{sso, tokens, users};
 
 const SESSION_FOR: Duration = Duration::hours(12);
 /// How exactly a session keeps when it was last used.
@@ -78,6 +78,10 @@ fn device_name(d: &str) -> String {
     }
 }
 
+fn too_many(secs: u64) -> ApiError {
+    ApiError::TooMany(format!("too many failed sign-ins; try again in {} minutes", secs.div_ceil(60)), secs)
+}
+
 /// For someone signed in already, a wrong password or code is a mistake in
 /// the form, not a sign that they're signed out.
 fn own_password(e: ApiError) -> ApiError {
@@ -86,14 +90,6 @@ fn own_password(e: ApiError) -> ApiError {
         e @ ApiError::TwoStep(_) => ApiError::BadRequest(e.to_string()),
         e => e,
     }
-}
-
-/// How you sign in is the account's own: a narrower token has no business there.
-fn require_own(me: &AuthUser) -> ApiResult<()> {
-    if me.is_full() {
-        return Ok(());
-    }
-    Err(ApiError::Forbidden("this needs the console, or a token with every scope that doesn't expire".into()))
 }
 
 impl LoginService {
@@ -133,12 +129,26 @@ impl LoginService {
         Ok(u)
     }
 
+    /// `code` alone, for someone who proved who they are another way: signed
+    /// in with another service, or on an account without a password.
+    pub async fn check_code(&self, u: &user::Model, code: &str, client: Option<std::net::IpAddr>) -> ApiResult<()> {
+        self.throttle.start(&u.email, client).map_err(too_many)?;
+        let ok = match self.two_step.on(u.id).await? {
+            Some(t) => self.two_step.check(&t, code).await?,
+            None => true,
+        };
+        if !ok {
+            return Err(ApiError::TwoStep(true));
+        }
+        self.throttle.succeeded(&u.email, client);
+        Ok(())
+    }
+
     /// The user, if the password is right. It counts as a failed sign-in
     /// until the caller tells `throttle` otherwise.
     async fn check_password(&self, email: &str, pw: &str, client: Option<std::net::IpAddr>) -> ApiResult<user::Model> {
         let email = email.trim().to_lowercase();
-        let wait = |secs: u64| ApiError::TooMany(format!("too many failed sign-ins; try again in {} minutes", secs.div_ceil(60)), secs);
-        self.throttle.start(&email, client).map_err(wait)?;
+        self.throttle.start(&email, client).map_err(too_many)?;
         let Some(_turn) = self.throttle.turn().await else {
             self.throttle.unchecked(&email, client);
             return Err(ApiError::TooMany("too many sign-ins at once; try again".into(), 5));
@@ -190,9 +200,10 @@ impl LoginService {
     }
 
     pub async fn two_step(&self, me: &AuthUser) -> ApiResult<TwoStepDto> {
-        require_own(me)?;
+        me.require_own()?;
         let on = self.two_step.on(me.id()).await?;
         Ok(TwoStepDto {
+            password: me.user.password_hash.is_some(),
             on: on.is_some(),
             on_since: on.and_then(|t| t.on_at),
             recovery_codes: self.two_step.recovery_left(me.id()).await?,
@@ -203,17 +214,20 @@ impl LoginService {
     /// Your password again: whoever finds your browser open can't lock you
     /// out with an app of theirs.
     pub async fn start_two_step(&self, me: &AuthUser, pw: &str, client: Option<std::net::IpAddr>) -> ApiResult<TwoStepSecret> {
-        require_own(me)?;
-        let u = self.password_login(&me.user.email, pw, client).await.map_err(own_password)?;
+        me.require_own()?;
+        // Who signs in with another service may have no password.
+        if me.user.password_hash.is_some() {
+            self.password_login(&me.user.email, pw, client).await.map_err(own_password)?;
+        }
         let url = self.site.public_url();
         let host = url.split_once("://").map_or(url.as_str(), |(_, h)| h);
-        self.two_step.start(&u, host).await
+        self.two_step.start(&me.user, host).await
     }
 
     /// Turns it on, and ends your sessions but `current`: they were made
     /// without a code.
     pub async fn confirm_two_step(&self, me: &AuthUser, code: &str, current: Option<i64>) -> ApiResult<RecoveryCodes> {
-        require_own(me)?;
+        me.require_own()?;
         let codes = self.two_step.confirm(&me.user, code).await?;
         repo::delete_other_sessions(&self.db, me.id(), current).await?;
         Ok(codes)
@@ -221,15 +235,19 @@ impl LoginService {
 
     /// That it's you, with two-step sign-in on: both steps again.
     async fn prove(&self, me: &AuthUser, p: &TwoStepProof, client: Option<std::net::IpAddr>) -> ApiResult<user::Model> {
-        require_own(me)?;
+        me.require_own()?;
         if self.two_step.on(me.id()).await?.is_none() {
             return Err(ApiError::Conflict("two-step sign-in is off".into()));
+        }
+        if me.user.password_hash.is_none() {
+            self.check_code(&me.user, &p.code, client).await.map_err(own_password)?;
+            return Ok(me.user.clone());
         }
         self.sign_in(&me.user.email, &p.password, Some(&p.code), client).await.map_err(own_password)
     }
 
     pub async fn turn_off_two_step(&self, me: &AuthUser, p: TwoStepProof, client: Option<std::net::IpAddr>) -> ApiResult<()> {
-        require_own(me)?;
+        me.require_own()?;
         if self.two_step.required(&me.user).await? {
             return Err(ApiError::Conflict("this server requires two-step sign-in for your account".into()));
         }
@@ -251,7 +269,7 @@ impl LoginService {
     /// know it works here, and don't lock themselves out.
     pub async fn set_two_step_rule(&self, me: &AuthUser, required: Required) -> ApiResult<()> {
         me.require_admin()?;
-        require_own(me)?;
+        me.require_own()?;
         if required != Required::Nobody && self.two_step.on(me.id()).await?.is_none() {
             return Err(ApiError::Conflict("set up two-step sign-in for yourself first, on your Account page".into()));
         }
@@ -261,7 +279,7 @@ impl LoginService {
     /// Your browsers signed in to the console, newest first. `current`: the
     /// session asking.
     pub async fn sessions(&self, me: &AuthUser, current: Option<i64>) -> ApiResult<Vec<SessionDto>> {
-        require_own(me)?;
+        me.require_own()?;
         let all = repo::sessions(&self.db, me.id()).await?;
         Ok(all
             .into_iter()
@@ -279,7 +297,7 @@ impl LoginService {
 
     /// Ends one of your sessions.
     pub async fn end_own_session(&self, me: &AuthUser, id: i64) -> ApiResult<()> {
-        require_own(me)?;
+        me.require_own()?;
         if repo::delete_session_of(&self.db, me.id(), id).await? {
             Ok(())
         } else {
@@ -289,7 +307,7 @@ impl LoginService {
 
     /// Ends all your sessions but `current`.
     pub async fn end_other_sessions(&self, me: &AuthUser, current: Option<i64>) -> ApiResult<()> {
-        require_own(me)?;
+        me.require_own()?;
         repo::delete_other_sessions(&self.db, me.id(), current).await?;
         Ok(())
     }
@@ -348,7 +366,8 @@ impl LoginService {
 
     /// Sets the password from an invite; the invite can't be used again.
     /// Whoever asks for a new link may have lost the account to someone, so
-    /// every session, other link and API token of it stops working.
+    /// every session, other link and API token of it stops working, and so
+    /// do the services connected to it.
     pub async fn accept_invite(&self, raw: &str, pw: &str) -> ApiResult<user::Model> {
         password::check(pw).map_err(ApiError::BadRequest)?;
         let u = self.invite_user(raw).await?;
@@ -360,6 +379,7 @@ impl LoginService {
             return Err(ApiError::NotFound("this link was used already: ask for a new one".into()));
         }
         repo::end_access(&tx, u.id, None).await?;
+        sso::repo::delete_for(&tx, u.id).await?;
         tokens::repo::delete_others(&tx, u.id, 0).await?;
         repo::set_password(&tx, u.clone(), h).await?;
         let e = Event { user_id: Some(u.id), team_id: None, app: None, action: "user.password", detail: u.email.clone() };

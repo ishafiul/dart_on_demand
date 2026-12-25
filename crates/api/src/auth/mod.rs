@@ -83,6 +83,15 @@ impl AuthUser {
         self.is_session() || (self.only.is_none() && self.expires_at.is_none() && self.scopes == Scopes::all())
     }
 
+    /// How you sign in is the account's own: a narrower token has no
+    /// business there.
+    pub fn require_own(&self) -> Result<(), ApiError> {
+        if self.is_full() {
+            return Ok(());
+        }
+        Err(ApiError::Forbidden("this needs the console, or a token with every scope that doesn't expire".into()))
+    }
+
     /// An admin who may hold a node's token: it never expires, and opens the
     /// bucket and every app's secrets. So nothing that ends or is narrower
     /// may get one. `data:read` can be missing, as in `dod login`'s tokens:

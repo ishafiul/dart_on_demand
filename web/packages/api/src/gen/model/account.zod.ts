@@ -15,6 +15,7 @@ export const Account = zod.object({
 }).and(zod.object({
   "has_password": zod.boolean().describe('False until they set a password from their invite link.'),
   "nodes": zod.array(zod.string()).describe('The nodes they added, whose tokens they saw: replace those when they\nstop being an admin.'),
+  "signs_in_with": zod.array(zod.string()).describe('The services they connected to sign in with (`GitHub`).'),
   "teams": zod.array(zod.string()).describe('The teams they\'re in, by name.'),
   "two_step": zod.boolean().describe('Signing in takes a code from their authenticator app too.')
 })).describe('An account as admins see it in the list.')

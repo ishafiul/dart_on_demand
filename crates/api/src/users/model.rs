@@ -26,6 +26,8 @@ pub struct Account {
     pub user: UserDto,
     /// False until they set a password from their invite link.
     pub has_password: bool,
+    /// The services they connected to sign in with (`GitHub`).
+    pub signs_in_with: Vec<String>,
     /// Signing in takes a code from their authenticator app too.
     pub two_step: bool,
     /// The teams they're in, by name.
