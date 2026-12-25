@@ -4,10 +4,12 @@
 //! Nodes report every couple of seconds (`POST /v1/node/report`, with their
 //! node token). Reports are kept in memory only: they're about now, and a
 //! restart of the service just waits for the next ones. Team members read
-//! their apps' (`GET /v1/apps/{name}/live` and `.../requests`).
+//! their apps' (`GET /v1/apps/{name}/live`). Finished minutes, the request
+//! log and what apps print go to the database.
 
 mod handlers;
 pub mod model;
+pub mod output;
 mod service;
 
 pub use handlers::router;

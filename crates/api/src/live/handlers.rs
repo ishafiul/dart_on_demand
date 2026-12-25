@@ -11,7 +11,8 @@ use utoipa::IntoParams;
 use utoipa_axum::router::OpenApiRouter;
 use utoipa_axum::routes;
 
-use super::model::{AppLive, AppStats, LogPage, NodeReport, Platform, ReportAnswer};
+use super::model::{AppLive, AppStats, LogPage, NodeReport, OutputPage, Platform, ReportAnswer};
+use super::output::OutputQuery;
 use super::service::LogQuery;
 use crate::auth::scope::Scope;
 use crate::auth::{AuthNode, AuthUser};
@@ -33,6 +34,7 @@ pub fn router() -> OpenApiRouter<AppState> {
         .routes(routes!(app_stats))
         .routes(routes!(app_logs))
         .routes(routes!(app_log_history))
+        .routes(routes!(app_output))
 }
 
 /// For nodes (node token): what the node sees now, sent every few seconds.
@@ -126,7 +128,8 @@ struct LogParams {
     search: Option<String>,
 }
 
-/// The request log: every request (no headers), newest first, kept 7 days.
+/// The request log: every request (no headers), newest first, kept 7 days
+/// (`API_KEEP_LOGS`).
 #[utoipa::path(get, path = "/apps/{name}/logs", tag = "apps", security(("token" = [])), params(("name" = String, Path), LogParams),
     responses((status = 200, description = "OK", body = LogPage), (status = 400, description = "A filter is invalid", body = ErrorBody),
         (status = 404, description = "Not found", body = ErrorBody)))]
@@ -139,6 +142,53 @@ async fn app_log_history(
     me.require(Scope::DataRead)?;
     let q = LogQuery { before: p.before, limit: p.limit.unwrap_or(50), status: p.status, method: p.method, search: p.search };
     Ok(Json(s.live.logs(&me, &name, q).await?))
+}
+
+#[derive(Deserialize, IntoParams)]
+struct OutputParams {
+    /// The `seq` of a line: the ones before it.
+    before: Option<i64>,
+    /// The `seq` of a line: the ones after it. Ask again with the last one's
+    /// to follow the output.
+    after: Option<i64>,
+    /// At most this many (default 200, at most 1000).
+    limit: Option<u64>,
+    /// `out`, `err`, `node` (what the node says: starts, stops, crashes) or
+    /// `problems` (`err`, crashes, limits and warnings).
+    kind: Option<String>,
+    /// Text the line contains.
+    search: Option<String>,
+    /// Only from this node.
+    node: Option<String>,
+    /// Unix time in milliseconds: not before this.
+    from: Option<i64>,
+    /// Unix time in milliseconds: not after this.
+    to: Option<i64>,
+}
+
+/// What the app printed, and its starts, stops and crashes: the newest lines,
+/// oldest first. Kept 7 days (`API_KEEP_LOGS`), and up to 20 MB per app.
+#[utoipa::path(get, path = "/apps/{name}/output", tag = "apps", security(("token" = [])), params(("name" = String, Path), OutputParams),
+    responses((status = 200, description = "OK", body = OutputPage), (status = 400, description = "A filter is invalid", body = ErrorBody),
+        (status = 404, description = "Not found", body = ErrorBody)))]
+async fn app_output(
+    me: AuthUser,
+    State(s): State<AppState>,
+    Path(name): Path<String>,
+    Query(p): Query<OutputParams>,
+) -> ApiResult<Json<OutputPage>> {
+    me.require(Scope::DataRead)?;
+    let q = OutputQuery {
+        before: p.before,
+        after: p.after,
+        limit: p.limit.unwrap_or(200),
+        kind: p.kind,
+        search: p.search,
+        node: p.node,
+        from: p.from,
+        to: p.to,
+    };
+    Ok(Json(s.live.output(&me, &name, q).await?))
 }
 
 /// Live logs: the app's requests as they finish, as server-sent events

@@ -7,7 +7,7 @@ pub struct Migrator;
 #[async_trait::async_trait]
 impl MigratorTrait for Migrator {
     fn migrations() -> Vec<Box<dyn MigrationTrait>> {
-        vec![Box::new(M0001Accounts), Box::new(M0002Secrets), Box::new(M0003BrowserLogin), Box::new(M0004AppMinutes), Box::new(M0005RequestLogs), Box::new(M0006AppUsage), Box::new(M0007AssetBundles), Box::new(M0008LibBundles), Box::new(M0009NodePause), Box::new(M0010NodeMain), Box::new(M0011Settings), Box::new(M0012AppLabels), Box::new(M0013FirstTokens), Box::new(M0014Makers), Box::new(M0015ReportOnce)]
+        vec![Box::new(M0001Accounts), Box::new(M0002Secrets), Box::new(M0003BrowserLogin), Box::new(M0004AppMinutes), Box::new(M0005RequestLogs), Box::new(M0006AppUsage), Box::new(M0007AssetBundles), Box::new(M0008LibBundles), Box::new(M0009NodePause), Box::new(M0010NodeMain), Box::new(M0011Settings), Box::new(M0012AppLabels), Box::new(M0013FirstTokens), Box::new(M0014Makers), Box::new(M0015ReportOnce), Box::new(M0016AppOutput)]
     }
 }
 
@@ -634,5 +634,40 @@ impl MigrationTrait for M0015ReportOnce {
             m.get_connection().execute_unprepared(sql).await?;
         }
         m.alter_table(Table::alter().table("app_minutes").drop_column("report_id").to_owned()).await
+    }
+}
+
+/// What apps print, and what nodes say about them.
+pub struct M0016AppOutput;
+
+impl MigrationName for M0016AppOutput {
+    fn name(&self) -> &str {
+        "m0016_app_output"
+    }
+}
+
+#[async_trait::async_trait]
+impl MigrationTrait for M0016AppOutput {
+    async fn up(&self, m: &SchemaManager) -> Result<(), DbErr> {
+        m.create_table(
+            Table::create()
+                .table("app_output")
+                .col(big_pk_auto("id"))
+                .col(string("line_id"))
+                .col(string("app"))
+                .col(string("node"))
+                .col(big_integer("at"))
+                .col(string("kind"))
+                .col(text("text"))
+                .to_owned(),
+        )
+        .await?;
+        m.create_index(Index::create().name("app_output_app_id").table("app_output").col("app").col("id").to_owned()).await?;
+        m.create_index(Index::create().name("app_output_at").table("app_output").col("at").to_owned()).await?;
+        m.create_index(Index::create().name("app_output_once").table("app_output").col("line_id").col("node").unique().to_owned()).await
+    }
+
+    async fn down(&self, m: &SchemaManager) -> Result<(), DbErr> {
+        m.drop_table(Table::drop().table("app_output").to_owned()).await
     }
 }

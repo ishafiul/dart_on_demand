@@ -7,9 +7,10 @@ use sea_orm::{ColumnTrait, Condition, DatabaseConnection, EntityTrait, QueryFilt
 use tokio::sync::broadcast;
 
 use super::model::{
-    AppLive, AppReport, AppStats, LogPage, LoggedRequest, MinuteReport, NodeApp, NodeReport, PathCount, Platform,
+    AppLive, AppReport, AppStats, LogPage, LoggedRequest, MinuteReport, NodeApp, NodeReport, OutputPage, PathCount, Platform,
     PlatformBuild, RequestDto, StatsPoint, StatsTotals, LATENCY_BUCKETS_MS,
 };
+use super::output::{self, OutputQuery};
 use crate::apps::AppService;
 use crate::auth::AuthUser;
 use crate::entity::{app_minute, request_log};
@@ -24,7 +25,8 @@ const PLATFORM_SECS: i64 = 600;
 /// What a node said about an app is dropped this long after: the app or the
 /// node is gone. Until then its KV writes count towards the month.
 const KEEP_SEEN_SECS: i64 = 24 * 3600;
-/// Per-minute summaries are kept this long.
+/// Per-minute summaries are kept this long, and logs unless `API_KEEP_LOGS`
+/// says otherwise.
 const KEEP_MINUTES_SECS: i64 = 7 * 24 * 3600;
 
 /// A node's newest report of one app.
@@ -42,6 +44,8 @@ pub struct LiveService {
     /// Live logs: each watched app's channel; its receivers are the watchers.
     watchers: Arc<Mutex<HashMap<String, broadcast::Sender<RequestDto>>>>,
     pruned: Arc<Mutex<Option<DateTime<Utc>>>>,
+    /// How long the request log and apps' output are kept.
+    keep_logs_secs: i64,
     apps: AppService,
     /// The kv write limit the last reporting node uses.
     kv_limit: Arc<Mutex<Option<Option<u64>>>>,
@@ -76,7 +80,13 @@ impl Drop for Watching {
 
 impl LiveService {
     pub fn new(db: DatabaseConnection, apps: AppService) -> LiveService {
-        LiveService { db, seen: Default::default(), watchers: Default::default(), pruned: Default::default(), apps, kv_limit: Default::default(), queue_limit: Default::default(), platforms: Default::default(), nodes: Default::default() }
+        LiveService { db, seen: Default::default(), watchers: Default::default(), pruned: Default::default(), keep_logs_secs: KEEP_MINUTES_SECS, apps, kv_limit: Default::default(), queue_limit: Default::default(), platforms: Default::default(), nodes: Default::default() }
+    }
+
+    /// Keeps the request log and apps' output for `days`.
+    pub fn keep_logs(mut self, days: u32) -> LiveService {
+        self.keep_logs_secs = i64::from(days) * 24 * 3600;
+        self
     }
 
     /// Keeps a node's report; answers with the apps whose live logs are
@@ -133,6 +143,7 @@ impl LiveService {
             tracing::warn!("node {node} dropped {} request log entries", r.logs_dropped);
         }
         self.store_logs(node, r.logs).await?;
+        output::store(&self.db, node, r.output).await?;
         self.prune(now).await?;
         Ok(self.watched())
     }
@@ -307,7 +318,14 @@ impl LiveService {
         Ok(LogPage { logs, next })
     }
 
-    /// Drops summaries older than `KEEP_MINUTES_SECS`, and what gone nodes and
+    /// What `name` printed, and what its nodes said about it, if you may see
+    /// the app.
+    pub async fn output(&self, me: &AuthUser, name: &str, q: OutputQuery) -> ApiResult<OutputPage> {
+        let app = self.apps.access(me, name).await?.0;
+        output::page(&self.db, &app.name, q).await
+    }
+
+    /// Drops summaries and logs that are too old, and what gone nodes and
     /// apps left in memory, at most once an hour.
     async fn prune(&self, now: DateTime<Utc>) -> ApiResult<()> {
         {
@@ -327,9 +345,10 @@ impl LiveService {
             .exec(&self.db)
             .await?;
         request_log::Entity::delete_many()
-            .filter(request_log::Column::At.lt((now.timestamp() - KEEP_MINUTES_SECS) * 1000))
+            .filter(request_log::Column::At.lt((now.timestamp() - self.keep_logs_secs) * 1000))
             .exec(&self.db)
             .await?;
+        output::prune(&self.db, (now.timestamp() - self.keep_logs_secs) * 1000).await?;
         Ok(())
     }
 
@@ -433,7 +452,7 @@ impl LiveService {
 
 /// Leaves out what's stored already: a node whose report timed out sends the
 /// same rows again.
-fn once() -> OnConflict {
+pub(super) fn once() -> OnConflict {
     OnConflict::new().do_nothing().to_owned()
 }
 

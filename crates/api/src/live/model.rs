@@ -30,6 +30,10 @@ pub struct NodeReport {
     /// Requests the node left out (more than it keeps between reports).
     #[serde(default)]
     pub logs_dropped: u64,
+    /// What apps printed since the last report, and their starts, stops and
+    /// crashes, oldest first.
+    #[serde(default)]
+    pub output: Vec<OutputDto>,
     /// The node's kv settings; absent from nodes older than kv.
     #[serde(default)]
     pub kv: Option<NodeKv>,
@@ -354,6 +358,41 @@ pub struct NodeApp {
     pub reported_at: DateTime<Utc>,
     #[serde(flatten)]
     pub app: AppReport,
+}
+
+/// One line an app printed, or its node said about it.
+#[derive(Clone, Debug, Serialize, Deserialize, ToSchema)]
+pub struct OutputDto {
+    /// The node's id for it.
+    pub id: String,
+    pub app: String,
+    /// Unix time in milliseconds.
+    pub at: u64,
+    /// See `OutputLine`.
+    pub kind: String,
+    pub text: String,
+}
+
+/// One line of an app's output.
+#[derive(Clone, Debug, Serialize, ToSchema)]
+pub struct OutputLine {
+    /// Its place in the log, for `before` and `after`.
+    pub seq: i64,
+    pub node: String,
+    /// Unix time in milliseconds.
+    pub at: u64,
+    /// `out` and `err`: the app printed it. From the node: `start`, `stop`,
+    /// `crash`, `limit`, `warn`, and `skipped` for lines left out.
+    pub kind: String,
+    pub text: String,
+}
+
+/// Lines of an app's output, oldest first.
+#[derive(Clone, Debug, Serialize, ToSchema)]
+pub struct OutputPage {
+    pub lines: Vec<OutputLine>,
+    /// There are more: older ones, or newer ones with `after`.
+    pub more: bool,
 }
 
 /// A page of the request log, newest first.

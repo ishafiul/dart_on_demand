@@ -42,7 +42,7 @@ impl Scope {
     pub fn describe(self) -> &'static str {
         match self {
             Scope::AppsRead => "See your teams' apps, versions, history and env variable names",
-            Scope::DataRead => "Read what your teams' apps store (keys and values, queue messages) and their request logs",
+            Scope::DataRead => "Read what your teams' apps store (keys and values, queue messages), their request logs and what they print",
             Scope::AppsDeploy => "Upload builds, deploy, roll back, take apps offline and delete what they stored",
             Scope::EnvWrite => "Set and remove app env variables and secrets",
             Scope::TeamsWrite => "Create teams and manage their members",
