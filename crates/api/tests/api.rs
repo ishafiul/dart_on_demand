@@ -3649,3 +3649,42 @@ async fn a_preview_has_its_own_address_and_data_and_goes_away() {
 fn names(vars: &Value) -> Vec<&str> {
     vars.as_array().unwrap().iter().map(|v| v["name"].as_str().unwrap()).collect()
 }
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn changes_at_once_keep_the_latest_secrets() {
+    // Given an app with two versions
+    let (api, admin) = setup(1 << 20).await;
+    let bob = api.user(&admin, "bob@example.com").await;
+    let mut shas = vec![];
+    for tag in ["one", "two"] {
+        let (data, sha) = snapshot(tag);
+        api.upload("bob", &bob, &sha, &data).await;
+        let (s, d) = api.send(Method::POST, "/v1/apps/shop/deploys", &bob, json!({ "build": sha })).await;
+        assert!(s.is_success(), "{d}");
+        shas.push(sha);
+    }
+    let id = api.bucket.apps().unwrap()[0].clone();
+    let (by_name, by_id) = ("/v1/apps/shop".to_string(), format!("/v1/apps/{id}"));
+    let mut last = 0;
+    for i in 0..10 {
+        // When its env changes twice, by name and by id, during a rollback and a deploy
+        let set = |k: &str| json!({ "set": { k: i.to_string() } });
+        let (paths, deploy) = ([format!("{by_name}/env"), format!("{by_id}/env")], json!({ "build": shas[i % 2] }));
+        let (a, b, r, d) = tokio::join!(
+            api.patch(&paths[0], &bob, set("A")),
+            api.patch(&paths[1], &bob, set("B")),
+            api.send(Method::POST, "/v1/apps/shop/rollback", &bob, json!({})),
+            api.send(Method::POST, "/v1/apps/shop/deploys", &bob, deploy),
+        );
+        for (s, v) in [&a, &b, &r, &d] {
+            assert!(s.is_success(), "{v}");
+        }
+        // Then each change has a revision of its own, and the last one is live
+        let mut revs = [a.1["revision"].as_u64().unwrap(), b.1["revision"].as_u64().unwrap()];
+        revs.sort();
+        assert_eq!(revs, [last + 1, last + 2]);
+        last += 2;
+        assert_eq!(api.bucket.current(&id).unwrap().unwrap().secrets, last, "round {i}");
+        assert!(api.bucket.get_env(&id, last).unwrap().is_some());
+    }
+}

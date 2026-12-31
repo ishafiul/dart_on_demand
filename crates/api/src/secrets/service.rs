@@ -136,6 +136,10 @@ impl SecretService {
         let label = name;
         let name = id.as_str();
         let _guard = self.apps.lock(name).await;
+        let existing = match existing {
+            Some(was) => Some(self.apps.as_locked(&was).await?),
+            None => None,
+        };
         let tx = self.db.begin().await?;
         let a = match existing {
             Some(a) => a,
@@ -256,6 +260,7 @@ impl SecretService {
             return Ok((p, missing));
         }
         let _guard = self.apps.lock(&p.name).await;
+        let p = self.apps.as_locked(&p).await?;
         let tx = self.db.begin().await?;
         let key = self.key_or_new(&tx, p.id).await?;
         for old in repo::for_app(&tx, p.id).await?.iter().filter(|r| !env.contains_key(&r.name)) {

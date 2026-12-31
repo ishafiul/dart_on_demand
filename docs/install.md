@@ -147,7 +147,7 @@ With the apps in S3, any Linux machine can run them too:
 
 The node shows up on the Fleet page within seconds, with its version, platform, apps running, CPU and memory. From there:
 
-- **Pause:** the node finishes the requests it's on, stops every app, and answers 503 (with `Retry-After`) until resumed, so a load balancer's health check moves traffic to the others. Use it before maintenance. It follows within a few seconds, and the page shows *Pausing…* until it has. A paused node stays paused when it restarts.
+- **Pause:** the node finishes the requests it's on, stops every app, and answers 503 (with `Retry-After`) until resumed, so a load balancer's health check moves traffic to the others. Use it before maintenance. It follows within a few seconds, and the page shows *Pausing…* until it has. Its [durable objects](durable-objects.md) move to another node when they are next needed, and their WebSockets reconnect there. A paused node stays paused when it restarts.
 - **Resume:** apps start again on their next request.
 - **Remove:** its token stops working at once, and the key that opens app secrets in the bucket is replaced. Uninstall it on the machine with `install.sh --uninstall`.
 

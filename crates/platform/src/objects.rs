@@ -26,9 +26,10 @@
 //! A request forwarded to another node is sent at most once: only a failure
 //! before the connection opened is tried again (see `kv::peer`).
 
+use std::collections::HashMap;
 use std::future::Future;
 use std::pin::Pin;
-use std::sync::{Arc, OnceLock};
+use std::sync::{Arc, Mutex, OnceLock};
 use std::time::Duration;
 
 use bytes::Bytes;
@@ -41,6 +42,7 @@ pub use store::kv::{id_from_name, valid_id};
 
 use super::kv::log::Op;
 use super::kv::{Kv, KvError, Place, MOVED};
+use super::queue::NOT_TAKEN;
 
 /// Largest request or response body to or from an object.
 pub const MAX_BODY: usize = 10 << 20;
@@ -133,6 +135,26 @@ pub struct Objects {
     pub(crate) alarms: super::alarms::Schedule,
     pub(crate) crons: super::cron::Jobs,
     pub(crate) queues: super::queue::Queues,
+    /// Requests each object on this node is handling: (app, cell).
+    working: Mutex<HashMap<(String, String), usize>>,
+}
+
+/// Counts a request in `working` while it lives.
+struct Working<'a> {
+    objects: &'a Objects,
+    key: (String, String),
+}
+
+impl Drop for Working<'_> {
+    fn drop(&mut self) {
+        let mut all = self.objects.working.lock().unwrap();
+        if let Some(n) = all.get_mut(&self.key) {
+            *n -= 1;
+            if *n == 0 {
+                all.remove(&self.key);
+            }
+        }
+    }
 }
 
 pub(crate) fn node_error(status: u16, msg: impl Into<String>) -> ObjResp {
@@ -166,7 +188,7 @@ impl Objects {
             .timeout_global(Some(Duration::from_secs(60)))
             .build()
             .into();
-        Objects { kv, deliver: OnceLock::new(), agent, token, sockets: Default::default(), alarms: Default::default(), crons: Default::default(), queues: Default::default() }
+        Objects { kv, deliver: OnceLock::new(), agent, token, sockets: Default::default(), alarms: Default::default(), crons: Default::default(), queues: Default::default(), working: Default::default() }
     }
 
     /// Starts the background work: firing alarms, and closing sockets that
@@ -224,7 +246,14 @@ impl Objects {
                     if event == Some("alarm") {
                         return self.fire_here(app, t, c.epoch(), r).await;
                     }
-                    return self.deliver_here(app, t, c.epoch(), r).await;
+                    let epoch = c.epoch();
+                    drop(c);
+                    let r = self.deliver_here(app, t, epoch, r).await;
+                    // Only another node can look for it elsewhere.
+                    if !forwarded && r.status == MOVED && r.header(NODE_ERROR).is_some() {
+                        return node_error(503, "this node starts no apps now; try again");
+                    }
+                    return r;
                 }
                 Place::There(addr) => {
                     let r = req.take().unwrap();
@@ -266,7 +295,17 @@ impl Objects {
         if let Some(n) = &t.name {
             req.headers.push(("x-dod-object-name".into(), utf8_percent_encode(n, NON_ALPHANUMERIC).to_string()));
         }
-        let mut r = match d.deliver(app.to_string(), req).await {
+        let working = self.working_on(app, t);
+        let delivered = d.deliver(app.to_string(), req).await;
+        drop(working);
+        let mut r = match delivered {
+            Ok(r) if r.header(NOT_TAKEN).is_some() => {
+                let why = String::from_utf8_lossy(&r.body).into_owned();
+                if !self.ready() && self.leave(app, t).await {
+                    return node_error(MOVED, why);
+                }
+                return node_error(503, why);
+            }
             Ok(r) => r,
             Err(e) => return node_error(503, e),
         };
@@ -316,6 +355,23 @@ impl Objects {
             headers.push(("x-dod-ws-protocol".to_string(), p));
         }
         ObjResp { status: 200, headers, body: Bytes::new() }
+    }
+
+    fn working_on(&self, app: &str, t: &Target) -> Working<'_> {
+        let key = (app.to_string(), t.cell());
+        *self.working.lock().unwrap().entry(key.clone()).or_default() += 1;
+        Working { objects: self, key }
+    }
+
+    /// Lets the object go, so a node that starts apps takes it. False if it
+    /// still handles a request here, which needs its storage to finish.
+    async fn leave(&self, app: &str, t: &Target) -> bool {
+        let key = (app.to_string(), t.cell());
+        if self.working.lock().unwrap().contains_key(&key) {
+            return false;
+        }
+        let kv = self.kv.clone();
+        tokio::task::spawn_blocking(move || kv.let_go(&key.0, &key.1)).await.is_ok()
     }
 
     async fn forward(&self, addr: &str, app: &str, t: &Target, req: ObjReq) -> Forwarded {
@@ -968,6 +1024,143 @@ mod tests {
         }
         assert!((5..50).contains(&sent), "dropped after {sent} messages of 1 MB");
         assert!(!cell.pinned());
+        let _ = std::fs::remove_dir_all(dir);
+    }
+
+    /// A node that can be paused: its app then takes nothing new. A request
+    /// to `/slow` that it took ends when `finish` says so.
+    #[derive(Default)]
+    struct Pausable {
+        paused: std::sync::atomic::AtomicBool,
+        ran: AtomicUsize,
+        finish: Arc<tokio::sync::Notify>,
+    }
+
+    impl Deliver for Arc<Pausable> {
+        fn deliver(&self, _app: String, req: ObjReq) -> Delivered {
+            if self.paused.load(Ordering::SeqCst) {
+                let r = ObjResp { status: 503, headers: vec![(NOT_TAKEN.into(), "1".into())], body: "the node is paused".into() };
+                return Box::pin(async { Ok(r) });
+            }
+            self.ran.fetch_add(1, Ordering::SeqCst);
+            let finish = self.finish.clone();
+            Box::pin(async move {
+                if req.path == "/slow" {
+                    finish.notified().await;
+                }
+                Ok(ObjResp { status: 200, headers: vec![], body: "from a".into() })
+            })
+        }
+        fn ready(&self) -> bool {
+            !self.paused.load(Ordering::SeqCst)
+        }
+    }
+
+    struct Two {
+        dir: std::path::PathBuf,
+        store: Arc<dyn BlobStore>,
+        a: Arc<Objects>,
+        node_a: Arc<Pausable>,
+        b: Arc<Objects>,
+        seen_b: Arc<AtomicUsize>,
+    }
+
+    /// Node a, which can be paused and owns the object `t`, and node b.
+    async fn two_nodes(name: &str, t: &Target) -> Two {
+        let dir = tempfile_dir(name);
+        let store: Arc<dyn BlobStore> = Arc::new(FsStore::open(&dir.join("bucket")).unwrap());
+        let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let addr = format!("http://{}", listener.local_addr().unwrap());
+        let (d, s) = (dir.clone(), store.clone());
+        let ((kv_a, _, _), (_, b, seen_b)) =
+            tokio::task::spawn_blocking(move || (node(&d, &s, "a", Some(addr)), node(&d, &s, "b", None))).await.unwrap();
+        let (a, node_a) = (Arc::new(Objects::new(kv_a.clone(), Some("t".into()))), Arc::new(Pausable::default()));
+        a.set_deliver(Arc::new(node_a.clone()));
+        tokio::spawn(super::super::kv::peer::serve(listener, kv_a, Some(a.clone()), "t".into()));
+        assert_eq!(a.call("shop", t, req("/"), false).await.status, 200);
+        Two { dir, store, a, node_a, b, seen_b }
+    }
+
+    fn room() -> Target {
+        Target { binding: "ROOMS".into(), id: id_from_name("ROOMS", "r"), name: None }
+    }
+
+    #[tokio::test(flavor = "multi_thread")]
+    async fn a_paused_nodes_object_moves_to_another() {
+        // Given an object with something stored, on a node that is then paused
+        let n = two_nodes("paused", &room()).await;
+        let a = n.a.clone();
+        tokio::task::spawn_blocking(move || save(&a, "shop", &room(), 1, vec![Op::Put(b"n".to_vec(), 0, b"1".to_vec())])).await.unwrap().unwrap();
+        n.node_a.paused.store(true, Ordering::SeqCst);
+        // When another node gets a request for it
+        let r = n.b.call("shop", &room(), req("/"), false).await;
+        // Then it runs there, once, with what it stored
+        assert_eq!((r.status, n.seen_b.load(Ordering::SeqCst)), (200, 1), "{}", String::from_utf8_lossy(&r.body));
+        assert_eq!(n.node_a.ran.load(Ordering::SeqCst), 1);
+        let b = n.b.clone();
+        let stored = tokio::task::spawn_blocking(move || load(&b, "shop", &room(), 2).unwrap()).await.unwrap();
+        assert_eq!(stored["entries"], serde_json::json!([["n", "1"]]));
+        let _ = std::fs::remove_dir_all(n.dir);
+    }
+
+    #[tokio::test(flavor = "multi_thread")]
+    async fn a_paused_node_finishes_what_an_object_works_on() {
+        // Given a request an object still works on when its node is paused
+        let n = two_nodes("paused-busy", &room()).await;
+        let a = n.a.clone();
+        let slow = tokio::spawn(async move { a.call("shop", &room(), req("/slow"), false).await });
+        while n.node_a.ran.load(Ordering::SeqCst) < 2 {
+            tokio::time::sleep(Duration::from_millis(5)).await;
+        }
+        n.node_a.paused.store(true, Ordering::SeqCst);
+        // When another request comes, then the object stays
+        assert_eq!(n.b.call("shop", &room(), req("/"), false).await.status, 503);
+        let a = n.a.clone();
+        tokio::task::spawn_blocking(move || save(&a, "shop", &room(), 1, vec![Op::Put(b"n".to_vec(), 0, b"1".to_vec())])).await.unwrap().unwrap();
+        // And moves once that is done
+        n.node_a.finish.notify_one();
+        assert_eq!(slow.await.unwrap().status, 200);
+        assert_eq!(n.b.call("shop", &room(), req("/"), false).await.status, 200);
+        assert_eq!(n.seen_b.load(Ordering::SeqCst), 1);
+        let _ = std::fs::remove_dir_all(n.dir);
+    }
+
+    #[tokio::test(flavor = "multi_thread")]
+    async fn a_paused_nodes_alarms_fire_on_another() {
+        // Given an alarm that is due on a paused node
+        let n = two_nodes("paused-alarm", &room()).await;
+        let (a, at) = (n.a.clone(), super::super::kv::now_ms() - 1);
+        tokio::task::spawn_blocking(move || save(&a, "shop", &room(), 1, vec![Op::Alarm(at)])).await.unwrap().unwrap();
+        n.node_a.paused.store(true, Ordering::SeqCst);
+        // When that node's timer comes up, then it leaves the alarm alone
+        n.a.fire("shop", "ROOMS", &room().id, at).await;
+        let wake = super::super::alarms::wake_key("shop", "ROOMS", &room().id, at);
+        assert!(n.store.exists(&wake).unwrap());
+        // And another node fires it
+        n.b.fire("shop", "ROOMS", &room().id, at).await;
+        assert_eq!(n.seen_b.load(Ordering::SeqCst), 1);
+        assert!(!n.store.exists(&wake).unwrap());
+        let _ = std::fs::remove_dir_all(n.dir);
+    }
+
+    #[tokio::test(flavor = "multi_thread")]
+    async fn a_failed_alarm_waits_for_its_next_try() {
+        let dir = tempfile_dir("alarm-wait");
+        let store: Arc<dyn BlobStore> = Arc::new(FsStore::open(&dir.join("bucket")).unwrap());
+        let (d, s) = (dir.clone(), store.clone());
+        let (kv, seeded, _) = tokio::task::spawn_blocking(move || node(&d, &s, "a", None)).await.unwrap();
+        seeded.call("shop", &room(), req("/"), false).await;
+        let at = super::super::kv::now_ms() - 1;
+        tokio::task::spawn_blocking(move || save(&seeded, "shop", &room(), 1, vec![Op::Alarm(at)])).await.unwrap().unwrap();
+        let fails = Arc::new(AtomicUsize::new(0));
+        let o = Arc::new(Objects::new(kv, None));
+        o.set_deliver(Arc::new(Broken(fails.clone())));
+        // Given a handler that failed, when it is asked for again at once
+        for _ in 0..5 {
+            assert_eq!(o.call("shop", &room(), alarm_req(), false).await.status, 202);
+        }
+        // Then it isn't run before its wait is over, and one try is planned
+        assert_eq!((fails.load(Ordering::SeqCst), o.alarms.len()), (1, 1));
         let _ = std::fs::remove_dir_all(dir);
     }
 

@@ -118,16 +118,17 @@ async fn enter_object(node: &Node, name: &str, key: String) -> Result<Entered, S
 async fn deliver(node: &Node, name: &str, req: ObjReq) -> Result<ObjResp, String> {
     let cron = req.headers.iter().any(|(k, _)| k == "x-dod-cron");
     let queue = req.headers.iter().any(|(k, _)| k == "x-dod-queue");
-    // Not taken: no attempt at the messages.
+    // Not taken: the app never got the messages, or the object's request.
     let not_taken = |why: String| ObjResp { status: 503, headers: vec![(NOT_TAKEN.into(), "1".into())], body: why.into() };
     let header = |n: &str| req.headers.iter().find(|(k, _)| k == n).map(|(_, v)| v.as_str());
     let object = header("x-dod-object-id").map(|id| format!("{}/{id}", header("x-dod-object-binding").unwrap_or_default()));
+    let of_object = object.is_some();
     let entered = match object {
         Some(key) => enter_object(node, name, key).await,
         None => enter(node, name, cron || queue).await,
     };
     let entered = match entered {
-        Err(e) if queue => return Ok(not_taken(e)),
+        Err(e) if queue || of_object => return Ok(not_taken(e)),
         e => e?,
     };
     let path = entered.instance.dir.join(OBJECT_SOCKET);
@@ -154,7 +155,12 @@ async fn deliver(node: &Node, name: &str, req: ObjReq) -> Result<ObjResp, String
             }
         }
     };
-    send(stream, "object", name, req).await
+    let mut r = send(stream, "object", name, req).await?;
+    if of_object {
+        // The object got it, whatever it says.
+        r.headers.retain(|(k, _)| k != NOT_TAKEN);
+    }
+    Ok(r)
 }
 
 /// To the app's own web server, on a connection of its own.

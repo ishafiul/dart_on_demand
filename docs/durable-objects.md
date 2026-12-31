@@ -32,7 +32,7 @@ void main() async {
 - **Output gate:** the response waits until the object's writes are saved. `state.blockConcurrencyWhile` holds other requests across `await`s.
 - **Fencing:** each delivery names the cell's epoch. Saves from an older activation get 409, and the SDK drops that instance; the next request starts the object again from its storage.
 - **Locally** (`dart run`), objects run in the process with storage in memory. Example: `examples/shelf_do` (a counter and a guestbook per name).
-- **Alarms:** `storage.setAlarm(time)` wakes the object at that time (its `alarm()` handler), even if the app sleeps, the object moves or its node stops. The alarm is in the object's log, and before `setAlarm` is acknowledged a wake entry is written to the bucket (`kv/alarms/<app>@<BINDING>@<id>@<time>`). Each node keeps timers for the alarms it knows and lists the wake entries once a minute, so an alarm whose node died fires on another. The owner fires it once, and a failing handler is retried with backoff, up to 6 times.
+- **Alarms:** `storage.setAlarm(time)` wakes the object at that time (its `alarm()` handler), even if the app sleeps, the object moves or its node stops. The alarm is in the object's log, and before `setAlarm` is acknowledged a wake entry is written to the bucket (`kv/alarms/<app>@<BINDING>@<id>@<time>`). Each node keeps timers for the alarms it knows and lists the wake entries once a minute, so an alarm whose node died fires on another. The owner fires it once, and a failing handler is retried with backoff, up to 6 times. A node that stops or is paused doesn't count as a failure: another one fires the alarm.
 - **Not yet:** objects larger than memory (an activation loads the whole object).
 
 ## WebSockets

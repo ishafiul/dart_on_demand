@@ -375,14 +375,14 @@ impl Objects {
                 msg = ws.next() => match msg {
                     Some(Ok(Message::Text(s))) => {
                         if !self.socket_event(app, t, id, "ws-message", vec![], s.as_bytes().to_vec()).await {
-                            let _ = ws.close(Some(close(1011, "the object failed"))).await;
+                            let _ = ws.close(Some(self.unhandled(id))).await;
                             return;
                         }
                     }
                     Some(Ok(Message::Binary(b))) => {
                         let binary = vec![("x-dod-ws-binary".to_string(), "1".to_string())];
                         if !self.socket_event(app, t, id, "ws-message", binary, b.to_vec()).await {
-                            let _ = ws.close(Some(close(1011, "the object failed"))).await;
+                            let _ = ws.close(Some(self.unhandled(id))).await;
                             return;
                         }
                     }
@@ -418,6 +418,15 @@ impl Objects {
                     None => return,
                 },
             }
+        }
+    }
+
+    /// Why socket `id` is closed after an event its object didn't handle.
+    fn unhandled(&self, id: &str) -> CloseFrame {
+        let moved = self.sockets.socks.lock().unwrap().get(id).is_none_or(|s| s.cell.is_closed());
+        match moved {
+            true => close(1012, "the object moved; reconnect"),
+            false => close(1011, "the object failed"),
         }
     }
 
