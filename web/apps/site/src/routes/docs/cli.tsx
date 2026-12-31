@@ -53,6 +53,17 @@ dod env list                # names only, never values
 dod env unset MODE
 `}</Code>
 
+      <H2 id="ai">AI assistants</H2>
+      <P>
+        <C>dod mcp</C> gives an assistant these commands as tools, and the docs to use them. Add it,
+        then ask the assistant to set up dod, or to make or convert an app.
+      </P>
+      <Code>{`
+claude mcp add dod -- dod mcp                 # Claude Code; others: the command dod, with mcp
+dod mcp --read-only                           # only the tools that change nothing
+npx skills add ishafiul/dart_on_demand        # the skill: how to make, convert and run apps
+`}</Code>
+
       <H2 id="teams">Teams</H2>
       <P>Apps belong to teams. You start with your own; make one to share apps.</P>
       <Code>{`

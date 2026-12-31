@@ -74,6 +74,7 @@ Measured on an M4 Mac and in a Linux test server. Details in [Performance](docs/
 - ✅ A fleet in two commands: install the first server on a bucket, then each new machine joins with one command from the Fleet page, which shows every machine's status, apps, CPU and memory, pauses or resumes them, and updates every machine to the latest release with one button (the main server last)
 - ✅ Apps in a folder on one server, or in any S3-compatible bucket (RustFS, Cloudflare R2, AWS S3) shared by several: install on it from the start, or move there with one command
 - ✅ Browser sign-in for the CLI (like `gh` or `wrangler`)
+- ✅ AI assistants can do what the CLI does, and know how to make or convert an app: an MCP server (`dod mcp`) and a skill ([docs](docs/ai.md))
 - ✅ Tokens for CI, with only the permissions you give them
 - ✅ Rate limits per app and visitor (`[rate_limit]` in `app.toml`)
 - ✅ Quotas per team: apps, memory, builds, stored data and KV writes
@@ -152,6 +153,8 @@ Future<void> main() => serveApp((req) => Response.ok('hello'));
 ```
 
 Already have a Shelf, Relic, Dart Frog, Dox, dart_orpc or Serverpod app? Usually one line changes, or nothing at all. See [Your app](docs/apps.md). Packages with native code, like `sqlite3`, work too: their libraries ship with the build.
+
+Or let an AI assistant do it: `claude mcp add dod -- dod mcp`, then ask it to set up `dod` and convert your app. See [AI assistants](docs/ai.md).
 
 ## Examples
 
