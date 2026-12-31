@@ -39,13 +39,3 @@ export function AuthPage({
     </main>
   )
 }
-
-/** A path on this site, so `next` can't send people elsewhere. */
-export function safeNext(next: unknown) {
-  return typeof next === "string" &&
-    next.startsWith("/") &&
-    !next.startsWith("//") &&
-    !next.startsWith("/\\")
-    ? next
-    : "/console"
-}
