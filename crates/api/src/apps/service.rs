@@ -149,6 +149,18 @@ impl AppService {
         m.lock_owned().await
     }
 
+    /// The app as it is now that its [`lock`](Self::lock) is held: a change
+    /// that held it before may have given it new secrets. A conflict if it was
+    /// deleted or moved to another team since it was looked up.
+    pub(crate) async fn as_locked(&self, was: &app::Model) -> ApiResult<app::Model> {
+        let now = repo::by_name(&self.db, &was.name).await?;
+        let now = now.ok_or_else(|| ApiError::Conflict(format!("{} was just deleted", was.label)))?;
+        if now.team_id != was.team_id {
+            return Err(ApiError::Conflict(format!("{} was just moved to another team: try again", was.label)));
+        }
+        Ok(now)
+    }
+
     /// The app and its team, if `me` may see it. `name` is the app's id
     /// (`shop-k3f9x2`), or its label (`shop`) in one of `me`'s teams; use
     /// the returned app's `name` from then on.
@@ -563,13 +575,10 @@ impl AppService {
         self.check_settings(&req.settings)?;
         let Target { existing, team, id: name, label, preview, note } = to;
         let _guard = self.lock(name).await;
-        if let Some(was) = &existing {
-            let now = repo::by_name(&self.db, name).await?;
-            let now = now.ok_or_else(|| ApiError::Conflict(format!("{label} was just deleted: deploy again to make a new app")))?;
-            if now.team_id != was.team_id {
-                return Err(ApiError::Conflict(format!("{label} was just moved to another team: deploy again")));
-            }
-        }
+        let existing = match existing {
+            Some(was) => Some(self.as_locked(&was).await?),
+            None => None,
+        };
         let _files = self.files.read().await;
         let wanted = [(Some(&req.build).filter(|b| !b.is_empty()), build_key as fn(&str) -> String), (req.assets.as_ref(), assets_key), (req.libs.as_ref(), libs_key)];
         for (sha, key) in wanted {
@@ -653,8 +662,9 @@ impl AppService {
 
     pub async fn rollback(&self, me: &AuthUser, name: &str, to: Option<String>) -> ApiResult<RollbackResult> {
         let (app, team) = self.access(me, name).await?;
+        let _guard = self.lock(&app.name).await;
+        let app = self.as_locked(&app).await?;
         let name = app.name.as_str();
-        let _guard = self.lock(name).await;
         let (b, n) = (self.bucket.clone(), name.to_string());
         let (versions, current) = blocking(move || Ok((b.versions(&n)?, b.current(&n)?))).await?;
         let cur = current.as_ref().map(|m| m.version.clone());
