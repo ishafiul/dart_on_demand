@@ -43,6 +43,7 @@ import {
 } from "lucide-react"
 
 import { ApiErrorAlert } from "@/components/api-error"
+import { ConnectionLost } from "@/components/connection-lost"
 import { Logo } from "@/components/logo"
 import { BackupAlert } from "@/components/console/backup-alert"
 import { TeamSwitcher } from "@/components/console/team-switcher"
@@ -126,7 +127,7 @@ function ConsoleLayout() {
       </div>
     )
   }
-  if (me.isError) {
+  if (me.isLoadingError) {
     return (
       <div className="mx-auto max-w-xl p-10">
         <ApiErrorAlert error={me.error} />
@@ -162,6 +163,7 @@ function ConsoleLayout() {
           </div>
         </header>
         <main className="mx-auto w-full max-w-5xl flex-1 px-6 py-8">
+          <ConnectionLost />
           {me.data.admin && !onBackups && !me.data.two_step_setup && (
             <div className="mb-6 empty:hidden">
               <BackupAlert />

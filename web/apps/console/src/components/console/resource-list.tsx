@@ -98,7 +98,7 @@ export function ResourceList<T>({
               <Terminal size="auto">
                 <pre>{empty.settings}</pre>
               </Terminal>
-              <a href={docsUrl(empty.docs)} className="text-sm underline underline-offset-4">
+              <a href={docsUrl(empty.docs)} target="_blank" rel="noreferrer" className="text-sm underline underline-offset-4">
                 How to use it
               </a>
             </div>
@@ -154,13 +154,13 @@ export function ResourceList<T>({
                 </Table>
               )}
               {pending && <Skeleton className="h-10 w-full" />}
-              {!pending && listed.length === 0 && results.every((r) => !r.isError) && (
+              {!pending && listed.length === 0 && results.every((r) => !r.isLoadingError) && (
                 <p className="text-sm text-muted-foreground">
                   {wanted ? `Nothing matches "${filter.trim()}".` : "Nothing here."}
                 </p>
               )}
               {apps.map((a, i) => {
-                const error = results[i].error
+                const error = results[i].isLoadingError ? results[i].error : null
                 return (
                   error && (
                     <div key={a.name} className="flex flex-col gap-2">

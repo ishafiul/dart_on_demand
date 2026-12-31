@@ -51,7 +51,7 @@ function AllTeams() {
         </Alert>
       ) : teams.isPending ? (
         <Skeleton className="h-48 w-full" />
-      ) : teams.isError ? (
+      ) : teams.isLoadingError ? (
         <ApiErrorAlert error={teams.error} />
       ) : one ? (
         <>

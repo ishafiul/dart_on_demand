@@ -20,6 +20,7 @@ import { useTeam } from "@/lib/team"
 export const Route = createFileRoute("/console/")({
   validateSearch: (s: Record<string, unknown>): { welcome?: boolean } =>
     s.welcome === true || s.welcome === "true" ? { welcome: true } : {},
+  head: () => ({ meta: [{ title: "Apps · Dart on Demand" }] }),
   component: Apps,
 })
 
@@ -55,7 +56,7 @@ function Apps() {
           <Skeleton className="h-28 w-full" />
           <Skeleton className="h-28 w-full" />
         </div>
-      ) : apps.isError ? (
+      ) : apps.isLoadingError ? (
         <ApiErrorAlert error={apps.error} />
       ) : shown.length === 0 ? (
         <Card>

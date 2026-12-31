@@ -50,7 +50,7 @@ function Quotas() {
         </Alert>
       ) : quotas.isPending ? (
         <Skeleton className="h-48 w-full" />
-      ) : quotas.isError ? (
+      ) : quotas.isLoadingError ? (
         <ApiErrorAlert error={quotas.error} />
       ) : (
         <>

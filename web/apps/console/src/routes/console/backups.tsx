@@ -61,7 +61,7 @@ function Backups() {
         </Alert>
       ) : backups.isPending ? (
         <Skeleton className="h-48 w-full" />
-      ) : backups.isError ? (
+      ) : backups.isLoadingError ? (
         <ApiErrorAlert error={backups.error} />
       ) : (
         <>

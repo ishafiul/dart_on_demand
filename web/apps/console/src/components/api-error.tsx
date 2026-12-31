@@ -16,8 +16,8 @@ export function ApiErrorAlert({ error }: { error: unknown }) {
         ]
       : e?.code === "network"
         ? [
-            "Can't reach the deploy API",
-            "Is it running? Start it with ./target/release/api (API_URL sets where).",
+            "Can't reach the server",
+            "It may be restarting, or your connection is down. Try again in a moment.",
           ]
         : ["Something went wrong", error instanceof Error ? error.message : String(error)]
   return (

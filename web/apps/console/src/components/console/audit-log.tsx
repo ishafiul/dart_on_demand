@@ -152,7 +152,7 @@ function Page({
       </Wide>
     )
   }
-  if (log.isError) {
+  if (log.isLoadingError) {
     return (
       <Wide>
         <ApiErrorAlert error={log.error} />
