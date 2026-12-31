@@ -37,8 +37,10 @@ function Apps() {
   const apps = useListApps({ query: { refetchInterval: 3000 } })
   const { team, mixed } = useTeam()
   const mine = (apps.data ?? []).filter((a) => !team || a.team === team)
-  // Previews are listed with their app.
-  const shown = mine.filter((a) => !a.preview)
+  // Previews are listed with their app. The last deployed app is first, and
+  // apps with nothing live are last; ties stay in the API's order, by name.
+  const deployedAt = (a: (typeof mine)[number]) => (a.live ? Date.parse(a.live.deployed_at) : 0)
+  const shown = mine.filter((a) => !a.preview).sort((a, b) => deployedAt(b) - deployedAt(a))
 
   return (
     <div className="flex flex-col gap-6">
@@ -53,7 +55,7 @@ function Apps() {
       )}
       <div>
         <h1 className="font-heading text-2xl font-semibold">Apps</h1>
-        <p className="text-muted-foreground">{team ? `The apps of ${team}` : "Your teams' apps"} and what's live.</p>
+        <p className="text-muted-foreground">{team ? `The apps of ${team}` : "Your teams' apps"} and what's live, last deployed first.</p>
       </div>
       {apps.isPending ? (
         <div className="flex flex-col gap-2">
