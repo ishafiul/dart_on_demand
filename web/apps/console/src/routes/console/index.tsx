@@ -22,6 +22,7 @@ import { CircleCheck } from "lucide-react"
 
 import { ApiErrorAlert } from "@/components/api-error"
 import { AppState } from "@/components/console/app-state"
+import { docsUrl } from "@/lib/docs"
 import { ago, counted, cpu, megabytes } from "@/lib/format"
 import { useTeam } from "@/lib/team"
 
@@ -73,12 +74,29 @@ function Apps() {
             </CardDescription>
           </CardHeader>
           <CardContent>
-            <Terminal size="auto">
-              <TerminalLine tone="muted">$ dod login</TerminalLine>
-              <TerminalLine tone="muted">
-                $ cd my_server && dod deploy{team ? ` --team ${team}` : ""}
-              </TerminalLine>
-            </Terminal>
+            <div className="flex flex-col gap-4">
+              <Terminal size="auto">
+                <TerminalLine tone="muted">$ dod login --api {window.location.origin}</TerminalLine>
+                <TerminalLine tone="muted">
+                  $ cd my_server && dod deploy{team ? ` --team ${team}` : ""}
+                </TerminalLine>
+              </Terminal>
+              <p className="text-sm text-muted-foreground">
+                Or let an AI assistant do it. Give it dod's tools and the skill (Claude Code here;{" "}
+                <a href={docsUrl("ai")} className="underline underline-offset-4">
+                  other assistants
+                </a>
+                ):
+              </p>
+              <Terminal size="auto">
+                <TerminalLine tone="muted">$ claude mcp add --scope user dod -- dod mcp</TerminalLine>
+                <TerminalLine tone="muted">$ npx skills add ishafiul/dart_on_demand -g</TerminalLine>
+              </Terminal>
+              <p className="text-sm text-muted-foreground">
+                Then ask it: “Set up dod for {window.location.origin} and deploy this project
+                {team ? ` to the team ${team}` : ""}.”
+              </p>
+            </div>
           </CardContent>
         </Card>
       ) : (

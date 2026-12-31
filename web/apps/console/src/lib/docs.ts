@@ -11,6 +11,7 @@ const repo = "https://github.com/ishafiul/dart_on_demand/blob/main/docs/"
 type Topic = { page?: string; repo: string }
 
 const topics = {
+  ai: { page: "/docs/start#ai", repo: "ai.md#set-it-up" },
   kv: { page: "/docs/kv", repo: "kv.md" },
   kvLimit: { page: "/docs/kv#limit", repo: "kv.md" },
   queues: { repo: "queues.md" },
