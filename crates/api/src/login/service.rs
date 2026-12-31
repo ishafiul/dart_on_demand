@@ -151,6 +151,9 @@ impl LoginService {
     /// until the caller tells `throttle` otherwise.
     async fn check_password(&self, email: &str, pw: &str, client: Option<std::net::IpAddr>) -> ApiResult<user::Model> {
         let email = email.trim().to_lowercase();
+        if email.len() > super::throttle::MAX_EMAIL {
+            return Err(ApiError::Unauthorized);
+        }
         self.throttle.start(&email, client).map_err(too_many)?;
         let Some(_turn) = self.throttle.turn().await else {
             self.throttle.unchecked(&email, client);

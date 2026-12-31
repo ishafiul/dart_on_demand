@@ -23,8 +23,12 @@ pub const WINDOW: Duration = Duration::from_secs(15 * 60);
 pub const PER_ACCOUNT: u32 = 10;
 pub const PER_CLIENT: u32 = 30;
 const WAIT_TURN: Duration = Duration::from_secs(5);
-/// Forget counts once there are this many (an attacker can't grow it forever).
+/// Most counts kept (an attacker can't grow it forever).
 const MAX_KEYS: usize = 100_000;
+/// How often the counts that are over are forgotten.
+const CLEAN_EVERY: Duration = Duration::from_secs(60);
+/// Longest email there can be: a longer one is nobody's, and isn't counted.
+pub const MAX_EMAIL: usize = 254;
 
 struct Count {
     failures: u32,
@@ -33,15 +37,41 @@ struct Count {
     told: bool,
 }
 
+/// The failures lately, by [`keys`].
+struct Counts {
+    all: HashMap<String, Count>,
+    cleaned: Instant,
+}
+
+impl Counts {
+    /// Forgets the counts that are over and, to stay under `max`, those with
+    /// the fewest failures, the oldest first: a lockout is the last to go.
+    fn clean(&mut self, max: usize) {
+        if self.cleaned.elapsed() >= CLEAN_EVERY || self.all.len() >= max {
+            self.all.retain(|_, c| c.since.elapsed() < WINDOW);
+            self.cleaned = Instant::now();
+        }
+        if self.all.len() < max {
+            return;
+        }
+        let mut order: Vec<(u32, Instant, String)> = self.all.iter().map(|(k, c)| (c.failures, c.since, k.clone())).collect();
+        order.sort();
+        // Some room at once, so this isn't done for every sign-in.
+        for (_, _, key) in order.into_iter().take((max / 10).max(1)) {
+            self.all.remove(&key);
+        }
+    }
+}
+
 pub struct Throttle {
-    counts: Mutex<HashMap<String, Count>>,
+    counts: Mutex<Counts>,
     checks: Arc<Semaphore>,
 }
 
 impl Default for Throttle {
     fn default() -> Self {
         let cores = std::thread::available_parallelism().map(|n| n.get()).unwrap_or(2);
-        Throttle { counts: Mutex::default(), checks: Arc::new(Semaphore::new((cores / 2).max(2))) }
+        Throttle { counts: Mutex::new(Counts { all: HashMap::new(), cleaned: Instant::now() }), checks: Arc::new(Semaphore::new((cores / 2).max(2))) }
     }
 }
 
@@ -69,20 +99,15 @@ impl Throttle {
         let mut counts = self.counts.lock().unwrap();
         let keys = keys(email, client);
         for (key, limit) in &keys {
-            let Some(c) = counts.get(key) else { continue };
+            let Some(c) = counts.all.get(key) else { continue };
             let age = c.since.elapsed();
             if age < WINDOW && c.failures >= *limit {
                 return Err((WINDOW - age).as_secs().max(1));
             }
         }
-        if counts.len() >= MAX_KEYS {
-            counts.retain(|_, c| c.since.elapsed() < WINDOW);
-            if counts.len() >= MAX_KEYS {
-                counts.clear();
-            }
-        }
+        counts.clean(MAX_KEYS);
         for (key, _) in keys {
-            let c = counts.entry(key).or_insert(Count { failures: 0, since: Instant::now(), told: false });
+            let c = counts.all.entry(key).or_insert(Count { failures: 0, since: Instant::now(), told: false });
             if c.since.elapsed() >= WINDOW {
                 *c = Count { failures: 0, since: Instant::now(), told: false };
             }
@@ -96,7 +121,7 @@ impl Throttle {
     pub fn reached(&self, email: &str, client: Option<IpAddr>) -> (bool, bool) {
         let mut counts = self.counts.lock().unwrap();
         let mut hit = keys(email, client).into_iter().map(|(key, limit)| {
-            let Some(c) = counts.get_mut(&key).filter(|c| c.failures >= limit && !c.told) else { return false };
+            let Some(c) = counts.all.get_mut(&key).filter(|c| c.failures >= limit && !c.told) else { return false };
             c.told = true;
             true
         });
@@ -112,7 +137,7 @@ impl Throttle {
     pub fn unchecked(&self, email: &str, client: Option<IpAddr>) {
         let mut counts = self.counts.lock().unwrap();
         for (key, _) in keys(email, client) {
-            if let Some(c) = counts.get_mut(&key) {
+            if let Some(c) = counts.all.get_mut(&key) {
                 c.failures = c.failures.saturating_sub(1);
             }
         }
@@ -121,7 +146,7 @@ impl Throttle {
     /// The password was right: the account starts again from none.
     pub fn succeeded(&self, email: &str, client: Option<IpAddr>) {
         self.unchecked(email, client);
-        self.counts.lock().unwrap().remove(&format!("account:{email}"));
+        self.counts.lock().unwrap().all.remove(&format!("account:{email}"));
     }
 }
 
@@ -170,6 +195,28 @@ mod tests {
         t.succeeded("a@x", ip);
         assert!(t.start("a@x", None).is_ok());
         assert!(t.start("d@x", ip).is_ok(), "a success doesn't count against the client");
+    }
+
+    #[test]
+    fn a_full_table_keeps_lockouts() {
+        // Given a locked account, and many others that failed once since
+        let t = Throttle::default();
+        for _ in 0..PER_ACCOUNT {
+            t.start("locked@x", None).unwrap();
+        }
+        for i in 0..99 {
+            t.start(&format!("u{i}@x"), None).unwrap();
+        }
+        // When there is no room for more
+        let mut counts = t.counts.lock().unwrap();
+        counts.clean(100);
+        // Then the oldest of those go, and the lockout stays
+        assert_eq!(counts.all.len(), 90);
+        assert!(counts.all.contains_key("account:locked@x") && counts.all.contains_key("account:u98@x"));
+        assert!(!counts.all.contains_key("account:u0@x"));
+        // And with room, nothing does
+        counts.clean(100);
+        assert_eq!(counts.all.len(), 90);
     }
 
     #[test]
