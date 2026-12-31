@@ -1,4 +1,5 @@
-import { Link, Outlet, createFileRoute } from "@tanstack/react-router"
+import { useEffect, useRef } from "react"
+import { Link, Outlet, createFileRoute, useRouterState } from "@tanstack/react-router"
 import { useGetApp } from "@workspace/api/endpoints/apps"
 import { Badge } from "@workspace/ui/components/badge"
 import { Skeleton } from "@workspace/ui/components/skeleton"
@@ -17,10 +18,21 @@ export const Route = createFileRoute("/console/apps/$name")({
 
 function AppLayout() {
   const { name } = Route.useParams()
+  const tabs = useRef<HTMLElement>(null)
+  const path = useRouterState({ select: (s) => s.location.pathname })
   const app = useGetApp(name, { query: { refetchInterval: 3000 } })
 
+  // On a phone the tabs scroll: bring the open one into view.
+  const loaded = app.data !== undefined
+  useEffect(() => {
+    tabs.current
+      ?.querySelector("[data-status=active]")
+      ?.scrollIntoView({ block: "nearest", inline: "center" })
+  }, [path, loaded])
+
   if (app.isPending) return <Skeleton className="h-24 w-full" />
-  if (app.isError) return <ApiErrorAlert error={app.error} />
+  // Gone is gone; a server that doesn't answer leaves the page as it was.
+  if (app.isLoadingError || app.error?.status === 404) return <ApiErrorAlert error={app.error} />
 
   return (
     <div className="flex flex-col gap-6">
@@ -49,7 +61,7 @@ function AppLayout() {
       {app.data.preview && (
         <PreviewNotice of={app.data.preview} live={Boolean(app.data.live)} />
       )}
-      <nav className="flex gap-1 overflow-x-auto border-b">
+      <nav ref={tabs} aria-label="App" className="no-scrollbar flex gap-1 overflow-x-auto border-b">
         {(
           [
             { to: "/console/apps/$name", label: "Overview", exact: true },

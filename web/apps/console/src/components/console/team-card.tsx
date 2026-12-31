@@ -92,16 +92,16 @@ export function TeamCard({ team }: { team: TeamDto }) {
   return (
     <Card>
       <CardHeader>
-        <CardTitle>
+        <CardTitle className="max-sm:col-span-full">
           {team.name} <Badge variant="outline">{team.role === "owner" ? "Owner" : "Member"}</Badge>
         </CardTitle>
-        <CardDescription>
+        <CardDescription className="max-sm:col-span-full">
           {members.data
             ? `${members.data.length} ${members.data.length === 1 ? "person" : "people"}`
             : "Loading members…"}
         </CardDescription>
-        <CardAction>
-          <div className="flex flex-wrap justify-end gap-2">
+        <CardAction className="max-sm:col-span-full max-sm:col-start-1 max-sm:row-span-1 max-sm:row-start-3 max-sm:mt-2 max-sm:justify-self-start">
+          <div className="flex flex-wrap gap-2 sm:justify-end">
             {mine && (
               <Button asChild variant="outline" size="sm">
                 <Link to="/console" onClick={() => chooseTeam(team.name)}>
@@ -126,7 +126,7 @@ export function TeamCard({ team }: { team: TeamDto }) {
         <div className="flex flex-col gap-6">
         {members.isPending ? (
           <Skeleton className="h-20 w-full" />
-        ) : members.isError ? (
+        ) : members.isLoadingError ? (
           <ApiErrorAlert error={members.error} />
         ) : (
           <Table aria-label={`Members of ${team.name}`}>

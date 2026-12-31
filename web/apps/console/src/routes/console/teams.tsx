@@ -59,7 +59,7 @@ function Teams() {
       <Invitations />
       {teams.isPending ? (
         <Skeleton className="h-40 w-full" />
-      ) : teams.isError ? (
+      ) : teams.isLoadingError ? (
         <ApiErrorAlert error={teams.error} />
       ) : teams.data.length === 0 ? (
         <Card>
@@ -79,7 +79,7 @@ function Teams() {
 /** Teams that added you: nothing of theirs is yours until you accept. */
 function Invitations() {
   const invitations = useListInvitations()
-  if (invitations.isError) return <ApiErrorAlert error={invitations.error} />
+  if (invitations.isLoadingError) return <ApiErrorAlert error={invitations.error} />
   return invitations.data?.map((i) => <InvitationCard key={i.team} invitation={i} />)
 }
 
@@ -98,15 +98,15 @@ function InvitationCard({ invitation }: { invitation: InvitationDto }) {
   return (
     <Card>
       <CardHeader>
-        <CardTitle>
+        <CardTitle className="max-sm:col-span-full">
           Join {team}? <Badge variant="outline">{role === "owner" ? "Owner" : "Member"}</Badge>
         </CardTitle>
-        <CardDescription>
+        <CardDescription className="max-sm:col-span-full">
           {owners.join(", ") || "Its owner"} added you {ago(invited_at)}. Only join a team you
           know: its members can see and change the apps you deploy to it.
         </CardDescription>
-        <CardAction>
-          <div className="flex flex-wrap justify-end gap-2">
+        <CardAction className="max-sm:col-span-full max-sm:col-start-1 max-sm:row-span-1 max-sm:row-start-3 max-sm:mt-2 max-sm:justify-self-start">
+          <div className="flex flex-wrap gap-2 sm:justify-end">
             <Button
               variant="outline"
               size="sm"

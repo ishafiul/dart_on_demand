@@ -39,6 +39,7 @@ import { docsUrl } from "@/lib/docs"
 import { bytes, count, counted, fromNow } from "@/lib/format"
 
 export const Route = createFileRoute("/console/apps/$name/resources")({
+  head: ({ params }) => ({ meta: [{ title: `Resources · ${params.name} · Dart on Demand` }] }),
   loader: ({ context, params }) => {
     void context.queryClient.prefetchQuery(getKvOverviewQueryOptions(params.name))
     void context.queryClient.prefetchQuery(getQueuesOverviewQueryOptions(params.name))
@@ -150,7 +151,7 @@ function Resources() {
         <p className="text-sm text-muted-foreground">
           Writes are to KV stores and durable objects, messages are those sent to queues. WebSockets
           the app serves itself keep it awake; the node holds those of durable objects.{" "}
-          <a href={docsUrl("kvLimit")} className="underline underline-offset-4">
+          <a href={docsUrl("kvLimit")} target="_blank" rel="noreferrer" className="underline underline-offset-4">
             About the limits
           </a>
         </p>
@@ -237,7 +238,7 @@ function DocsLink({
   children: string
 }) {
   return (
-    <a href={docsUrl(topic)} className="underline underline-offset-4">
+    <a href={docsUrl(topic)} target="_blank" rel="noreferrer" className="underline underline-offset-4">
       {children}
     </a>
   )

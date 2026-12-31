@@ -82,7 +82,7 @@ function Job() {
             ) : (
               "It runs only when you start it, until you resume it."
             )}{" "}
-            <a href={docsUrl("cron")} className="underline underline-offset-4">
+            <a href={docsUrl("cron")} target="_blank" rel="noreferrer" className="underline underline-offset-4">
               About cron jobs
             </a>
           </CardDescription>
@@ -117,7 +117,7 @@ function Runs({ app, job }: { app: string; job: AppCronJob }) {
       <CardContent>
         {runs.isPending ? (
           <Skeleton className="h-32 w-full" />
-        ) : runs.isError ? (
+        ) : runs.isLoadingError ? (
           <ApiErrorAlert error={runs.error} />
         ) : runs.data.length === 0 ? (
           <p className="text-sm text-muted-foreground">No runs yet.</p>

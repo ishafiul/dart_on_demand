@@ -30,7 +30,9 @@ export function AuthPage({
       <Card className="w-full max-w-sm">
         <CardHeader>
           <Logo />
-          <CardTitle className="mt-4">{title}</CardTitle>
+          <CardTitle className="mt-4">
+            <h1>{title}</h1>
+          </CardTitle>
           <CardDescription>{description}</CardDescription>
         </CardHeader>
         <CardContent>{children}</CardContent>
