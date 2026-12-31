@@ -28,7 +28,7 @@ const KINDS = {
 
 /** What an app printed, with its starts, stops and crashes: the newest at the
  * end, and new lines as they come. */
-export function AppOutput({ name }: { name: string }) {
+export function AppOutput({ name, label }: { name: string; label: string }) {
   const client = useQueryClient()
   const [kind, setKind] = useState<string>("all")
   const [typed, setTyped] = useState("")
@@ -71,9 +71,9 @@ export function AppOutput({ name }: { name: string }) {
             <SelectValue />
           </SelectTrigger>
           <SelectContent>
-            {Object.entries(KINDS).map(([k, label]) => (
+            {Object.entries(KINDS).map(([k, text]) => (
               <SelectItem key={k} value={k}>
-                {label}
+                {text}
               </SelectItem>
             ))}
           </SelectContent>
@@ -92,7 +92,7 @@ export function AppOutput({ name }: { name: string }) {
           </Button>
         )}
       </div>
-      {output.isError && <ApiErrorAlert error={output.error} />}
+      {output.isLoadingError && <ApiErrorAlert error={output.error} />}
       {older.isError && <ApiErrorAlert error={older.error} />}
       {output.isPending ? (
         <Skeleton className="h-128 w-full" />
@@ -100,10 +100,10 @@ export function AppOutput({ name }: { name: string }) {
         <p className="text-sm text-muted-foreground">
           {filters.kind || filters.search
             ? "No lines match these filters."
-            : `Nothing yet. What ${name} prints shows here, a few seconds after it does.`}
+            : `Nothing yet. What ${label} prints shows here, a few seconds after it does.`}
         </p>
       ) : (
-        <Lines label={`Output of ${name}`} lines={lines} size="log" />
+        <Lines label={`Output of ${label}`} lines={lines} size="log" />
       )}
     </>
   )
@@ -124,7 +124,7 @@ export function OutputAround({ name, request, node }: { name: string; request: R
     { query: { refetchInterval: 5_000 } }
   )
   if (output.isPending) return <Skeleton className="h-24 w-full" />
-  if (output.isError) return <ApiErrorAlert error={output.error} />
+  if (output.isLoadingError) return <ApiErrorAlert error={output.error} />
   if (output.data.lines.length === 0) {
     return <p className="text-sm text-muted-foreground">The app printed nothing at that time.</p>
   }

@@ -41,11 +41,6 @@ export function micros(us: number) {
   return `${(us / 1_000_000).toFixed(1)} s`
 }
 
-/** `14:03:22` for a Unix time in milliseconds. */
-export function clock(ms: number) {
-  return new Date(ms).toLocaleTimeString("en-GB", { hour12: false })
-}
-
 /** JSON indented, anything else as it is. */
 export function pretty(text: string) {
   try {
