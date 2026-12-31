@@ -47,7 +47,9 @@ export function BackupAlert({ here = false }: { here?: boolean }) {
       <AlertDescription>
         <p>
           Backups are encrypted, and the key is only on the server. If the
-          server is lost, nobody can open them.
+          server is lost, nobody can open them. Print it there with{" "}
+          <code className="font-mono">sudo dod-server backup key</code> and keep
+          it somewhere else: this message goes once it has been printed.
         </p>
         {link}
       </AlertDescription>
