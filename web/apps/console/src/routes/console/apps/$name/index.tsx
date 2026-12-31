@@ -7,17 +7,6 @@ import {
   useListEvents,
   useListVersions,
 } from "@workspace/api/endpoints/apps"
-import {
-  AlertDialog,
-  AlertDialogAction,
-  AlertDialogCancel,
-  AlertDialogContent,
-  AlertDialogDescription,
-  AlertDialogFooter,
-  AlertDialogHeader,
-  AlertDialogTitle,
-  AlertDialogTrigger,
-} from "@workspace/ui/components/alert-dialog"
 import { Alert, AlertDescription, AlertTitle } from "@workspace/ui/components/alert"
 import { Badge } from "@workspace/ui/components/badge"
 import { Button } from "@workspace/ui/components/button"
@@ -35,6 +24,7 @@ import {
   PanelValue,
 } from "@workspace/ui/components/panel"
 import { Progress } from "@workspace/ui/components/progress"
+import { Skeleton } from "@workspace/ui/components/skeleton"
 import {
   Table,
   TableBody,
@@ -45,12 +35,14 @@ import {
 } from "@workspace/ui/components/table"
 import { CircleAlert, Trash2, Undo2 } from "lucide-react"
 
+import { Confirm } from "@/components/console/confirm"
 import { ApiErrorAlert } from "@/components/api-error"
 import { RollbackDialog } from "@/components/console/rollback-dialog"
 import { actionName } from "@/lib/audit"
-import { ago, cpu, megabytes, seconds } from "@/lib/format"
+import { ago, count, cpu, megabytes, seconds } from "@/lib/format"
 
 export const Route = createFileRoute("/console/apps/$name/")({
+  head: ({ params }) => ({ meta: [{ title: `Overview · ${params.name} · Dart on Demand` }] }),
   component: Overview,
 })
 
@@ -71,8 +63,12 @@ function Overview() {
             <CardDescription>Newest first. Old ones are deleted by themselves, except the live one.</CardDescription>
           </CardHeader>
           <CardContent>
-            {versions.isError ? (
+            {versions.isLoadingError ? (
               <ApiErrorAlert error={versions.error} />
+            ) : versions.isPending ? (
+              <Skeleton className="h-32 w-full" />
+            ) : versions.data.length === 0 ? (
+              <p className="text-sm text-muted-foreground">Nothing deployed yet.</p>
             ) : (
               <Table>
                 <TableHeader>
@@ -84,14 +80,14 @@ function Overview() {
                   </TableRow>
                 </TableHeader>
                 <TableBody>
-                  {(versions.data ?? []).map((v) => (
+                  {versions.data.map((v) => (
                     <TableRow key={v.version}>
                       <TableCell>
                         <div className="flex items-center gap-2">
                           <code className="font-mono">{v.version}</code>
                           {v.live && <Badge variant="secondary">Live</Badge>}
                         </div>
-                        <p className="text-xs text-muted-foreground">
+                        <p className="min-w-40 text-xs whitespace-normal text-muted-foreground">
                           {v.build
                             ? `Dart ${v.dart} · ${v.target}`
                             : v.spa
@@ -133,13 +129,15 @@ function Overview() {
             <CardTitle>History</CardTitle>
           </CardHeader>
           <CardContent>
-            {events.isError ? (
+            {events.isLoadingError ? (
               <ApiErrorAlert error={events.error} />
-            ) : (events.data ?? []).length === 0 ? (
+            ) : events.isPending ? (
+              <Skeleton className="h-32 w-full" />
+            ) : events.data.length === 0 ? (
               <p className="text-sm text-muted-foreground">Nothing yet.</p>
             ) : (
               <ul className="flex flex-col gap-3">
-                {(events.data ?? []).map((e, i) => (
+                {events.data.map((e, i) => (
                   <li key={i} className="flex justify-between gap-4 text-sm">
                     <div className="min-w-0">
                       <p>
@@ -166,35 +164,33 @@ function DeleteVersion({ app, version }: { app: string; version: string }) {
   const remove = useDeleteVersion()
   const queryClient = useQueryClient()
   return (
-    <AlertDialog>
-      <AlertDialogTrigger asChild>
+    <Confirm
+      trigger={
         <Button variant="ghost" size="sm" aria-label={`Delete version ${version}`}>
           <Trash2 />
         </Button>
-      </AlertDialogTrigger>
-      <AlertDialogContent>
-        <AlertDialogHeader>
-          <AlertDialogTitle>Delete version {version}?</AlertDialogTitle>
-          <AlertDialogDescription>
-            You can't roll back to it any more. The live version isn't touched.
-          </AlertDialogDescription>
-        </AlertDialogHeader>
-        <AlertDialogFooter>
-          <AlertDialogCancel>Cancel</AlertDialogCancel>
-          <AlertDialogAction
-            onClick={() =>
-              remove.mutate({ name: app, version }, { onSettled: () => void queryClient.invalidateQueries() })
-            }
-          >
-            Delete version
-          </AlertDialogAction>
-        </AlertDialogFooter>
-      </AlertDialogContent>
-    </AlertDialog>
+      }
+      action="Delete version"
+      title={`Delete version ${version}?`}
+      text="You can't roll back to it any more. The live version isn't touched."
+      pending={remove.isPending}
+      error={remove.error}
+      reset={remove.reset}
+      run={(done) =>
+        remove.mutate(
+          { name: app, version },
+          {
+            onSuccess: () => {
+              done()
+              void queryClient.invalidateQueries()
+            },
+          }
+        )
+      }
+    />
   )
 }
 
-/** State, CPU, memory and counts, from the nodes' reports (every 2 s). */
 /** Why the app doesn't stay up, and when it is tried again. */
 function KeepsCrashing({ name }: { name: string }) {
   const crashing = useAppLive(name, { query: { refetchInterval: 2000 } }).data?.crashing
@@ -219,6 +215,7 @@ function KeepsCrashing({ name }: { name: string }) {
   )
 }
 
+/** State, CPU, memory and counts, from the nodes' reports (every 2 s). */
 function LiveStats({ name }: { name: string }) {
   const app = useGetApp(name)
   const live = useAppLive(name, { query: { refetchInterval: 2000 } })
@@ -247,7 +244,7 @@ function LiveStats({ name }: { name: string }) {
         </PanelStat>
         <PanelStat label="Requests · cold starts">
           <PanelValue>
-            {r.requests} · {r.starts}
+            {count(r.requests)} · {count(r.starts)}
           </PanelValue>
         </PanelStat>
       </PanelStats>

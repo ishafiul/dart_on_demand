@@ -1,4 +1,3 @@
-import { useState } from "react"
 import { useQueryClient } from "@tanstack/react-query"
 import { Link, useNavigate } from "@tanstack/react-router"
 import {
@@ -12,17 +11,9 @@ import {
   AlertTitle,
 } from "@workspace/ui/components/alert"
 import { Button } from "@workspace/ui/components/button"
-import {
-  Dialog,
-  DialogContent,
-  DialogDescription,
-  DialogFooter,
-  DialogHeader,
-  DialogTitle,
-  DialogTrigger,
-} from "@workspace/ui/components/dialog"
 import { FlaskConical } from "lucide-react"
 
+import { Confirm } from "@/components/console/confirm"
 import { fromNow } from "@/lib/format"
 
 /** `Uses the app's env and KV stores · deleted in 7 days` */
@@ -87,18 +78,32 @@ export function PromotePreview({
   onDone?: () => Promise<void>
 }) {
   const promote = usePromotePreview()
+  const queryClient = useQueryClient()
   return (
     <Confirm
-      button="Make live"
+      trigger={
+        <Button variant="outline" size="sm">
+          Make live
+        </Button>
+      }
+      action="Make live"
       title={`Make ${preview} live?`}
       text={`${label} gets the preview's version, without building it again. It keeps its own env and data, and you can roll back. The preview stays.`}
       pending={promote.isPending}
       error={promote.error}
       reset={promote.reset}
       run={(done) =>
-        promote.mutate({ name: app, preview }, { onSuccess: done })
+        promote.mutate(
+          { name: app, preview },
+          {
+            onSuccess: async () => {
+              done()
+              await onDone?.()
+              void queryClient.invalidateQueries()
+            },
+          }
+        )
       }
-      onDone={onDone}
     />
   )
 }
@@ -114,78 +119,32 @@ export function DeletePreview({
   onDone?: () => Promise<void>
 }) {
   const remove = useDeletePreview()
+  const queryClient = useQueryClient()
   return (
     <Confirm
-      button="Delete"
+      trigger={
+        <Button variant="outline" size="sm">
+          Delete
+        </Button>
+      }
+      action="Delete"
       title={`Delete the preview ${preview}?`}
       text="Its address stops working, and its logs and what it stored are gone for good. The app isn't touched."
       pending={remove.isPending}
       error={remove.error}
       reset={remove.reset}
-      run={(done) => remove.mutate({ name: app, preview }, { onSuccess: done })}
-      onDone={onDone}
+      run={(done) =>
+        remove.mutate(
+          { name: app, preview },
+          {
+            onSuccess: async () => {
+              done()
+              await onDone?.()
+              void queryClient.invalidateQueries()
+            },
+          }
+        )
+      }
     />
-  )
-}
-
-function Confirm({
-  button,
-  title,
-  text,
-  pending,
-  error,
-  reset,
-  run,
-  onDone,
-}: {
-  button: string
-  title: string
-  text: string
-  pending: boolean
-  error: { message: string } | null
-  reset: () => void
-  run: (done: () => void) => void
-  onDone?: () => Promise<void>
-}) {
-  const [open, setOpen] = useState(false)
-  const queryClient = useQueryClient()
-  const done = async () => {
-    setOpen(false)
-    await onDone?.()
-    void queryClient.invalidateQueries()
-  }
-  return (
-    <Dialog
-      open={open}
-      onOpenChange={(o) => {
-        setOpen(o)
-        reset()
-      }}
-    >
-      <DialogTrigger asChild>
-        <Button variant="outline" size="sm">
-          {button}
-        </Button>
-      </DialogTrigger>
-      <DialogContent>
-        <DialogHeader>
-          <DialogTitle>{title}</DialogTitle>
-          <DialogDescription>{text}</DialogDescription>
-        </DialogHeader>
-        {error && (
-          <Alert variant="destructive">
-            <AlertDescription>{error.message}</AlertDescription>
-          </Alert>
-        )}
-        <DialogFooter>
-          <Button variant="outline" onClick={() => setOpen(false)}>
-            Cancel
-          </Button>
-          <Button onClick={() => run(() => void done())} disabled={pending}>
-            {pending ? "One moment…" : button}
-          </Button>
-        </DialogFooter>
-      </DialogContent>
-    </Dialog>
   )
 }
