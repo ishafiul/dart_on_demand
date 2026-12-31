@@ -192,8 +192,9 @@ impl Objects {
 
     /// Asks the object's owner (maybe this node) to fire its alarm.
     pub(crate) async fn fire(self: &Arc<Self>, app: &str, binding: &str, id: &str, at: u64) {
-        // Offline: it waits. The entry is listed again within a minute.
-        if !self.live(app) {
+        // Offline: it waits. The entry is listed again within a minute, and by
+        // other nodes too if this one starts no apps now.
+        if !self.live(app) || !self.ready() {
             return;
         }
         let t = Target { binding: binding.into(), id: id.into(), name: None };
@@ -241,6 +242,11 @@ impl Objects {
         req.trusted.push(("x-dod-alarm-at".into(), due.to_string()));
         let r = self.deliver_here(app, t, epoch, req).await;
         let ok = (200..300).contains(&r.status);
+        if !ok && !self.ready() {
+            // Stopping or paused: not a failed try, another node fires it.
+            self.alarms.finished(&key);
+            return r;
+        }
         let done = ok || retry + 1 >= MAX_RETRIES;
         if done {
             self.alarms.failed.lock().unwrap().remove(&key);

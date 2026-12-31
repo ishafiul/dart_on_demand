@@ -792,8 +792,8 @@ impl Supervisor {
     }
 
     /// Pauses the node: no app starts, and every running one finishes its
-    /// requests in flight (up to `drain_timeout`) and stops. Its kv and
-    /// durable objects stay where they are.
+    /// requests in flight (up to `drain_timeout`) and stops. Its kv stays where
+    /// it is; a durable object moves to another node when it is next needed.
     pub async fn pause(&self, registry: &Registry) {
         self.paused.store(true, Ordering::SeqCst);
         let deadline = Instant::now() + self.drain_timeout;
