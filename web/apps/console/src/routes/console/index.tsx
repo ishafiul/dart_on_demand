@@ -22,7 +22,6 @@ import { CircleCheck } from "lucide-react"
 
 import { ApiErrorAlert } from "@/components/api-error"
 import { AppState } from "@/components/console/app-state"
-import { docsUrl } from "@/lib/docs"
 import { ago, counted, cpu, megabytes } from "@/lib/format"
 import { useTeam } from "@/lib/team"
 
@@ -83,9 +82,9 @@ function Apps() {
               </Terminal>
               <p className="text-sm text-muted-foreground">
                 Or let an AI assistant do it. Give it dod's tools and the skill (Claude Code here;{" "}
-                <a href={docsUrl("ai")} className="underline underline-offset-4">
+                <Link to="/console/assistants" className="underline underline-offset-4">
                   other assistants
-                </a>
+                </Link>
                 ):
               </p>
               <Terminal size="auto">

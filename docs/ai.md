@@ -7,6 +7,8 @@ An AI assistant can set up `dod`, write apps for Dart on Demand and deploy them.
 
 ## Set it up
 
+The console has the same steps, with your server's address filled in, under **AI assistants**.
+
 **1. Install `dod`**, if you haven't: see [Your first deploy](install.md#your-first-deploy). `dod mcp --help` tells you whether your version has the MCP server; if it doesn't know the command, install the latest release.
 
 **2. Add the MCP server** to your assistant:

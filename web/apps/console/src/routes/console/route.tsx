@@ -24,6 +24,7 @@ import {
   AppWindow,
   Archive,
   BellRing,
+  Bot,
   Building2,
   Box,
   Clock,
@@ -60,6 +61,7 @@ const groups = [
     links: [
       { to: "/console", label: "Apps", icon: AppWindow, exact: true, admin: false },
       { to: "/console/alerts", label: "Alerts", icon: BellRing, exact: false, admin: false },
+      { to: "/console/assistants", label: "AI assistants", icon: Bot, exact: false, admin: false },
     ],
   },
   {

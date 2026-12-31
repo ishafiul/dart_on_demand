@@ -12,6 +12,7 @@ type Topic = { page?: string; repo: string }
 
 const topics = {
   ai: { page: "/docs/start#ai", repo: "ai.md#set-it-up" },
+  cli: { page: "/docs/start#tools", repo: "install.md#your-first-deploy" },
   kv: { page: "/docs/kv", repo: "kv.md" },
   kvLimit: { page: "/docs/kv#limit", repo: "kv.md" },
   queues: { repo: "queues.md" },
