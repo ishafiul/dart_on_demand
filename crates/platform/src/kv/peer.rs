@@ -23,7 +23,7 @@ use std::time::Duration;
 
 use hyper::server::conn::http1;
 use hyper::service::service_fn;
-use hyper_util::rt::TokioIo;
+use hyper_util::rt::{TokioIo, TokioTimer};
 use percent_encoding::{utf8_percent_encode, NON_ALPHANUMERIC};
 use tokio::net::TcpListener;
 
@@ -118,6 +118,10 @@ pub fn may_have_reached(e: &ureq::Error) -> bool {
     }
 }
 
+/// How long a request's headers may take. Other nodes keep a connection they
+/// don't use for 15 seconds.
+const HEADERS_WITHIN: Duration = Duration::from_secs(60);
+
 /// Answers other nodes' requests on `listener`: kv (`/kv/...`) and, with
 /// `objects`, durable objects (`/do/...`).
 pub async fn serve(listener: TcpListener, kv: Arc<Kv>, objects: Option<Arc<crate::objects::Objects>>, token: String) {
@@ -157,7 +161,13 @@ pub async fn serve(listener: TcpListener, kv: Arc<Kv>, objects: Option<Arc<crate
                     Ok(crate::kv_http(kv, app, &rest, None, true, req).await)
                 }
             });
-            if let Err(e) = http1::Builder::new().serve_connection(TokioIo::new(stream), svc).with_upgrades().await {
+            let conn = http1::Builder::new()
+                .timer(TokioTimer::new())
+                .header_read_timeout(HEADERS_WITHIN)
+                .serve_connection(TokioIo::new(stream), svc)
+                .with_upgrades();
+            // One that sent nothing for that long just closes.
+            if let Err(e) = conn.await.or_else(|e| if e.is_timeout() { Ok(()) } else { Err(e) }) {
                 log(Event::Warn, "-", format!("kv peer connection: {e}"));
             }
         });

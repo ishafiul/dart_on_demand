@@ -174,6 +174,7 @@ request_timeout = 120   # seconds, 1 to 3600
 ```
 
 - **The upload doesn't count.** With a request that has a body, the time starts when the last of it has gone on to the app, so a big file over a slow line isn't cut while it moves. An upload that stands still for as long as the limit is cut, and so is one that takes more than an hour.
+- **Headers have their own limit.** A connection that sends no complete request for 130 seconds is closed, also between two requests.
 - **Only the start of the answer counts.** Once it began, it may take as long as it likes, like a stream or a big download. A cold start is part of the time.
 - **A deploy lets requests finish** for as long as the app's own time, if that is longer than the server's. When a server stops or is paused, requests get `RUNTIME_REQUEST_TIMEOUT` in any case.
 - Work that takes minutes is better sent to a [queue](queues.md) and answered at once: a visitor's browser, or a proxy in front of the server, may give up sooner than your app.

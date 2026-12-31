@@ -21,6 +21,8 @@ dotenvy = "0.15.7"
 futures-util = "0.3.34"
 getrandom = "0.4.3"
 hmac = "0.13.0"
+hyper = { version = "1", features = ["http1", "server"] }
+hyper-util = { version = "0.1", features = ["tokio"] }
 lettre = { version = "0.11.24", default-features = false, features = ["builder", "smtp-transport", "tokio1", "tokio1-rustls", "webpki-roots", "ring", "hostname"] }
 qrcodegen = "1.8.0"
 rustls = { version = "0.23.46", default-features = false, features = ["ring", "std", "tls12"] }

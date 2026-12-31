@@ -343,22 +343,20 @@ async fn run(cmd: Cmd) -> Result<(), String> {
             state.secrets.seal_soon();
             let apps = state.apps.clone();
             let app = api::app::with_console(state, cfg.console_dir.as_deref());
-            // Connect info: the client's address, for throttling sign-ins.
             let stop = Arc::new(tokio::sync::Notify::new());
             let mut term = tokio::signal::unix::signal(tokio::signal::unix::SignalKind::terminate()).map_err(|e| e.to_string())?;
             let told = stop.clone();
-            let serve = axum::serve(listener, app.into_make_service_with_connect_info::<std::net::SocketAddr>())
-                .with_graceful_shutdown(async move {
-                    tokio::select! {
-                        _ = tokio::signal::ctrl_c() => {}
-                        _ = term.recv() => {}
-                    }
-                    println!("stopping: uploads and deploys in progress have {}s to finish", STOP_WITHIN.as_secs());
-                    apps.changes().stop();
-                    told.notify_one();
-                });
+            let serve = api::serve::serve(listener, app, api::serve::HEADERS_WITHIN, async move {
+                tokio::select! {
+                    _ = tokio::signal::ctrl_c() => {}
+                    _ = term.recv() => {}
+                }
+                println!("stopping: uploads and deploys in progress have {}s to finish", STOP_WITHIN.as_secs());
+                apps.changes().stop();
+                told.notify_one();
+            });
             tokio::select! {
-                r = serve => r.map_err(|e| e.to_string()),
+                _ = serve => Ok(()),
                 _ = async { stop.notified().await; tokio::time::sleep(STOP_WITHIN).await } => {
                     eprintln!("stopped with requests still open");
                     Ok(())

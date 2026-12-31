@@ -23,10 +23,11 @@ pub mod reqlog;
 pub mod resolve;
 
 use std::sync::Arc;
+use std::time::Duration;
 
 use hyper::server::conn::http1;
 use hyper::service::service_fn;
-use hyper_util::rt::TokioIo;
+use hyper_util::rt::{TokioIo, TokioTimer};
 use tokio::net::TcpListener;
 
 use crate::config::Config;
@@ -53,6 +54,12 @@ pub async fn bind(cfg: &Config) -> Result<Vec<TcpListener>, String> {
     Ok(listeners)
 }
 
+/// How long a request's headers may take, and a connection may wait for its
+/// next request: a client that never finishes them would keep it for good.
+/// Longer than proxies keep one they don't use (Caddy: 2 minutes), so none
+/// sends a request on a connection that just closed.
+const HEADERS_WITHIN: Duration = Duration::from_secs(130);
+
 /// Accepts connections forever, one task per connection.
 pub fn serve(node: Arc<Node>, listeners: Vec<TcpListener>) {
     for listener in listeners {
@@ -72,7 +79,12 @@ pub fn serve(node: Arc<Node>, listeners: Vec<TcpListener>) {
                 tokio::spawn(async move {
                     let ctx = Arc::new(conn::ConnCtx::from(Some(peer)));
                     let svc = service_fn(move |req| handler::handle(node.clone(), ctx.clone(), req));
-                    let _ = http1::Builder::new().serve_connection(TokioIo::new(stream), svc).with_upgrades().await;
+                    let _ = http1::Builder::new()
+                        .timer(TokioTimer::new())
+                        .header_read_timeout(HEADERS_WITHIN)
+                        .serve_connection(TokioIo::new(stream), svc)
+                        .with_upgrades()
+                        .await;
                 });
             }
         });
