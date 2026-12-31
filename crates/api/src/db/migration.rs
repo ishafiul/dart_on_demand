@@ -7,7 +7,7 @@ pub struct Migrator;
 #[async_trait::async_trait]
 impl MigratorTrait for Migrator {
     fn migrations() -> Vec<Box<dyn MigrationTrait>> {
-        vec![Box::new(M0001Accounts), Box::new(M0002Secrets), Box::new(M0003BrowserLogin), Box::new(M0004AppMinutes), Box::new(M0005RequestLogs), Box::new(M0006AppUsage), Box::new(M0007AssetBundles), Box::new(M0008LibBundles), Box::new(M0009NodePause), Box::new(M0010NodeMain), Box::new(M0011Settings), Box::new(M0012AppLabels), Box::new(M0013FirstTokens), Box::new(M0014Makers), Box::new(M0015ReportOnce), Box::new(M0016AppOutput), Box::new(M0017UnusedFiles), Box::new(M0018AppDomains), Box::new(M0019TeamQuotas), Box::new(M0020TokenReach), Box::new(M0021SessionDevices), Box::new(M0022TwoStep), Box::new(M0023EmailChanges), Box::new(M0024Identities), Box::new(M0025TeamEvents), Box::new(M0026Alerts), Box::new(M0027LogDrains), Box::new(M0028Previews)]
+        vec![Box::new(M0001Accounts), Box::new(M0002Secrets), Box::new(M0003BrowserLogin), Box::new(M0004AppMinutes), Box::new(M0005RequestLogs), Box::new(M0006AppUsage), Box::new(M0007AssetBundles), Box::new(M0008LibBundles), Box::new(M0009NodePause), Box::new(M0010NodeMain), Box::new(M0011Settings), Box::new(M0012AppLabels), Box::new(M0013FirstTokens), Box::new(M0014Makers), Box::new(M0015ReportOnce), Box::new(M0016AppOutput), Box::new(M0017UnusedFiles), Box::new(M0018AppDomains), Box::new(M0019TeamQuotas), Box::new(M0020TokenReach), Box::new(M0021SessionDevices), Box::new(M0022TwoStep), Box::new(M0023EmailChanges), Box::new(M0024Identities), Box::new(M0025TeamEvents), Box::new(M0026Alerts), Box::new(M0027LogDrains), Box::new(M0028Previews), Box::new(M0029AppCounts)]
     }
 }
 
@@ -1077,5 +1077,51 @@ impl MigrationTrait for M0028Previews {
             m.alter_table(Table::alter().table("apps").drop_column(column).to_owned()).await?;
         }
         Ok(())
+    }
+}
+
+/// Each app's counts over the nodes' restarts.
+pub struct M0029AppCounts;
+
+impl MigrationName for M0029AppCounts {
+    fn name(&self) -> &str {
+        "m0029_app_counts"
+    }
+}
+
+#[async_trait::async_trait]
+impl MigrationTrait for M0029AppCounts {
+    async fn up(&self, m: &SchemaManager) -> Result<(), DbErr> {
+        m.create_table(
+            Table::create()
+                .table("app_counts")
+                .col(string("app"))
+                .col(string("node"))
+                .col(big_integer("requests"))
+                .col(big_integer("starts"))
+                .col(big_integer("crashes"))
+                .col(big_integer("early_stops"))
+                .col(big_integer_null("last_request_at"))
+                .col(string("run"))
+                .col(big_integer("run_requests"))
+                .col(big_integer("run_starts"))
+                .col(big_integer("run_crashes"))
+                .col(big_integer("run_early_stops"))
+                .primary_key(Index::create().col("app").col("node"))
+                .to_owned(),
+        )
+        .await?;
+        // The counts begin with what the stored minutes have (a week).
+        let begin = format!(
+            "INSERT INTO app_counts (app, node, requests, starts, crashes, early_stops, last_request_at, run, run_requests, run_starts, run_crashes, run_early_stops) \
+             SELECT app, node, CAST(SUM(requests) AS BIGINT), CAST(SUM(cold_starts) AS BIGINT), 0, 0, MAX(minute) * 1000, '{}', 0, 0, 0, 0 \
+             FROM app_minutes WHERE requests > 0 GROUP BY app, node",
+            crate::live::FROM_MINUTES
+        );
+        m.get_connection().execute_unprepared(&begin).await.map(|_| ())
+    }
+
+    async fn down(&self, m: &SchemaManager) -> Result<(), DbErr> {
+        m.drop_table(Table::drop().table("app_counts").to_owned()).await
     }
 }

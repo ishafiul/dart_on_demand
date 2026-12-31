@@ -8206,7 +8206,7 @@
               "null"
             ],
             "format": "int64",
-            "description": "Seconds since its last request ended (the least over the nodes).",
+            "description": "Seconds since its last request ended (the least over the nodes), also\nif they restarted since; none if it's not known to have had one.",
             "minimum": 0
           },
           "in_flight": {
@@ -8248,6 +8248,7 @@
           "requests": {
             "type": "integer",
             "format": "int64",
+            "description": "Requests, starts, crashes and early stops are counted since the app\nwas made, over all nodes and their restarts.",
             "minimum": 0
           },
           "starts": {
@@ -10816,6 +10817,10 @@
               }
             ]
           },
+          "last": {
+            "type": "boolean",
+            "description": "The node is stopping: this is its last report."
+          },
           "logs": {
             "type": "array",
             "items": {
@@ -10874,6 +10879,10 @@
             "propertyNames": {
               "type": "string"
             }
+          },
+          "run": {
+            "type": "string",
+            "description": "Another one each time the node starts, which is when its counts begin\nat 0; empty from older nodes."
           },
           "target": {
             "type": "string",

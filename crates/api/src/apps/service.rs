@@ -20,7 +20,7 @@ use super::model::{
 use super::repo;
 use crate::audit::{self, Event};
 use crate::auth::{AuthUser, Only};
-use crate::entity::{app, app_minute, app_output, request_log, team};
+use crate::entity::{app, app_count, app_minute, app_output, request_log, team};
 use crate::error::{blocking, ApiError, ApiResult};
 use crate::quotas::QuotaService;
 use crate::teams::{self, Role, TeamService};
@@ -798,6 +798,7 @@ impl AppService {
         let db = self.db.begin().await?;
         request_log::Entity::delete_many().filter(request_log::Column::App.eq(name)).exec(&db).await?;
         app_minute::Entity::delete_many().filter(app_minute::Column::App.eq(name)).exec(&db).await?;
+        app_count::Entity::delete_many().filter(app_count::Column::App.eq(name)).exec(&db).await?;
         app_output::Entity::delete_many().filter(app_output::Column::App.eq(name)).exec(&db).await?;
         tokens::repo::delete_for_app(&db, name).await?;
         repo::delete(&db, app.id).await?;

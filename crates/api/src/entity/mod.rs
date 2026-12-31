@@ -4,6 +4,7 @@
 pub mod alert;
 pub mod alert_webhook;
 pub mod app;
+pub mod app_count;
 pub mod app_domain;
 pub mod app_key;
 pub mod app_minute;
