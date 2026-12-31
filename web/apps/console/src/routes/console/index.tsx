@@ -12,6 +12,7 @@ import { Skeleton } from "@workspace/ui/components/skeleton"
 import { Terminal, TerminalLine } from "@workspace/ui/components/terminal"
 import { CircleCheck } from "lucide-react"
 
+import { AssistantHint } from "@/components/console/assistant-hint"
 import { ApiErrorAlert } from "@/components/api-error"
 import { AppCard } from "@/components/console/app-card"
 import { counted } from "@/lib/format"
@@ -68,12 +69,15 @@ function Apps() {
             </CardDescription>
           </CardHeader>
           <CardContent>
-            <Terminal size="auto">
-              <TerminalLine tone="muted">$ dod login</TerminalLine>
-              <TerminalLine tone="muted">
-                $ cd my_server && dod deploy{team ? ` --team ${team}` : ""}
-              </TerminalLine>
-            </Terminal>
+            <div className="flex flex-col gap-4">
+              <Terminal size="auto">
+                <TerminalLine tone="muted">$ dod login --api {window.location.origin}</TerminalLine>
+                <TerminalLine tone="muted">
+                  $ cd my_server && dod deploy{team ? ` --team ${team}` : ""}
+                </TerminalLine>
+              </Terminal>
+              <AssistantHint team={team} />
+            </div>
           </CardContent>
         </Card>
       ) : (

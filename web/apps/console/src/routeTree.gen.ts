@@ -21,6 +21,7 @@ import { Route as ConsoleIndexRouteImport } from './routes/console/index'
 import { Route as ConsoleAccountRouteImport } from './routes/console/account'
 import { Route as ConsoleAlertsRouteImport } from './routes/console/alerts'
 import { Route as ConsoleAllTeamsRouteImport } from './routes/console/all-teams'
+import { Route as ConsoleAssistantsRouteImport } from './routes/console/assistants'
 import { Route as ConsoleAuditLogRouteImport } from './routes/console/audit-log'
 import { Route as ConsoleBackupsRouteImport } from './routes/console/backups'
 import { Route as ConsoleDomainsRouteImport } from './routes/console/domains'
@@ -103,6 +104,11 @@ const ConsoleAlertsRoute = ConsoleAlertsRouteImport.update({
 const ConsoleAllTeamsRoute = ConsoleAllTeamsRouteImport.update({
   id: '/all-teams',
   path: '/all-teams',
+  getParentRoute: () => ConsoleRouteRoute,
+} as any)
+const ConsoleAssistantsRoute = ConsoleAssistantsRouteImport.update({
+  id: '/assistants',
+  path: '/assistants',
   getParentRoute: () => ConsoleRouteRoute,
 } as any)
 const ConsoleAuditLogRoute = ConsoleAuditLogRouteImport.update({
@@ -235,6 +241,7 @@ export interface FileRoutesByFullPath {
   '/console/account': typeof ConsoleAccountRoute
   '/console/alerts': typeof ConsoleAlertsRoute
   '/console/all-teams': typeof ConsoleAllTeamsRoute
+  '/console/assistants': typeof ConsoleAssistantsRoute
   '/console/audit-log': typeof ConsoleAuditLogRoute
   '/console/backups': typeof ConsoleBackupsRoute
   '/console/domains': typeof ConsoleDomainsRoute
@@ -271,6 +278,7 @@ export interface FileRoutesByTo {
   '/console/account': typeof ConsoleAccountRoute
   '/console/alerts': typeof ConsoleAlertsRoute
   '/console/all-teams': typeof ConsoleAllTeamsRoute
+  '/console/assistants': typeof ConsoleAssistantsRoute
   '/console/audit-log': typeof ConsoleAuditLogRoute
   '/console/backups': typeof ConsoleBackupsRoute
   '/console/domains': typeof ConsoleDomainsRoute
@@ -308,6 +316,7 @@ export interface FileRoutesById {
   '/console/account': typeof ConsoleAccountRoute
   '/console/alerts': typeof ConsoleAlertsRoute
   '/console/all-teams': typeof ConsoleAllTeamsRoute
+  '/console/assistants': typeof ConsoleAssistantsRoute
   '/console/audit-log': typeof ConsoleAuditLogRoute
   '/console/backups': typeof ConsoleBackupsRoute
   '/console/domains': typeof ConsoleDomainsRoute
@@ -347,6 +356,7 @@ export interface FileRouteTypes {
     | '/console/account'
     | '/console/alerts'
     | '/console/all-teams'
+    | '/console/assistants'
     | '/console/audit-log'
     | '/console/backups'
     | '/console/domains'
@@ -383,6 +393,7 @@ export interface FileRouteTypes {
     | '/console/account'
     | '/console/alerts'
     | '/console/all-teams'
+    | '/console/assistants'
     | '/console/audit-log'
     | '/console/backups'
     | '/console/domains'
@@ -419,6 +430,7 @@ export interface FileRouteTypes {
     | '/console/account'
     | '/console/alerts'
     | '/console/all-teams'
+    | '/console/assistants'
     | '/console/audit-log'
     | '/console/backups'
     | '/console/domains'
@@ -540,6 +552,13 @@ declare module '@tanstack/react-router' {
       path: '/all-teams'
       fullPath: '/console/all-teams'
       preLoaderRoute: typeof ConsoleAllTeamsRouteImport
+      parentRoute: typeof ConsoleRouteRoute
+    }
+    '/console/assistants': {
+      id: '/console/assistants'
+      path: '/assistants'
+      fullPath: '/console/assistants'
+      preLoaderRoute: typeof ConsoleAssistantsRouteImport
       parentRoute: typeof ConsoleRouteRoute
     }
     '/console/audit-log': {
@@ -731,6 +750,7 @@ interface ConsoleRouteRouteChildren {
   ConsoleAccountRoute: typeof ConsoleAccountRoute
   ConsoleAlertsRoute: typeof ConsoleAlertsRoute
   ConsoleAllTeamsRoute: typeof ConsoleAllTeamsRoute
+  ConsoleAssistantsRoute: typeof ConsoleAssistantsRoute
   ConsoleAuditLogRoute: typeof ConsoleAuditLogRoute
   ConsoleBackupsRoute: typeof ConsoleBackupsRoute
   ConsoleDomainsRoute: typeof ConsoleDomainsRoute
@@ -755,6 +775,7 @@ const ConsoleRouteRouteChildren: ConsoleRouteRouteChildren = {
   ConsoleAccountRoute: ConsoleAccountRoute,
   ConsoleAlertsRoute: ConsoleAlertsRoute,
   ConsoleAllTeamsRoute: ConsoleAllTeamsRoute,
+  ConsoleAssistantsRoute: ConsoleAssistantsRoute,
   ConsoleAuditLogRoute: ConsoleAuditLogRoute,
   ConsoleBackupsRoute: ConsoleBackupsRoute,
   ConsoleDomainsRoute: ConsoleDomainsRoute,

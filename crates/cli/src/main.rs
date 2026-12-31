@@ -11,7 +11,9 @@
 mod browser;
 mod build;
 mod data;
+mod guide;
 mod login;
+mod mcp;
 mod preview;
 mod remote;
 mod site;
@@ -213,6 +215,13 @@ enum Cmd {
     /// Runtime nodes that may fetch app secrets (admins only).
     #[command(subcommand)]
     Node(NodeCmd),
+    /// Serve these commands as tools to an AI assistant (Model Context
+    /// Protocol, over stdin and stdout). The assistant's app starts it.
+    Mcp {
+        /// Only the tools that change nothing.
+        #[arg(long)]
+        read_only: bool,
+    },
 }
 
 #[derive(Subcommand)]
@@ -514,10 +523,11 @@ fn client() -> Result<Client, String> {
 }
 
 fn main() {
-    // Where the SDKs are, from .env in this directory or a parent. Its
-    // folder is also where the repo's Dart SDK is (.cache/dart-sdk).
-    let env_dir = login::read_env_file();
     let args = Cli::parse();
+    // Where the SDKs are, from .env in this directory or a parent. Its
+    // folder is also where the repo's Dart SDK is (.cache/dart-sdk). Not for
+    // `mcp`: the commands it runs would get it instead of their project's.
+    let env_dir = if matches!(args.cmd, Cmd::Mcp { .. }) { None } else { login::read_env_file() };
     if let Err(e) = run(args.cmd, env_dir.as_deref()) {
         eprintln!("dod: {e}");
         std::process::exit(1);
@@ -675,6 +685,7 @@ fn run(cmd: Cmd, env_dir: Option<&Path>) -> Result<(), String> {
         Cmd::Node(cmd) => nodes(&client()?, cmd),
         Cmd::Token(cmd) => tokens(&client()?, cmd),
         Cmd::Team(cmd) => teams(&client()?, cmd),
+        Cmd::Mcp { read_only } => mcp::serve(read_only),
     }
 }
 

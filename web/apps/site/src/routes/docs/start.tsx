@@ -41,6 +41,30 @@ function GetStarted() {
       </List>
       <Code>{`cargo install --git ${repo} dod`}</Code>
 
+      <H2 id="ai">Let an AI assistant do the rest</H2>
+      <P>
+        Optional. An assistant can sign you in, make an app or convert the one you have, and deploy
+        it. Give it the MCP server (<C>dod</C> as tools) and the skill (how to use them). For Claude
+        Code:
+      </P>
+      <Code>{`
+claude mcp add --scope user dod -- dod mcp
+npx skills add ishafiul/dart_on_demand -g
+`}</Code>
+      <P>Restart it, then ask, in your project's folder:</P>
+      <Code>{`Set up dod for https://deploy.craftiq.studio, then convert this project and deploy it.`}</Code>
+      <P>
+        Your browser opens for you to sign in; the assistant never sees your password. For Codex,
+        Cursor, VS Code and others, and what an assistant may do, see{" "}
+        <a
+          href="https://github.com/ishafiul/dart_on_demand/blob/main/docs/ai.md"
+          className="underline underline-offset-4"
+        >
+          AI assistants
+        </a>
+        . To do it by hand, go on here.
+      </P>
+
       <H2 id="login">3. Sign in</H2>
       <Code>{`dod login --api https://deploy.craftiq.studio`}</Code>
       <P>

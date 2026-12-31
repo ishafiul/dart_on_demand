@@ -74,6 +74,7 @@ Measured on an M4 Mac and in a Linux test server. Details in [Performance](docs/
 - ✅ A fleet in two commands: install the first server on a bucket, then each new machine joins with one command from the Fleet page, which shows every machine's status, apps, CPU and memory, pauses or resumes them, and updates every machine to the latest release with one button (the main server last)
 - ✅ Apps in a folder on one server, or in any S3-compatible bucket (RustFS, Cloudflare R2, AWS S3) shared by several: install on it from the start, or move there with one command
 - ✅ Browser sign-in for the CLI (like `gh` or `wrangler`)
+- ✅ AI assistants can do what the CLI does, and know how to make or convert an app: an MCP server (`dod mcp`) and a skill ([docs](docs/ai.md))
 - ✅ Tokens for CI, with only the permissions you give them
 - ✅ Rate limits per app and visitor (`[rate_limit]` in `app.toml`)
 - ✅ Quotas per team: apps, memory, builds, stored data and KV writes
@@ -108,7 +109,18 @@ dod login --api https://deploy.example.com
 cd my_server && dod deploy
 ```
 
-The full guide, with your own proxy instead of Caddy, updates and adding people, is in [Install on a server](docs/install.md).
+For your own proxy instead of Caddy, updates and adding people, see [Install on a server](docs/install.md).
+
+### With an AI assistant
+
+Your assistant can do the rest: sign you in, make a new app or convert the one you have, deploy it and read its logs. Once `dod` is [on your computer](docs/install.md#your-first-deploy), add the MCP server (its tools) and the skill (how to use them). For Claude Code:
+
+```sh
+claude mcp add --scope user dod -- dod mcp
+npx skills add ishafiul/dart_on_demand -g
+```
+
+Then ask it: *"Set up dod for https://deploy.example.com and convert this project"*. For Codex, Cursor, VS Code and others, and what it may do: [AI assistants](docs/ai.md).
 
 ### Storage and more machines
 
@@ -152,6 +164,8 @@ Future<void> main() => serveApp((req) => Response.ok('hello'));
 ```
 
 Already have a Shelf, Relic, Dart Frog, Dox, dart_orpc or Serverpod app? Usually one line changes, or nothing at all. See [Your app](docs/apps.md). Packages with native code, like `sqlite3`, work too: their libraries ship with the build.
+
+An [AI assistant](#with-an-ai-assistant) can make or convert the app for you.
 
 ## Examples
 
