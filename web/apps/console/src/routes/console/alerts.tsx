@@ -40,7 +40,7 @@ function Alerts() {
       />
       {alerts.isPending ? (
         <Skeleton className="h-32 w-full" />
-      ) : alerts.isError ? (
+      ) : alerts.isLoadingError ? (
         <ApiErrorAlert error={alerts.error} />
       ) : (
         <>

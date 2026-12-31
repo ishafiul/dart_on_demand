@@ -62,6 +62,8 @@ function ChartContainer({
         data-slot="chart"
         data-chart={chartId}
         className={cn(
+          // Redact writes these attributes in React's spelling, which SVG doesn't know.
+          "[&_path[strokeDasharray='4_3']]:[stroke-dasharray:4_3] [&_path[strokeWidth='1.5']]:[stroke-width:1.5] [&_path[strokeWidth='2']]:[stroke-width:2] [&_text[textAnchor=end]]:[text-anchor:end] [&_text[textAnchor=middle]]:[text-anchor:middle]",
           "flex aspect-video justify-center text-xs [&_.recharts-cartesian-axis-tick_text]:fill-muted-foreground [&_.recharts-cartesian-grid_line[stroke='#ccc']]:stroke-border/50 [&_.recharts-curve.recharts-tooltip-cursor]:stroke-border [&_.recharts-dot[stroke='#fff']]:stroke-transparent [&_.recharts-layer]:outline-hidden [&_.recharts-polar-grid_[stroke='#ccc']]:stroke-border [&_.recharts-radial-bar-background-sector]:fill-muted [&_.recharts-rectangle.recharts-tooltip-cursor]:fill-muted [&_.recharts-reference-line_[stroke='#ccc']]:stroke-border [&_.recharts-sector]:outline-hidden [&_.recharts-sector[stroke='#fff']]:stroke-transparent [&_.recharts-surface]:outline-hidden",
           className
         )}

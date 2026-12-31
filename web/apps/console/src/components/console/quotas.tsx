@@ -106,7 +106,7 @@ export function atLimit(kind: Kind, team: TeamQuota) {
 /** What a team uses, and how much it may, for its members. */
 export function TeamUsage({ team }: { team: string }) {
   const quota = useGetTeamQuota(team)
-  if (quota.isError) return <ApiErrorAlert error={quota.error} />
+  if (quota.isLoadingError) return <ApiErrorAlert error={quota.error} />
   if (!quota.data) return null
   const t = quota.data
   return (

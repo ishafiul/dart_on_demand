@@ -108,7 +108,7 @@ function Users() {
       <TwoStepRule />
       {users.isPending ? (
         <Skeleton className="h-32 w-full" />
-      ) : users.isError ? (
+      ) : users.isLoadingError ? (
         <ApiErrorAlert error={users.error} />
       ) : (
         <Card>

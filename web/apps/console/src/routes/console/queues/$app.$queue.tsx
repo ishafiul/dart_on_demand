@@ -107,7 +107,7 @@ function Queue() {
         <p className="text-sm text-muted-foreground">
           Due messages include those the app is handling right now. <AfterLastTry app={app} queue={queue} />
           {queue.node != null && ` Served by ${queue.node}.`}{" "}
-          <a href={docsUrl("queues")} className="underline underline-offset-4">
+          <a href={docsUrl("queues")} target="_blank" rel="noreferrer" className="underline underline-offset-4">
             About queues
           </a>
         </p>
@@ -175,7 +175,7 @@ function Messages({ app, queue }: { app: string; queue: AppQueue }) {
           </div>
           {page.isPending ? (
             <Skeleton className="h-32 w-full" />
-          ) : page.isError ? (
+          ) : page.isLoadingError ? (
             <ApiErrorAlert error={page.error} />
           ) : page.data.messages.length === 0 ? (
             <p className="text-sm text-muted-foreground">

@@ -70,7 +70,15 @@ export async function apiFetch<T>(
   }
 
   const text = await res.text()
-  const body: unknown = text ? JSON.parse(text) : undefined
+  let body: unknown
+  try {
+    body = text ? JSON.parse(text) : undefined
+  } catch {
+    // Not the API's: what's in front of it answers while it restarts.
+    throw res.status >= 502 && res.status <= 504
+      ? new ApiError(res.status, "network", `can't reach the deploy API: ${res.status}`)
+      : new ApiError(res.status, "internal", `the server's answer (${res.status}) wasn't JSON`)
+  }
   if (!res.ok) {
     const err = body as { error?: string; code?: ErrorCode } | undefined
     throw new ApiError(

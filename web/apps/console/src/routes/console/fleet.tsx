@@ -123,7 +123,7 @@ function Fleet() {
       <StorageCard />
       {nodes.isPending ? (
         <Skeleton className="h-32 w-full" />
-      ) : nodes.isError ? (
+      ) : nodes.isLoadingError ? (
         <ApiErrorAlert error={nodes.error} />
       ) : (
         <Card>
@@ -380,7 +380,7 @@ function StorageCard() {
         <div className="flex flex-col gap-4">
           {storage.isPending ? (
             <Skeleton className="h-6 w-64" />
-          ) : storage.isError ? (
+          ) : storage.isLoadingError ? (
             <ApiErrorAlert error={storage.error} />
           ) : (
             <>

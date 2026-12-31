@@ -70,7 +70,7 @@ export function RollbackDialog({
       <DialogTrigger asChild>{trigger}</DialogTrigger>
       <DialogContent>
         <DialogHeader>
-          <DialogTitle>Roll back {app}?</DialogTitle>
+          <DialogTitle>Roll back to an earlier version?</DialogTitle>
           <DialogDescription>
             The version you pick takes over once requests in flight finish.
             You can roll forward again from Versions.

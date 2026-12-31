@@ -2,17 +2,6 @@ import { useState } from "react"
 import { useQueryClient } from "@tanstack/react-query"
 import { useChangeEnv, useChangePreviewEnv, useListEnv, useListPreviewEnv } from "@workspace/api/endpoints/env"
 import { Alert, AlertDescription } from "@workspace/ui/components/alert"
-import {
-  AlertDialog,
-  AlertDialogAction,
-  AlertDialogCancel,
-  AlertDialogContent,
-  AlertDialogDescription,
-  AlertDialogFooter,
-  AlertDialogHeader,
-  AlertDialogTitle,
-  AlertDialogTrigger,
-} from "@workspace/ui/components/alert-dialog"
 import { Button } from "@workspace/ui/components/button"
 import { Card, CardContent } from "@workspace/ui/components/card"
 import {
@@ -37,6 +26,7 @@ import {
 } from "@workspace/ui/components/table"
 import { Lock, Plus } from "lucide-react"
 
+import { Confirm } from "@/components/console/confirm"
 import { ApiErrorAlert } from "@/components/api-error"
 import { ago } from "@/lib/format"
 
@@ -76,7 +66,7 @@ export function EnvVariables({ app, previews = false }: { app: string; previews?
       </div>
       {env.isPending ? (
         <Skeleton className="h-24 w-full" />
-      ) : env.isError ? (
+      ) : env.isLoadingError ? (
         <ApiErrorAlert error={env.error} />
       ) : env.data.length === 0 ? (
         <Card>
@@ -250,34 +240,29 @@ function RemoveVariable({ app, previews, name }: { app: string; previews: boolea
   const change = useChange(previews)
   const queryClient = useQueryClient()
   return (
-    <AlertDialog>
-      <AlertDialogTrigger asChild>
-        <Button variant="ghost" size="sm">
+    <Confirm
+      trigger={
+        <Button variant="ghost" size="sm" aria-label={`Remove ${name}`}>
           Remove
         </Button>
-      </AlertDialogTrigger>
-      <AlertDialogContent>
-        <AlertDialogHeader>
-          <AlertDialogTitle>Remove {name}?</AlertDialogTitle>
-          <AlertDialogDescription>
-            {previews ? `Previews of ${app} lose it with their next deploy.` : `${app} restarts without it.`} Its value can't be
-            recovered.
-          </AlertDialogDescription>
-        </AlertDialogHeader>
-        <AlertDialogFooter>
-          <AlertDialogCancel>Cancel</AlertDialogCancel>
-          <AlertDialogAction
-            onClick={() =>
-              change.mutate(
-                { name: app, data: { unset: [name] } },
-                { onSuccess: () => void queryClient.invalidateQueries() }
-              )
-            }
-          >
-            Remove
-          </AlertDialogAction>
-        </AlertDialogFooter>
-      </AlertDialogContent>
-    </AlertDialog>
+      }
+      action="Remove"
+      title={`Remove ${name}?`}
+      text={`${previews ? "Previews lose it with their next deploy." : "The app restarts without it."} Its value can't be recovered.`}
+      pending={change.isPending}
+      error={change.error}
+      reset={change.reset}
+      run={(done) =>
+        change.mutate(
+          { name: app, data: { unset: [name] } },
+          {
+            onSuccess: () => {
+              done()
+              void queryClient.invalidateQueries()
+            },
+          }
+        )
+      }
+    />
   )
 }

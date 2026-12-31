@@ -87,7 +87,7 @@ function Domains() {
       />
       {domains.isPending ? (
         <Skeleton className="h-48 w-full" />
-      ) : domains.isError ? (
+      ) : domains.isLoadingError ? (
         <ApiErrorAlert error={domains.error} />
       ) : (
         <>

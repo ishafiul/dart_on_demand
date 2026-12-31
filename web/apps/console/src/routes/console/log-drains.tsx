@@ -84,7 +84,7 @@ function LogDrains() {
 function Drains({ team }: { team?: string }) {
   const drains = useListLogDrains({ team }, { query: { refetchInterval: 10_000 } })
   if (drains.isPending) return <Skeleton className="h-32 w-full" />
-  if (drains.isError) return <ApiErrorAlert error={drains.error} />
+  if (drains.isLoadingError) return <ApiErrorAlert error={drains.error} />
   return (
     <>
       {drains.data.length > 0 && (

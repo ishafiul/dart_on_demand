@@ -54,7 +54,7 @@ export function TwoStep({ email }: { email: string }) {
       <CardContent>
         {twoStep.isPending ? (
           <Skeleton className="h-9 w-40" />
-        ) : twoStep.isError ? (
+        ) : twoStep.isLoadingError ? (
           <ApiErrorAlert error={twoStep.error} />
         ) : twoStep.data.on ? (
           <div className="flex flex-col gap-4">

@@ -1,7 +1,7 @@
-import { useEffect, useRef, useState } from "react"
-import { useInfiniteQuery } from "@tanstack/react-query"
+import { useCallback, useEffect, useRef, useState } from "react"
+import { keepPreviousData, useInfiniteQuery } from "@tanstack/react-query"
 import { createFileRoute } from "@tanstack/react-router"
-import { appLogHistory } from "@workspace/api/endpoints/apps"
+import { appLogHistory, useGetApp } from "@workspace/api/endpoints/apps"
 import type { RequestDto } from "@workspace/api/model"
 import { Badge } from "@workspace/ui/components/badge"
 import { Button } from "@workspace/ui/components/button"
@@ -30,13 +30,26 @@ import { RefreshCw, Trash2 } from "lucide-react"
 import { ApiErrorAlert } from "@/components/api-error"
 import { AppOutput } from "@/components/console/app-output"
 import { RequestDetails, type Shown } from "@/components/console/request-details"
-import { clock, megabytes, micros } from "@/lib/format"
-
-export const Route = createFileRoute("/console/apps/$name/logs")({
-  component: Logs,
-})
+import { bytes, micros } from "@/lib/format"
+import { stamp } from "@/lib/output"
 
 type Mode = "history" | "live" | "output"
+type LogSearch = { view?: Mode; status?: string; method?: string; path?: string }
+
+const STATUS = ["all", "2xx", "3xx", "4xx", "5xx", "errors"] as const
+const METHODS = ["all", "GET", "POST", "PUT", "PATCH", "DELETE", "HEAD", "OPTIONS"] as const
+
+export const Route = createFileRoute("/console/apps/$name/logs")({
+  head: ({ params }) => ({ meta: [{ title: `Logs · ${params.name} · Dart on Demand` }] }),
+  // In the address, so a reload or a shared link shows the same.
+  validateSearch: (s: Record<string, unknown>): LogSearch => ({
+    ...(s.view === "live" || s.view === "output" ? { view: s.view } : {}),
+    ...(STATUS.some((x) => x === s.status) ? { status: String(s.status) } : {}),
+    ...(METHODS.some((x) => x === s.method) ? { method: String(s.method) } : {}),
+    ...(typeof s.path === "string" && s.path ? { path: s.path } : {}),
+  }),
+  component: Logs,
+})
 
 const ABOUT: Record<Mode, string> = {
   history: "Every request, kept for some days. Headers aren't stored.",
@@ -46,7 +59,9 @@ const ABOUT: Record<Mode, string> = {
 
 function Logs() {
   const { name } = Route.useParams()
-  const [mode, setMode] = useState<Mode>("history")
+  const { view: mode = "history" } = Route.useSearch()
+  const navigate = Route.useNavigate()
+  const label = useGetApp(name).data?.label || name
   const [open, setOpen] = useState<Shown>()
   return (
     <div className="flex flex-col gap-4">
@@ -55,7 +70,8 @@ function Logs() {
           type="single"
           variant="outline"
           value={mode}
-          onValueChange={(v) => v && setMode(v as Mode)}
+          aria-label="Kind of log"
+          onValueChange={(v) => v && void navigate({ search: { view: v as Mode }, replace: true })}
         >
           <ToggleGroupItem value="history">Request log</ToggleGroupItem>
           <ToggleGroupItem value="live">Live</ToggleGroupItem>
@@ -64,27 +80,29 @@ function Logs() {
         <p className="text-sm text-muted-foreground">{ABOUT[mode]}</p>
       </div>
       {mode === "history" && <History name={name} onOpen={setOpen} />}
-      {mode === "live" && <Live name={name} onOpen={setOpen} />}
-      {mode === "output" && <AppOutput name={name} />}
+      {mode === "live" && <Live name={name} label={label} onOpen={setOpen} />}
+      {mode === "output" && <AppOutput name={name} label={label} />}
       <RequestDetails app={name} shown={open} onClose={() => setOpen(undefined)} />
     </div>
   )
 }
 
-const STATUS = ["all", "2xx", "3xx", "4xx", "5xx", "errors"] as const
-const METHODS = ["all", "GET", "POST", "PUT", "PATCH", "DELETE", "HEAD", "OPTIONS"] as const
-
 /** The stored request log, newest first, with filters. */
 function History({ name, onOpen }: { name: string; onOpen: (s: Shown) => void }) {
-  const [status, setStatus] = useState<string>("all")
-  const [method, setMethod] = useState<string>("all")
-  const [search, setSearch] = useState("")
-  const [typed, setTyped] = useState("")
+  const { status = "all", method = "all", path: search = "" } = Route.useSearch()
+  const navigate = Route.useNavigate()
+  const [typed, setTyped] = useState(search)
+  const change = useCallback(
+    (to: LogSearch) => void navigate({ search: (cur) => ({ ...cur, ...to }), replace: true }),
+    [navigate]
+  )
   // Search after typing pauses, not on every key.
   useEffect(() => {
-    const t = setTimeout(() => setSearch(typed.trim()), 300)
+    const path = typed.trim()
+    if (path === search) return
+    const t = setTimeout(() => change({ path: path || undefined }), 300)
     return () => clearTimeout(t)
-  }, [typed])
+  }, [typed, search, change])
 
   const filters = {
     status: status === "all" ? undefined : status,
@@ -97,13 +115,15 @@ function History({ name, onOpen }: { name: string; onOpen: (s: Shown) => void })
     initialPageParam: undefined as number | undefined,
     getNextPageParam: (last) => last.next ?? undefined,
     refetchInterval: 10_000,
+    // Other filters: the old rows stay until the new ones are here.
+    placeholderData: keepPreviousData,
   })
   const rows = log.data?.pages.flatMap((p) => p.logs) ?? []
 
   return (
     <>
       <div className="flex flex-wrap items-center gap-2">
-        <Select value={status} onValueChange={setStatus}>
+        <Select value={status} onValueChange={(v) => change({ status: v === "all" ? undefined : v })}>
           <SelectTrigger aria-label="Status">
             <SelectValue />
           </SelectTrigger>
@@ -115,7 +135,7 @@ function History({ name, onOpen }: { name: string; onOpen: (s: Shown) => void })
             ))}
           </SelectContent>
         </Select>
-        <Select value={method} onValueChange={setMethod}>
+        <Select value={method} onValueChange={(v) => change({ method: v === "all" ? undefined : v })}>
           <SelectTrigger aria-label="Method">
             <SelectValue />
           </SelectTrigger>
@@ -128,7 +148,7 @@ function History({ name, onOpen }: { name: string; onOpen: (s: Shown) => void })
           </SelectContent>
         </Select>
         <div className="min-w-48 flex-1">
-          <Input placeholder="Path contains…" value={typed} onChange={(e) => setTyped(e.target.value)} />
+          <Input type="search" aria-label="Search paths" placeholder="Path contains…" value={typed} onChange={(e) => setTyped(e.target.value)} />
         </div>
         <Button variant="outline" onClick={() => void log.refetch()} disabled={log.isFetching}>
           <RefreshCw />
@@ -137,7 +157,7 @@ function History({ name, onOpen }: { name: string; onOpen: (s: Shown) => void })
       </div>
       {log.isPending ? (
         <Skeleton className="h-48 w-full" />
-      ) : log.isError ? (
+      ) : log.isLoadingError ? (
         <ApiErrorAlert error={log.error} />
       ) : (
         <Card>
@@ -169,7 +189,7 @@ const KEEP = 500
 
 /** Live logs: only while this view is open; closing the stream tells the
  * nodes to stop sending this app's requests. */
-function Live({ name, onOpen }: { name: string; onOpen: (s: Shown) => void }) {
+function Live({ name, label, onOpen }: { name: string; label: string; onOpen: (s: Shown) => void }) {
   const [state, setState] = useState<"connecting" | "live" | "retrying">("connecting")
   const [lines, setLines] = useState<Array<{ key: number; request: RequestDto }>>([])
   const [skipped, setSkipped] = useState(0)
@@ -210,7 +230,7 @@ function Live({ name, onOpen }: { name: string; onOpen: (s: Shown) => void }) {
       <Card>
         <CardContent>
           {lines.length === 0 ? (
-            <p className="text-sm text-muted-foreground">Waiting for requests to {name}…</p>
+            <p className="text-sm text-muted-foreground">Waiting for requests to {label}…</p>
           ) : (
             <RequestTable rows={lines} onOpen={onOpen} />
           )}
@@ -243,13 +263,13 @@ function RequestTable({
         {rows.map(({ key, request: q, node }) => (
           <TableRow key={key}>
             <TableCell>
-              <span className="font-mono text-muted-foreground">{clock(q.at)}</span>
+              <span className="font-mono text-muted-foreground">{stamp(q.at)}</span>
             </TableCell>
             <TableCell>
               <button
                 type="button"
                 onClick={() => onOpen({ request: q, node })}
-                className="text-left underline-offset-4 hover:underline"
+                className="min-w-48 text-left whitespace-normal underline-offset-4 hover:underline"
                 title="Show details"
               >
                 <code className="font-mono break-all">
@@ -276,11 +296,4 @@ function RequestTable({
       </TableBody>
     </Table>
   )
-}
-
-/** `512 B`, `3.4 KB`, `1.2 MB` */
-export function bytes(n: number) {
-  if (n < 1024) return `${n} B`
-  if (n < 1024 * 1024) return `${(n / 1024).toFixed(1)} KB`
-  return megabytes(n)
 }

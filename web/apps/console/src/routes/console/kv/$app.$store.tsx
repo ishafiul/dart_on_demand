@@ -159,7 +159,7 @@ function Keys({ app, store }: { app: string; store: KvStore }) {
           </div>
           {page.isPending ? (
             <Skeleton className="h-32 w-full" />
-          ) : page.isError ? (
+          ) : page.isLoadingError ? (
             <ApiErrorAlert error={page.error} />
           ) : page.data.keys.length === 0 ? (
             <p className="text-sm text-muted-foreground">
@@ -270,7 +270,7 @@ function Value({
       <div className="flex min-h-0 flex-1 flex-col gap-2 px-4 pb-4">
         {v.isPending ? (
           <Skeleton className="h-32 w-full" />
-        ) : v.isError ? (
+        ) : v.isLoadingError ? (
           <ApiErrorAlert error={v.error} />
         ) : (
           <>

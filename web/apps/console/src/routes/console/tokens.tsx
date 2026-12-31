@@ -9,17 +9,6 @@ import {
   useRevokeToken,
 } from "@workspace/api/endpoints/tokens"
 import { Alert, AlertDescription } from "@workspace/ui/components/alert"
-import {
-  AlertDialog,
-  AlertDialogAction,
-  AlertDialogCancel,
-  AlertDialogContent,
-  AlertDialogDescription,
-  AlertDialogFooter,
-  AlertDialogHeader,
-  AlertDialogTitle,
-  AlertDialogTrigger,
-} from "@workspace/ui/components/alert-dialog"
 import { Badge } from "@workspace/ui/components/badge"
 import { Button } from "@workspace/ui/components/button"
 import { Card, CardContent } from "@workspace/ui/components/card"
@@ -62,6 +51,7 @@ import {
 } from "@workspace/ui/components/table"
 import { Plus } from "lucide-react"
 
+import { Confirm } from "@/components/console/confirm"
 import { ApiErrorAlert } from "@/components/api-error"
 import { ago } from "@/lib/format"
 
@@ -97,7 +87,7 @@ function Tokens() {
       </div>
       {tokens.isPending ? (
         <Skeleton className="h-24 w-full" />
-      ) : tokens.isError ? (
+      ) : tokens.isLoadingError ? (
         <ApiErrorAlert error={tokens.error} />
       ) : tokens.data.length === 0 ? (
         <Card>
@@ -359,31 +349,29 @@ function Revoke({ id, name }: { id: number; name: string }) {
   const revoke = useRevokeToken()
   const queryClient = useQueryClient()
   return (
-    <AlertDialog>
-      <AlertDialogTrigger asChild>
-        <Button variant="ghost" size="sm">
+    <Confirm
+      trigger={
+        <Button variant="ghost" size="sm" aria-label={`Revoke ${name}`}>
           Revoke
         </Button>
-      </AlertDialogTrigger>
-      <AlertDialogContent>
-        <AlertDialogHeader>
-          <AlertDialogTitle>Revoke {name}?</AlertDialogTitle>
-          <AlertDialogDescription>
-            It stops working at once, and so do the tokens made with it.
-            Anything using them has to sign in again.
-          </AlertDialogDescription>
-        </AlertDialogHeader>
-        <AlertDialogFooter>
-          <AlertDialogCancel>Cancel</AlertDialogCancel>
-          <AlertDialogAction
-            onClick={() =>
-              revoke.mutate({ id }, { onSuccess: () => void queryClient.invalidateQueries() })
-            }
-          >
-            Revoke
-          </AlertDialogAction>
-        </AlertDialogFooter>
-      </AlertDialogContent>
-    </AlertDialog>
+      }
+      action="Revoke"
+      title={`Revoke ${name}?`}
+      text="It stops working at once, and so do the tokens made with it. Anything using them has to sign in again."
+      pending={revoke.isPending}
+      error={revoke.error}
+      reset={revoke.reset}
+      run={(done) =>
+        revoke.mutate(
+          { id },
+          {
+            onSuccess: () => {
+              done()
+              void queryClient.invalidateQueries()
+            },
+          }
+        )
+      }
+    />
   )
 }

@@ -124,7 +124,7 @@ function Sessions() {
           {error && <ApiErrorAlert error={error} />}
           {sessions.isPending ? (
             <Skeleton className="h-24 w-full" />
-          ) : sessions.isError ? (
+          ) : sessions.isLoadingError ? (
             <ApiErrorAlert error={sessions.error} />
           ) : (
             <Table>

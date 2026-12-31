@@ -5,21 +5,11 @@ import { useDeleteApp, useEraseData, useGetApp, useRemove } from "@workspace/api
 import { useMe } from "@workspace/api/endpoints/users"
 import type { AppDto } from "@workspace/api/model"
 import { Alert, AlertDescription, AlertTitle } from "@workspace/ui/components/alert"
-import {
-  AlertDialog,
-  AlertDialogAction,
-  AlertDialogCancel,
-  AlertDialogContent,
-  AlertDialogDescription,
-  AlertDialogFooter,
-  AlertDialogHeader,
-  AlertDialogTitle,
-  AlertDialogTrigger,
-} from "@workspace/ui/components/alert-dialog"
 import { Button } from "@workspace/ui/components/button"
 import { Card, CardContent } from "@workspace/ui/components/card"
 import { CircleCheck, Undo2 } from "lucide-react"
 
+import { Confirm } from "@/components/console/confirm"
 import { AppDomains } from "@/components/console/app-domains"
 import { ByName } from "@/components/console/by-name"
 import { MoveApp, RenameApp } from "@/components/console/change-app"
@@ -27,6 +17,7 @@ import { EnvVariables } from "@/components/console/env-variables"
 import { RollbackDialog } from "@/components/console/rollback-dialog"
 
 export const Route = createFileRoute("/console/apps/$name/settings")({
+  head: ({ params }) => ({ meta: [{ title: `Settings · ${params.name} · Dart on Demand` }] }),
   component: Settings,
 })
 
@@ -78,7 +69,7 @@ function Settings() {
                   title="Take offline"
                   text="Nodes stop serving the app. Its versions and data stay, so a roll back brings it back."
                 >
-                  <TakeOffline app={name} />
+                  <TakeOffline app={name} label={app.data.label || name} />
                 </Action>
               )}
               {app.data && !app.data.live && (
@@ -161,43 +152,32 @@ function NameAndTeam({ app }: { app: AppDto }) {
   )
 }
 
-function TakeOffline({ app }: { app: string }) {
+function TakeOffline({ app, label }: { app: string; label: string }) {
   const remove = useRemove()
   const queryClient = useQueryClient()
   const navigate = useNavigate()
   return (
-    <AlertDialog>
-      <AlertDialogTrigger asChild>
-        <Button variant="outline">Take offline</Button>
-      </AlertDialogTrigger>
-      <AlertDialogContent>
-        <AlertDialogHeader>
-          <AlertDialogTitle>Take {app} offline?</AlertDialogTitle>
-          <AlertDialogDescription>
-            Nodes stop serving it within a few seconds. Its versions and data
-            stay, so a roll back brings it back.
-          </AlertDialogDescription>
-        </AlertDialogHeader>
-        <AlertDialogFooter>
-          <AlertDialogCancel>Cancel</AlertDialogCancel>
-          <AlertDialogAction
-            onClick={() =>
-              remove.mutate(
-                { name: app },
-                {
-                  onSuccess: () => {
-                    void queryClient.invalidateQueries()
-                    void navigate({ to: "/console/apps/$name", params: { name: app } })
-                  },
-                }
-              )
-            }
-          >
-            Take offline
-          </AlertDialogAction>
-        </AlertDialogFooter>
-      </AlertDialogContent>
-    </AlertDialog>
+    <Confirm
+      trigger={<Button variant="outline">Take offline</Button>}
+      action="Take offline"
+      title={`Take ${label} offline?`}
+      text="Nodes stop serving it within a few seconds. Its versions and data stay, so a roll back brings it back."
+      pending={remove.isPending}
+      error={remove.error}
+      reset={remove.reset}
+      run={(done) =>
+        remove.mutate(
+          { name: app },
+          {
+            onSuccess: () => {
+              done()
+              void queryClient.invalidateQueries()
+              void navigate({ to: "/console/apps/$name", params: { name: app } })
+            },
+          }
+        )
+      }
+    />
   )
 }
 

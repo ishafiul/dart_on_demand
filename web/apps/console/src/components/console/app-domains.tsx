@@ -90,7 +90,7 @@ export function AppDomains({ app }: { app: string }) {
             {add.isError && <ApiErrorAlert error={add.error} />}
             {domains.isPending ? (
               <Skeleton className="h-12 w-full" />
-            ) : domains.isError ? (
+            ) : domains.isLoadingError ? (
               <ApiErrorAlert error={domains.error} />
             ) : (
               domains.data.map((d) => <Domain key={d.domain} app={app} d={d} />)

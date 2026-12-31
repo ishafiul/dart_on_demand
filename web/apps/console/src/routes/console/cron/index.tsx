@@ -38,7 +38,7 @@ function CronJobs() {
             <code className="font-mono">{j.schedule}</code>,
             <NextRun job={j} />,
             <LastRun job={j} />,
-            <span className="font-mono text-muted-foreground">{j.path ?? "CronJobs.on"}</span>,
+            <span className="block min-w-32 font-mono break-all whitespace-normal text-muted-foreground">{j.path ?? "CronJobs.on"}</span>,
           ],
         }))
       }

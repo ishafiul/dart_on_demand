@@ -62,7 +62,7 @@ function Settings({ team }: { team?: string }) {
   const change = useChangeAlertSettings()
   const queryClient = useQueryClient()
   if (settings.isPending) return <Skeleton className="h-24 w-full" />
-  if (settings.isError) return <ApiErrorAlert error={settings.error} />
+  if (settings.isLoadingError) return <ApiErrorAlert error={settings.error} />
   const { email, can_email, to, webhooks } = settings.data
   return (
     <div className="flex flex-col gap-6">

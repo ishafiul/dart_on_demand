@@ -23,6 +23,7 @@ import {
 import { ago } from "@/lib/format"
 
 export const Route = createFileRoute("/console/apps/$name/previews")({
+  head: ({ params }) => ({ meta: [{ title: `Previews · ${params.name} · Dart on Demand` }] }),
   component: Previews,
 })
 
@@ -43,7 +44,7 @@ function Previews() {
         </div>
         {previews.isPending ? (
           <Skeleton className="h-24 w-full" />
-        ) : previews.isError ? (
+        ) : previews.isLoadingError ? (
           <ApiErrorAlert error={previews.error} />
         ) : previews.data.length === 0 ? (
           <Card>
