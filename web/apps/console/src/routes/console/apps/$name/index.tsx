@@ -65,7 +65,7 @@ function Overview() {
       <LiveStats name={name} />
 
       <div className="grid gap-6 lg:grid-cols-5">
-        <Card className="lg:col-span-3">
+        <Card id="versions" className="scroll-mt-6 lg:col-span-3">
           <CardHeader>
             <CardTitle>Versions</CardTitle>
             <CardDescription>Newest first. Old ones are deleted by themselves, except the live one.</CardDescription>

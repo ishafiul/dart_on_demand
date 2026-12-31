@@ -1,4 +1,4 @@
-import { Link, createFileRoute } from "@tanstack/react-router"
+import { createFileRoute } from "@tanstack/react-router"
 import { useListApps } from "@workspace/api/endpoints/apps"
 import { Alert, AlertDescription, AlertTitle } from "@workspace/ui/components/alert"
 import {
@@ -9,20 +9,12 @@ import {
   CardTitle,
 } from "@workspace/ui/components/card"
 import { Skeleton } from "@workspace/ui/components/skeleton"
-import {
-  Table,
-  TableBody,
-  TableCell,
-  TableHead,
-  TableHeader,
-  TableRow,
-} from "@workspace/ui/components/table"
 import { Terminal, TerminalLine } from "@workspace/ui/components/terminal"
 import { CircleCheck } from "lucide-react"
 
 import { ApiErrorAlert } from "@/components/api-error"
-import { AppState } from "@/components/console/app-state"
-import { ago, counted, cpu, megabytes } from "@/lib/format"
+import { AppCard } from "@/components/console/app-card"
+import { counted } from "@/lib/format"
 import { useTeam } from "@/lib/team"
 
 export const Route = createFileRoute("/console/")({
@@ -37,8 +29,10 @@ function Apps() {
   const apps = useListApps({ query: { refetchInterval: 3000 } })
   const { team, mixed } = useTeam()
   const mine = (apps.data ?? []).filter((a) => !team || a.team === team)
-  // Previews are listed with their app.
-  const shown = mine.filter((a) => !a.preview)
+  // Previews are listed with their app. The last deployed app is first, and
+  // apps with nothing live are last; ties stay in the API's order, by name.
+  const deployedAt = (a: (typeof mine)[number]) => (a.live ? Date.parse(a.live.deployed_at) : 0)
+  const shown = mine.filter((a) => !a.preview).sort((a, b) => deployedAt(b) - deployedAt(a))
 
   return (
     <div className="flex flex-col gap-6">
@@ -53,13 +47,13 @@ function Apps() {
       )}
       <div>
         <h1 className="font-heading text-2xl font-semibold">Apps</h1>
-        <p className="text-muted-foreground">{team ? `The apps of ${team}` : "Your teams' apps"} and what's live.</p>
+        <p className="text-muted-foreground">{team ? `The apps of ${team}` : "Your teams' apps"} and what's live, last deployed first.</p>
       </div>
       {apps.isPending ? (
-        <div className="flex flex-col gap-2">
-          <Skeleton className="h-12 w-full" />
-          <Skeleton className="h-12 w-full" />
-          <Skeleton className="h-12 w-full" />
+        <div className="flex flex-col gap-4">
+          <Skeleton className="h-28 w-full" />
+          <Skeleton className="h-28 w-full" />
+          <Skeleton className="h-28 w-full" />
         </div>
       ) : apps.isError ? (
         <ApiErrorAlert error={apps.error} />
@@ -83,55 +77,13 @@ function Apps() {
         </Card>
       ) : (
         <>
-          <Card>
-            <CardContent>
-              <Table>
-                <TableHeader>
-                  <TableRow>
-                    <TableHead>App</TableHead>
-                    {mixed && <TableHead>Team</TableHead>}
-                    <TableHead>Status</TableHead>
-                    <TableHead>CPU</TableHead>
-                    <TableHead>Memory</TableHead>
-                    <TableHead>Live version</TableHead>
-                    <TableHead>Deployed</TableHead>
-                  </TableRow>
-                </TableHeader>
-                <TableBody>
-                  {shown.map((a) => (
-                    <TableRow key={a.name}>
-                      <TableCell>
-                        <Link
-                          to="/console/apps/$name"
-                          params={{ name: a.name }}
-                          className="font-medium"
-                        >
-                          {a.label || a.name}
-                        </Link>
-                        {a.url && (
-                          <p className="text-xs text-muted-foreground">{a.url}</p>
-                        )}
-                      </TableCell>
-                      {mixed && <TableCell>{a.team}</TableCell>}
-                      <TableCell>
-                        <AppState live={Boolean(a.live)} runtime={a.runtime} size="sm" />
-                      </TableCell>
-                      <TableCell>
-                        {a.runtime?.cpu_percent != null ? cpu(a.runtime.cpu_percent) : "-"}
-                      </TableCell>
-                      <TableCell>
-                        {a.runtime?.mem_bytes != null ? megabytes(a.runtime.mem_bytes) : "-"}
-                      </TableCell>
-                      <TableCell>
-                        <code className="font-mono">{a.live?.version ?? "-"}</code>
-                      </TableCell>
-                      <TableCell>{a.live ? ago(a.live.deployed_at) : "-"}</TableCell>
-                    </TableRow>
-                  ))}
-                </TableBody>
-              </Table>
-            </CardContent>
-          </Card>
+          <ul className="flex flex-col gap-4">
+            {shown.map((a) => (
+              <li key={a.name}>
+                <AppCard app={a} showTeam={mixed} />
+              </li>
+            ))}
+          </ul>
           <p className="text-xs text-muted-foreground">
             {shown.length} app{shown.length === 1 ? "" : "s"} ·{" "}
             {shown.filter((a) => a.runtime?.state === "serving" || a.runtime?.state === "idle").length}{" "}
