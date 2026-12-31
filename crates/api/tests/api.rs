@@ -592,6 +592,16 @@ async fn browser_login() {
     // An offsite `next` goes home instead.
     let (_, h, _) = api.web(Method::POST, "/login", None, Some("email=bob%40example.com&password=correct+horse+battery&next=%2F%2Fevil.com")).await;
     assert_eq!(header(&h, "location"), "/");
+    for away in ["%2F%09%2Fevil.com", "%2F%0A%2Fevil.com", "%2F%5Cevil.com"] {
+        let form = format!("email=bob%40example.com&password=correct+horse+battery&next={away}");
+        let (s, h, _) = api.web(Method::POST, "/login", None, Some(&form)).await;
+        assert_eq!((s, header(&h, "location").as_str()), (StatusCode::SEE_OTHER, "/"), "{away}");
+    }
+    // An email longer than any is refused like a wrong password, uncounted.
+    let long = format!("email={}%40example.com&password=x", "a".repeat(300));
+    for _ in 0..12 {
+        assert_eq!(api.web(Method::POST, "/login", None, Some(&long)).await.0, StatusCode::UNAUTHORIZED);
+    }
 
     // The consent page: what dod asks for, minus admin (bob isn't one).
     let (s, h, html) = api.web(Method::GET, &authorize, Some(&cookie), None).await;

@@ -198,7 +198,13 @@ case "$(uname -m)" in
   aarch64|arm64) NODE_ARCH=arm64 ;;
   *) die "unsupported CPU: $(uname -m) (x86_64 and arm64 are)" ;;
 esac
-[[ -z "$APPS_URL" || "$APPS_URL" == *"{app}"* ]] || die "--apps-url needs {app} in it, like https://{app}.example.com"
+# Where apps are reached. Only what an address is made of: it goes into
+# dod.env, which root's shell reads too.
+is_apps_url() {
+  local re='^https?://[A-Za-z0-9._-]*\{app\}[A-Za-z0-9._-]*(:[0-9]{1,5})?/?$'
+  [[ "$1" =~ $re ]]
+}
+[[ -z "$APPS_URL" ]] || is_apps_url "$APPS_URL" || die "--apps-url wants an address with {app} in it, like https://{app}.example.com"
 is_ipv4() { [[ "$1" =~ ^([0-9]{1,3}\.){3}[0-9]{1,3}$ ]]; }
 [[ -z "$PUBLIC_IP" ]] || is_ipv4 "$PUBLIC_IP" || die "--public-ip wants an IPv4 address, like 203.0.113.5"
 if [[ -n "$BUCKET" ]]; then
@@ -536,6 +542,7 @@ if [[ -n "$JOIN" ]]; then
   bucket="$(field bucket)"
   [[ "$bucket" == s3://* ]] || die "no shared bucket in $JOIN's answer: $body"
   APPS_URL="${APPS_URL:-$(field apps_url)}"
+  [[ -z "$APPS_URL" ]] || is_apps_url "$APPS_URL" || die "$JOIN gave an address for apps that isn't one: $APPS_URL"
   shared_settings() {
     echo "RUNTIME_BUCKET=$(quoted "$bucket")"
     echo "S3_ENDPOINT=$(quoted "$(field s3_endpoint)")"
@@ -554,12 +561,13 @@ if [[ "$TAKE_OVER" == 1 ]]; then
     APPS_URL="http://{app}.$PUBLIC_IP.sslip.io"
   fi
   [[ -n "$APPS_URL" ]] || APPS_URL="$(sed -n 's/^RUNTIME_PUBLIC_URL=//p' "$ETC/dod.env" | tr -d "'\"" | tail -1)"
+  [[ -z "$APPS_URL" ]] || is_apps_url "$APPS_URL" || die "RUNTIME_PUBLIC_URL in $ETC/dod.env isn't an address with {app} in it: $APPS_URL"
   deploy_service() {
     echo
     echo "# The deploy service and console, since this machine took over."
     echo "API_ADDR=127.0.0.1:$API_PORT"
     echo "API_PUBLIC_URL=$PUBLIC_URL"
-    [[ -z "$APPS_URL" ]] || echo "API_APP_URL=$APPS_URL"
+    [[ -z "$APPS_URL" ]] || echo "API_APP_URL=$(quoted "$APPS_URL")"
     echo "API_CONSOLE_DIR=$PREFIX/current/console"
     echo "API_SECRET_KEY_FILE=$DATA/secret.key"
     echo "API_TMP=$DATA/tmp"
@@ -576,7 +584,7 @@ if [[ "$TAKE_OVER" == 1 ]]; then
   tmp="$(mktemp "$ETC/.dod.env.XXXXXX")"
   # An address made of the old server's IP leads nowhere now.
   old_url="$(sed -n '/^RUNTIME_PUBLIC_URL=.*sslip\.io/p' "$ETC/dod.env" | tail -1)"
-  { grep -v '^RUNTIME_API=' "$ETC/dod.env" | { if [[ -n "$old_url" ]]; then sed "s|^RUNTIME_PUBLIC_URL=.*|RUNTIME_PUBLIC_URL=$APPS_URL|"; else cat; fi; }; cat "$TMP/deploy-service.env"; echo "RUNTIME_API=http://127.0.0.1:$API_PORT"; } > "$tmp"
+  { grep -v '^RUNTIME_API=' "$ETC/dod.env" | { if [[ -n "$old_url" ]]; then sed "s|^RUNTIME_PUBLIC_URL=.*|RUNTIME_PUBLIC_URL=$(quoted "$APPS_URL")|"; else cat; fi; }; cat "$TMP/deploy-service.env"; echo "RUNTIME_API=http://127.0.0.1:$API_PORT"; } > "$tmp"
   chown root:"$SERVICE_USER" "$tmp"
   chmod 640 "$tmp"
   mv "$tmp" "$ETC/dod.env"
@@ -601,7 +609,7 @@ elif [[ -n "$JOIN" ]]; then
     echo
     echo "# The node that runs apps."
     if [[ "$LISTEN" == 127.0.0.1 ]]; then echo "RUNTIME_PORT=$NODE_PORT"; else echo "RUNTIME_LISTEN=$LISTEN:$NODE_PORT"; fi
-    [[ -n "$APPS_URL" ]] && echo "RUNTIME_PUBLIC_URL=$APPS_URL"
+    [[ -n "$APPS_URL" ]] && echo "RUNTIME_PUBLIC_URL=$(quoted "$APPS_URL")"
     echo "RUNTIME_API=$JOIN"
     echo "RUNTIME_DATA=$DATA/node"
     echo "RUNTIME_CACHE=$DATA/cache"
@@ -652,7 +660,7 @@ elif [[ ! -f "$ETC/dod.env" ]]; then
     echo "# The deploy service and console."
     echo "API_ADDR=$LISTEN:$API_PORT"
     echo "API_PUBLIC_URL=$PUBLIC_URL"
-    [[ -n "$APPS_URL" ]] && echo "API_APP_URL=$APPS_URL"
+    [[ -n "$APPS_URL" ]] && echo "API_APP_URL=$(quoted "$APPS_URL")"
     echo "API_CONSOLE_DIR=$PREFIX/current/console"
     echo "API_SECRET_KEY_FILE=$DATA/secret.key"
     echo "API_TMP=$DATA/tmp"
@@ -667,7 +675,7 @@ elif [[ ! -f "$ETC/dod.env" ]]; then
     echo
     echo "# The node that runs apps."
     if [[ "$LISTEN" == 127.0.0.1 ]]; then echo "RUNTIME_PORT=$NODE_PORT"; else echo "RUNTIME_LISTEN=$LISTEN:$NODE_PORT"; fi
-    [[ -n "$APPS_URL" ]] && echo "RUNTIME_PUBLIC_URL=$APPS_URL"
+    [[ -n "$APPS_URL" ]] && echo "RUNTIME_PUBLIC_URL=$(quoted "$APPS_URL")"
     echo "RUNTIME_API=http://127.0.0.1:$API_PORT"
     echo "RUNTIME_DATA=$DATA/node"
     echo "RUNTIME_CACHE=$DATA/cache"

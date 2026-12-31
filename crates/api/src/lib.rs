@@ -32,6 +32,7 @@ pub mod previews;
 pub mod queues;
 pub mod quotas;
 pub mod secrets;
+pub mod serve;
 pub mod settings;
 pub mod setup;
 pub mod site;

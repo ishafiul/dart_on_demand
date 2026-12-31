@@ -79,7 +79,7 @@ struct Start {
 }
 
 async fn start(State(st): State<AppState>, Path(provider): Path<String>, Query(q): Query<Start>) -> Response {
-    match st.sso.start(&provider, &q.next, None).await {
+    match st.sso.start(&provider, safe_next(&q.next), None).await {
         Ok((url, state)) => with_cookie(Redirect::to(&url).into_response(), session::set_sso(&state, st.login.secure_cookies())),
         Err(_) => Redirect::to("/login?sso=failed").into_response(),
     }

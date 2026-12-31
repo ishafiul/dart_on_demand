@@ -194,6 +194,9 @@ async fn a_sign_in_started_elsewhere_is_refused() {
     // The right one: only once, and not on to another site.
     assert_eq!(s.come_back("oidc", &away, &code, &away.cookies).await.location, "/");
     assert_eq!(s.come_back("oidc", &away, &code, &away.cookies).await.location, "/login?sso=cancelled");
+    let away = s.send(Method::GET, "/oauth/start/oidc?next=/%09/evil.example.com", &HashMap::new(), None).await;
+    let code = s.fake.approve(&away.location, ada("1", "ada@example.com"));
+    assert_eq!(s.come_back("oidc", &away, &code, &away.cookies).await.location, "/");
     let away = s.send(Method::GET, "/oauth/start/oidc", &HashMap::new(), None).await;
     let code = s.fake.approve(&away.location, ada("1", "ada@example.com"));
     assert_eq!(s.come_back("github", &away, &code, &away.cookies).await.location, "/login?sso=cancelled");

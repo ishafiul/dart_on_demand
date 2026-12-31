@@ -119,9 +119,14 @@ async fn accept_invite(State(st): State<AppState>, b: Browser, Path(code): Path<
     Ok(with_cookie(StatusCode::NO_CONTENT.into_response(), session::set(&raw, st.login.secure_cookies())))
 }
 
-/// Only paths on this site, so `next` can't send people elsewhere.
+/// Longest `next`: some are kept in memory while someone signs in elsewhere.
+const MAX_NEXT: usize = 4096;
+
+/// Only paths on this site, so `next` can't send people elsewhere. Browsers
+/// drop tabs and line breaks: with one in it, `/<tab>/evil.com` is `//evil.com`.
 pub(crate) fn safe_next(next: &str) -> &str {
-    if next.starts_with('/') && !next.starts_with("//") && !next.starts_with("/\\") {
+    let here = next.starts_with('/') && !next.starts_with("//") && !next.starts_with("/\\");
+    if here && next.len() <= MAX_NEXT && !next.contains(|c: char| c.is_control()) {
         next
     } else {
         "/"

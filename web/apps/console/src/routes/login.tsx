@@ -19,8 +19,9 @@ import { Input } from "@workspace/ui/components/input"
 import { CircleAlert } from "lucide-react"
 
 import { CodeField } from "@/components/code-field"
-import { AuthPage, safeNext } from "@/components/auth-page"
+import { AuthPage } from "@/components/auth-page"
 import { OtherSignIns, ssoProblem } from "@/components/other-sign-ins"
+import { safeNext } from "@/lib/safe-next"
 
 export const Route = createFileRoute("/login")({
   // sso: back from another service. `code`: it worked, and the account takes

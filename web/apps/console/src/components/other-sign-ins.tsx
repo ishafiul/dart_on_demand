@@ -1,7 +1,7 @@
 import { useSignInOptions } from "@workspace/api/endpoints/session"
 import { Button } from "@workspace/ui/components/button"
 
-import { safeNext } from "@/components/auth-page"
+import { safeNext } from "@/lib/safe-next"
 
 /** What went wrong at another service, from the address it sent people back to. */
 export function ssoProblem(why: string | undefined) {
