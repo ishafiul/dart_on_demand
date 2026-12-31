@@ -6,6 +6,7 @@ use sea_orm::sea_query::OnConflict;
 use sea_orm::{ColumnTrait, Condition, DatabaseConnection, EntityTrait, QueryFilter, QueryOrder, QuerySelect, Set};
 use tokio::sync::broadcast;
 
+use super::counts::Counts;
 use super::model::{
     AppLive, AppReport, AppStats, LogPage, LoggedRequest, MinuteReport, NodeApp, NodeReport, OutputPage, PathCount, Platform,
     PlatformBuild, RequestDto, StatsPoint, StatsTotals, LATENCY_BUCKETS_MS,
@@ -43,6 +44,8 @@ pub struct LiveService {
     seen: Arc<RwLock<HashMap<String, HashMap<String, Seen>>>>,
     /// Live logs: each watched app's channel; its receivers are the watchers.
     watchers: Arc<Mutex<HashMap<String, broadcast::Sender<RequestDto>>>>,
+    /// What each app had in all, over restarts.
+    counts: Counts,
     pruned: Arc<Mutex<Option<DateTime<Utc>>>>,
     /// How long the request log and apps' output are kept.
     keep_logs_secs: i64,
@@ -80,7 +83,7 @@ impl Drop for Watching {
 
 impl LiveService {
     pub fn new(db: DatabaseConnection, apps: AppService) -> LiveService {
-        LiveService { db, seen: Default::default(), watchers: Default::default(), pruned: Default::default(), keep_logs_secs: KEEP_MINUTES_SECS, apps, kv_limit: Default::default(), queue_limit: Default::default(), platforms: Default::default(), nodes: Default::default() }
+        LiveService { db, seen: Default::default(), watchers: Default::default(), counts: Default::default(), pruned: Default::default(), keep_logs_secs: KEEP_MINUTES_SECS, apps, kv_limit: Default::default(), queue_limit: Default::default(), platforms: Default::default(), nodes: Default::default() }
     }
 
     /// Keeps the request log and apps' output for `days`.
@@ -89,10 +92,22 @@ impl LiveService {
         self
     }
 
+    /// Reads the apps' counts from before this service started.
+    pub async fn load(&self) -> ApiResult<()> {
+        self.counts.load(&self.db).await
+    }
+
+    /// Stores the apps' counts now: this service is stopping.
+    pub async fn save_counts(&self) -> ApiResult<()> {
+        self.counts.save(&self.db, Utc::now(), true).await
+    }
+
     /// Keeps a node's report; answers with the apps whose live logs are
     /// watched.
     pub async fn ingest(&self, node: &str, r: NodeReport) -> ApiResult<Vec<String>> {
         let now = Utc::now();
+        self.load().await?;
+        self.counts.add(node, &r.run, &r.apps, now);
         if let Some(kv) = &r.kv {
             *self.kv_limit.lock().unwrap() = Some(kv.write_limit);
         }
@@ -144,6 +159,7 @@ impl LiveService {
         }
         self.store_logs(node, r.logs).await?;
         output::store(&self.db, node, r.output).await?;
+        self.counts.save(&self.db, now, r.last).await?;
         self.prune(now).await?;
         Ok(self.watched())
     }
@@ -394,6 +410,7 @@ impl LiveService {
     pub async fn app(&self, me: &AuthUser, name: &str) -> ApiResult<AppLive> {
         let app = self.apps.access(me, name).await?.0;
         let name = app.name.as_str();
+        self.load().await?;
         Ok(self.summary(name))
     }
 
@@ -450,6 +467,10 @@ impl LiveService {
                     .max()
             })
             .flatten();
+        let counted = self.counts.of(name);
+        // A node that had no request since it started doesn't know the last.
+        let idle = fresh.iter().filter(|(_, seen)| seen.app.requests > 0).map(|(_, seen)| seen.app.idle_secs).min();
+        let before = counted.last_request_at.map(|at| ((now.timestamp_millis() - at) / 1000).max(0) as u64);
         AppLive {
             state: state.into(),
             cpu_percent: sum_f(|a| a.cpu_percent),
@@ -457,14 +478,14 @@ impl LiveService {
             mem_limit_bytes: running.iter().filter_map(|a| a.mem_limit_bytes).max(),
             in_flight: fresh.iter().map(|(_, seen)| seen.app.in_flight).sum(),
             copies: running.iter().map(|a| a.copies.max(1)).sum(),
-            idle_secs: fresh.iter().map(|(_, seen)| seen.app.idle_secs).min(),
+            idle_secs: if fresh.is_empty() { None } else { idle.into_iter().chain(before).min() },
             stops_in_secs,
             uptime_secs: running.iter().filter_map(|a| a.uptime_secs).max(),
-            requests: fresh.iter().map(|(_, seen)| seen.app.requests).sum(),
-            starts: fresh.iter().map(|(_, seen)| seen.app.starts).sum(),
-            crashes: fresh.iter().map(|(_, seen)| seen.app.crashes).sum(),
+            requests: counted.requests,
+            starts: counted.starts,
+            crashes: counted.crashes,
             crashing: fresh.iter().filter_map(|(_, seen)| seen.app.crashing.clone()).max_by_key(|c| c.in_a_row),
-            early_stops: fresh.iter().map(|(_, seen)| seen.app.early_stops).sum(),
+            early_stops: counted.early_stops,
             reported_at: fresh.iter().map(|(_, seen)| seen.at).max(),
             nodes: fresh
                 .iter()
@@ -548,6 +569,16 @@ fn add(into: &mut Vec<i64>, from: &[i64]) {
     }
 }
 
+/// One node's samples of a minute, added up.
+#[derive(Default)]
+struct Samples {
+    n: i64,
+    cpu: i64,
+    mem: i64,
+    cpu_peak: i64,
+    mem_peak: i64,
+}
+
 /// CPU and memory of one minute, all nodes together.
 #[derive(Default, Clone, Copy)]
 struct Usage {
@@ -585,14 +616,17 @@ fn summarize(range: &str, start: i64, end: i64, step: i64, rows: &[app_minute::M
     let mut nodes = HashSet::new();
     // Per minute, the nodes' usage added up (each node runs its own process).
     let mut usage: std::collections::BTreeMap<i64, Usage> = std::collections::BTreeMap::new();
+    // A node that restarted within a minute sent it in two parts.
+    let mut samples: HashMap<(i64, &str), Samples> = HashMap::new();
     for r in rows {
         nodes.insert(&r.node);
         if r.samples > 0 {
-            let u = usage.entry(r.minute).or_default();
-            u.cpu += r.cpu_centi_sum as f64 / r.samples as f64;
-            u.mem += r.mem_sum as f64 / r.samples as f64;
-            u.cpu_peak += r.cpu_centi_max;
-            u.mem_peak += r.mem_max;
+            let s = samples.entry((r.minute, &r.node)).or_default();
+            s.n += r.samples;
+            s.cpu += r.cpu_centi_sum;
+            s.mem += r.mem_sum;
+            s.cpu_peak = s.cpu_peak.max(r.cpu_centi_max);
+            s.mem_peak = s.mem_peak.max(r.mem_max);
         }
         let lat: Vec<i64> = serde_json::from_str(&r.latency).unwrap_or_default();
         let ps: HashMap<String, i64> = serde_json::from_str(&r.paths).unwrap_or_default();
@@ -616,6 +650,13 @@ fn summarize(range: &str, start: i64, end: i64, step: i64, rows: &[app_minute::M
         for (path, c) in ps {
             *paths.entry(path).or_default() += c;
         }
+    }
+    for ((minute, _), s) in samples {
+        let u = usage.entry(minute).or_default();
+        u.cpu += s.cpu as f64 / s.n as f64;
+        u.mem += s.mem as f64 / s.n as f64;
+        u.cpu_peak += s.cpu_peak;
+        u.mem_peak += s.mem_peak;
     }
     // Each point: the average of the minutes the app ran, and the peak.
     let mut per_point: HashMap<usize, Vec<Usage>> = HashMap::new();

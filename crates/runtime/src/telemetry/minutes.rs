@@ -191,6 +191,19 @@ pub fn take_finished(max_bytes: usize) -> Vec<Minute> {
     out
 }
 
+/// Ends the current minutes too: the node is stopping. The next one counts
+/// the rest of the minute.
+pub fn finish() {
+    let mut s = state().lock().unwrap();
+    let State { open, done, .. } = &mut *s;
+    done.extend(open.drain().map(|(_, m)| m));
+}
+
+/// Are finished minutes waiting?
+pub fn any() -> bool {
+    !state().lock().unwrap().done.is_empty()
+}
+
 /// Puts minutes back (the report couldn't be sent), at most a day's worth.
 pub fn put_back(mut minutes: Vec<Minute>) {
     let mut s = state().lock().unwrap();

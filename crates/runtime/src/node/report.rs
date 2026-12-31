@@ -12,6 +12,7 @@ use std::time::{Duration, Instant};
 
 use serde::{Deserialize, Serialize};
 use sysinfo::{Pid, ProcessRefreshKind, ProcessesToUpdate, System};
+use tokio::sync::oneshot;
 
 use super::Node;
 use crate::apps::crashes::Crashing;
@@ -22,6 +23,8 @@ use crate::telemetry::{history, minutes, output, recent};
 const EVERY: Duration = Duration::from_secs(2);
 /// While someone watches live logs.
 const WATCHED_EVERY: Duration = Duration::from_secs(1);
+/// How long a stopping node waits before it tries its last report again.
+const LAST_EVERY: Duration = Duration::from_millis(500);
 /// While more waits than fits in one report.
 const BEHIND_EVERY: Duration = Duration::from_millis(100);
 /// Most bytes of request log in one report (a quarter as many of minutes,
@@ -65,6 +68,11 @@ struct Report {
     can_update: bool,
     /// How its last update went, from the update unit.
     update_status: Option<String>,
+    /// Another one each time the node starts: its counts begin at 0 then, and
+    /// the deploy service adds them to what it has.
+    run: String,
+    /// The node is stopping: this is its last report.
+    last: bool,
 }
 
 #[derive(Serialize)]
@@ -151,7 +159,9 @@ struct AppReport {
     object_sockets: std::collections::BTreeMap<String, u64>,
 }
 
-pub async fn run(node: Arc<Node>, api: Service, token: String) {
+/// Reports until `stop`, and then what's left: the requests of the minute
+/// that isn't over, the log and what apps printed as they stopped.
+pub async fn run(node: Arc<Node>, api: Service, token: String, mut stop: oneshot::Receiver<()>) {
     output::keep();
     let auth = format!("Bearer {token}");
     let agent: ureq::Agent = ureq::Agent::config_builder()
@@ -170,18 +180,29 @@ pub async fn run(node: Arc<Node>, api: Service, token: String) {
     let mut failing = false;
     let mut max_logs = MAX_LOGS;
     let mut behind = false;
+    let run = crate::proxy::reqlog::unique_id();
+    let mut stopping = false;
+    let mut kept: HashMap<String, (u64, u64)> = HashMap::new();
     loop {
-        tokio::time::sleep(match recent::any_watched() {
+        let wait = tokio::time::sleep(match recent::any_watched() {
             _ if behind => BEHIND_EVERY,
+            _ if stopping => LAST_EVERY,
             true => WATCHED_EVERY,
             false => EVERY,
-        })
-        .await;
+        });
+        tokio::select! {
+            _ = wait => {}
+            _ = &mut stop, if !stopping => stopping = true,
+        }
+        if stopping {
+            minutes::finish();
+        }
         let apps = node.apps.all();
         // Reads the cells' counts from disk: off the async threads.
-        let kept: std::collections::HashMap<String, (u64, u64)> = {
+        // A stopping node closed them: it says what it said before.
+        if !stopping {
             let (kv, names) = (node.supervisor.platform.kv.clone(), apps.iter().map(|a| a.name().to_string()).collect::<Vec<_>>());
-            tokio::task::spawn_blocking(move || {
+            kept = tokio::task::spawn_blocking(move || {
                 let month = crate::platform::kv::month(crate::platform::kv::now_ms());
                 names
                     .into_iter()
@@ -193,8 +214,8 @@ pub async fn run(node: Arc<Node>, api: Service, token: String) {
                     .collect()
             })
             .await
-            .unwrap_or_default()
-        };
+            .unwrap_or_default();
+        }
         let pids: Vec<Pid> = apps.iter().flat_map(|a| a.instances()).map(|i| Pid::from_u32(i.pid)).collect();
         sys.refresh_processes_specifics(ProcessesToUpdate::Some(&pids), true, kind);
         let report = Report {
@@ -262,6 +283,8 @@ pub async fn run(node: Arc<Node>, api: Service, token: String) {
             plain_http: api.is_plain(),
             can_update: node.cfg.update_file.is_some(),
             update_status: node.cfg.update_file.as_deref().and_then(update_status),
+            run: run.clone(),
+            last: stopping,
         };
         let mut report = report;
         (report.logs, report.logs_dropped) = history::take(max_logs);
@@ -278,6 +301,8 @@ pub async fn run(node: Arc<Node>, api: Service, token: String) {
         .await
         .unwrap_or_else(|e| Err((e.to_string(), Vec::new(), Vec::new(), Vec::new())));
         let sent = match sent {
+            // What it asks for is for the next one to start.
+            Ok(_) if stopping => Ok(()),
             Ok(answer) => {
                 recent::set_watched(answer.watch);
                 node.supervisor.platform.kv.hold(answer.full, answer.no_writes);
@@ -325,7 +350,10 @@ pub async fn run(node: Arc<Node>, api: Service, token: String) {
                 }
                 failing = false;
                 max_logs = (max_logs * 2).clamp(MIN_LOGS, MAX_LOGS);
-                behind = history::any() || output::any();
+                behind = history::any() || output::any() || (stopping && minutes::any());
+                if stopping && !behind {
+                    return;
+                }
             }
             // Logged once per outage, not every two seconds; the requests wait.
             Err(e) => {

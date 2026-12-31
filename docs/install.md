@@ -221,6 +221,8 @@ When you start an update:
 2. A root-owned systemd unit watching that file (`dod-update.path`, from the installer) runs that release's own installer with `--version`. That's the same as running it by hand, with the same checks against the release's checksums. The machine restarts its node, so its apps restart once.
 3. Once every other online machine runs the new release, this server's machine goes last. That restarts the deploy service and the console, which reconnects by itself.
 
+Each app's request count, cold starts, last request, analytics and logs go on where they were: a node that stops first sends the deploy service what it has left, and the counts of all machines are kept in its database. If the deploy service doesn't answer for 5 seconds at that moment, the requests, logs and output that the node hadn't sent yet are lost.
+
 Each machine shows its state on the page: *Update queued*, *Updating…*, or the reason it failed (for example, it couldn't download the release). Machines that are offline update when they're back. **Stop updating** stops telling machines to start; one already updating finishes. To retry failed machines, start the update again.
 
 The unit only installs an official release (`vX.Y.Z`) newer than the one installed, from this project's GitHub repository. So the request file, which the `dod` user writes, can't make it install anything else or go back to an older release. To roll back, use the installer with `--version` by hand. Logs: `journalctl -u dod-update`.

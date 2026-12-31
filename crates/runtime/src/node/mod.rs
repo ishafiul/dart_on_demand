@@ -23,6 +23,10 @@ use crate::platform::Platform;
 use crate::proxy;
 use crate::telemetry::log::{self, cont, log, Event};
 
+/// How long a stopping node tries to send its last report. The service
+/// manager kills it 30 seconds after asking it to stop.
+const LAST_REPORT: std::time::Duration = std::time::Duration::from_secs(5);
+
 pub struct Node {
     pub cfg: Config,
     pub apps: Registry,
@@ -339,9 +343,11 @@ pub async fn run(mut cfg: Config) -> Result<(), String> {
     });
     tokio::spawn(cron::follow(node.clone()));
     tokio::spawn(stats::report(node.clone()));
+    let mut reporting = None;
     if let (Some(api), Some(token)) = (node.service.clone(), node.cfg.node_token.clone()) {
         tokio::spawn(work::run(node.clone(), api.clone(), token.clone()));
-        tokio::spawn(report::run(node.clone(), api, token));
+        let (stop, stopped) = tokio::sync::oneshot::channel();
+        reporting = Some((stop, tokio::spawn(report::run(node.clone(), api, token, stopped))));
     }
     if let Some(l) = metrics {
         tokio::spawn(metrics::serve(node.clone(), l));
@@ -362,6 +368,12 @@ pub async fn run(mut cfg: Config) -> Result<(), String> {
     // Ship what's left and let other nodes have the cells right away.
     let kv = node.supervisor.platform.kv.clone();
     let _ = tokio::task::spawn_blocking(move || kv.close_all()).await;
+    if let Some((stop, reports)) = reporting {
+        let _ = stop.send(());
+        if tokio::time::timeout(LAST_REPORT, reports).await.is_err() {
+            log(Event::Warn, "-", "the deploy service doesn't answer: the last requests and output aren't in the console");
+        }
+    }
     log::flush();
     Ok(())
 }

@@ -1355,6 +1355,101 @@ async fn a_minute_sent_again_counts_once() {
 }
 
 #[tokio::test]
+async fn counts_go_on_after_an_update() {
+    let tmp = tempfile::tempdir().unwrap();
+    let dir = tmp.path();
+    let url = format!("sqlite://{}?mode=rwc", dir.join("api.db").display());
+    let start = || async {
+        let bucket = Bucket::new(Arc::new(FsStore::open(&dir.join("bucket")).unwrap()));
+        AppState::new(api::db::open(&url).await.unwrap(), bucket, api::secrets::crypto::MasterKey::from_hex(&"5e".repeat(32)).unwrap(), dir.join("tmp"), 1 << 20, "http://127.0.0.1:0", None)
+    };
+    let report = |run: &str, requests: u64, idle: u64, last: bool| {
+        serde_json::from_value(json!({
+            "cores": 1, "idle_timeout_secs": 20, "run": run, "last": last,
+            "apps": [{ "name": "shop", "state": "stopped", "in_flight": 0, "idle_secs": idle, "requests": requests, "starts": 1, "crashes": 0 }]
+        }))
+        .unwrap()
+    };
+    // Given an app that had 5 requests, the last one a minute ago
+    let s = start().await;
+    use api::entity::{app, team};
+    use sea_orm::{ActiveModelTrait, Set};
+    let now = chrono::Utc::now();
+    let db = api::db::open(&url).await.unwrap();
+    let team = team::ActiveModel { name: Set("bob".into()), created_at: Set(now), ..Default::default() }.insert(&db).await.unwrap();
+    app::ActiveModel { name: Set("shop".into()), label: Set("shop".into()), team_id: Set(team.id), created_at: Set(now), ..Default::default() }
+        .insert(&db)
+        .await
+        .unwrap();
+    s.live.ingest("node-1", report("r1", 2, 60, false)).await.unwrap();
+    s.live.ingest("node-1", report("r1", 5, 60, true)).await.unwrap();
+    // When an update restarts the service and the node
+    let s = start().await;
+    s.live.ingest("node-1", report("r2", 0, 3, false)).await.unwrap();
+    // Then they are still there, and the last request isn't the node's start
+    let a = s.live.summary("shop");
+    assert_eq!((a.requests, a.starts), (5, 2));
+    assert!(a.idle_secs.is_some_and(|s| (60..70).contains(&s)), "{:?}", a.idle_secs);
+    // And new ones are added
+    s.live.ingest("node-1", report("r2", 3, 0, false)).await.unwrap();
+    let a = s.live.summary("shop");
+    assert_eq!((a.requests, a.idle_secs), (8, Some(0)));
+    // An app that had none doesn't say when
+    assert_eq!(s.live.summary("other").idle_secs, None);
+}
+
+#[tokio::test]
+async fn the_first_counts_come_from_the_stored_minutes() {
+    use sea_orm::ConnectionTrait;
+    let tmp = tempfile::tempdir().unwrap();
+    let url = format!("sqlite://{}?mode=rwc", tmp.path().join("api.db").display());
+    // Given a database from before the counts, with minutes of a week
+    let db = api::db::open(&url).await.unwrap();
+    let old = "DROP TABLE app_counts; DELETE FROM seaql_migrations WHERE version = 'm0029_app_counts';";
+    db.execute_unprepared(old).await.unwrap();
+    for (minute, requests) in [(60, 4), (120, 6), (180, 0)] {
+        let sql = format!(
+            "INSERT INTO app_minutes (report_id, app, node, minute, requests, s2xx, s3xx, s4xx, s5xx, cold_starts, cpu_micros, cpu_samples, latency, paths, other_paths) \
+             VALUES ('{minute}', 'shop', 'node-1', {minute}, {requests}, 0, 0, 0, 0, 1, 0, 0, '[]', '{{}}', 0)"
+        );
+        db.execute_unprepared(&sql).await.unwrap();
+    }
+    drop(db);
+    // When it's opened
+    let db = api::db::open(&url).await.unwrap();
+    // Then their requests are counted
+    use sea_orm::EntityTrait;
+    let rows = api::entity::app_count::Entity::find().all(&db).await.unwrap();
+    assert_eq!(rows.len(), 1);
+    assert_eq!((rows[0].requests, rows[0].starts, rows[0].last_request_at), (10, 2, Some(120_000)));
+}
+
+#[tokio::test]
+async fn a_minute_in_two_parts_is_one_minute_of_cpu_and_memory() {
+    let (api, admin) = setup(1 << 20).await;
+    let bob = api.user(&admin, "bob@example.com").await;
+    let (data, sha) = snapshot("parts");
+    api.upload("bob", &bob, &sha, &data).await;
+    let (_, d) = api.send(Method::POST, "/v1/apps/shop/deploys", &bob, json!({ "build": sha })).await;
+    let shop = app_id(&d);
+    let (_, n) = api.send(Method::POST, "/v1/nodes", &admin, json!({ "name": "node-1", "allow_http": true })).await;
+    let node = n["token"].as_str().unwrap().to_string();
+    let now = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).unwrap().as_secs();
+    // When a node restarts within a minute, and sends it before and after
+    let part = |id: &str, samples: i64, cpu: i64| {
+        json!({ "id": id, "app": shop, "minute": now / 60 * 60, "requests": 1, "s2xx": 1, "s3xx": 0, "s4xx": 0, "s5xx": 0,
+                "cold_starts": 0, "cpu_micros": 0, "cpu_samples": 0, "latency": vec![0; 14],
+                "samples": samples, "cpu_centi_sum": samples * cpu, "cpu_centi_max": cpu, "mem_sum": samples * 1000, "mem_max": 1000 })
+    };
+    let r = json!({ "cores": 1, "idle_timeout_secs": 20, "apps": [], "minutes": [part("a", 10, 1000), part("b", 30, 2000)] });
+    assert_eq!(api.send(Method::POST, "/v1/node/report", &node, r).await.0, StatusCode::OK);
+    // Then it isn't two processes at once
+    let t = api.get("/v1/apps/shop/stats", &bob).await.1["totals"].clone();
+    assert_eq!((&t["requests"], &t["cpu_percent"], &t["cpu_peak_percent"]), (&json!(2), &json!(17.5), &json!(20.0)));
+    assert_eq!((&t["mem_bytes"], &t["mem_peak_bytes"]), (&json!(1000), &json!(1000)));
+}
+
+#[tokio::test]
 async fn every_request_is_logged_and_searchable() {
     let (api, admin) = setup(1 << 20).await;
     let bob = api.user(&admin, "bob@example.com").await;

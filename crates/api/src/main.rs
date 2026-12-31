@@ -299,6 +299,7 @@ async fn run(cmd: Cmd) -> Result<(), String> {
             let code_file = cfg.secret_key_file.parent().map(|d| d.join(api::setup::CODE_FILE));
             let setup_code = state.setup.prepare(code_file.as_deref()).await.map_err(|e| e.to_string())?;
             state.domains.load().await.map_err(|e| e.to_string())?;
+            state.live.load().await.map_err(|e| e.to_string())?;
             state.updates.watch();
             state.backups.watch();
             state.alerts.watch(state.clone());
@@ -341,7 +342,7 @@ async fn run(cmd: Cmd) -> Result<(), String> {
             // the bucket was down, or with an env key replaced since: sealed
             // into it now.
             state.secrets.seal_soon();
-            let apps = state.apps.clone();
+            let (apps, live) = (state.apps.clone(), state.live.clone());
             let app = api::app::with_console(state, cfg.console_dir.as_deref());
             let stop = Arc::new(tokio::sync::Notify::new());
             let mut term = tokio::signal::unix::signal(tokio::signal::unix::SignalKind::terminate()).map_err(|e| e.to_string())?;
@@ -356,12 +357,12 @@ async fn run(cmd: Cmd) -> Result<(), String> {
                 told.notify_one();
             });
             tokio::select! {
-                _ = serve => Ok(()),
+                _ = serve => {}
                 _ = async { stop.notified().await; tokio::time::sleep(STOP_WITHIN).await } => {
                     eprintln!("stopped with requests still open");
-                    Ok(())
                 }
             }
+            live.save_counts().await.map_err(|e| e.to_string())
         }
     }
 }

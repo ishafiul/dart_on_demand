@@ -84,7 +84,7 @@ export const AppLive = zod.object({
   "why": zod.string().describe('The last one\'s reason.')
 }).describe('Set while it keeps crashing on a node: the one with the most.'),zod.null()]).optional(),
   "early_stops": zod.int().min(appLiveEarlyStopsMin).describe('Stopped before the idle timeout to free memory for other apps.'),
-  "idle_secs": zod.int().min(appLiveIdleSecsMin).nullish().describe('Seconds since its last request ended (the least over the nodes).'),
+  "idle_secs": zod.int().min(appLiveIdleSecsMin).nullish().describe('Seconds since its last request ended (the least over the nodes), also\nif they restarted since; none if it\'s not known to have had one.'),
   "in_flight": zod.int().min(appLiveInFlightMin),
   "mem_bytes": zod.int().min(appLiveMemBytesMin).nullish(),
   "mem_limit_bytes": zod.int().min(appLiveMemLimitBytesMin).nullish(),
@@ -121,7 +121,7 @@ export const AppLive = zod.object({
   "reported_at": zod.iso.datetime({"offset":true})
 })).describe('The app on one node.')).describe('Each node that reported it.'),
   "reported_at": zod.iso.datetime({"offset":true}).nullish().describe('The newest report.'),
-  "requests": zod.int().min(appLiveRequestsMin),
+  "requests": zod.int().min(appLiveRequestsMin).describe('Requests, starts, crashes and early stops are counted since the app\nwas made, over all nodes and their restarts.'),
   "starts": zod.int().min(appLiveStartsMin),
   "state": zod.string().describe('`serving`, `idle`, `stopped`, or `unknown` when no node reported it\nlately.'),
   "stops_in_secs": zod.int().min(appLiveStopsInSecsMin).nullish().describe('When it stops if nothing comes, in seconds; for idle apps.'),

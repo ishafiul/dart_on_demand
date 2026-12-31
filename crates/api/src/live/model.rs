@@ -55,6 +55,13 @@ pub struct NodeReport {
     /// How its last update went, like `failed v0.4.0: ...`.
     #[serde(default)]
     pub update_status: Option<String>,
+    /// Another one each time the node starts, which is when its counts begin
+    /// at 0; empty from older nodes.
+    #[serde(default)]
+    pub run: String,
+    /// The node is stopping: this is its last report.
+    #[serde(default)]
+    pub last: bool,
 }
 
 /// A node's kv settings.
@@ -360,11 +367,14 @@ pub struct AppLive {
     /// Processes running it over all nodes: more than one per node while one
     /// isn't enough.
     pub copies: u64,
-    /// Seconds since its last request ended (the least over the nodes).
+    /// Seconds since its last request ended (the least over the nodes), also
+    /// if they restarted since; none if it's not known to have had one.
     pub idle_secs: Option<u64>,
     /// When it stops if nothing comes, in seconds; for idle apps.
     pub stops_in_secs: Option<u64>,
     pub uptime_secs: Option<u64>,
+    /// Requests, starts, crashes and early stops are counted since the app
+    /// was made, over all nodes and their restarts.
     pub requests: u64,
     pub starts: u64,
     pub crashes: u64,
