@@ -971,6 +971,30 @@ mod tests {
         let _ = std::fs::remove_dir_all(dir);
     }
 
+    #[tokio::test(flavor = "multi_thread")]
+    async fn a_failed_alarm_waits_for_its_next_try() {
+        let dir = tempfile_dir("alarm-wait");
+        let store: Arc<dyn BlobStore> = Arc::new(FsStore::open(&dir.join("bucket")).unwrap());
+        let (d, s) = (dir.clone(), store.clone());
+        let (kv, seeded, _) = tokio::task::spawn_blocking(move || node(&d, &s, "a", None)).await.unwrap();
+        let id = id_from_name("ROOMS", "r");
+        let target = || Target { binding: "ROOMS".into(), id: id.clone(), name: None };
+        let (room, tt) = (target(), target());
+        seeded.call("shop", &room, req("/"), false).await;
+        let at = super::super::kv::now_ms() - 1;
+        tokio::task::spawn_blocking(move || save(&seeded, "shop", &tt, 1, vec![Op::Alarm(at)])).await.unwrap().unwrap();
+        let fails = Arc::new(AtomicUsize::new(0));
+        let o = Arc::new(Objects::new(kv, None));
+        o.set_deliver(Arc::new(Broken(fails.clone())));
+        // Given a handler that failed, when it is asked for again at once
+        for _ in 0..5 {
+            assert_eq!(o.call("shop", &room, alarm_req(), false).await.status, 202);
+        }
+        // Then it isn't run before its wait is over, and one try is planned
+        assert_eq!((fails.load(Ordering::SeqCst), o.alarms.len()), (1, 1));
+        let _ = std::fs::remove_dir_all(dir);
+    }
+
     fn tempfile_dir(name: &str) -> std::path::PathBuf {
         let d = std::env::temp_dir().join(format!("objects-test-{}-{name}", std::process::id()));
         let _ = std::fs::remove_dir_all(&d);

@@ -189,7 +189,7 @@ impl Objects {
         let r = self.call(app, &target(id), event(RUN, String::new()), false).await;
         if !(200..300).contains(&r.status) {
             log(Event::Warn, app, format!("cron: a run is due but not started yet: {} {}", r.status, String::from_utf8_lossy(&r.body)));
-            self.alarms.add(app, CRON, id, now_ms() + 30_000);
+            self.alarms.retry(app, CRON, id, now_ms() + 30_000);
         }
     }
 
@@ -450,7 +450,7 @@ impl Objects {
         drop(running);
         if let Err(e) = saved {
             log(Event::Warn, app, format!("cron: the next run wasn't saved, so this one may happen again: {e}"));
-            self.alarms.add(app, CRON, id, now_ms() + 30_000);
+            self.alarms.retry(app, CRON, id, now_ms() + 30_000);
         }
     }
 

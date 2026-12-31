@@ -12,7 +12,8 @@
 //! the object's owner to fire it. The owner fires it only if it is still
 //! due, delivers it to the object (starting the app if needed), and clears
 //! it unless the handler set a new one. A failed handler is retried with
-//! backoff, up to [`MAX_RETRIES`] times.
+//! backoff, up to [`MAX_RETRIES`] times. While a retry is planned, listing the
+//! wake entry again changes nothing.
 
 use std::collections::{BTreeSet, HashMap, HashSet};
 use std::sync::{Arc, Mutex};
@@ -36,46 +37,97 @@ pub use store::kv::{parse_wake, wake_key, ALARMS as PREFIX};
 /// One alarm to fire: (at, app, binding, id).
 type Due = (u64, String, String, String);
 
+/// Whose alarm: (app, binding, id).
+type Key = (String, String, String);
+
+/// An alarm whose handler failed.
+#[derive(Clone, Copy)]
+struct Failed {
+    /// Attempts so far.
+    tries: u32,
+    /// The alarm that failed, and when it is tried again.
+    due: u64,
+    again: u64,
+}
+
+#[derive(Default)]
+struct Timers {
+    due: BTreeSet<Due>,
+    /// The next try of alarms that couldn't be fired, in `due` too: one each.
+    retry: HashMap<Key, u64>,
+}
+
 #[derive(Default)]
 pub struct Schedule {
-    due: Mutex<BTreeSet<Due>>,
+    timers: Mutex<Timers>,
     wake: Notify,
     /// Alarms being fired on this node (as their owner).
-    firing: Mutex<HashSet<(String, String, String)>>,
-    /// Failed attempts so far, per object.
-    retries: Mutex<HashMap<(String, String, String), u32>>,
+    firing: Mutex<HashSet<Key>>,
+    failed: Mutex<HashMap<Key, Failed>>,
 }
 
 impl Schedule {
     pub fn add(&self, app: &str, binding: &str, id: &str, at: u64) {
-        self.due.lock().unwrap().insert((at, app.into(), binding.into(), id.into()));
+        self.timers.lock().unwrap().due.insert((at, app.into(), binding.into(), id.into()));
+        self.wake.notify_one();
+    }
+
+    /// Adds an alarm found in the bucket. One that waits for its next try
+    /// goes on waiting.
+    fn found(&self, app: &str, binding: &str, id: &str, at: u64) {
+        let mut t = self.timers.lock().unwrap();
+        if !t.retry.contains_key(&(app.into(), binding.into(), id.into())) {
+            t.due.insert((at, app.into(), binding.into(), id.into()));
+            self.wake.notify_one();
+        }
+    }
+
+    /// Plans another try at `at`, unless one comes sooner. An alarm never has
+    /// more than one planned.
+    pub(crate) fn retry(&self, app: &str, binding: &str, id: &str, at: u64) {
+        let key: Key = (app.into(), binding.into(), id.into());
+        let mut t = self.timers.lock().unwrap();
+        match t.retry.get(&key) {
+            Some(planned) if *planned <= at => return,
+            Some(planned) => {
+                let later = (*planned, app.into(), binding.into(), id.into());
+                t.due.remove(&later);
+            }
+            None => {}
+        }
+        t.retry.insert(key, at);
+        t.due.insert((at, app.into(), binding.into(), id.into()));
         self.wake.notify_one();
     }
 
     fn take_due(&self, now: u64) -> (Vec<Due>, Option<u64>) {
-        let mut due = self.due.lock().unwrap();
+        let mut t = self.timers.lock().unwrap();
         let mut out = Vec::new();
-        while let Some(first) = due.first().cloned() {
+        while let Some(first) = t.due.first().cloned() {
             if first.0 > now {
                 return (out, Some(first.0));
             }
-            due.pop_first();
+            t.due.pop_first();
+            let key = (first.1.clone(), first.2.clone(), first.3.clone());
+            if t.retry.get(&key) == Some(&first.0) {
+                t.retry.remove(&key);
+            }
             out.push(first);
         }
         (out, None)
     }
 
     /// Marks an alarm as being fired here; false if it already is.
-    pub(crate) fn started(&self, key: &(String, String, String)) -> bool {
+    pub(crate) fn started(&self, key: &Key) -> bool {
         self.firing.lock().unwrap().insert(key.clone())
     }
 
-    pub(crate) fn finished(&self, key: &(String, String, String)) {
+    pub(crate) fn finished(&self, key: &Key) {
         self.firing.lock().unwrap().remove(key);
     }
 
     pub fn len(&self) -> usize {
-        self.due.lock().unwrap().len()
+        self.timers.lock().unwrap().due.len()
     }
 
     pub fn is_empty(&self) -> bool {
@@ -116,7 +168,7 @@ impl Objects {
                 let found = tokio::task::spawn_blocking(move || kv.store().children(PREFIX)).await;
                 if let Ok(Ok(names)) = found {
                     for (app, binding, id, at) in names.iter().filter_map(|n| parse_wake(n)) {
-                        me.alarms.add(&app, &binding, &id, at);
+                        me.alarms.found(&app, &binding, &id, at);
                     }
                 }
                 tokio::time::sleep(SCAN_EVERY).await;
@@ -152,7 +204,7 @@ impl Objects {
             // The owner couldn't be reached or asked: try again later. (An
             // owner that ran the handler retries failures itself.)
             log(Event::Warn, app, format!("{binding} {}: alarm not fired yet: {} {}", short(id), r.status, String::from_utf8_lossy(&r.body)));
-            self.alarms.add(app, binding, id, now_ms() + 30_000);
+            self.alarms.retry(app, binding, id, now_ms() + 30_000);
         }
     }
 
@@ -174,10 +226,16 @@ impl Objects {
             }
             None => return super::objects::ObjResp::empty(204),
         };
+        let failed = self.alarms.failed.lock().unwrap().get(&key).copied();
+        if let Some(f) = failed.filter(|f| f.due == due && f.again > now + 50) {
+            // Another node, or its wake entry, asks before the wait is over.
+            self.alarms.retry(app, &t.binding, &t.id, f.again);
+            return super::objects::ObjResp::empty(202);
+        }
         if !self.alarms.firing.lock().unwrap().insert(key.clone()) {
             return super::objects::ObjResp::empty(204); // already firing here
         }
-        let retry = *self.alarms.retries.lock().unwrap().get(&key).unwrap_or(&0);
+        let retry = failed.map_or(0, |f| f.tries);
         req.trusted.push(("x-dod-alarm-retry".into(), retry.to_string()));
         req.trusted.retain(|(k, _)| k != "x-dod-alarm-at");
         req.trusted.push(("x-dod-alarm-at".into(), due.to_string()));
@@ -185,7 +243,7 @@ impl Objects {
         let ok = (200..300).contains(&r.status);
         let done = ok || retry + 1 >= MAX_RETRIES;
         if done {
-            self.alarms.retries.lock().unwrap().remove(&key);
+            self.alarms.failed.lock().unwrap().remove(&key);
             // Cleared unless the handler set another one meanwhile.
             if cell.alarm() == Some(due) {
                 let kv = self.kv.clone();
@@ -200,9 +258,9 @@ impl Objects {
                 log(Event::Warn, app, format!("{} {}: alarm failed {MAX_RETRIES} times, dropped: {}", t.binding, short(&t.id), String::from_utf8_lossy(&r.body)));
             }
         } else {
-            self.alarms.retries.lock().unwrap().insert(key.clone(), retry + 1);
-            let backoff = 2_000u64 << retry.min(8);
-            self.alarms.add(app, &t.binding, &t.id, now + backoff);
+            let again = now_ms() + (2_000u64 << retry.min(8));
+            self.alarms.failed.lock().unwrap().insert(key.clone(), Failed { tries: retry + 1, due, again });
+            self.alarms.retry(app, &t.binding, &t.id, again);
         }
         self.alarms.firing.lock().unwrap().remove(&key);
         super::objects::ObjResp::empty(if ok { 200 } else { 202 })
@@ -212,6 +270,32 @@ impl Objects {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn an_alarm_has_one_planned_retry() {
+        // Given an alarm that couldn't be fired
+        let s = Schedule::default();
+        s.retry("shop", "ROOMS", "a", 100);
+        // When it fails again, and its wake entry is listed again
+        s.retry("shop", "ROOMS", "a", 130);
+        s.found("shop", "ROOMS", "a", 10);
+        // Then only the first try is planned; others aren't held up
+        s.found("shop", "ROOMS", "b", 20);
+        assert_eq!(s.take_due(50), (vec![(20, "shop".into(), "ROOMS".into(), "b".into())], Some(100)));
+        assert_eq!(s.take_due(100).0.len(), 1);
+        assert!(s.is_empty());
+        // And once it was tried, the wake entry counts again
+        s.found("shop", "ROOMS", "a", 10);
+        assert_eq!(s.len(), 1);
+    }
+
+    #[test]
+    fn a_sooner_retry_replaces_a_later_one() {
+        let s = Schedule::default();
+        s.retry("shop", "ROOMS", "a", 130);
+        s.retry("shop", "ROOMS", "a", 100);
+        assert_eq!((s.take_due(100).0.len(), s.len()), (1, 0));
+    }
 
     #[test]
     fn wake_keys_round_trip() {
