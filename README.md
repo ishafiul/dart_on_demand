@@ -109,7 +109,18 @@ dod login --api https://deploy.example.com
 cd my_server && dod deploy
 ```
 
-The full guide, with your own proxy instead of Caddy, updates and adding people, is in [Install on a server](docs/install.md).
+For your own proxy instead of Caddy, updates and adding people, see [Install on a server](docs/install.md).
+
+### With an AI assistant
+
+Your assistant can do the rest: sign you in, make a new app or convert the one you have, deploy it and read its logs. Once `dod` is [on your computer](docs/install.md#your-first-deploy), add the MCP server (its tools) and the skill (how to use them). For Claude Code:
+
+```sh
+claude mcp add --scope user dod -- dod mcp
+npx skills add ishafiul/dart_on_demand -g
+```
+
+Then ask it: *"Set up dod for https://deploy.example.com and convert this project"*. For Codex, Cursor, VS Code and others, and what it may do: [AI assistants](docs/ai.md).
 
 ### Storage and more machines
 
@@ -154,7 +165,7 @@ Future<void> main() => serveApp((req) => Response.ok('hello'));
 
 Already have a Shelf, Relic, Dart Frog, Dox, dart_orpc or Serverpod app? Usually one line changes, or nothing at all. See [Your app](docs/apps.md). Packages with native code, like `sqlite3`, work too: their libraries ship with the build.
 
-Or let an AI assistant do it: `claude mcp add dod -- dod mcp`, then ask it to set up `dod` and convert your app. See [AI assistants](docs/ai.md).
+An [AI assistant](#with-an-ai-assistant) can make or convert the app for you.
 
 ## Examples
 

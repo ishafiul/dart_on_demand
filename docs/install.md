@@ -288,6 +288,17 @@ cd my_server && dod deploy                     # prints the app's address when i
 
 `dod deploy` builds for the server's platform on its own, so deploying from a Mac to a Linux server works (see [Deploying](deploying.md)). It must compile with the Dart version the server runs (3.14.1 for now), and says so if yours differs. Either have that version on your PATH, or run `./build.sh` once in the repository: it downloads it into `.cache/dart-sdk`, where `dod` finds it.
 
+### With an AI assistant
+
+An assistant can do the login, the app and the deploy. Give it `dod` as tools, and the skill that explains them (Claude Code here; [others](ai.md#set-it-up)):
+
+```sh
+claude mcp add --scope user dod -- dod mcp
+npx skills add ishafiul/dart_on_demand -g
+```
+
+Then ask: *"Set up dod for https://deploy.example.com and deploy this project"*.
+
 ## Day to day
 
 - **Add people:** in the console, under **Users** (admins). Teams are under **Teams**. See [Accounts, teams and the console](accounts.md).

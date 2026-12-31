@@ -50,17 +50,22 @@ To use another server, `logout` first, then set the new address. A token is only
 
 ## Connect an assistant (MCP)
 
-`dod mcp` serves the commands as tools over stdin and stdout. In Claude Code:
+`dod mcp` serves the commands as tools over stdin and stdout. For all projects in Claude Code, and in Codex:
 
 ```sh
-claude mcp add dod -- dod mcp
+claude mcp add --scope user dod -- dod mcp
+codex mcp add dod -- dod mcp
 ```
 
-Most other apps take this in their MCP settings:
+Most other apps take this in their MCP settings (Cursor: `~/.cursor/mcp.json`; VS Code: `.vscode/mcp.json`, with `servers` instead of `mcpServers`):
 
 ```json
-{ "mcpServers": { "dod": { "command": "dod", "args": ["mcp"] } } }
+{ "mcpServers": { "dod": { "type": "stdio", "command": "dod", "args": ["mcp"] } } }
 ```
+
+The assistant sees the tools after a restart. If `dod` doesn't know `mcp`, it's an older release: install the latest.
+
+This skill installs with `npx skills add ishafiul/dart_on_demand -g` (without `-g`: only for this project).
 
 An app started from the desktop may not find `dod` on its `PATH`: give the full path that `which dod` prints. `dod mcp --read-only` leaves out every tool that changes something.
 

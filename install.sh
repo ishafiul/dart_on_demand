@@ -1286,6 +1286,7 @@ if [[ "$CADDY" == 1 ]]; then
   echo "  Domains:      in the console, under Domains: HTTPS with certificates that renew on their own"
 fi
 echo "  Deploy:       dod login --api ${API_PUBLIC_URL%/}, then dod deploy"
+echo "  AI assistant: claude mcp add --scope user dod -- dod mcp (others: docs/ai.md)"
 echo "  Update:       run this installer again"
 if [[ "$apps_at" == *.sslip.io:* ]]; then
   echo
