@@ -44,12 +44,15 @@ class Request {
 }
 
 class Response {
-  Response(this.status, {Object? body, Map<String, String>? headers})
+  /// [cookies] are `Set-Cookie` values, like `id=7; Path=/; HttpOnly`: a
+  /// header each, which [headers] can't hold.
+  Response(this.status, {Object? body, Map<String, String>? headers, List<String> cookies = const []})
       : headers = {...?headers},
+        cookies = [...cookies],
         body = _encode(body);
 
-  Response.ok(Object? body, {Map<String, String>? headers})
-      : this(200, body: body, headers: headers);
+  Response.ok(Object? body, {Map<String, String>? headers, List<String> cookies = const []})
+      : this(200, body: body, headers: headers, cookies: cookies);
 
   Response.notFound([Object? body = 'Not Found'])
       : this(404, body: body);
@@ -60,6 +63,7 @@ class Response {
 
   final int status;
   final Map<String, String> headers;
+  final List<String> cookies;
   final List<int> body;
 
   static List<int> _encode(Object? body) => switch (body) {
@@ -136,6 +140,9 @@ Future<void> _handle(HttpRequest raw, Handler handler) async {
   }
   final out = raw.response..statusCode = res.status;
   res.headers.forEach(out.headers.set);
+  for (final c in res.cookies) {
+    out.headers.add('set-cookie', c);
+  }
   out.contentLength = res.body.length;
   out.add(res.body);
   await out.close();
