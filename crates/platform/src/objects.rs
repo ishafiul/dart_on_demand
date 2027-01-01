@@ -47,6 +47,9 @@ use super::queue::NOT_TAKEN;
 /// Largest request or response body to or from an object.
 pub const MAX_BODY: usize = 10 << 20;
 
+/// How long an object on another node may take to answer.
+const ANSWER_WITHIN: Duration = Duration::from_secs(60);
+
 /// Set on responses the node made itself (not the object's), so the SDK
 /// can tell "the object answered 503" from "the object couldn't be reached".
 pub const NODE_ERROR: &str = "x-dod-error";
@@ -129,8 +132,6 @@ impl Target {
 pub struct Objects {
     pub(crate) kv: Arc<Kv>,
     deliver: OnceLock<Arc<dyn Deliver>>,
-    agent: ureq::Agent,
-    pub(crate) token: Option<String>,
     pub sockets: super::sockets::Registry,
     pub(crate) alarms: super::alarms::Schedule,
     pub(crate) crons: super::cron::Jobs,
@@ -179,16 +180,8 @@ fn hop(name: &str) -> bool {
 }
 
 impl Objects {
-    pub fn new(kv: Arc<Kv>, token: Option<String>) -> Objects {
-        let agent = ureq::Agent::config_builder()
-            .http_status_as_error(false)
-            // An object's redirect is for whoever asked it, not for the node.
-            .max_redirects(0)
-            .timeout_connect(Some(Duration::from_secs(2)))
-            .timeout_global(Some(Duration::from_secs(60)))
-            .build()
-            .into();
-        Objects { kv, deliver: OnceLock::new(), agent, token, sockets: Default::default(), alarms: Default::default(), crons: Default::default(), queues: Default::default(), working: Default::default() }
+    pub fn new(kv: Arc<Kv>) -> Objects {
+        Objects { kv, deliver: OnceLock::new(), sockets: Default::default(), alarms: Default::default(), crons: Default::default(), queues: Default::default(), working: Default::default() }
     }
 
     /// Starts the background work: firing alarms, and closing sockets that
@@ -375,43 +368,36 @@ impl Objects {
     }
 
     async fn forward(&self, addr: &str, app: &str, t: &Target, req: ObjReq) -> Forwarded {
-        let url = format!("{}/do/{app}/{}/{}{}", addr.trim_end_matches('/'), t.binding, t.id, req.path);
-        let mut b = ureq::http::Request::builder().method(req.method.as_str()).uri(&url);
+        let mut b = Request::builder().method(req.method.as_str()).uri(format!("/do/{app}/{}/{}{}", t.binding, t.id, req.path));
         for (k, v) in &req.headers {
             if !hop(k) {
                 b = b.header(k, v);
             }
         }
-        b = b.header("authorization", format!("Bearer {}", self.token.as_deref().unwrap_or("")));
         for (k, v) in &req.trusted {
             b = b.header(k, v);
         }
         if let Some(n) = &t.name {
             b = b.header("x-dod-object-name", utf8_percent_encode(n, NON_ALPHANUMERIC).to_string());
         }
-        let http = match b.body(req.body.to_vec()) {
+        let http = match b.body(Full::new(req.body.clone())) {
             Ok(h) => h,
             Err(e) => return Forwarded::Answered(node_error(400, e.to_string())),
         };
-        let agent = self.agent.clone();
-        let sent = tokio::task::spawn_blocking(move || -> Result<ObjResp, (bool, String)> {
-            let mut resp = agent.run(http).map_err(|e| (super::kv::peer::may_have_reached(&e), e.to_string()))?;
-            let status = resp.status().as_u16();
+        let sent = self.kv.link().send(addr, http, ANSWER_WITHIN, MAX_BODY).await.map(|resp| {
             let headers = resp
                 .headers()
                 .iter()
                 .filter(|(k, _)| !hop(k.as_str()) || k.as_str() == NODE_ERROR || k.as_str().starts_with("x-dod-ws-"))
                 .filter_map(|(k, v)| Some((k.to_string(), v.to_str().ok()?.to_string())))
                 .collect();
-            let body = resp.body_mut().with_config().limit(MAX_BODY as u64).read_to_vec().map_err(|e| (true, e.to_string()))?;
-            Ok(ObjResp { status, headers, body: body.into() })
-        })
-        .await;
+            ObjResp { status: resp.status().as_u16(), headers, body: resp.into_body() }
+        });
         match sent {
-            Ok(Ok(r)) if r.status == MOVED && r.headers.iter().any(|(k, _)| k == NODE_ERROR) => {
-                Forwarded::NotSent(req, format!("{addr} no longer runs it"))
+            Ok(r) if r.status == MOVED && r.headers.iter().any(|(k, _)| k == NODE_ERROR) => {
+                Forwarded::NotSent(req, "that node no longer runs it".into())
             }
-            Ok(Ok(mut r)) => {
+            Ok(mut r) => {
                 // Its socket is on the node that was asked, whatever the answer says.
                 r.headers.retain(|(k, _)| k != "x-dod-ws-addr");
                 if r.header("x-dod-ws-id").is_some() {
@@ -419,9 +405,8 @@ impl Objects {
                 }
                 Forwarded::Answered(r)
             }
-            Ok(Err((false, why))) => Forwarded::NotSent(req, why),
-            Ok(Err((true, why))) => Forwarded::Unknown(why),
-            Err(e) => Forwarded::Unknown(e.to_string()),
+            Err(f) if f.reached => Forwarded::Unknown(f.why),
+            Err(f) => Forwarded::NotSent(req, f.why),
         }
     }
 }
@@ -720,7 +705,7 @@ mod tests {
                 dir: dir.join(id),
                 node: id.into(),
                 addr,
-                peer_token: Some("t".into()),
+                link: crate::link::Link::by_hand(Some("t".into())),
                 durability: Durability::Bucket,
                 release_after: Duration::from_secs(3600),
                 write_limit: Some(3),
@@ -730,7 +715,7 @@ mod tests {
             store.clone(),
         )
         .unwrap();
-        let o = Arc::new(Objects::new(kv.clone(), Some("t".into())));
+        let o = Arc::new(Objects::new(kv.clone()));
         let seen = Arc::new(AtomicUsize::new(0));
         o.set_deliver(Arc::new(Echo(id, seen.clone())));
         (kv, o, seen)
@@ -806,7 +791,7 @@ mod tests {
         })
         .await
         .unwrap();
-        let a = Arc::new(Objects::new(kv_a.clone(), Some("t".into())));
+        let a = Arc::new(Objects::new(kv_a.clone()));
         a.set_deliver(Arc::new(Forger(
             302,
             vec![
@@ -905,7 +890,7 @@ mod tests {
         tokio::task::spawn_blocking(move || save(&o2, "shop", &tt, 1, vec![Op::Alarm(at)])).await.unwrap().unwrap();
         // Given an app that went offline with an alarm set
         let asked = Arc::new(AtomicUsize::new(0));
-        let o = Arc::new(Objects::new(kv.clone(), None));
+        let o = Arc::new(Objects::new(kv.clone()));
         o.set_deliver(Arc::new(Offline(Broken(asked.clone()))));
         // When it is due, more often than an alarm is retried
         for _ in 0..10 {
@@ -947,7 +932,7 @@ mod tests {
 
         // A failing handler: kept, and retried later.
         let fails = Arc::new(AtomicUsize::new(0));
-        let o3 = Arc::new(Objects::new(kv.clone(), None));
+        let o3 = Arc::new(Objects::new(kv.clone()));
         o3.set_deliver(Arc::new(Broken(fails.clone())));
         let (o4, tt) = (o3.clone(), Target { binding: t.binding.clone(), id: t.id.clone(), name: None });
         tokio::task::spawn_blocking(move || save(&o4, "shop", &tt, 1, vec![Op::Alarm(at)])).await.unwrap().unwrap();
@@ -1074,7 +1059,7 @@ mod tests {
         let (d, s) = (dir.clone(), store.clone());
         let ((kv_a, _, _), (_, b, seen_b)) =
             tokio::task::spawn_blocking(move || (node(&d, &s, "a", Some(addr)), node(&d, &s, "b", None))).await.unwrap();
-        let (a, node_a) = (Arc::new(Objects::new(kv_a.clone(), Some("t".into()))), Arc::new(Pausable::default()));
+        let (a, node_a) = (Arc::new(Objects::new(kv_a.clone())), Arc::new(Pausable::default()));
         a.set_deliver(Arc::new(node_a.clone()));
         tokio::spawn(super::super::kv::peer::serve(listener, kv_a, Some(a.clone()), "t".into()));
         assert_eq!(a.call("shop", t, req("/"), false).await.status, 200);
@@ -1153,7 +1138,7 @@ mod tests {
         let at = super::super::kv::now_ms() - 1;
         tokio::task::spawn_blocking(move || save(&seeded, "shop", &room(), 1, vec![Op::Alarm(at)])).await.unwrap().unwrap();
         let fails = Arc::new(AtomicUsize::new(0));
-        let o = Arc::new(Objects::new(kv, None));
+        let o = Arc::new(Objects::new(kv));
         o.set_deliver(Arc::new(Broken(fails.clone())));
         // Given a handler that failed, when it is asked for again at once
         for _ in 0..5 {

@@ -1137,6 +1137,7 @@ mod check_tests {
             peer_listen: None,
             peer_url: None,
             peer_token: None,
+            link: None,
             kv_durability: kv::Durability::Bucket,
             kv_release: Duration::from_secs(3600),
             kv_write_limit: None,

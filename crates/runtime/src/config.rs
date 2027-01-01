@@ -30,7 +30,14 @@ pub struct Config {
     pub metrics_listen: Option<SocketAddr>,
     /// RUNTIME_METRICS_TOKEN: what a scrape must send.
     pub metrics_token: Option<String>,
-    /// Where other nodes send kv requests for cells this node owns.
+    /// RUNTIME_PEER_PORT: where this node takes the other nodes' connections,
+    /// while there are others.
+    pub peer_port: u16,
+    /// RUNTIME_PEER_ADDRESS: how they reach it, if not at the address its
+    /// reports come from.
+    pub peer_address: Option<String>,
+    /// Set by hand instead, for a private network: where other nodes send
+    /// requests for what this node owns, over plain HTTP.
     pub peer_listen: Option<String>,
     /// How other nodes reach `peer_listen`: `http://10.0.0.2:8091`.
     pub peer_url: Option<String>,
@@ -141,7 +148,12 @@ fn net_apps(list: &str) -> Vec<String> {
 impl Config {
     /// What the platform (kv, durable objects) needs of these.
     pub fn platform(&self) -> crate::platform::PlatformConfig {
+        // Other nodes need a bucket they all reach, and a deploy service to
+        // hear of each other.
+        let shared = |b: &Option<String>| b.as_ref().is_some_and(|b| b.starts_with("s3://"));
+        let fleet = shared(&self.bucket) && self.api.is_some() && self.node_token.is_some();
         crate::platform::PlatformConfig {
+            link: fleet.then(|| crate::platform::link::LinkConfig { port: self.peer_port, address: self.peer_address.clone() }),
             data_dir: self.data_dir.clone(),
             bucket: self.bucket.clone(),
             kv_bucket: self.kv_bucket.clone(),
@@ -336,6 +348,8 @@ impl Config {
             data_dir: std::env::var("RUNTIME_DATA").map(PathBuf::from).unwrap_or_else(|_| PathBuf::from("./.data/node")),
             metrics_listen,
             metrics_token,
+            peer_port: env_parse("RUNTIME_PEER_PORT", 8091)?,
+            peer_address: nonempty("RUNTIME_PEER_ADDRESS"),
             peer_listen,
             peer_url,
             peer_token,
