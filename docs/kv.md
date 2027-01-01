@@ -73,7 +73,7 @@ In the API: `GET` and `PUT /v1/apps/{app}/kv/{store}/entries`, and `DELETE /v1/a
 Each store (one app's binding) is a **cell**: a [redb](https://www.redb.org) file on the node that owns it, in `RUNTIME_DATA/cells/`, plus its history in the bucket. The node serves reads from its file. Every commit is also uploaded as a log segment, and now and then a snapshot replaces the segments before it:
 
 ```
-kv/nodes/<node>.json                         each node's lease: alive until, address
+kv/nodes/<node>.json                         each node's lease: alive until
 kv/cells/<app>/<BINDING>/owner.json          which node owns the cell, and since which write
 kv/cells/<app>/<BINDING>/log/<first>-<last>-<epoch>
 kv/cells/<app>/<BINDING>/snap/<write>-<epoch>
@@ -82,7 +82,7 @@ kv/cells/<app>/<BINDING>/snap/<write>-<epoch>
 The nodes agree through the bucket alone, using conditional writes ("write only if unchanged"), so there is no database or coordinator to run:
 
 - **Owning.** The first node to need a cell claims it by writing `owner.json` on the condition that nobody changed it meanwhile; if two try at once, one wins. Each claim gets the next *epoch* number, and `owner.json` records which writes each epoch may make.
-- **Forwarding.** A node that gets a request for a cell owned by another node passes it on (`RUNTIME_PEER_*`, in the table below), so an app can run on any node.
+- **Forwarding.** A node that gets a request for a cell owned by another node passes it on, so an app can run on any node. The deploy service connects the nodes, over an encrypted link: see [how machines reach each other](install.md#how-the-machines-reach-each-other).
 - **Taking over.** Every node renews its lease in the bucket every 2 seconds, for 10 seconds. A node that can't renew for 7 seconds stops answering for its cells. Once the lease has run out, the next node that needs a cell rebuilds it from the bucket and claims it with the next epoch. Anything the old node uploads afterwards carries the old epoch and is ignored. A crashed node's stores come back in about 10 seconds, with every acknowledged write.
 - **Moving.** A cell unused for 5 minutes (`RUNTIME_KV_RELEASE`) is let go, its writes all in the bucket, and moves to the next node that needs it, usually where its app now runs. A node that stops cleanly lets go of all of them.
 
@@ -96,8 +96,15 @@ The bucket must support conditional writes (`If-None-Match` and `If-Match` on PU
 | `RUNTIME_KV_WRITE_LIMIT` | `30000` | writes per app per calendar month (UTC); `none` for no limit |
 | `RUNTIME_KV_STORE_MAX_MB` | `256` | most data one store (or durable object, or queue) holds; `none` for no limit |
 | `RUNTIME_KV_APP_MAX_MB` | `1024` | most data an app holds in all of them; `none` for no limit |
-| `RUNTIME_PEER_LISTEN` | off | where this node takes requests forwarded by other nodes, like `0.0.0.0:8091` |
+| `RUNTIME_PEER_PORT` | `8091` | where this node takes the other nodes' connections, encrypted; open only while there are others |
+| `RUNTIME_PEER_ADDRESS` | found by itself | how the other nodes reach it, like `10.0.0.5` or `node.example.com:9091` |
+
+Nodes without a deploy service can be connected by hand. All of them need these, and none then uses the encrypted link:
+
+| Variable | Default | |
+|---|---|---|
+| `RUNTIME_PEER_LISTEN` | off | where this node takes requests forwarded by other nodes, like `10.0.0.5:8091` |
 | `RUNTIME_PEER_URL` | `http://<RUNTIME_PEER_LISTEN>` | how other nodes reach it (needed when listening on `0.0.0.0`) |
 | `RUNTIME_PEER_TOKEN` | | the same secret on every node; forwarded requests carry it |
 
-Forwarded requests are plain HTTP: keep the peer port on a private network or VPN. A node's id is kept in `RUNTIME_DATA/node-id`. Not yet: copies on a second node (so writes don't wait for the bucket), and moving busy cells to balance load.
+Connected by hand, requests are plain HTTP: keep that port on a private network or VPN. A node's id is kept in `RUNTIME_DATA/node-id`. Not yet: copies on a second node (so writes don't wait for the bucket), and moving busy cells to balance load.

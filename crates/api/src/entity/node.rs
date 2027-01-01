@@ -20,6 +20,12 @@ pub struct Model {
     pub main: bool,
     /// The admin who last got its token, if known.
     pub created_by: Option<i64>,
+    /// Its id in the bucket, as it last reported.
+    pub kv_node: Option<String>,
+    /// The public key it shows the other nodes.
+    pub peer_key: Option<String>,
+    /// Where they reach it: `203.0.113.7:8091`.
+    pub peer_address: Option<String>,
 }
 
 impl ActiveModelBehavior for ActiveModel {}

@@ -62,6 +62,10 @@ pub struct NodeReport {
     /// The node is stopping: this is its last report.
     #[serde(default)]
     pub last: bool,
+    /// How the other nodes reach it, and whether it reaches them; absent from
+    /// older nodes, and while apps are in a folder.
+    #[serde(default)]
+    pub link: Option<crate::nodes::links::LinkReport>,
 }
 
 /// A node's kv settings.

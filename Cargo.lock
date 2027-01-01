@@ -2357,12 +2357,14 @@ dependencies = [
  "nodelog",
  "percent-encoding",
  "redb",
+ "ring",
+ "rustls",
  "serde",
  "serde_json",
  "store",
  "tokio",
+ "tokio-rustls",
  "tokio-tungstenite",
- "ureq",
 ]
 
 [[package]]

@@ -19,6 +19,7 @@
 pub mod kv;
 pub mod alarms;
 pub mod cron;
+pub mod link;
 pub mod objects;
 pub mod queue;
 pub mod sockets;
@@ -80,6 +81,8 @@ pub struct PlatformConfig {
     pub peer_listen: Option<String>,
     pub peer_url: Option<String>,
     pub peer_token: Option<String>,
+    /// For nodes the deploy service connects (not by hand).
+    pub link: Option<link::LinkConfig>,
     pub kv_durability: kv::Durability,
     pub kv_release: Duration,
     pub kv_write_limit: Option<u64>,
@@ -102,12 +105,17 @@ impl Platform {
         if let Err(e) = store.prepare() {
             log(Event::Warn, "-", format!("kv: {e}"));
         }
+        let by_hand = cfg.peer_listen.is_some() || cfg.peer_token.is_some();
+        let link = match &cfg.link {
+            Some(l) if !by_hand => link::Link::open(&cfg.data_dir, l.clone())?,
+            _ => link::Link::by_hand(cfg.peer_token.clone()),
+        };
         let kv = Kv::open(
             KvConfig {
                 dir: cfg.data_dir.join("cells"),
                 node: node.clone(),
                 addr: cfg.peer_url.clone(),
-                peer_token: cfg.peer_token.clone(),
+                link: link.clone(),
                 durability: cfg.kv_durability,
                 release_after: cfg.kv_release,
                 write_limit: cfg.kv_write_limit,
@@ -116,9 +124,13 @@ impl Platform {
             },
             store.clone(),
         )?;
-        let objects = Arc::new(objects::Objects::new(kv.clone(), cfg.peer_token.clone()));
+        let objects = Arc::new(objects::Objects::new(kv.clone()));
         objects.set_queue_limit(cfg.queue_limit);
         objects.start();
+        link.start({
+            let (kv, objects) = (kv.clone(), objects.clone());
+            move |io| kv::peer::connection(io, kv.clone(), Some(objects.clone()), None)
+        });
         if let Some(listen) = &cfg.peer_listen {
             let token = cfg.peer_token.clone().ok_or("RUNTIME_PEER_LISTEN needs RUNTIME_PEER_TOKEN")?;
             let l = std::net::TcpListener::bind(listen).map_err(|e| format!("RUNTIME_PEER_LISTEN={listen}: {e}"))?;
@@ -138,7 +150,8 @@ impl Platform {
                 None => "no write limit".into(),
             },
             match (&cfg.peer_listen, &cfg.peer_url) {
-                (Some(l), Some(u)) => format!("on {l}, reached at {u}"),
+                (Some(l), Some(u)) => format!("on {l}, reached at {u} (plain HTTP, set by hand)"),
+                _ if link.managed() => "from the deploy service, encrypted".into(),
                 _ => "off (single node)".into(),
             }
         ));

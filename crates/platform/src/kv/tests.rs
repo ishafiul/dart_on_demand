@@ -58,7 +58,7 @@ fn sized(
             dir: d.0.join(id),
             node: id.into(),
             addr,
-            peer_token: Some("secret".into()),
+            link: crate::link::Link::by_hand(Some("secret".into())),
             durability,
             release_after: Duration::from_secs(3600),
             write_limit,
@@ -295,9 +295,9 @@ async fn forwards_to_the_owner() {
         assert_eq!(b2.call("shop", "CACHE", Action::Put("v".into(), vec![0; MAX_VALUE + 1], None), false).unwrap_err().status, 413);
         assert_eq!(owner::read(&*b2.store, "kv/cells/shop/CACHE/").unwrap().unwrap().0.node, "a");
         // Wrong token: refused.
-        let bad = peer::Client::new(Some("nope".into()));
+        let bad = crate::link::Link::by_hand(Some("nope".into()));
         let addr = a2.cfg.addr.clone().unwrap();
-        assert_eq!(bad.call(&addr, "shop", "CACHE", &Action::Get("k".into())).unwrap_err().status, 401);
+        assert_eq!(peer::call(&bad, &addr, "shop", "CACHE", &Action::Get("k".into())).unwrap_err().status, 401);
     })
     .await
     .unwrap();
@@ -393,22 +393,22 @@ fn black_hole() -> (String, Arc<std::sync::atomic::AtomicUsize>) {
 
 #[test]
 fn forwarded_writes_are_not_sent_twice() {
-    let client = peer::Client::new(Some("secret".into()));
+    let client = crate::link::Link::by_hand(Some("secret".into()));
     let write = Action::Put("k".into(), b"v".to_vec(), None);
     let read = Action::Get("k".into());
 
     // Nobody listening: the request surely didn't arrive, so it may go again.
     let free = std::net::TcpListener::bind("127.0.0.1:0").unwrap().local_addr().unwrap();
     let nobody = format!("http://{free}");
-    assert_eq!(client.call(&nobody, "shop", "CACHE", &write).unwrap_err().status, MOVED);
+    assert_eq!(peer::call(&client, &nobody, "shop", "CACHE", &write).unwrap_err().status, MOVED);
 
     // It arrived and the node hung up: the write may have been saved.
     let (addr, seen) = black_hole();
-    let e = client.call(&addr, "shop", "CACHE", &write).unwrap_err();
+    let e = peer::call(&client, &addr, "shop", "CACHE", &write).unwrap_err();
     assert_eq!(e.status, 503, "{e}");
     assert!(e.msg.contains("may or may not have been saved"), "{}", e.msg);
     // A read changes nothing: it may go again.
-    assert_eq!(client.call(&addr, "shop", "CACHE", &read).unwrap_err().status, MOVED);
+    assert_eq!(peer::call(&client, &addr, "shop", "CACHE", &read).unwrap_err().status, MOVED);
 
     // Through a node: the owner's lease is alive, so b forwards to it.
     let d = tmp("at-most-once");
@@ -510,4 +510,78 @@ fn a_team_over_its_quota_can_read_and_free_but_not_grow() {
 
     a.hold(vec![], vec![]);
     write("a longer value").unwrap();
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn nodes_connected_by_the_service_share_and_take_over() {
+    use crate::link::{Link, LinkConfig, Peer, Peers};
+    // Given nodes a and b that know each other, over the encrypted link
+    let d = tmp("linked");
+    let store = bucket(&d);
+    let start = |id: &'static str| {
+        let port = std::net::TcpListener::bind("127.0.0.1:0").unwrap().local_addr().unwrap().port();
+        let link = Link::open(&d.0.join(format!("{id}-data")), LinkConfig { port, address: None }).unwrap();
+        let cfg = KvConfig {
+            dir: d.0.join(id),
+            node: id.into(),
+            addr: None,
+            link: link.clone(),
+            durability: Durability::Bucket,
+            release_after: Duration::from_secs(3600),
+            write_limit: None,
+            store_limit: None,
+            app_limit: None,
+        };
+        let kv = Kv::open(cfg, store.clone()).unwrap();
+        let served = kv.clone();
+        link.start(move |io| peer::connection(io, served.clone(), None, None));
+        let key = link.status(id).unwrap().key.unwrap();
+        (kv, Peer { name: id.into(), node: id.into(), key, address: Some(format!("127.0.0.1:{port}")) })
+    };
+    let ((a, pa), (b, pb)) = (start("a"), start("b"));
+    let list = |peers: &[&Peer], removed: &[&str]| Peers {
+        version: format!("{}{}", peers.len(), removed.len()),
+        peers: peers.iter().map(|p| (*p).clone()).collect(),
+        removed: removed.iter().map(|r| r.to_string()).collect(),
+    };
+    let run = |f: Box<dyn FnOnce() + Send>| async { tokio::task::spawn_blocking(f).await.unwrap() };
+
+    // When they aren't connected yet, then a's data is refused to b, not lost
+    let (a1, b1) = (a.clone(), b.clone());
+    run(Box::new(move || {
+        put(&a1, "k", "from a");
+        let e = b1.call("shop", "CACHE", Action::Get("k".into()), false).unwrap_err();
+        assert!(e.status == 503 && e.msg.contains("Fleet page"), "{e}");
+    }))
+    .await;
+    a.link().set(list(&[&pb], &[]));
+    b.link().set(list(&[&pa], &[]));
+    tokio::time::sleep(Duration::from_millis(300)).await;
+
+    // Then b reads and writes what a owns
+    let (a1, b1) = (a.clone(), b.clone());
+    run(Box::new(move || {
+        assert_eq!(get(&b1, "k").as_deref(), Some("from a"));
+        put(&b1, "k", "from b");
+        assert_eq!(get(&a1, "k").as_deref(), Some("from b"));
+        assert_eq!(owner::read(&*b1.store, "kv/cells/shop/CACHE/").unwrap().unwrap().0.node, "a");
+    }))
+    .await;
+
+    // When a is removed while it still runs and renews its lease, then b
+    // takes its data over at once, with everything a had answered
+    b.link().set(list(&[], &["a"]));
+    let (a1, b1) = (a.clone(), b.clone());
+    run(Box::new(move || {
+        let t0 = Instant::now();
+        assert_eq!(get(&b1, "k").as_deref(), Some("from b"));
+        assert!(t0.elapsed() < Duration::from_secs(5), "without waiting for a's lease");
+        put(&b1, "k", "b's now");
+        // And a, told that it was removed, serves no data
+        a1.leave();
+        assert_eq!(a1.call("shop", "CACHE", Action::Get("k".into()), false).unwrap_err().status, 503);
+        assert_eq!(get(&b1, "k").as_deref(), Some("b's now"));
+        assert_eq!(owner::read(&*b1.store, "kv/cells/shop/CACHE/").unwrap().unwrap().0.node, "b");
+    }))
+    .await;
 }

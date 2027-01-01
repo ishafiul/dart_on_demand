@@ -20,6 +20,7 @@ use crate::auth::scope::Scope;
 use crate::auth::{AuthNode, AuthUser};
 use crate::changes::Changes;
 use crate::error::{ApiResult, ErrorBody};
+use crate::login::throttle::ClientIp;
 use crate::state::AppState;
 
 /// Largest report taken. Nodes send at most about 2 MB; older ones put
@@ -43,9 +44,12 @@ pub fn router() -> OpenApiRouter<AppState> {
 /// The answer names the apps whose live logs someone is watching.
 #[utoipa::path(post, path = "/node/report", tag = "nodes", security(("node_token" = [])), request_body = NodeReport,
     responses((status = 200, description = "Kept", body = ReportAnswer), (status = 401, description = "Not a node token", body = ErrorBody)))]
-async fn report(node: AuthNode, State(s): State<AppState>, Json(r): Json<NodeReport>) -> ApiResult<Json<ReportAnswer>> {
+async fn report(node: AuthNode, ClientIp(from): ClientIp, State(s): State<AppState>, Json(r): Json<NodeReport>) -> ApiResult<Json<ReportAnswer>> {
     let apps_url = s.site.app_url().map(|u| u.pattern());
     let update = s.updates.instruction(&node.node, &r.version).await?;
+    if let Some(l) = &r.link {
+        s.nodes.linked(&node.node, l, from, s.domains.public_ip().as_deref()).await?;
+    }
     let apps = r.apps.iter().map(|a| a.name.clone()).collect();
     let watch = s.live.ingest(&node.node.name, r).await?;
     let held = s.quotas.held(s.live.usage(apps)).await?;

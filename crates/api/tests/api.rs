@@ -4023,3 +4023,87 @@ async fn only_who_is_signed_in_hears_the_version() {
         assert_eq!(version(&ask(path, token).await.unwrap()), None, "{path}");
     }
 }
+
+/// What a node with this key says in its report, from `ip`.
+async fn link_report(api: &Api, token: &str, kv: &str, key: Option<&str>, address: Option<&str>, ip: &str) -> StatusCode {
+    let body = json!({ "cores": 4, "idle_timeout_secs": 20, "apps": [],
+        "link": { "node": kv, "key": key, "port": 8091, "address": address, "peers": [{ "name": "home", "ok": false, "error": "no connection" }] } });
+    let req = Request::builder()
+        .method(Method::POST)
+        .uri("/v1/node/report")
+        .header("content-type", "application/json")
+        .header("authorization", format!("Bearer {token}"))
+        .extension(axum::extract::ConnectInfo::<std::net::SocketAddr>(format!("{ip}:5000").parse().unwrap()));
+    api.router.clone().oneshot(req.body(Body::from(body.to_string())).unwrap()).await.unwrap().status()
+}
+
+#[tokio::test]
+async fn nodes_get_the_list_of_the_others() {
+    let (api, state) = fresh().await;
+    let admin = first_admin(&state).await;
+    let add = |name: &'static str| {
+        let (api, admin) = (&api, &admin);
+        async move {
+            let (s, n) = api.send(Method::POST, "/v1/nodes", admin, json!({ "name": name, "allow_http": true })).await;
+            assert_eq!(s, StatusCode::CREATED, "{n}");
+            n["token"].as_str().unwrap().to_string()
+        }
+    };
+    let (home, eu, us) = (add("home").await, add("eu-1").await, add("us-1").await);
+    state.nodes.mark_main(&home).await.unwrap();
+
+    // Alone at first. This server's public address isn't known here, so the
+    // main node says its own.
+    assert_eq!(link_report(&api, &home, "nhome", Some("a2V5MQ=="), Some("198.51.100.1"), "127.0.0.1").await, StatusCode::OK);
+    let (s, list) = api.get("/v1/node/peers?wait=0", &home).await;
+    assert_eq!((s, list["peers"].clone()), (StatusCode::OK, json!([])));
+
+    // A node that reports is on the others' lists at once, at the address it
+    // came from, and has them on its own.
+    let waiting = {
+        let (router, home, version) = (api.router.clone(), home.clone(), list["version"].as_str().unwrap().to_string());
+        tokio::spawn(async move {
+            let req = Request::builder().uri(format!("/v1/node/peers?wait=20&have={version}")).header("authorization", format!("Bearer {home}"));
+            let resp = router.oneshot(req.body(Body::empty()).unwrap()).await.unwrap();
+            serde_json::from_slice::<Value>(&resp.into_body().collect().await.unwrap().to_bytes()).unwrap()
+        })
+    };
+    tokio::time::sleep(std::time::Duration::from_millis(50)).await;
+    link_report(&api, &eu, "neu", Some("a2V5Mg=="), None, "203.0.113.7").await;
+    let list = tokio::time::timeout(std::time::Duration::from_secs(5), waiting).await.expect("it hears at once").unwrap();
+    assert_eq!(list["peers"], json!([{ "name": "eu-1", "node": "neu", "key": "a2V5Mg==", "address": "203.0.113.7:8091" }]));
+    let (_, theirs) = api.get("/v1/node/peers?wait=0", &eu).await;
+    assert_eq!(theirs["peers"], json!([{ "name": "home", "node": "nhome", "key": "a2V5MQ==", "address": "198.51.100.1:8091" }]));
+
+    // The Fleet page shows who reaches whom.
+    let (_, nodes) = api.get("/v1/nodes", &admin).await;
+    let of = |nodes: &Value, name: &str| nodes.as_array().unwrap().iter().find(|n| n["name"] == name).unwrap().clone();
+    assert_eq!(of(&nodes, "eu-1")["live"]["link"]["peers"][0]["error"], "no connection");
+    assert_eq!(of(&nodes, "eu-1")["live"]["link"]["by_hand"], false);
+
+    // A copy of its disk isn't taken for it.
+    link_report(&api, &us, "neu", Some("a2V5Mg=="), None, "203.0.113.8").await;
+    let (_, list) = api.get("/v1/node/peers?wait=0", &home).await;
+    assert_eq!(list["peers"].as_array().unwrap().len(), 1, "{list}");
+    let (_, nodes) = api.get("/v1/nodes", &admin).await;
+    assert!(of(&nodes, "us-1")["link_problem"].as_str().unwrap().contains("copy of eu-1's"), "{nodes}");
+
+    // Removed: off every list at once, and what it owned is free. It hears
+    // that it was removed, not only that its token is unknown.
+    assert_eq!(api.send(Method::DELETE, "/v1/nodes/eu-1", &admin, json!({})).await.0, StatusCode::NO_CONTENT);
+    let (_, list) = api.get("/v1/node/peers?wait=0", &home).await;
+    assert_eq!((list["peers"].clone(), list["removed"].clone()), (json!([]), json!(["neu"])));
+    assert_eq!(api.get("/v1/node/peers?wait=0", &eu).await.0, StatusCode::GONE);
+    assert_eq!(api.get("/v1/node/peers?wait=0", "dodn_unknown").await.0, StatusCode::UNAUTHORIZED);
+    assert_eq!(api.get("/v1/node/peers?wait=0", &admin).await.0, StatusCode::UNAUTHORIZED);
+
+    // It joins again: its data counts as its own again.
+    let again = add("eu-2").await;
+    link_report(&api, &again, "neu", Some("a2V5Mg=="), None, "203.0.113.7").await;
+    let (_, list) = api.get("/v1/node/peers?wait=0", &home).await;
+    assert_eq!((list["peers"][0]["name"].clone(), list["removed"].clone()), (json!("eu-2"), json!([])));
+
+    // A new token: the key that came with the old one counts no more.
+    assert_eq!(api.send(Method::POST, "/v1/nodes/eu-2/token", &admin, json!({ "allow_http": true })).await.0, StatusCode::OK);
+    assert_eq!(api.get("/v1/node/peers?wait=0", &home).await.1["peers"], json!([]));
+}

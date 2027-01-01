@@ -139,6 +139,7 @@ impl LiveService {
             plain_http: r.plain_http,
             can_update: r.can_update,
             update_status: r.update_status.clone(),
+            link: r.link.map(|l| crate::nodes::links::NodeLink { by_hand: l.key.is_none(), problem: l.problem, peers: l.peers }),
         };
         self.nodes.lock().unwrap().insert(node.to_string(), live);
         {
@@ -698,7 +699,7 @@ fn summarize(range: &str, start: i64, end: i64, step: i64, rows: &[app_minute::M
     totals.p50_ms = percentile(&hist, 0.50);
     totals.p95_ms = percentile(&hist, 0.95);
     totals.p99_ms = percentile(&hist, 0.99);
-    totals.cpu_ms = (cpu_n > 0).then(|| cpu as f64 / cpu_n as f64 / 1000.0);
+    totals.cpu_ms = (cpu_n > 0).then_some(cpu as f64 / cpu_n as f64 / 1000.0);
     let mut paths: Vec<PathCount> = paths.into_iter().map(|(path, requests)| PathCount { path, requests }).collect();
     paths.sort_by(|a, b| b.requests.cmp(&a.requests).then(a.path.cmp(&b.path)));
     paths.truncate(20);

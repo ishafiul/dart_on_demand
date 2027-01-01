@@ -1,0 +1,8 @@
+name: fleet_test
+description: What the test of several nodes deploys.
+publish_to: none
+environment:
+  sdk: ^3.6.0
+dependencies:
+  dod_platform:
+    path: ../../../dod_platform

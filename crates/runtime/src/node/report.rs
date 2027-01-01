@@ -73,6 +73,8 @@ struct Report {
     run: String,
     /// The node is stopping: this is its last report.
     last: bool,
+    /// How the other nodes reach this one, and whether it reaches them.
+    link: Option<crate::platform::link::Status>,
 }
 
 #[derive(Serialize)]
@@ -285,6 +287,7 @@ pub async fn run(node: Arc<Node>, api: Service, token: String, mut stop: oneshot
             update_status: node.cfg.update_file.as_deref().and_then(update_status),
             run: run.clone(),
             last: stopping,
+            link: node.supervisor.platform.kv.link().status(node.supervisor.platform.kv.node()),
         };
         let mut report = report;
         (report.logs, report.logs_dropped) = history::take(max_logs);

@@ -43,7 +43,7 @@ The CLI never talks to a node, and nodes never write to the bucket. Several node
 
 The node uses three crates of its own, beside the node itself:
 
-- `crates/platform/`: what apps reach on their platform socket: kv stores and durable objects (with alarms and held WebSockets), owned by one node at a time and kept in the bucket. The node re-exports it as `runtime::platform`.
+- `crates/platform/`: what apps reach on their platform socket: kv stores and durable objects (with alarms and held WebSockets), owned by one node at a time and kept in the bucket. The node re-exports it as `runtime::platform`. `link/` is the encrypted connection between nodes, over which an app reaches data that another node owns: each node makes its own key, and the deploy service gives every node the list of the others (`node/peers.rs` follows it).
 - `crates/pgpool/`: the Postgres pool (`runtime::pg`).
 - `crates/nodelog/`: the log lines and number formatting all of them use (`runtime::telemetry::{log, format}`).
 
@@ -133,7 +133,7 @@ The gate has unit tests in `apps/gate.rs`, including a concurrent enter-vs-close
 | **A wait queue before shedding** | `proxy/handler.rs` | Today a request over `max_in_flight` gets 503 at once. A short queue in `enter` could hold it a few ms for a slot first. |
 | **Deploys, versions, rollback** | `store/`, `cli/`, `api/`, `catalog/bucket.rs`, `apps/supervisor.rs` (done: RustFS/S3 and directory stores; the deploy service with accounts, teams, tokens, encrypted app secrets and an audit log) | Next: compare-and-swap on `current.json` for concurrent deploys, and cache cleanup. |
 | **Isolation and limits** | `launcher/` (done) | Clean environment, private folder, rlimits, and a memory watchdog everywhere. Linux adds bubblewrap, cgroup v2 and a seccomp filter (`launcher/seccomp.rs`); macOS adds `sandbox-exec`. Next: a separate user per app, disk quotas, and a microVM `Launcher` for untrusted code. |
-| **Several nodes** | `node/`, a separate router | Each node reports the numbers in `node/stats.rs` (in flight, req/s, CPU, memory per app) to a control plane. A router uses the same `resolve` rules and sends traffic to a node that runs the app, or asks one to start it. |
+| **Several nodes** | `node/`, `platform/src/link/`, a router in the main server's node | Done: nodes connect to each other and share data. Next: a router. Each node reports the numbers in `node/stats.rs` (in flight, req/s, CPU, memory per app) to a control plane. A router uses the same `resolve` rules and sends traffic to a node that runs the app, or asks one to start it. |
 | **Metrics export** | `telemetry/` | Read the same counters (`App::counters`, gates, pools) and expose them, for example at `/metrics`. |
 | **Custom domains** | `proxy/resolve.rs` | A host-to-app table checked before the subdomain rule. |
 | **Other runtimes** (`dart compile exe`, JIT) | `launcher.rs`, `catalog.rs` | Another `Launcher`, and an `AppSpec` that names the artifact kind. |

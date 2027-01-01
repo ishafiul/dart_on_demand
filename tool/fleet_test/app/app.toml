@@ -1,0 +1,18 @@
+# The app of ../run.mjs: one of each thing that one node owns at a time.
+listen = "port"
+
+[[kv]]
+binding = "NOTES"
+
+[[queue]]
+name = "jobs"
+
+[[durable_objects]]
+binding = "COUNTERS"
+
+[[durable_objects]]
+binding = "ROOMS"
+
+[[cron]]
+name = "tick"
+schedule = "* * * * *"

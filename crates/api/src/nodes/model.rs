@@ -18,6 +18,8 @@ pub struct NodeDto {
     /// Whoever added it has seen its token and isn't an admin any more: give
     /// it a new one.
     pub replace_token: bool,
+    /// Why the other nodes can't be connected with it, if the service knows.
+    pub link_problem: Option<String>,
     /// What it said in its last report, if it reported since the deploy
     /// service started.
     pub live: Option<NodeLive>,
@@ -25,7 +27,7 @@ pub struct NodeDto {
 
 impl From<node::Model> for NodeDto {
     fn from(n: node::Model) -> NodeDto {
-        NodeDto { name: n.name, created_at: n.created_at, last_seen_at: n.last_seen_at, paused: n.paused, main: n.main, replace_token: false, live: None }
+        NodeDto { name: n.name, created_at: n.created_at, last_seen_at: n.last_seen_at, paused: n.paused, main: n.main, replace_token: false, link_problem: None, live: None }
     }
 }
 
@@ -57,6 +59,9 @@ pub struct NodeLive {
     /// How its last update went: `updating v0.4.0`, `updated v0.4.0`, or
     /// `failed v0.4.0: <why>`.
     pub update_status: Option<String>,
+    /// Its link to the other nodes; none from older nodes, and while apps are
+    /// in a folder.
+    pub link: Option<super::links::NodeLink>,
 }
 
 /// `PATCH /v1/nodes/{name}`.

@@ -13,6 +13,8 @@ Every setting is an environment variable. On a server installed with `install.sh
 | `RUNTIME_DATA` | `./.data/node`: this node's copy of the kv stores and durable objects it owns, and its id |
 | `RUNTIME_CACHE` | `./.cache/builds`: local copies of builds from the bucket (unused ones are removed after 7 days) |
 | `RUNTIME_UPDATE_FILE` | none: where the node writes the release the console's Fleet page asks it to update to; the installer sets `/var/lib/dod/node/update-request`, which its `dod-update.path` unit watches (see [Updates](install.md#updates)) |
+| `RUNTIME_PEER_PORT` | `8091`: where the node takes the other machines' connections, while there are any (see [how the machines reach each other](install.md#how-the-machines-reach-each-other)) |
+| `RUNTIME_PEER_ADDRESS` | found by itself: how the other machines reach this node, like `10.0.0.5` or `node.example.com:9091` |
 | `RUNTIME_DEPLOY_POLL` | 1 s: how often the whole bucket is re-read for deploys, only on a node without a deploy service (with `RUNTIME_API`, the service tells the node) |
 | `RUNTIME_AOT_BIN` | `$DART_SDK/bin/dartaotruntime` (set by `run.sh`) |
 | `RUNTIME_IDLE_TIMEOUT` | 20 s: how long an app runs without requests before it stops; an app can set its own `idle_timeout` |

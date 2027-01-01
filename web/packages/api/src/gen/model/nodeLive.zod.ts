@@ -13,6 +13,8 @@ export const nodeLiveAppsRunningMin = 0;
 
 export const nodeLiveCoresMin = 0;
 
+export const nodeLiveLinkOnePeersItemMsMin = 0;
+
 export const nodeLiveMemBytesMin = 0;
 
 
@@ -23,6 +25,16 @@ export const NodeLive = zod.object({
   "cores": zod.int().min(nodeLiveCoresMin),
   "cpu_percent": zod.number().describe('All its apps together; per core (200 = two cores).'),
   "dart": zod.string(),
+  "link": zod.union([zod.object({
+  "by_hand": zod.boolean().describe('Connected by hand (`RUNTIME_PEER_*`): plain HTTP, and not with the\nnodes the deploy service connects.'),
+  "peers": zod.array(zod.object({
+  "error": zod.string().nullish().describe('Why not, and what to do about it.'),
+  "ms": zod.int().min(nodeLiveLinkOnePeersItemMsMin).nullish(),
+  "name": zod.string().describe('The other node\'s name.'),
+  "ok": zod.boolean()
+}).describe('Whether a node reached another one the last time it looked (every few\nseconds).')).describe('The others, as it last reached them.'),
+  "problem": zod.string().nullish().describe('Why the others can\'t reach it.')
+}).describe('Its link to the other nodes; none from older nodes, and while apps are\nin a folder.'),zod.null()]).optional(),
   "mem_bytes": zod.int().min(nodeLiveMemBytesMin),
   "online": zod.boolean().describe('Reported in the last 15 seconds.'),
   "paused": zod.boolean().describe('Whether the node itself says it\'s paused (it follows within seconds).'),

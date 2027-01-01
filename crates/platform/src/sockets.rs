@@ -511,23 +511,20 @@ impl Objects {
     where
         S: AsyncRead + AsyncWrite + Unpin + Send + 'static,
     {
-        let host = addr.trim_end_matches('/').rsplit("://").next().unwrap_or(addr).to_string();
-        let stream = tokio::net::TcpStream::connect(&host).await.map_err(|e| format!("{host}: {e}"))?;
-        let _ = stream.set_nodelay(true);
-        let (mut send, conn) = hyper::client::conn::http1::handshake(hyper_util::rt::TokioIo::new(stream))
-            .await
-            .map_err(|e| e.to_string())?;
-        tokio::spawn(conn.with_upgrades());
-        let req = hyper::Request::get(format!("/ws/{id}"))
-            .header("host", &host)
-            .header("authorization", format!("Bearer {}", self.token.as_deref().unwrap_or("")))
+        let mut send = self.kv.link().connect(addr).await?;
+        let mut req = hyper::Request::get(format!("/ws/{id}"));
+        if let Some(t) = self.kv.link().token_for(addr) {
+            req = req.header("authorization", t);
+        }
+        let req = req
+            .header("host", "node")
             .header("connection", "upgrade")
             .header("upgrade", "dod-tunnel")
-            .body(http_body_util::Empty::<bytes::Bytes>::new())
+            .body(http_body_util::Full::<bytes::Bytes>::default())
             .map_err(|e| e.to_string())?;
         let resp = send.send_request(req).await.map_err(|e| e.to_string())?;
         if resp.status() != hyper::StatusCode::SWITCHING_PROTOCOLS {
-            return Err(format!("{host} answered {} for socket {id}", resp.status()));
+            return Err(format!("the node that holds socket {id} answered {}", resp.status()));
         }
         let up = hyper::upgrade::on(resp).await.map_err(|e| e.to_string())?;
         let mut owner = hyper_util::rt::TokioIo::new(up);

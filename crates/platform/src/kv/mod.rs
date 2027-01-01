@@ -31,6 +31,7 @@ use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 
 use store::blob::BlobStore;
 
+use crate::link::Link;
 use nodelog::log::{log as say, Event};
 use cell::{Cell, Opened};
 use log::{plan, valid_snap, LogName, Op, Segment, SnapName};
@@ -93,8 +94,8 @@ pub struct KvConfig {
     pub node: String,
     /// Where other nodes reach this one, if they can.
     pub addr: Option<String>,
-    /// Shared by the nodes, to forward requests to each other.
-    pub peer_token: Option<String>,
+    /// How this node reaches the others.
+    pub link: Arc<Link>,
     pub durability: Durability,
     /// Let a cell go after this long unused.
     pub release_after: Duration,
@@ -216,7 +217,7 @@ enum State {
     Closed,
     Open(Arc<Cell>),
     /// Owned by a live node elsewhere, as of `checked` (ms).
-    Elsewhere { addr: Option<String>, checked: u64 },
+    Elsewhere { addr: String, checked: u64 },
 }
 
 /// One cell's state here. Its lock is held while claiming, so a cell is
@@ -241,7 +242,6 @@ pub struct Kv {
     store: Arc<dyn BlobStore>,
     pub lease: Arc<Lease>,
     slots: Mutex<HashMap<(String, String), Arc<Slot>>>,
-    peers: peer::Client,
     /// Cells not open here, by (app, binding), as last seen.
     counts: Mutex<HashMap<(String, String), Seen>>,
     /// Apps whose cell files here were all read into `counts`.
@@ -282,8 +282,7 @@ impl Kv {
             say(Event::Warn, "-", format!("kv: cannot reach the bucket yet, kv waits for it: {e}"));
         }
         lease.keep();
-        let peers = peer::Client::new(cfg.peer_token.clone());
-        let kv = Arc::new(Kv { cfg, store, lease, slots: Mutex::new(HashMap::new()), peers,
+        let kv = Arc::new(Kv { cfg, store, lease, slots: Mutex::new(HashMap::new()),
             counts: Mutex::new(HashMap::new()),
             counted_files: Mutex::new(HashSet::new()),
             declared: Mutex::new(HashMap::new()),
@@ -301,6 +300,18 @@ impl Kv {
     /// Where other nodes reach this one, if they can.
     pub fn addr(&self) -> Option<&str> {
         self.cfg.addr.as_deref()
+    }
+
+    /// How this node reaches the others.
+    pub fn link(&self) -> &Arc<Link> {
+        &self.cfg.link
+    }
+
+    /// An admin removed this node: it lets go of everything it has, and
+    /// serves no data until it starts again. Blocks.
+    pub fn leave(&self) {
+        self.close_all();
+        self.lease.stop();
     }
 
     /// The bucket (for durable objects' wake entries).
@@ -344,7 +355,7 @@ impl Kv {
                     }
                     self.run(app, &cell, action.clone())
                 }
-                Place::There(addr) => self.peers.call(&addr, app, binding, &action),
+                Place::There(addr) => peer::call(&self.cfg.link, &addr, app, binding, &action),
             };
             match r {
                 Err(e) if e.status == MOVED && !forwarded => {
@@ -375,7 +386,7 @@ impl Kv {
         match &*st {
             State::Open(c) => return Ok(Place::Here(c.clone())),
             State::Elsewhere { addr, checked, .. } if !forwarded && now_ms() < checked + ELSEWHERE_FOR => {
-                return self.there(addr.clone(), slot);
+                return Ok(Place::There(addr.clone()));
             }
             _ => {}
         }
@@ -387,21 +398,25 @@ impl Kv {
             let rec = owner::read(&*self.store, &prefix).map_err(KvError::unavailable)?;
             if let Some((o, _)) = &rec {
                 if !o.node.is_empty() && o.node != self.cfg.node {
-                    if let Some(l) = owner::alive(&*self.store, &o.node).map_err(KvError::unavailable)? {
+                    // A removed node may still run and renew its lease, but
+                    // nobody asks it any more.
+                    let removed = self.cfg.link.removed(&o.node);
+                    let alive = if removed { None } else { owner::alive(&*self.store, &o.node).map_err(KvError::unavailable)? };
+                    if let Some(l) = alive {
                         if forwarded {
                             return Err(KvError::moved());
                         }
-                        if l.addr.is_none() || self.cfg.peer_token.is_none() {
+                        let Some(addr) = self.cfg.link.address(&o.node, l.addr.as_deref()) else {
                             let left = l.expires_at.saturating_sub(now_ms()).div_ceil(1000);
                             return Err(KvError::unavailable(format!(
-                                "{} of {} is held by node {}, which this node can't reach (set RUNTIME_PEER_LISTEN, RUNTIME_PEER_URL and RUNTIME_PEER_TOKEN on both). If that node stopped, this one takes over in {left}s",
-                                slot.binding, slot.app, o.node
+                                "{} of {} is held by node {}, {}. If that node stopped, this one takes over in {left}s",
+                                slot.binding, slot.app, o.node, self.cfg.link.unreachable()
                             )));
-                        }
-                        *st = State::Elsewhere { addr: l.addr.clone(), checked: now_ms() };
-                        return self.there(l.addr, slot);
+                        };
+                        *st = State::Elsewhere { addr: addr.clone(), checked: now_ms() };
+                        return Ok(Place::There(addr));
                     }
-                    say(Event::Info, &slot.app, format!("kv: taking over {} from node {} (its lease ran out)", slot.binding, o.node));
+                    say(Event::Info, &slot.app, format!("kv: taking over {} from node {} ({})", slot.binding, o.node, if removed { "it was removed" } else { "its lease ran out" }));
                 }
             }
             if let Some(cell) = self.claim(slot, &prefix, rec)? {
@@ -632,16 +647,6 @@ impl Kv {
         let month = month(now_ms());
         let seen = Seen { writes: cell.writes(&month), bytes: cell.bytes(), month };
         self.counts.lock().unwrap().insert((slot.app.clone(), slot.binding.clone()), seen);
-    }
-
-    fn there(&self, addr: Option<String>, slot: &Slot) -> Result<Place, KvError> {
-        match addr {
-            Some(a) if self.cfg.peer_token.is_some() => Ok(Place::There(a)),
-            _ => Err(KvError::unavailable(format!(
-                "{} of {} is on another node, and the nodes can't reach each other (set RUNTIME_PEER_LISTEN, RUNTIME_PEER_URL and RUNTIME_PEER_TOKEN)",
-                slot.binding, slot.app
-            ))),
-        }
     }
 
     fn path(&self, app: &str, binding: &str) -> PathBuf {

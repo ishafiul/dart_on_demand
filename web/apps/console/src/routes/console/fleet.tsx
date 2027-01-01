@@ -77,6 +77,7 @@ import { ApiErrorAlert } from "@/components/api-error"
 import { CopyField } from "@/components/copy-field"
 import { PageHeader } from "@/components/page-header"
 import { ago, cpu, megabytes } from "@/lib/format"
+import { linkState } from "@/lib/links"
 
 export const Route = createFileRoute("/console/fleet")({
   head: () => ({ meta: [{ title: "Fleet · Dart on Demand" }] }),
@@ -159,7 +160,12 @@ function Fleet() {
                   </TableRow>
                 ) : (
                   nodes.data.map((n) => (
-                    <NodeRow key={n.name} node={n} target={target} />
+                    <NodeRow
+                      key={n.name}
+                      node={n}
+                      nodes={nodes.data}
+                      target={target}
+                    />
                   ))
                 )}
               </TableBody>
@@ -491,7 +497,35 @@ function NodeStatus({ node }: { node: NodeDto }) {
   )
 }
 
-function NodeRow({ node, target }: { node: NodeDto; target?: string }) {
+/** Whether it reaches the other machines, and what to do if not. */
+function LinkState({ node, nodes }: { node: NodeDto; nodes: NodeDto[] }) {
+  const state = linkState(node, nodes)
+  if (!state) return null
+  if (state.problems.length > 0)
+    return state.problems.map((p) => (
+      <span
+        key={p}
+        className="max-w-sm text-xs font-normal break-words whitespace-normal text-destructive"
+      >
+        {p}
+      </span>
+    ))
+  return (
+    <span className="text-xs font-normal text-muted-foreground">
+      {state.note}
+    </span>
+  )
+}
+
+function NodeRow({
+  node,
+  nodes,
+  target,
+}: {
+  node: NodeDto
+  nodes: NodeDto[]
+  target?: string
+}) {
   const live = node.live
   return (
     <TableRow>
@@ -523,6 +557,7 @@ function NodeRow({ node, target }: { node: NodeDto; target?: string }) {
           )}
           {node.replace_token && <Badge variant="destructive">Replace its token</Badge>}
           <UpdateState node={node} target={target} />
+          <LinkState node={node} nodes={nodes} />
         </span>
       </TableCell>
       <TableCell>
@@ -644,7 +679,7 @@ function ReplaceToken({ node }: { node: NodeDto }) {
           <DialogDescription>
             {replace.isSuccess
               ? "As root. The old token no longer works, and this one is shown only now."
-              : "The old one stops working at once. Until you run the new command on the machine, its apps keep running but it hears of no deploys or changed secrets."}
+              : "The old one stops working at once. Until you run the new command on the machine, its apps keep running, but it hears of no deploys or changed secrets and the other machines don't let it in."}
           </DialogDescription>
         </DialogHeader>
         {node.replace_token && !replace.isSuccess && (
@@ -719,8 +754,9 @@ function RemoveNode({ name }: { name: string }) {
           <AlertDialogTitle>Remove {name}?</AlertDialogTitle>
           <AlertDialogDescription>
             Its token stops working at once, and the key that opens app secrets
-            in the bucket is replaced, so it can&apos;t read new ones. The machine
-            keeps running until you uninstall it there (install.sh --uninstall).
+            in the bucket is replaced, so it can&apos;t read new ones. It stops its
+            apps, and the other machines take over their data. Uninstall it there
+            when you&apos;re ready (install.sh --uninstall).
           </AlertDialogDescription>
         </AlertDialogHeader>
         <Alert>

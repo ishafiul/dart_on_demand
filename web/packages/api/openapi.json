@@ -5079,6 +5079,80 @@
         ]
       }
     },
+    "/v1/node/peers": {
+      "get": {
+        "tags": [
+          "nodes"
+        ],
+        "summary": "For nodes (node token): the other nodes, to send them requests for data\nthey own and to know theirs. Waits up to `wait` seconds while the list is\nstill `have`, so a removed node is cut off at once.",
+        "operationId": "node_peers",
+        "parameters": [
+          {
+            "name": "have",
+            "in": "query",
+            "description": "The `version` of your last answer; none on the first call.",
+            "required": false,
+            "schema": {
+              "type": [
+                "string",
+                "null"
+              ]
+            }
+          },
+          {
+            "name": "wait",
+            "in": "query",
+            "description": "Seconds to wait for another list (default 25, at most 50).",
+            "required": false,
+            "schema": {
+              "type": [
+                "integer",
+                "null"
+              ],
+              "format": "int64",
+              "minimum": 0
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "OK",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/PeerList"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Not a node token",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
+          "410": {
+            "description": "This node was removed",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "node_token": []
+          }
+        ]
+      }
+    },
     "/v1/node/report": {
       "post": {
         "tags": [
@@ -9774,7 +9848,7 @@
         "properties": {
           "code": {
             "type": "string",
-            "description": "For programs: `bad_request`, `unauthorized`, `two_step` (send\na code too), `two_step_setup` (set it up first), `forbidden`,\n`not_found`, `conflict`, `too_large`, `too_many`, `unavailable`, `internal`."
+            "description": "For programs: `bad_request`, `unauthorized`, `two_step` (send\na code too), `two_step_setup` (set it up first), `forbidden`,\n`not_found`, `conflict`, `gone`, `too_large`, `too_many`, `unavailable`, `internal`."
           },
           "error": {
             "type": "string",
@@ -10336,6 +10410,54 @@
           }
         }
       },
+      "LinkReport": {
+        "type": "object",
+        "description": "What a node says about its link to the others.",
+        "required": [
+          "node",
+          "port"
+        ],
+        "properties": {
+          "address": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "Where they reach it, if not at the address it reports from:\n`10.0.0.5` or `node.example.com:9091`."
+          },
+          "key": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "Its public key (base64); none when nodes were connected by hand."
+          },
+          "node": {
+            "type": "string",
+            "description": "Its id in the bucket."
+          },
+          "peers": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/PeerCheck"
+            },
+            "description": "The others, as it last reached them."
+          },
+          "port": {
+            "type": "integer",
+            "format": "int32",
+            "description": "Where it listens for the others.",
+            "minimum": 0
+          },
+          "problem": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "Why it can't listen."
+          }
+        }
+      },
       "LogDrain": {
         "type": "object",
         "description": "A service that logs are sent to.",
@@ -10759,6 +10881,13 @@
             "format": "date-time",
             "description": "The last time it called the deploy service."
           },
+          "link_problem": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "Why the other nodes can't be connected with it, if the service knows."
+          },
           "live": {
             "oneOf": [
               {
@@ -10870,6 +10999,34 @@
           }
         }
       },
+      "NodeLink": {
+        "type": "object",
+        "description": "A node's link to the others, for the Fleet page.",
+        "required": [
+          "by_hand",
+          "peers"
+        ],
+        "properties": {
+          "by_hand": {
+            "type": "boolean",
+            "description": "Connected by hand (`RUNTIME_PEER_*`): plain HTTP, and not with the\nnodes the deploy service connects."
+          },
+          "peers": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/PeerCheck"
+            },
+            "description": "The others, as it last reached them."
+          },
+          "problem": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "Why the others can't reach it."
+          }
+        }
+      },
       "NodeLive": {
         "type": "object",
         "description": "A node's last report. Nodes report every 2 seconds.",
@@ -10916,6 +11073,17 @@
           },
           "dart": {
             "type": "string"
+          },
+          "link": {
+            "oneOf": [
+              {
+                "$ref": "#/components/schemas/NodeLink",
+                "description": "Its link to the other nodes; none from older nodes, and while apps are\nin a folder."
+              },
+              {
+                "type": "null"
+              }
+            ]
           },
           "mem_bytes": {
             "type": "integer",
@@ -11018,6 +11186,17 @@
           "last": {
             "type": "boolean",
             "description": "The node is stopping: this is its last report."
+          },
+          "link": {
+            "oneOf": [
+              {
+                "$ref": "#/components/schemas/LinkReport",
+                "description": "How the other nodes reach it, and whether it reaches them; absent from\nolder nodes, and while apps are in a folder."
+              },
+              {
+                "type": "null"
+              }
+            ]
           },
           "logs": {
             "type": "array",
@@ -11199,6 +11378,95 @@
           "requests": {
             "type": "integer",
             "format": "int64"
+          }
+        }
+      },
+      "PeerCheck": {
+        "type": "object",
+        "description": "Whether a node reached another one the last time it looked (every few\nseconds).",
+        "required": [
+          "name",
+          "ok"
+        ],
+        "properties": {
+          "error": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "Why not, and what to do about it."
+          },
+          "ms": {
+            "type": [
+              "integer",
+              "null"
+            ],
+            "format": "int64",
+            "minimum": 0
+          },
+          "name": {
+            "type": "string",
+            "description": "The other node's name."
+          },
+          "ok": {
+            "type": "boolean"
+          }
+        }
+      },
+      "PeerDto": {
+        "type": "object",
+        "description": "Another node, for a node.",
+        "required": [
+          "name",
+          "node",
+          "key"
+        ],
+        "properties": {
+          "address": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "Where it's reached; none if that isn't known."
+          },
+          "key": {
+            "type": "string",
+            "description": "Its public key."
+          },
+          "name": {
+            "type": "string"
+          },
+          "node": {
+            "type": "string",
+            "description": "Its id in the bucket."
+          }
+        }
+      },
+      "PeerList": {
+        "type": "object",
+        "description": "`GET /v1/node/peers`.",
+        "required": [
+          "version",
+          "peers",
+          "removed"
+        ],
+        "properties": {
+          "peers": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/PeerDto"
+            }
+          },
+          "removed": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            },
+            "description": "Ids of removed nodes: what they own is free to take over."
+          },
+          "version": {
+            "type": "string",
+            "description": "Send it back as `have`."
           }
         }
       },

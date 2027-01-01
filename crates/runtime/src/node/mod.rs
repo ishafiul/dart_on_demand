@@ -8,6 +8,7 @@
 pub mod cron;
 pub mod metrics;
 pub mod objects;
+pub mod peers;
 pub mod report;
 pub mod stats;
 pub mod work;
@@ -19,6 +20,7 @@ use crate::catalog::secrets::{SecretsClient, Service};
 use crate::catalog::{BucketCatalog, Catalog, DirCatalog};
 use crate::config::Config;
 use crate::launcher::{DartAot, Launcher};
+use crate::platform::link::write_private;
 use crate::platform::Platform;
 use crate::proxy;
 use crate::telemetry::log::{self, cont, log, Event};
@@ -280,18 +282,6 @@ impl Node {
     }
 }
 
-/// Writes `text` into `file` (in `dir`), readable by this user only.
-fn write_private(dir: &std::path::Path, file: &std::path::Path, text: &str) -> std::io::Result<()> {
-    use std::io::Write;
-    use std::os::unix::fs::OpenOptionsExt;
-    std::fs::create_dir_all(dir)?;
-    let tmp = file.with_extension("tmp");
-    let mut f = std::fs::OpenOptions::new().write(true).create(true).truncate(true).mode(0o600).open(&tmp)?;
-    f.write_all(text.as_bytes())?;
-    f.sync_all()?;
-    std::fs::rename(&tmp, file)
-}
-
 fn paused_file(data_dir: &std::path::Path) -> std::path::PathBuf {
     data_dir.join("paused")
 }
@@ -347,6 +337,9 @@ pub async fn run(mut cfg: Config) -> Result<(), String> {
     let mut reporting = None;
     if let (Some(api), Some(token)) = (node.service.clone(), node.cfg.node_token.clone()) {
         tokio::spawn(work::run(node.clone(), api.clone(), token.clone()));
+        if node.supervisor.platform.kv.link().managed() {
+            tokio::spawn(peers::follow(node.clone(), api.clone(), token.clone()));
+        }
         let (stop, stopped) = tokio::sync::oneshot::channel();
         reporting = Some((stop, tokio::spawn(report::run(node.clone(), api, token, stopped))));
     }

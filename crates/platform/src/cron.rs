@@ -557,7 +557,7 @@ mod tests {
                 dir: self.dir.join(id),
                 node: id.into(),
                 addr: Some(format!("http://{}", l.local_addr().unwrap())),
-                peer_token: Some("t".into()),
+                link: crate::link::Link::by_hand(Some("t".into())),
                 durability: Durability::Bucket,
                 release_after: Duration::from_secs(3600),
                 write_limit: Some(2),
@@ -566,7 +566,7 @@ mod tests {
             };
             let store = self.store.clone();
             let kv = tokio::task::spawn_blocking(move || Kv::open(cfg, store)).await.unwrap().unwrap();
-            let o = Arc::new(Objects::new(kv.clone(), Some("t".into())));
+            let o = Arc::new(Objects::new(kv.clone()));
             o.set_deliver(Arc::new(To(app.clone())));
             tokio::spawn(super::super::kv::peer::serve(l, kv, Some(o.clone()), "t".into()));
             o
