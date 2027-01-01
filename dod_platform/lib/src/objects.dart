@@ -482,6 +482,8 @@ class DurableObjectNamespace {
     if (name.isEmpty || utf8.encode(name).length > 1024) {
       throw ArgumentError.value(name, 'name', 'must be 1 to 1024 bytes');
     }
+    // In a URL these mean "this folder" and "the one above".
+    if (name == '.' || name == '..') throw ArgumentError.value(name, 'name', 'can\'t be "." or ".."');
     return DurableObjectStub._(binding, name: name);
   }
 
@@ -525,9 +527,12 @@ class DurableObjectStub {
 
   /// Sends a request to the object, wherever it runs. [body] is a String,
   /// a `Uint8List` (raw bytes), or anything `jsonEncode` accepts, lists
-  /// included (sent as JSON).
+  /// included (sent as JSON). `..` in [path] stays within the object.
   Future<ObjectResponse> fetch(String path, {String method = 'GET', Map<String, String>? headers, Object? body}) {
-    if (!path.startsWith('/')) path = '/$path';
+    // Resolved on its own first: a `..` from a visitor must not climb out of
+    // this object's address into another's.
+    final at = Uri.parse('http://object${path.startsWith('/') ? '' : '/'}$path');
+    path = at.hasQuery ? '${at.path}?${at.query}' : at.path;
     final (bytes, type) = switch (body) {
       null => (const <int>[], null),
       String s => (utf8.encode(s), 'text/plain; charset=utf-8'),

@@ -140,6 +140,15 @@ impl SecretService {
             Some(was) => Some(self.apps.as_locked(&was).await?),
             None => None,
         };
+        // A new app counts against the team's quota, as with a first deploy.
+        let _team = match existing {
+            Some(_) => None,
+            None => {
+                let guard = self.apps.lock(&format!("team:{}", team.id)).await;
+                self.apps.quotas.check_new_app(&team).await?;
+                Some(guard)
+            }
+        };
         let tx = self.db.begin().await?;
         let a = match existing {
             Some(a) => a,

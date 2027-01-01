@@ -1,12 +1,14 @@
 use std::convert::Infallible;
 use std::time::Duration;
 
-use axum::extract::{DefaultBodyLimit, Path, Query, State};
+use axum::extract::{DefaultBodyLimit, FromRequestParts, Path, Query, State};
+use axum::http::request::Parts;
 use axum::response::sse::{Event, KeepAlive, Sse};
 use axum::Json;
 use futures_util::stream::{self, Stream};
 use serde::Deserialize;
 use tokio::sync::broadcast::error::RecvError;
+use tokio::time::{interval_at, Instant, MissedTickBehavior};
 use utoipa::IntoParams;
 use utoipa_axum::router::OpenApiRouter;
 use utoipa_axum::routes;
@@ -198,7 +200,8 @@ async fn app_output(
 
 /// Live logs: the app's requests as they finish, as server-sent events
 /// (`request` events with a `RequestDto`). Nodes send them only while
-/// someone is connected; closing the connection stops them.
+/// someone is connected; closing the connection stops them. The stream ends
+/// when the token or session stops working, or no longer reaches the app.
 #[utoipa::path(get, path = "/apps/{name}/logs/live", tag = "apps", security(("token" = [])), params(("name" = String, Path)),
     responses((status = 200, description = "A text/event-stream of `request` events", content_type = "text/event-stream"),
         (status = 404, description = "Not found", body = ErrorBody)))]
@@ -206,16 +209,28 @@ async fn app_logs(
     me: AuthUser,
     State(s): State<AppState>,
     Path(name): Path<String>,
+    parts: Parts,
 ) -> ApiResult<Sse<impl Stream<Item = Result<Event, Infallible>>>> {
     me.require(Scope::DataRead)?;
     let watching = s.live.watch(&me, &name).await?;
+    let mut check = interval_at(Instant::now() + s.check_streams, s.check_streams);
+    check.set_missed_tick_behavior(MissedTickBehavior::Delay);
     // The stream owns `watching`: when the client goes, it's dropped, and
     // the nodes stop sending this app's requests.
-    let events = stream::unfold((watching, s.apps), |(mut w, apps)| async move {
-        let got = tokio::select! {
-            got = w.rx.recv() => got,
-            // The service is stopping: the client connects again.
-            _ = apps.changes().stopped() => return None,
+    let events = stream::unfold((watching, s, parts, check), |(mut w, s, parts, mut check)| async move {
+        let got = loop {
+            tokio::select! {
+                // First, so a busy app's requests don't hold it off.
+                biased;
+                _ = check.tick() => {
+                    if !still_allowed(&parts, &s, w.app()).await {
+                        return None;
+                    }
+                }
+                // The service is stopping: the client connects again.
+                _ = s.apps.changes().stopped() => return None,
+                got = w.rx.recv() => break got,
+            }
         };
         let e = match got {
             Ok(r) => Event::default().event("request").json_data(&r).unwrap_or_default(),
@@ -223,7 +238,20 @@ async fn app_logs(
             Err(RecvError::Lagged(n)) => Event::default().event("skipped").data(n.to_string()),
             Err(RecvError::Closed) => return None,
         };
-        Some((Ok(e), (w, apps)))
+        Some((Ok(e), (w, s, parts, check)))
     });
     Ok(Sse::new(events).keep_alive(KeepAlive::new().interval(Duration::from_secs(15))))
+}
+
+/// Whether the request that opened a stream of `app` would still be let in:
+/// its token or session may have ended, or its user left the team.
+async fn still_allowed(parts: &Parts, s: &AppState, app: &str) -> bool {
+    let (mut parts, s, app) = (parts.clone(), s.clone(), app.to_string());
+    // In a task of its own: a stream whose client stops reading isn't polled,
+    // and would keep the database connection it has just then.
+    let check = tokio::spawn(async move {
+        let Ok(me) = AuthUser::from_request_parts(&mut parts, &s).await else { return false };
+        me.require(Scope::DataRead).is_ok() && s.apps.access(&me, &app).await.is_ok()
+    });
+    check.await.unwrap_or(false)
 }

@@ -90,6 +90,8 @@ class Kv {
   static String _check(String key) {
     final n = utf8.encode(key).length;
     if (n == 0) throw ArgumentError.value(key, 'key', 'must not be empty');
+    // In a URL these mean "this folder" and "the one above".
+    if (key == '.' || key == '..') throw ArgumentError.value(key, 'key', 'can\'t be "." or ".."');
     if (n > maxKeyBytes) {
       throw ArgumentError.value(key, 'key', 'is $n bytes, over the $maxKeyBytes byte limit');
     }

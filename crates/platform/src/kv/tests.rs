@@ -344,6 +344,34 @@ fn limits_writes_per_app_per_month() {
     assert_eq!(w(&b, "CACHE", "4").unwrap_err().status, 429);
 }
 
+#[test]
+fn closed_cells_are_dropped_from_memory_but_still_counted() {
+    // Given an app that wrote to one of many cells, all closed since
+    let d = tmp("unused");
+    let store = bucket(&d);
+    let a = limited(&d, &store, "a", Durability::Bucket, None, Some(3));
+    a.declare("shop", &["CACHE".into()]);
+    let w = |binding: &str| a.call("shop", binding, Action::Put("k".into(), b"v".to_vec(), None), false);
+    w("CACHE").unwrap();
+    w("CACHE").unwrap();
+    for i in 0..20 {
+        a.call("shop", &format!("N{i}"), Action::Get("k".into()), false).unwrap();
+        a.let_go("shop", &format!("N{i}"));
+    }
+    a.let_go("shop", "CACHE");
+    w("OPEN").unwrap();
+    assert_eq!(a.slots.lock().unwrap().len(), 22);
+    // When the unused are dropped
+    a.drop_unused(now_ms());
+    // Then the open one stays, and the writes of the others still count
+    assert_eq!(a.slots.lock().unwrap().len(), 1);
+    assert_eq!(a.known_writes("shop", &month(now_ms()), false), 3);
+    assert_eq!(w("CACHE").unwrap_err().status, 429);
+    // And a dropped cell opens again with what it had
+    assert_eq!(get(&a, "k").as_deref(), Some("v"));
+    assert_eq!(a.known_writes("shop", &month(now_ms()), false), 3, "not counted twice");
+}
+
 /// A "node" that takes each request and hangs up without answering, as a
 /// node does when it dies mid-request. Counts the connections it got.
 fn black_hole() -> (String, Arc<std::sync::atomic::AtomicUsize>) {

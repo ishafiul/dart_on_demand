@@ -590,6 +590,12 @@ impl Kv {
                 None => self.counted(app, &s.binding).writes_in(month),
             };
         }
+        // Cells that closed a while ago, whose slots are gone.
+        for ((a, b), s) in self.counts.lock().unwrap().iter() {
+            if a == app && !node_own(b) && seen.insert(b.clone()) {
+                total += s.writes_in(month);
+            }
+        }
         // Cells with a file here that no request has touched since start
         // (only needed when the app's bindings aren't known).
         let dir = if scan { std::fs::read_dir(self.cfg.dir.join(app)).ok() } else { None };
@@ -765,6 +771,26 @@ impl Kv {
         });
     }
 
+    /// Drops the slots nobody uses of cells that aren't open here: names come
+    /// from an app's visitors, and there's no end to them. Their counts stay,
+    /// for the limits.
+    fn drop_unused(&self, now: u64) {
+        self.slots.lock().unwrap().retain(|key, s| {
+            // No one else can get hold of it while the map is locked.
+            if Arc::strong_count(s) > 1 {
+                return true;
+            }
+            let idle = match &*s.state.lock().unwrap() {
+                State::Open(_) => false,
+                State::Closed => true,
+                State::Elsewhere { checked, .. } => now >= checked + ELSEWHERE_FOR,
+            };
+            // Its writes are still to be counted from its file.
+            let uncounted = || !self.counts.lock().unwrap().contains_key(key) && self.path(&key.0, &key.1).exists();
+            !idle || uncounted()
+        });
+    }
+
     fn upkeep(&self) {
         let mut ticks = 0u64;
         loop {
@@ -796,6 +822,9 @@ impl Kv {
                         say(Event::Warn, &s.app, format!("kv sweep: {}", e.msg));
                     }
                 }
+            }
+            if ticks.is_multiple_of(60) {
+                self.drop_unused(now);
             }
         }
     }

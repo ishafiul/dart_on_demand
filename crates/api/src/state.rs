@@ -54,6 +54,8 @@ pub struct AppState {
     /// `API_METRICS_TOKEN`: opens `/metrics`. None: it's off.
     pub metrics_token: Option<Arc<str>>,
     pub(crate) answers: crate::metrics::Answers,
+    /// How often an open stream checks that its reader may still have it.
+    pub check_streams: std::time::Duration,
 }
 
 impl AppState {
@@ -93,6 +95,7 @@ impl AppState {
             drains: crate::drains::DrainService::new(db.clone(), teams.clone(), master.clone()),
             metrics_token: None,
             answers: Default::default(),
+            check_streams: std::time::Duration::from_secs(30),
             alerts: crate::alerts::AlertService::new(db.clone(), teams.clone(), site.clone(), master.clone()),
             backups: crate::backup::BackupService::new(db.clone(), master.clone()),
             setup: crate::setup::SetupService::new(users.clone()),

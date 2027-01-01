@@ -38,6 +38,8 @@ void main() {
 
     test('checks keys and values', () async {
       expect(() => kv.put('', 'x'), throwsArgumentError);
+      expect(() => kv.get('.'), throwsArgumentError);
+      expect(() => kv.delete('..'), throwsArgumentError);
       expect(() => kv.put('k' * 513, 'x'), throwsArgumentError);
       expect(() => kv.putBytes('k', List.filled(Kv.maxValueBytes + 1, 0)), throwsA(isA<KvException>()));
     });

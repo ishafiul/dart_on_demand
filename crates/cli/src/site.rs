@@ -79,7 +79,7 @@ impl Site {
     }
 
     /// The folder to serve, and the paths in it to leave out: the settings
-    /// file, when the site is the project folder itself. `assets` is the
+    /// file and `app.toml`, when the site is the project folder itself. `assets` is the
     /// settings' own folder, relative to `settings`.
     pub fn files(&self, settings: Option<&Path>, assets: Option<&str>) -> Result<(PathBuf, Vec<String>), String> {
         if let Some(files) = &self.files {
@@ -95,11 +95,13 @@ impl Site {
             let base = settings.and_then(Path::parent).unwrap_or(&self.project);
             return Ok((base.join(a), Vec::new()));
         }
-        let except = settings
+        // `app.toml` also when other settings are used, or none: it can name
+        // things visitors shouldn't know.
+        let mut except = vec!["app.toml".to_string()];
+        let used = settings
             .and_then(|s| std::fs::canonicalize(s).ok())
-            .and_then(|s| s.strip_prefix(&self.project).ok().map(|r| r.to_string_lossy().replace('\\', "/")))
-            .into_iter()
-            .collect();
+            .and_then(|s| s.strip_prefix(&self.project).ok().map(|r| r.to_string_lossy().replace('\\', "/")));
+        except.extend(used.filter(|u| u != "app.toml"));
         Ok((self.project.clone(), except))
     }
 }
@@ -149,6 +151,11 @@ mod tests {
         let settings = dir.join("app.toml");
         let (files, except) = site.files(Some(&settings), None).unwrap();
         assert_eq!((files, except), (site.project.clone(), vec!["app.toml".to_string()]));
+        // Also when it isn't the settings in use
+        assert_eq!(site.files(None, None).unwrap().1, vec!["app.toml"]);
+        let other = dir.join("staging.toml");
+        std::fs::write(&other, "").unwrap();
+        assert_eq!(site.files(Some(&other), None).unwrap().1, vec!["app.toml", "staging.toml"]);
         let (files, except) = site.files(Some(&settings), Some("dist")).unwrap();
         assert_eq!((files, except.len()), (dir.join("dist"), 0));
         let _ = std::fs::remove_dir_all(&dir);

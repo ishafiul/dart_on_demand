@@ -4,14 +4,15 @@
 use std::path::Path;
 
 use axum::extract::Request;
-use axum::http::StatusCode;
+use axum::http::{Method, StatusCode};
 use axum::middleware::{from_fn, Next};
-use axum::response::IntoResponse;
+use axum::response::{IntoResponse, Response};
 use axum::routing::get;
 use axum::{Json, Router};
 use tower::ServiceExt;
 use tower_http::services::{ServeDir, ServeFile};
 use tower_http::trace::TraceLayer;
+use tracing::Instrument;
 use utoipa::openapi::security::{Http, HttpAuthScheme, SecurityScheme};
 use utoipa::{Modify, OpenApi};
 use utoipa_axum::router::OpenApiRouter;
@@ -138,8 +139,55 @@ pub fn with_console(state: AppState, console: Option<&Path>) -> Router {
     let headers = from_fn(move |req: Request, next: Next| headers.clone().add(req, next));
     let answers = state.answers.clone();
     let count = from_fn(move |req: Request, next: Next| answers.clone().count(req, next));
-    router.layer(headers).layer(count).layer(TraceLayer::new_for_http()).with_state(state)
+    router.layer(from_fn(finish)).layer(headers).layer(count).layer(TraceLayer::new_for_http()).with_state(state)
+}
+
+/// Runs a request that changes something to its end, even when its client
+/// goes away: dropped halfway, it could leave a change made but not written
+/// to the audit log, or not sent to the nodes.
+async fn finish(req: Request, next: Next) -> Response {
+    if matches!(*req.method(), Method::GET | Method::HEAD | Method::OPTIONS) {
+        return next.run(req).await;
+    }
+    match tokio::spawn(next.run(req).in_current_span()).await {
+        Ok(res) => res,
+        Err(e) if e.is_panic() => std::panic::resume_unwind(e.into_panic()),
+        Err(_) => StatusCode::SERVICE_UNAVAILABLE.into_response(),
+    }
 }
 
 /// The console's page for every route it has, from its SPA build.
 pub const SHELL: &str = "_shell.html";
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use axum::body::Body;
+    use axum::routing::post;
+    use std::sync::atomic::{AtomicUsize, Ordering};
+    use std::sync::Arc;
+    use std::time::Duration;
+
+    #[tokio::test]
+    async fn a_change_finishes_when_its_client_goes_away() {
+        // Given a handler that takes a while
+        let done = Arc::new(AtomicUsize::new(0));
+        let d = done.clone();
+        let slow = move || {
+            let d = d.clone();
+            async move {
+                tokio::time::sleep(Duration::from_millis(200)).await;
+                d.fetch_add(1, Ordering::SeqCst);
+            }
+        };
+        let app = Router::new().route("/", post(slow.clone()).get(slow)).layer(from_fn(finish));
+        // When its clients leave before the answer
+        for method in [Method::POST, Method::GET] {
+            let req = Request::builder().method(method).uri("/").body(Body::empty()).unwrap();
+            assert!(tokio::time::timeout(Duration::from_millis(50), app.clone().oneshot(req)).await.is_err());
+        }
+        tokio::time::sleep(Duration::from_millis(600)).await;
+        // Then only the one that reads was dropped
+        assert_eq!(done.load(Ordering::SeqCst), 1);
+    }
+}
