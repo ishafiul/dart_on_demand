@@ -34,12 +34,17 @@ async fn first_admin(state: &AppState) -> String {
 }
 
 async fn setup(max_build: u64) -> (Api, String) {
+    setup_with(max_build, |s| s).await
+}
+
+async fn setup_with(max_build: u64, change: impl FnOnce(AppState) -> AppState) -> (Api, String) {
     let dir = tempfile::tempdir().unwrap();
     let store: Arc<dyn BlobStore> = Arc::new(FsStore::open(&dir.path().join("bucket")).unwrap());
     let bucket = Bucket::new(store);
     let db = api::db::open("sqlite::memory:").await.unwrap();
     let master = api::secrets::crypto::MasterKey::from_hex(&"5e".repeat(32)).unwrap();
     let state = AppState::new(db, bucket.clone(), master, dir.path().to_path_buf(), max_build, "http://deploy.test", store::url::AppUrls::parse("https://{app}.apps.test").ok());
+    let state = change(state);
     let admin = first_admin(&state).await;
     (Api { tokens: state.tokens.clone(), apps: state.apps.clone(), router: api::app::router(state), bucket, _dir: dir }, admin)
 }
@@ -3793,4 +3798,66 @@ async fn changes_at_once_keep_the_latest_secrets() {
         assert_eq!(api.bucket.current(&id).unwrap().unwrap().secrets, last, "round {i}");
         assert!(api.bucket.get_env(&id, last).unwrap().is_some());
     }
+}
+
+#[tokio::test]
+async fn live_logs_end_with_the_right_to_see_them() {
+    // Given carol, in bob's team, with live logs of its app open twice: once
+    // with a token that is then revoked
+    let every = std::time::Duration::from_millis(100);
+    let (api, admin) = setup_with(8 << 20, |mut s| {
+        s.check_streams = every;
+        s
+    })
+    .await;
+    let bob = api.user(&admin, "bob@example.com").await;
+    let carol = api.user(&admin, "carol@example.com").await;
+    api.send(Method::POST, "/v1/teams/bob/members", &bob, json!({ "email": "carol@example.com" })).await;
+    api.send(Method::POST, "/v1/team-invitations/bob", &carol, json!({})).await;
+    let (build, sha) = snapshot("one");
+    api.upload("bob", &bob, &sha, &build).await;
+    let (_, d) = api.send(Method::POST, "/v1/apps/shop/deploys", &bob, json!({ "build": sha })).await;
+    let shop = app_id(&d);
+    let (other, id) = token(&api, &carol, json!({ "name": "other" })).await;
+    let open = |t: String| {
+        let req = Request::get(format!("/v1/apps/{shop}/logs/live")).header("authorization", format!("Bearer {t}"));
+        api.router.clone().oneshot(req.body(Body::empty()).unwrap())
+    };
+    let mut streams = Vec::new();
+    for t in [&bob, &carol, &other] {
+        let resp = open(t.clone()).await.unwrap();
+        assert_eq!(resp.status(), StatusCode::OK);
+        streams.push(resp.into_body());
+    }
+    // Longer than a few checks: still open
+    for s in &mut streams {
+        assert!(tokio::time::timeout(every * 3, s.frame()).await.is_err());
+    }
+    let over = std::time::Duration::from_secs(5);
+    // When the token is revoked, its stream ends, and carol's other one stays
+    let (s, _) = api.send(Method::DELETE, &format!("/v1/tokens/{id}"), &carol, Value::Null).await;
+    assert_eq!(s, StatusCode::NO_CONTENT);
+    assert!(tokio::time::timeout(over, streams[2].frame()).await.expect("it ends").is_none());
+    assert!(tokio::time::timeout(every * 3, streams[1].frame()).await.is_err());
+    // When carol is out of the team, that one ends too, and bob's stays
+    let (s, _) = api.call(Method::DELETE, "/v1/teams/bob/members/carol@example.com", Some(&bob), Body::empty(), "").await;
+    assert_eq!(s, StatusCode::NO_CONTENT);
+    assert!(tokio::time::timeout(over, streams[1].frame()).await.expect("it ends").is_none());
+    assert!(tokio::time::timeout(every * 3, streams[0].frame()).await.is_err());
+}
+
+#[tokio::test]
+async fn variables_for_a_new_app_count_against_the_apps_quota() {
+    // Given a team that may have one app, and has it
+    let (api, admin) = setup(8 << 20).await;
+    let bob = api.user(&admin, "bob@example.com").await;
+    api.send(Method::PUT, "/v1/teams/bob/quota", &admin, json!({ "apps": 1 })).await;
+    let set = json!({ "set": { "A": "b" } });
+    assert_eq!(api.patch("/v1/apps/one/env", &bob, set.clone()).await.0, StatusCode::OK);
+    // Then variables can't make a second, as a deploy can't
+    let (s, e) = api.patch("/v1/apps/two/env", &bob, set.clone()).await;
+    assert!(s.is_client_error() && e["error"].as_str().unwrap().contains("can have 1"), "{s} {e}");
+    assert_eq!(api.get("/v1/apps/two", &bob).await.0, StatusCode::NOT_FOUND);
+    // And the first still takes them
+    assert_eq!(api.patch("/v1/apps/one/env", &bob, set).await.0, StatusCode::OK);
 }
