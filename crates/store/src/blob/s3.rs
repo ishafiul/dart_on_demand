@@ -176,9 +176,13 @@ impl BlobStore for S3Store {
     }
 
     fn put_file(&self, key: &str, src: &Path) -> Result<(), String> {
-        // S3 needs the length up front; builds are a few MB, so read it whole.
-        let data = std::fs::read(src).map_err(|e| format!("{}: {e}", src.display()))?;
-        self.put(key, &data)
+        check_key(key)?;
+        // Sent as it's read, with its length first, which S3 needs: a bundle
+        // can be hundreds of MB.
+        let file = std::fs::File::open(src).map_err(|e| format!("{}: {e}", src.display()))?;
+        let url = self.bucket.put_object(Some(&self.creds), key).sign(SIGN_FOR);
+        let resp = self.call(key, self.agent.put(url.as_str()).send(&file))?;
+        self.check(key, resp).map(|_| ())
     }
 
     fn fetch(&self, key: &str, dest: &Path) -> Result<bool, String> {
@@ -367,5 +371,42 @@ mod tests {
         assert_eq!(store.get("big").unwrap().unwrap().len(), SIZE);
         assert_eq!(store.get_tagged("big").unwrap().unwrap().0.len(), SIZE);
         server.join().unwrap();
+    }
+
+    #[test]
+    fn a_file_is_sent_with_its_length() {
+        const SIZE: usize = 3 << 20;
+        let l = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+        let endpoint = format!("http://{}", l.local_addr().unwrap());
+        let server = std::thread::spawn(move || {
+            [SIZE, 0].map(|size| {
+                let (mut s, _) = l.accept().unwrap();
+                let (mut got, mut b) = (Vec::new(), [0u8; 65536]);
+                let end = loop {
+                    let n = s.read(&mut b).unwrap();
+                    assert!(n > 0, "cut short");
+                    got.extend_from_slice(&b[..n]);
+                    let end = got.windows(4).position(|w| w == b"\r\n\r\n").map(|i| i + 4);
+                    if let Some(end) = end.filter(|e| got.len() >= e + size) {
+                        break end;
+                    }
+                };
+                s.write_all(b"HTTP/1.1 200 OK\r\nconnection: close\r\ncontent-length: 0\r\n\r\n").unwrap();
+                (String::from_utf8(got[..end].to_vec()).unwrap().to_lowercase(), got.split_off(end))
+            })
+        });
+        let cfg = S3Config { endpoint, region: "auto".into(), access_key_id: "k".into(), secret_access_key: "s".into() };
+        let store = S3Store::new("b", &cfg).unwrap();
+        let data: Vec<u8> = (0..SIZE).map(|i| (i % 251) as u8).collect();
+        let file = std::env::temp_dir().join(format!("dod-s3-put-{}", std::process::id()));
+        for d in [&data[..], &[]] {
+            std::fs::write(&file, d).unwrap();
+            store.put_file("big", &file).unwrap();
+        }
+        let _ = std::fs::remove_file(&file);
+        for ((head, body), want) in server.join().unwrap().into_iter().zip([&data[..], &[]]) {
+            assert!(head.contains(&format!("content-length: {}\r\n", want.len())) && !head.contains("chunked"), "{head}");
+            assert!(body == want);
+        }
     }
 }
