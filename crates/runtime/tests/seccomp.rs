@@ -81,14 +81,15 @@ fn the_app_gets_only_its_own_variables() {
 #[tokio::test]
 async fn the_sandbox_program_never_sees_the_apps_variables() {
     use runtime::launcher::{DartAot, LaunchCtx, Launcher, Sandbox};
-    use std::os::unix::fs::PermissionsExt;
 
     // Given a stand-in for bubblewrap that prints its own variables
     let dir = std::env::temp_dir().join(format!("launch-{}", std::process::id()));
     std::fs::create_dir_all(&dir).unwrap();
     let bwrap = dir.join("bwrap");
-    std::fs::write(&bwrap, "#!/bin/sh\nexec /usr/bin/env\n").unwrap();
-    std::fs::set_permissions(&bwrap, std::fs::Permissions::from_mode(0o755)).unwrap();
+    // Written by another process: a program that another test starts meanwhile
+    // would have this file open for writing, and it couldn't run ("Text file busy").
+    let write = "printf '#!/bin/sh\\nexec /usr/bin/env\\n' > \"$1\" && chmod 755 \"$1\"";
+    assert!(Command::new("sh").args(["-c", write, "sh"]).arg(&bwrap).status().unwrap().success());
     let launcher = DartAot {
         aot_runtime: "/bin/true".into(),
         rust_http_lib: None,
