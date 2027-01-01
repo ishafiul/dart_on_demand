@@ -3,8 +3,38 @@
 # closed, and deploys the app itself for anything else. See docs/previews.md.
 set -euo pipefail
 
-if [[ -z "$DOD_TOKEN" ]]; then
-  echo "::error::the token is empty. Set the secret; pull requests from forks and from Dependabot don't get secrets, so skip this step for them."
+# Without a token: GitHub says which repository this runs in, and the deploy
+# service gives a token for the app that is connected to it.
+connected_token() {
+  local said code api="${DOD_API%/}"
+  if ! said="$(curl -sS --fail --retry 3 --get --data-urlencode "audience=$api" \
+    -H "Authorization: Bearer $ACTIONS_ID_TOKEN_REQUEST_TOKEN" "$ACTIONS_ID_TOKEN_REQUEST_URL")"; then
+    echo "::error::GitHub didn't say which repository this is: run it again"
+    exit 1
+  fi
+  said="$(jq -c --arg app "$APP_NAME" '{token: .value} + (if $app == "" then {} else {app: $app} end)' <<< "$said")"
+  # From stdin, so it isn't among the arguments others could see.
+  if ! code="$(curl -sS --retry 3 -o "$RUNNER_TEMP/dod-token.json" -w '%{http_code}' \
+    -H 'Content-Type: application/json' --data-binary @- "$api/v1/github/token" <<< "$said")"; then
+    echo "::error::can't reach $api"
+    exit 1
+  fi
+  said="$(cat "$RUNNER_TEMP/dod-token.json")"
+  rm -f "$RUNNER_TEMP/dod-token.json"
+  if [[ "$code" != 200 ]]; then
+    echo "::error::$api gave no token: $(jq -r '.error // empty' <<< "$said" 2> /dev/null || true) ($code)"
+    exit 1
+  fi
+  DOD_TOKEN="$(jq -r .token <<< "$said")"
+  echo "::add-mask::$DOD_TOKEN"
+  export DOD_TOKEN
+  [[ -n "$APP_NAME" ]] || APP_NAME="$(jq -r .app <<< "$said")"
+}
+
+if [[ -z "$DOD_TOKEN" && -n "${ACTIONS_ID_TOKEN_REQUEST_URL:-}" ]]; then
+  connected_token
+elif [[ -z "$DOD_TOKEN" ]]; then
+  echo "::error::there's no token. If the app is connected to this repository in the console, give the job 'id-token: write'; else set the secret. Pull requests from forks and from Dependabot get neither, so skip this step for them."
   exit 1
 fi
 

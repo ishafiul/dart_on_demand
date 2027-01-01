@@ -36,6 +36,8 @@ Choose the data with every deploy: one with `--share-data` that is deployed agai
 
 The repository's GitHub Action deploys a preview for each pull request, says its address in a comment, updates it with every push, and deletes it when the pull request is closed. On your main branch it deploys the app itself.
 
+The quickest way is to [connect the repository](github.md) in the console: it writes the workflow for you, and there's no token to store. Without that, or for a repository the GitHub App can't reach:
+
 1. Deploy the app once, and make a token for only that app, best in the console (**Settings**, **Tokens**): `dod token create ci --app shop --scope "apps:read apps:deploy"`.
 2. In the GitHub repository's settings, under **Secrets and variables**, **Actions**, save it as the secret `DOD_TOKEN`.
 3. Add `.github/workflows/deploy.yml`:
@@ -76,7 +78,8 @@ jobs:
 
 | Input | |
 |---|---|
-| `api`, `token` | the deploy service and the API token |
+| `api` | the deploy service |
+| `token` | the API token; leave it out for an app that is [connected to the repository](github.md) |
 | `path` | the project's folder (default: the repository's) |
 | `name` | the app's name (default: from the project) |
 | `preview` | the preview's name (default: `pr-<number>`; on a push, naming one deploys a preview instead of the app) |

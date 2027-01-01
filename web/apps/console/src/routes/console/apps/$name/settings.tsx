@@ -10,6 +10,7 @@ import { Card, CardContent } from "@workspace/ui/components/card"
 import { CircleCheck, Undo2 } from "lucide-react"
 
 import { Confirm } from "@/components/console/confirm"
+import { AppGithub } from "@/components/console/app-github"
 import { AppDomains } from "@/components/console/app-domains"
 import { ByName } from "@/components/console/by-name"
 import { MoveApp, RenameApp } from "@/components/console/change-app"
@@ -30,6 +31,7 @@ function Settings() {
       {/* A preview gets its variables from its app, and has no domains. */}
       {app.data && !app.data.preview && (
         <>
+          <AppGithub app={app.data} />
           <EnvVariables app={name} />
           <AppDomains app={name} />
           <NameAndTeam app={app.data} />

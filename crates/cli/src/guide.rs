@@ -26,6 +26,7 @@ pub const TOPICS: &[Topic] = topics! {
     "ai" "docs/ai.md" "in depth: this MCP server and the skill"
     "apps" "docs/apps.md" "in depth: frameworks and native libraries"
     "deploying" "docs/deploying.md" "in depth: deploys, versions, domains"
+    "github" "docs/github.md" "in depth: deploy from a GitHub repository"
     "previews" "docs/previews.md" "in depth: previews, GitHub action"
     "static-files" "docs/static-files.md" "in depth: static sites, headers, redirects"
     "secrets" "docs/secrets.md" "in depth: env and secrets"

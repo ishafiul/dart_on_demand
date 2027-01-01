@@ -6,8 +6,8 @@ inputs:
     description: Your deploy service, like https://deploy.example.com.
     required: true
   token:
-    description: An API token for the app, with the scopes apps:read and apps:deploy. Keep it in a secret.
-    required: true
+    description: "An API token for the app, with the scopes apps:read and apps:deploy. Keep it in a secret. Leave it out for an app that is connected to this repository in the console: give the job `id-token: write` instead."
+    default: ""
   path:
     description: The project's folder.
     default: "."

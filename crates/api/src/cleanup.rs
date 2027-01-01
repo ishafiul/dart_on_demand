@@ -27,6 +27,7 @@ pub async fn run(db: &DatabaseConnection, now: DateTime<Utc>, keep_events: Optio
     n += invite::Entity::delete_many().filter(over).exec(db).await?.rows_affected;
     n += oauth_code::Entity::delete_many().filter(oauth_code::Column::ExpiresAt.lt(now)).exec(db).await?.rows_affected;
     n += email_change::Entity::delete_many().filter(email_change::Column::ExpiresAt.lt(now)).exec(db).await?.rows_affected;
+    n += crate::github::drop_old_tokens(db, now).await?;
     if let Some(days) = keep_events {
         let before = now - chrono::Duration::days(days.into());
         n += event::Entity::delete_many().filter(event::Column::At.lt(before)).exec(db).await?.rows_affected;

@@ -34,7 +34,7 @@ async fn deploy_preview(
     Path(name): Path<String>,
     Json(req): Json<DeployPreview>,
 ) -> ApiResult<(StatusCode, Json<PreviewDeployed>)> {
-    me.require(Scope::AppsDeploy)?;
+    me.require_for_previews(Scope::AppsDeploy)?;
     Ok((StatusCode::CREATED, Json(s.previews.deploy(&me, &name, req).await?)))
 }
 
@@ -43,7 +43,7 @@ async fn deploy_preview(
     params(("name" = String, Path), ("preview" = String, Path)),
     responses((status = 204, description = "Deleted"), (status = 404, description = "Not found", body = ErrorBody)))]
 async fn delete_preview(me: AuthUser, State(s): State<AppState>, Path((name, preview)): Path<(String, String)>) -> ApiResult<StatusCode> {
-    me.require(Scope::AppsDeploy)?;
+    me.require_for_previews(Scope::AppsDeploy)?;
     s.previews.delete(&me, &name, &preview).await?;
     Ok(StatusCode::NO_CONTENT)
 }

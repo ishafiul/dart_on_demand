@@ -24,6 +24,11 @@ pub struct Model {
     pub team_id: Option<i64>,
     /// The only app of that team it reaches, by its id (`shop-k3f9x2`).
     pub app: Option<String>,
+    /// The repository whose workflow run got it (`github_repos`); it isn't
+    /// in its user's list. None: someone made it.
+    pub github_repo_id: Option<i64>,
+    /// It deploys and deletes that app's previews, and changes nothing else.
+    pub previews_only: bool,
 }
 
 impl ActiveModelBehavior for ActiveModel {}

@@ -7,7 +7,7 @@ pub struct Migrator;
 #[async_trait::async_trait]
 impl MigratorTrait for Migrator {
     fn migrations() -> Vec<Box<dyn MigrationTrait>> {
-        vec![Box::new(M0001Accounts), Box::new(M0002Secrets), Box::new(M0003BrowserLogin), Box::new(M0004AppMinutes), Box::new(M0005RequestLogs), Box::new(M0006AppUsage), Box::new(M0007AssetBundles), Box::new(M0008LibBundles), Box::new(M0009NodePause), Box::new(M0010NodeMain), Box::new(M0011Settings), Box::new(M0012AppLabels), Box::new(M0013FirstTokens), Box::new(M0014Makers), Box::new(M0015ReportOnce), Box::new(M0016AppOutput), Box::new(M0017UnusedFiles), Box::new(M0018AppDomains), Box::new(M0019TeamQuotas), Box::new(M0020TokenReach), Box::new(M0021SessionDevices), Box::new(M0022TwoStep), Box::new(M0023EmailChanges), Box::new(M0024Identities), Box::new(M0025TeamEvents), Box::new(M0026Alerts), Box::new(M0027LogDrains), Box::new(M0028Previews), Box::new(M0029AppCounts), Box::new(M0030NodeLinks)]
+        vec![Box::new(M0001Accounts), Box::new(M0002Secrets), Box::new(M0003BrowserLogin), Box::new(M0004AppMinutes), Box::new(M0005RequestLogs), Box::new(M0006AppUsage), Box::new(M0007AssetBundles), Box::new(M0008LibBundles), Box::new(M0009NodePause), Box::new(M0010NodeMain), Box::new(M0011Settings), Box::new(M0012AppLabels), Box::new(M0013FirstTokens), Box::new(M0014Makers), Box::new(M0015ReportOnce), Box::new(M0016AppOutput), Box::new(M0017UnusedFiles), Box::new(M0018AppDomains), Box::new(M0019TeamQuotas), Box::new(M0020TokenReach), Box::new(M0021SessionDevices), Box::new(M0022TwoStep), Box::new(M0023EmailChanges), Box::new(M0024Identities), Box::new(M0025TeamEvents), Box::new(M0026Alerts), Box::new(M0027LogDrains), Box::new(M0028Previews), Box::new(M0029AppCounts), Box::new(M0030NodeLinks), Box::new(M0031GithubRepos)]
     }
 }
 
@@ -1158,5 +1158,50 @@ impl MigrationTrait for M0030NodeLinks {
             m.alter_table(Table::alter().table("nodes").drop_column(column).to_owned()).await?;
         }
         Ok(())
+    }
+}
+
+/// The repositories apps are deployed from, and the tokens their workflow
+/// runs get.
+pub struct M0031GithubRepos;
+
+impl MigrationName for M0031GithubRepos {
+    fn name(&self) -> &str {
+        "m0031_github_repos"
+    }
+}
+
+#[async_trait::async_trait]
+impl MigrationTrait for M0031GithubRepos {
+    async fn up(&self, m: &SchemaManager) -> Result<(), DbErr> {
+        m.create_table(
+            Table::create()
+                .table("github_repos")
+                .col(big_pk_auto("id"))
+                .col(big_integer_uniq("app_id"))
+                .col(big_integer("repo_id"))
+                .col(string("repo"))
+                .col(string("branch"))
+                .col(string("path"))
+                .col(boolean("previews"))
+                .col(string_null("pull_request"))
+                .col(big_integer("user_id"))
+                .col(timestamp_with_time_zone("created_at"))
+                .col(timestamp_with_time_zone_null("used_at"))
+                .foreign_key(&mut fk("github_repos", "app_id", "apps"))
+                .foreign_key(&mut fk("github_repos", "user_id", "users"))
+                .to_owned(),
+        )
+        .await?;
+        m.create_index(Index::create().name("github_repos_repo").table("github_repos").col("repo_id").to_owned()).await?;
+        m.alter_table(Table::alter().table("tokens").add_column(big_integer_null("github_repo_id")).to_owned()).await?;
+        m.alter_table(Table::alter().table("tokens").add_column(boolean("previews_only").default(false)).to_owned()).await
+    }
+
+    async fn down(&self, m: &SchemaManager) -> Result<(), DbErr> {
+        for column in ["github_repo_id", "previews_only"] {
+            m.alter_table(Table::alter().table("tokens").drop_column(column).to_owned()).await?;
+        }
+        m.drop_table(Table::drop().table("github_repos").to_owned()).await
     }
 }

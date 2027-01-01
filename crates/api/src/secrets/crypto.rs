@@ -154,6 +154,15 @@ impl MasterKey {
         open(&self.cipher, format!("log-drain:{place}").as_bytes(), sealed)
     }
 
+    /// The keys of this server's GitHub App, to store.
+    pub(crate) fn seal_github(&self, app: &[u8]) -> Vec<u8> {
+        seal(&self.cipher, b"github-app", app)
+    }
+
+    pub(crate) fn open_github(&self, sealed: &[u8]) -> Result<Vec<u8>, String> {
+        open(&self.cipher, b"github-app", sealed)
+    }
+
     /// A new data key for `app_id`, and its wrapped form to store.
     pub fn new_data_key(&self, app_id: i64) -> (DataKey, Vec<u8>) {
         let raw = random::<32>();

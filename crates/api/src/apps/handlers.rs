@@ -211,7 +211,7 @@ async fn upload_build(
     Query(q): Query<BuildQuery>,
     body: Body,
 ) -> ApiResult<Json<BuildDto>> {
-    me.require(Scope::AppsDeploy)?;
+    me.require_for_previews(Scope::AppsDeploy)?;
     Ok(Json(s.apps.upload(&me, &team, &sha, q, body).await?))
 }
 
@@ -241,7 +241,7 @@ async fn upload_assets(
     Path((team, sha)): Path<(String, String)>,
     body: Body,
 ) -> ApiResult<Json<AssetsDto>> {
-    me.require(Scope::AppsDeploy)?;
+    me.require_for_previews(Scope::AppsDeploy)?;
     Ok(Json(s.apps.upload_assets(&me, &team, &sha, body).await?))
 }
 
@@ -271,6 +271,6 @@ async fn upload_libs(
     Path((team, sha)): Path<(String, String)>,
     body: Body,
 ) -> ApiResult<Json<LibsDto>> {
-    me.require(Scope::AppsDeploy)?;
+    me.require_for_previews(Scope::AppsDeploy)?;
     Ok(Json(s.apps.upload_libs(&me, &team, &sha, body).await?))
 }

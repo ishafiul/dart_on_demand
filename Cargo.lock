@@ -157,6 +157,7 @@ dependencies = [
  "hyper-util",
  "lettre",
  "qrcodegen",
+ "ring",
  "rustls",
  "sea-orm",
  "sea-orm-migration",

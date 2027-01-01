@@ -84,6 +84,11 @@ impl PreviewService {
     pub async fn deploy(&self, me: &AuthUser, name: &str, req: DeployPreview) -> ApiResult<PreviewDeployed> {
         let preview = req.preview;
         check_preview(&preview)?;
+        if me.previews_only && req.shared_data {
+            return Err(ApiError::Forbidden(
+                "a preview from a pull request can't use the app's data: whoever opened it could read and change that. Leave out share-data".into(),
+            ));
+        }
         let days = req.days.unwrap_or(DAYS);
         if !(1..=MOST_DAYS).contains(&days) {
             return Err(ApiError::BadRequest(format!("a preview can stay for 1 to {MOST_DAYS} days, got {days}")));

@@ -47,10 +47,14 @@ pub struct Headers {
     docs: HeaderValue,
 }
 
-fn policy(scripts: &str) -> HeaderValue {
+/// Where the console's forms go: GitHub takes what this server's App is to be
+/// like only as one.
+const FORMS: &str = "'self' https://github.com";
+
+fn policy(scripts: &str, forms: &str) -> HeaderValue {
     HeaderValue::from_str(&format!(
         "default-src 'none'; script-src {scripts}; style-src 'self' 'unsafe-inline'; img-src 'self' data:; \
-         font-src 'self' data:; connect-src 'self'; manifest-src 'self'; form-action 'self'; base-uri 'none'; \
+         font-src 'self' data:; connect-src 'self'; manifest-src 'self'; form-action {forms}; base-uri 'none'; \
          frame-ancestors 'none'"
     ))
     .expect("a policy is plain ASCII")
@@ -79,7 +83,7 @@ impl Headers {
         let html = shell.and_then(|p| std::fs::read_to_string(p).ok()).unwrap_or_default();
         let mut scripts = vec!["'self'".to_string()];
         scripts.extend(inline_scripts(&html));
-        Arc::new(Headers { console: policy(&scripts.join(" ")), docs: policy(DOCS_SCRIPT) })
+        Arc::new(Headers { console: policy(&scripts.join(" "), FORMS), docs: policy(DOCS_SCRIPT, "'self'") })
     }
 
     pub async fn add(self: Arc<Headers>, req: Request, next: Next) -> Response {

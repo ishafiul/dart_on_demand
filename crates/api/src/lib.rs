@@ -20,6 +20,7 @@ pub mod drains;
 pub mod entity;
 pub mod error;
 pub mod cron;
+pub mod github;
 pub mod kv;
 pub mod live;
 pub mod login;

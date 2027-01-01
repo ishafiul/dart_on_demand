@@ -75,6 +75,7 @@ Measured on an M4 Mac and in a Linux test server. Details in [Performance](docs/
 - ✅ Apps in a folder on one server, or in any S3-compatible bucket (RustFS, Cloudflare R2, AWS S3) shared by several: install on it from the start, or move there with one command
 - ✅ Browser sign-in for the CLI (like `gh` or `wrangler`)
 - ✅ AI assistants can do what the CLI does, and know how to make or convert an app: an MCP server (`dod mcp`) and a skill ([docs](docs/ai.md))
+- ✅ Deploys from GitHub: connect a repository, and every push deploys, with no token to store
 - ✅ Tokens for CI, with only the permissions you give them
 - ✅ Rate limits per app and visitor (`[rate_limit]` in `app.toml`)
 - ✅ Quotas per team: apps, memory, builds, stored data and KV writes
