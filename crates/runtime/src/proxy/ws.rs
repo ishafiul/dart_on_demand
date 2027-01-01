@@ -15,6 +15,7 @@
 //!   on the object's owner node (hibernation: the app may sleep, see
 //!   `platform::sockets`). On another node, this one relays the bytes.
 
+use std::sync::atomic::Ordering;
 use std::sync::Arc;
 
 use bytes::Bytes;
@@ -59,6 +60,7 @@ pub async fn handle(node: &Arc<Node>, ctx: &ConnCtx, mut req: Request<Incoming>,
         return Err(("-".into(), text(StatusCode::BAD_REQUEST, "invalid app name\n")));
     }
     let Some(app) = ctx.app(&node.apps, &name) else { return Err((name.clone(), not_found(node, &name))) };
+    app.counters.requests.fetch_add(1, Ordering::Relaxed);
     rl.known(node.apps.catalog.request_rules(&name));
     rl.note = "websocket".into();
     if node.apps.catalog.site(&name).is_some_and(|s| s.only) {
