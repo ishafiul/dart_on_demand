@@ -52,6 +52,9 @@
 #                         and 443 must be free (stop your own proxy first)
 #   --public-ip IP        this server's public IPv4 address [DOD_PUBLIC_IP]
 #                         (found on its own)
+#   --peer-address ADDR   how this server's other machines reach this one, like
+#                         10.0.0.5 or node.example.com:9091 [DOD_PEER_ADDRESS];
+#                         default: its public address, on port 8091
 #
 # Another machine for the same apps (a second node): the console's Fleet page
 # gives the command, with this machine's token:
@@ -116,6 +119,7 @@ PUBLIC_URL="${DOD_PUBLIC_URL:-}"
 APPS_URL="${DOD_APPS_URL:-}"
 LISTEN="${DOD_LISTEN:-127.0.0.1}"
 PUBLIC_IP="${DOD_PUBLIC_IP:-}"
+PEER_ADDRESS="${DOD_PEER_ADDRESS:-}"
 NO_SANDBOX="${DOD_NO_SANDBOX:-0}"
 # auto: on a first install unless --no-caddy, --listen 0.0.0.0 or your own
 # URLs; on an update, as installed. 1: --caddy, 0: --no-caddy.
@@ -163,6 +167,7 @@ while [[ $# -gt 0 ]]; do
     --apps-url) APPS_URL="${2:?}"; shift 2 ;;
     --listen) LISTEN="${2:?}"; shift 2 ;;
     --public-ip) PUBLIC_IP="${2:?}"; shift 2 ;;
+    --peer-address) PEER_ADDRESS="${2:?}"; shift 2 ;;
     --version) WANTED="${2:?}"; shift 2 ;;
     --from-source) FROM_SOURCE=1; shift ;;
     --branch) BRANCH="${2:?}"; FROM_SOURCE=1; shift 2 ;;
@@ -207,6 +212,8 @@ is_apps_url() {
 [[ -z "$APPS_URL" ]] || is_apps_url "$APPS_URL" || die "--apps-url wants an address with {app} in it, like https://{app}.example.com"
 is_ipv4() { [[ "$1" =~ ^([0-9]{1,3}\.){3}[0-9]{1,3}$ ]]; }
 [[ -z "$PUBLIC_IP" ]] || is_ipv4 "$PUBLIC_IP" || die "--public-ip wants an IPv4 address, like 203.0.113.5"
+[[ -z "$PEER_ADDRESS" || "$PEER_ADDRESS" =~ ^[A-Za-z0-9.:-]+$ || "$PEER_ADDRESS" =~ ^\[[0-9a-fA-F:]+\](:[0-9]{1,5})?$ ]] ||
+  die "--peer-address wants an address or a name, with or without a port: 10.0.0.5, node.example.com:9091"
 if [[ -n "$BUCKET" ]]; then
   [[ -z "$JOIN" ]] || die "--bucket is for the first server; a machine that joins gets the bucket from it"
   [[ "$BUCKET" =~ ^s3://[a-z0-9][a-z0-9.-]{1,61}[a-z0-9]$ ]] ||
@@ -724,6 +731,17 @@ fi
 NODE_ONLY=0
 grep -q '^API_ADDR=' "$ETC/dod.env" || NODE_ONLY=1
 
+# How the other machines reach this one. The deploy service knows a joined
+# machine's address from its reports, and its own from API_PUBLIC_IP.
+if [[ -n "$PEER_ADDRESS" ]]; then
+  sed -i "s|^RUNTIME_PEER_ADDRESS=.*|RUNTIME_PEER_ADDRESS=$PEER_ADDRESS|" "$ETC/dod.env"
+elif [[ "$NODE_ONLY" == 0 ]] && ! grep -q '^API_PUBLIC_IP=' "$ETC/dod.env"; then
+  [[ -n "$PUBLIC_IP" ]] || PUBLIC_IP="$(public_ip || true)"
+  PEER_ADDRESS="$PUBLIC_IP"
+fi
+[[ -z "$PEER_ADDRESS" ]] || env_default RUNTIME_PEER_ADDRESS "$PEER_ADDRESS" \
+  "How this server's other machines reach this one's node (on port 8091, unless it says another)."
+
 # --- commands ---------------------------------------------------------------
 
 if [[ "$NODE_ONLY" == 0 ]]; then
@@ -791,6 +809,14 @@ if [[ "${1:-}" == bucket && "${2:-}" == move ]]; then
   set_setting AWS_ACCESS_KEY_ID "$TO_AWS_ACCESS_KEY_ID"
   set_setting AWS_SECRET_ACCESS_KEY "$TO_AWS_SECRET_ACCESS_KEY"
   echo "Apps are now in $to (settings: $ETC/dod.env). Other machines can join from the console's Fleet page."
+  peer_port="${RUNTIME_PEER_PORT:-8091}"
+  if command -v ufw >/dev/null && ufw status 2>/dev/null | grep -q '^Status: active'; then
+    ufw allow "$peer_port/tcp" >/dev/null && echo "Opened port $peer_port in ufw, for those machines."
+  fi
+  if command -v firewall-cmd >/dev/null && firewall-cmd --state >/dev/null 2>&1; then
+    firewall-cmd -q --permanent --add-port="$peer_port/tcp" && firewall-cmd -q --reload && echo "Opened port $peer_port in firewalld, for those machines."
+  fi
+  echo "If your cloud provider has a firewall, allow TCP port $peer_port there before one joins."
   echo "The old copy stays in $old: delete it once everything works."
   exit 0
 fi
@@ -1152,6 +1178,19 @@ if command -v firewall-cmd >/dev/null && firewall-cmd --state >/dev/null 2>&1; t
   firewall-cmd -q --permanent --add-service=http --add-service=https && firewall-cmd -q --reload && echo "  opened ports 80 and 443 in firewalld"
 fi
 fi
+# And the other machines, when there can be any. The node listens only while
+# there are, and only lets in those on the Fleet page.
+setting() { sed -n "s/^$1=//p" "$ETC/dod.env" | tr -d "'\"" | tail -1; }
+PEER_PORT="$(setting RUNTIME_PEER_PORT)"
+PEER_PORT="${PEER_PORT:-8091}"
+if [[ "$(setting RUNTIME_BUCKET)" == s3://* && -z "$(setting RUNTIME_PEER_LISTEN)" ]]; then
+  if command -v ufw >/dev/null && ufw status 2>/dev/null | grep -q '^Status: active'; then
+    ufw allow "$PEER_PORT/tcp" >/dev/null && echo "  opened port $PEER_PORT in ufw, for your other machines"
+  fi
+  if command -v firewall-cmd >/dev/null && firewall-cmd --state >/dev/null 2>&1; then
+    firewall-cmd -q --permanent --add-port="$PEER_PORT/tcp" && firewall-cmd -q --reload && echo "  opened port $PEER_PORT in firewalld, for your other machines"
+  fi
+fi
 if [[ "$NODE_ONLY" == 0 ]]; then
 cat > /etc/systemd/system/dod-api.service <<EOF
 [Unit]
@@ -1260,6 +1299,9 @@ if [[ "$NODE_ONLY" == 1 ]]; then
   echo
   echo "  It shows up on the console's Fleet page within seconds. Send it traffic"
   echo "  from your load balancer (or DNS) along with the other nodes."
+  echo "  The machines talk to each other on TCP port $PEER_PORT (encrypted). If your cloud"
+  echo "  provider has a firewall, allow it there on every machine; the Fleet page"
+  echo "  shows whether they reach each other."
   [[ "$LISTEN" != 127.0.0.1 ]] || echo "  It listens on 127.0.0.1 only: run the installer with --listen 0.0.0.0, or put a proxy in front."
   exit 0
 fi
