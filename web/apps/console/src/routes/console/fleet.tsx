@@ -13,6 +13,7 @@ import {
 import { useGetDomains } from "@workspace/api/endpoints/domains"
 import {
   getGetUpdatesQueryKey,
+  useCheckUpdates,
   useGetUpdates,
   useStartUpdate,
   useStopUpdate,
@@ -90,7 +91,7 @@ function Fleet() {
     query: { enabled: admin, refetchInterval: 3000 },
   })
   const storage = useStorage({ query: { enabled: admin } })
-  // Checked by the server every few hours; often while an update runs.
+  // Checked by the server every hour; often while an update runs.
   const updates = useGetUpdates({
     query: {
       enabled: admin,
@@ -206,7 +207,8 @@ function VersionCard({
             ? `The latest release is ${updates.latest}.`
             : updates.check_error
               ? "Couldn't check for a newer release lately."
-              : "Checks for newer releases are off (API_UPDATE_CHECK)."}
+              : "Checks for newer releases are off (API_UPDATE_CHECK)."}{" "}
+          {updates.checked_at && `Checked ${ago(updates.checked_at)}.`}
         </CardDescription>
       </CardHeader>
       <CardContent>
@@ -266,9 +268,41 @@ function VersionCard({
             updates.available &&
             updates.latest && <StartUpdate version={updates.latest} />
           )}
+          {!target && updates.checked_at && (
+            <CheckForUpdate failed={updates.check_error} />
+          )}
         </div>
       </CardContent>
     </Card>
+  )
+}
+
+/** For a release from a moment ago, before the server's next check. */
+function CheckForUpdate({ failed }: { failed?: string | null }) {
+  const check = useCheckUpdates()
+  const queryClient = useQueryClient()
+  return (
+    <div className="flex flex-col gap-2">
+      {check.isError && <ApiErrorAlert error={check.error} />}
+      {failed && (
+        <p className="text-sm break-words text-muted-foreground">
+          The last check failed: {failed}
+        </p>
+      )}
+      <Button
+        variant="outline"
+        className="w-fit"
+        disabled={check.isPending}
+        onClick={() =>
+          check.mutate(undefined, {
+            onSuccess: (data) =>
+              queryClient.setQueryData(getGetUpdatesQueryKey(), data),
+          })
+        }
+      >
+        {check.isPending ? "Checking…" : "Check now"}
+      </Button>
+    </div>
   )
 }
 

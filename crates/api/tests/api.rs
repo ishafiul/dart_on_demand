@@ -2598,6 +2598,28 @@ async fn domains_are_set_by_admins_through_caddy() {
 }
 
 #[tokio::test]
+async fn an_admin_can_look_for_a_newer_release() {
+    let (_, state) = fresh().await;
+    let dir = tempfile::tempdir().unwrap();
+    let on = state.clone().with_updates(api::updates::UpdateConfig { repo: Some("me/none".into()), current: "v0.8.0".into() });
+    let api = Api { tokens: state.tokens.clone(), apps: state.apps.clone(), router: api::app::router(on.clone()), bucket: Bucket::new(Arc::new(FsStore::open(dir.path()).unwrap())), _dir: dir };
+    let admin = first_admin(&state).await;
+    let bob = api.user(&admin, "bob@example.com").await;
+    // Checked a moment ago: that answer, without asking GitHub again. A patch
+    // is an update too.
+    on.updates.set_latest("v0.8.1");
+    let (s, u) = api.send(Method::POST, "/v1/updates/check", &admin, json!(null)).await;
+    assert_eq!((s, u["latest"].as_str(), u["available"].as_bool()), (StatusCode::OK, Some("v0.8.1"), Some(true)));
+    assert_eq!(api.send(Method::POST, "/v1/updates/check", &bob, json!(null)).await.0, StatusCode::FORBIDDEN);
+
+    // With checks off, it says so.
+    let off = Api { router: api::app::router(state.with_updates(api::updates::UpdateConfig { repo: None, current: "v0.8.0".into() })), ..api };
+    let (s, e) = off.send(Method::POST, "/v1/updates/check", &admin, json!(null)).await;
+    assert_eq!(s, StatusCode::CONFLICT);
+    assert!(e.to_string().contains("API_UPDATE_CHECK"), "{e}");
+}
+
+#[tokio::test]
 async fn every_machine_updates_with_the_main_one_last() {
     let (_, state) = fresh().await;
     let state = state.with_updates(api::updates::UpdateConfig { repo: None, current: "v0.3.0".into() });

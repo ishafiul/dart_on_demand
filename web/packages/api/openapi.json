@@ -7468,6 +7468,52 @@
         ]
       }
     },
+    "/v1/updates/check": {
+      "post": {
+        "tags": [
+          "updates"
+        ],
+        "summary": "Look for a newer release now, not at the next hourly check (admins).",
+        "operationId": "check_updates",
+        "responses": {
+          "200": {
+            "description": "Checked; `check_error` says why if it failed",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/UpdatesDto"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Not an admin",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "Checks are off",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "token": []
+          }
+        ]
+      }
+    },
     "/v1/users": {
       "get": {
         "tags": [

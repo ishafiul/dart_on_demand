@@ -19,8 +19,10 @@ const TARGET: &str = "update_target";
 const TARGET_AT: &str = "update_target_at";
 
 /// How often the latest release is checked, and again after a failed check.
-const CHECK_EVERY: Duration = Duration::from_secs(6 * 3600);
-const RETRY_EVERY: Duration = Duration::from_secs(3600);
+const CHECK_EVERY: Duration = Duration::from_secs(3600);
+const RETRY_EVERY: Duration = Duration::from_secs(600);
+/// A check asked for so soon after the last one gets that one's answer.
+const CHECK_AT_MOST_EVERY: chrono::Duration = chrono::Duration::seconds(30);
 
 #[derive(Clone, Debug, Default)]
 pub struct UpdateConfig {
@@ -56,7 +58,7 @@ impl UpdateService {
         self
     }
 
-    /// Checks the latest release now, then every few hours.
+    /// Checks the latest release now, then every hour.
     pub fn watch(&self) {
         let Some(repo) = self.cfg.repo.clone() else { return };
         let me = self.clone();
@@ -127,6 +129,21 @@ impl UpdateService {
 
     pub async fn get(&self, me: &AuthUser) -> ApiResult<UpdatesDto> {
         me.require_admin()?;
+        self.dto().await
+    }
+
+    /// Looks for a newer release now. One that fails says why in its answer.
+    pub async fn check_now(&self, me: &AuthUser) -> ApiResult<UpdatesDto> {
+        me.require_admin()?;
+        let Some(repo) = &self.cfg.repo else {
+            return Err(ApiError::Conflict("checks for newer releases are off on this server (API_UPDATE_CHECK)".into()));
+        };
+        let last = self.latest.lock().unwrap().checked_at;
+        if last.is_none_or(|t| Utc::now() - t >= CHECK_AT_MOST_EVERY) {
+            if let Err(e) = self.check(repo).await {
+                tracing::warn!("checking for a newer release: {e}");
+            }
+        }
         self.dto().await
     }
 

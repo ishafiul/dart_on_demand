@@ -49,6 +49,7 @@ import { Logo } from "@/components/logo"
 import { BackupAlert } from "@/components/console/backup-alert"
 import { TeamSwitcher } from "@/components/console/team-switcher"
 import { TwoStepFirst } from "@/components/console/two-step"
+import { UpdateBadge } from "@/components/console/update-badge"
 import { ThemeToggle } from "@/components/theme-toggle"
 
 export const Route = createFileRoute("/console")({
@@ -198,6 +199,7 @@ function Nav({ admin, onNavigate }: { admin: boolean; onNavigate?: () => void })
                 >
                   <l.icon />
                   {l.label}
+                  {l.to === "/console/fleet" && <UpdateBadge />}
                 </Link>
               </Button>
             ))}

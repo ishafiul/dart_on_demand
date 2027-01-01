@@ -65,6 +65,7 @@ mod tests {
         for bad in ["0.1.2", "v0.1", "v0.1.2.3", "v0.1.2-rc.1", "0.0.1-dev", "dev-abc1234", ""] {
             assert_eq!(release(bad), None, "{bad}");
         }
+        assert!(newer("v0.8.1", "v0.8.0") && !newer("v0.8.0", "v0.8.1"), "a patch counts");
         assert!(newer("v0.10.0", "v0.9.9") && !newer("v0.3.0", "v0.3.0") && !newer("v0.2.0", "v0.3.0"));
         assert!(!newer("v0.3.0", "0.0.1-dev"), "development builds aren't updated");
     }
