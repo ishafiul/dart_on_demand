@@ -14,4 +14,18 @@ function Textarea({ className, ...props }: React.ComponentProps<"textarea">) {
   )
 }
 
-export { Textarea }
+/** Hides what is typed, like a password field, but keeps line breaks. */
+function SecretTextarea({ className, ...props }: React.ComponentProps<"textarea">) {
+  return (
+    <Textarea
+      autoCapitalize="off"
+      autoComplete="off"
+      autoCorrect="off"
+      spellCheck={false}
+      className={cn("max-h-48 [-webkit-text-security:disc]", className)}
+      {...props}
+    />
+  )
+}
+
+export { SecretTextarea, Textarea }

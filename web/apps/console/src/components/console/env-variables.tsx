@@ -15,6 +15,7 @@ import {
 } from "@workspace/ui/components/dialog"
 import { Field, FieldDescription, FieldGroup, FieldLabel } from "@workspace/ui/components/field"
 import { Input } from "@workspace/ui/components/input"
+import { SecretTextarea } from "@workspace/ui/components/textarea"
 import { Skeleton } from "@workspace/ui/components/skeleton"
 import {
   Table,
@@ -205,20 +206,19 @@ function SetVariable({
                 readOnly={Boolean(name)}
                 pattern="[A-Za-z_][A-Za-z0-9_]*"
                 value={key}
-                onChange={(e) => setKey(e.target.value.toUpperCase())}
+                onChange={(e) => setKey(e.target.value)}
               />
             </Field>
             <Field>
               <FieldLabel htmlFor="env-value">Value</FieldLabel>
-              <Input
+              <SecretTextarea
                 id="env-value"
-                type="password"
-                autoComplete="off"
                 value={value}
                 onChange={(e) => setValue(e.target.value)}
               />
               <FieldDescription>
-                Hidden once it's saved. Only the running app can read it.
+                Can have several lines, like a key file. Hidden once it&apos;s saved: only the running
+                app can read it.
               </FieldDescription>
             </Field>
           </FieldGroup>
