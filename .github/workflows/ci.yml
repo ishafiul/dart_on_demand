@@ -83,6 +83,21 @@ jobs:
             kill %1; wait || true
           done
 
+      - name: dod init, and run what it makes
+        # With the SDK of this checkout, not the one on main.
+        run: |
+          source ./env.sh
+          for template in plain shelf; do
+            app="from_$template"
+            ./target/release/dod init "$RUNNER_TEMP/$app" --template "$template"
+            echo "dependency_overrides: { runtime_sdk: { path: $PWD/sdk } }" > "$RUNNER_TEMP/$app/pubspec_overrides.yaml"
+            ./target/release/dod build "$RUNNER_TEMP/$app"
+            PORT=8092 "$DART_SDK/bin/dartaotruntime" "$RUNNER_TEMP/$app/.dart_tool/dod/$app/bin/$app.aot" &
+            for i in $(seq 1 50); do curl -s -o /dev/null 127.0.0.1:8092 && break; sleep 0.2; done
+            [[ "$(curl -fsS 127.0.0.1:8092/)" == hello ]]
+            kill %1; wait || true
+          done
+
   action:
     # The GitHub Action for previews: its script, then the action itself, up
     # to where it needs a server. It installs dod from the latest release.
