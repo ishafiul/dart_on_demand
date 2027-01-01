@@ -101,7 +101,7 @@ These need a sign-in with data access, except `cron list` and `cron runs`:
 | `dod token revoke ID` | |
 | `dod node list` | the server's machines (admins) |
 | `dod node add NAME` | prints its token |
-| `dod node pause NAME` | it stops its apps and answers 503 |
+| `dod node pause NAME` | it stops its apps and takes no requests; the others get them if they share requests |
 | `dod node resume NAME` | |
 | `dod node remove NAME` | its token stops working, it stops its apps, and the other machines take over their data |
 

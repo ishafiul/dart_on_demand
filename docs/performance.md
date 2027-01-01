@@ -21,6 +21,19 @@ How a request goes through the runtime:
 
 For comparison, `oha` straight to the rust_http app over TCP (no runtime) does 161,000 req/s, so on this machine the runtime costs about 10%, and the rest of the limit is TCP loopback and the load generator. A dart:io app is faster behind the runtime (84k) than serving TCP itself (72k), because the runtime talks to it over a Unix socket.
 
+## Requests shared between machines
+
+With [requests shared between machines](install.md#sharing-requests), a request for an app on another machine goes from the main server over a connection that stays open (TLS 1.3). One request at a time, both nodes on one 10-core Mac (`tool/fleet_test`):
+
+| | median | p99 |
+|---|---|---|
+| straight to the app's node | 0.08 ms | 0.12 ms |
+| through the main server's node | 0.11 ms | 0.15 ms |
+
+So the router itself adds about 0.03 ms. Between real machines, add the time one round trip takes between them: under 1 ms in one data centre, tens of ms between countries.
+
+With sharing off, or on a server with one machine, nothing changes: `hello` over 64 connections did about 100,000 req/s (p99 1.0 ms) both before and after the router was added.
+
 ## More copies of a busy app
 
 The `busy` example burns 5 ms of CPU per request, so one copy can serve at most about 200 requests a second. `oha -c 32` on a 10-core Mac (`max_copies` 5 by default there):

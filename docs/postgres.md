@@ -74,7 +74,7 @@ SERVERPOD_DATABASE_REQUIRE_SSL = "false"   # local; the node uses TLS to the dat
 ## How it behaves
 
 - **Session pooling.** A connection is the app's from when it connects until it disconnects. Then the node rolls back any open transaction, runs `DISCARD ALL` (settings, prepared statements, temporary tables, listeners and advisory locks all go) and keeps it for the next connection. A connection whose state isn't known, because the app left in the middle of a query, is closed instead of reused.
-- **Per app, per node.** Each app has its own pool on each node that runs it, never shared with another app, even one with the same URL. Its copies on that node share it. The database sees at most `nodes × max_connections` connections from an app.
+- **Per app, per node.** Each app has its own pool on each node that runs it, never shared with another app, even one with the same URL. Its copies on that node share it. The database sees at most `nodes × max_connections` connections (nodes: see [`max_nodes`](isolation.md#more-machines-for-one-app)) from an app.
 - **Waiting.** When all of an app's connections are in use, a new one waits up to 10 seconds (`RUNTIME_PG_WAIT`), then gets an error (`53300`) that says so.
 - **Idle connections** close after 5 minutes (`RUNTIME_PG_IDLE`). One unused for 30 seconds is checked before it's lent.
 - **Cancel** works: a client's cancel request (Ctrl-C in psql, a query timeout) reaches the right connection.

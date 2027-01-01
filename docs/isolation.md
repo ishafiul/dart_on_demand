@@ -15,6 +15,7 @@ idle_timeout = 120   # seconds without requests before it stops, 5 to 600
                      # (default RUNTIME_IDLE_TIMEOUT); for apps with a costly warm-up
 max_copies = 4       # copies it may run when one isn't enough, 1 to 16
                      # (default RUNTIME_MAX_COPIES, half the cores); 1: never more
+max_nodes = 2        # machines it may run on at once, 1 to 64 (default 1)
 max_in_flight = 500  # requests one copy works on at once; more get 503
                      # (default RUNTIME_MAX_IN_FLIGHT, 1000)
 request_timeout = 120 # seconds until an answer has to start, 1 to 3600
@@ -38,7 +39,7 @@ On every platform:
 - **Limits** on open files (`RLIMIT_NOFILE`), and no core dumps.
 - **Memory limit.** An app over its memory limit is killed and restarts on the next request (`limit` in the log).
 - **Disk limit.** The files an app keeps in its private folder take at most `disk`. They're gone when it stops, so this is for temporary files: keep the rest in [KV](kv.md), a database or a bucket. In the Linux sandbox a write over it fails with "no space left on device", and the files are in memory, so they count towards the app's memory limit too. Elsewhere, and with bubblewrap before 0.7, the node looks every two seconds and kills an app that is over (`limit` in the log).
-- **Bandwidth limit.** With `bandwidth`, the node sends the app's answers, its static files too, at no more than that many bytes a second in all, after a second's worth at once: big downloads get slower, and nothing is refused. Each node counts its own. Not limited: what an app sends over connections it opens itself, and WebSockets.
+- **Bandwidth limit.** With `bandwidth`, the node sends the app's answers, its static files too, at no more than that many bytes a second in all, after a second's worth at once: big downloads get slower, and nothing is refused. It's counted where visitors come in: once for all machines with [shared requests](install.md#sharing-requests), else on each node. Not limited: what an app sends over connections it opens itself, and WebSockets.
 - **Shared memory budget.** When all apps together go over `RUNTIME_APPS_MEMORY`, or a cold start would take them over it, idle apps stop early, the least recently used first: `stop  hello  pid 79546, idle 3s, stopped early to make room for shop: apps would use 46.6MB of their 35.0MB memory`. An app idle for less than a second, or with requests in flight, is never stopped this way. A start isn't refused when nothing can stop; it is logged as a warning.
 
 The sandbox adds:
@@ -139,6 +140,31 @@ A Dart server runs its requests on one thread, so one copy of an app uses about 
 
 Set `max_copies = 1` for an app that must run as one process, for example one that keeps state in memory.
 
+### More machines for one app
+
+With [requests shared between machines](install.md#sharing-requests), an app runs on one machine at a time, and moves when that one is paused or down. When all its copies are full there, or use all the CPU they can, it can get another machine too:
+
+```toml
+max_nodes = 3        # machines it may run on at once, 1 to 64 (default 1)
+```
+
+It's off by default because the machines share no memory: an app that keeps logins or a counter in a variable would answer differently on each. Put that in [KV](kv.md) or [durable objects](durable-objects.md) first. Then:
+
+- **Each machine has a copy 0.** `APP_COPY` is `0` once per machine, so a timer that checks for it runs on each of them. Use a [cron job](cron.md) for work that must run once.
+- **Without shared requests it does nothing.** The switch is on the Fleet page.
+- **An app can be on a second machine without it,** for a moment: a cron job, a queue or a durable object runs where it's kept, and a new machine takes over while the old one finishes its requests.
+
+What the limits count when an app is on several machines:
+
+| | Counted |
+|---|---|
+| `[rate_limit]`, `bandwidth` | once for all machines, where visitors come in |
+| `max_copies`, `RUNTIME_EXTRA_COPIES`, `RUNTIME_APPS_MEMORY` | per machine |
+| `memory`, `cpu`, `disk`, `max_in_flight` | per copy |
+| Postgres `max_connections` | per machine: the database sees up to `max_nodes` times as many |
+| KV and queue limits | on the machine that owns the store or queue: once |
+| Requests, logs | once each, from the machine that answered |
+
 ## Rate limits
 
 An app can limit how many requests it takes a minute, from one visitor and from all of them:
@@ -153,7 +179,7 @@ Either can be left out; without the section there's no limit. The next request o
 
 - **Who a visitor is:** an IPv4 address, or an IPv6 /64 network. People behind one office or mobile network share an address, so leave them room. It's the address in the request log: behind a CDN or proxy on another machine, that's the proxy's own address, so list its networks in `RUNTIME_TRUSTED_PROXIES`. With a CDN in front of the Caddy that `install.sh` sets up, the node sees the CDN's addresses: set only `app` there.
 - **What counts:** requests for the app, and WebSocket handshakes (not messages). [Static files](static-files.md), cron runs and queues don't.
-- **Per node:** each node counts what it gets, in memory. An app served by two nodes takes up to twice as much, and a restart of the node starts from zero.
+- **Where visitors come in:** the node that visitors reach counts, in memory. With [shared requests](install.md#sharing-requests) that's the main server, for all machines. With a load balancer of your own in front of two nodes, each counts what it gets, so an app takes up to twice as much. A restart of the node starts from zero.
 
 Versions from before these settings don't know the section: update the deploy service, every node and `dod` before you use it, or the app won't deploy or start.
 

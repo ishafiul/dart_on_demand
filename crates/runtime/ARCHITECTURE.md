@@ -80,6 +80,11 @@ runtime/src/
     conn.rs          ConnCtx: per client connection (cached app, kept app connection)
     body.rs          AppBody: streams the response, finishes the request when it ends
     reqlog.rs        the `req` log line
+  router/            which node gets a request, when nodes share them
+    choose.rs        the rules, without clock or network: loads, what was sent since, pick
+    mod.rs           Router: asks every node its load once a second; There: one request sent somewhere
+    pass.rs          sends a request to another node, and its answer back (WebSockets too)
+    serve.rs         the other side: answers `load`, takes passed requests and reserved places
   node/
     mod.rs           Node: config + registry + supervisor; run until a signal
     stats.rs         the periodic `stats` lines
@@ -117,8 +122,12 @@ runtime/src/
 - **Durable objects run in copy 0 only,** so each object still lives in one process. Object requests enter copy 0 (`App::try_enter_copy(0)`), and `ensure_running` always starts copy 0. Each copy has its own private folder, cgroup and connection pool.
 - **A cron job is a reserved cell** (`cron.<id>`, one per job) whose alarm is its next run, so ownership, takeover and fencing are the ones durable objects have. Every node arms each live version's jobs, which changes nothing when the alarm is right (`platform::cron`).
 - **A cron run outlives a deploy.** Runs are counted on the `Instance`, not at the gate: they keep a copy from stopping when idle, and in `Supervisor::finishing` they get as long as their job's timeout, where requests get `RUNTIME_REQUEST_TIMEOUT`, or their app's `request_timeout` when that is longer.
+- **Sharing costs nothing while it's off.** Requests read one atomic (`Router::on`), which only the main server's node ever sets, from the deploy service's list of nodes.
+- **Visitors' rules apply where they come in.** Static files, redirects, rate limits and bandwidth are done by the node that got the request (`handler::before_the_app`); the one that runs the app counts and logs it.
+- **A request is never sent twice once an app may have seen it.** A node that can't take one says so before its app gets it (`x-dod-refused`), and then the next is tried. A connection that breaks after the head went out is a 502. Bodies up to 64 KB are kept for another try; for larger ones a place is reserved first (`x-dod-front: place`), and the body goes out once.
+- **Loads are a second old, so the router adds its own.** `Node::fill` replaces what the last load counted of this node's requests with what they are now.
 - **The time limit is for the app, not the upload.** `handler::in_time` counts from when the request came, or from when the last part of its body went on to the app (`body::Upload` notes that), so a slow upload isn't cut while it moves. One request may upload for an hour at most.
-- **Only the node sets `x-dod-*` headers.** `handler::handle` drops them from requests that come in.
+- **Only the node sets `x-dod-*` headers.** `handler::handle` drops them from requests that come in. Between nodes they carry the app's name and the visitor's address, and count only on the encrypted link (`router::serve::front`).
 - **A version change makes no request wait.** When the catalog's version differs from the running one, `Supervisor::replace` starts the new version under the app's lock, with as many copies as are open, while the old one still answers. Then it swaps the slots and closes the old gates. The old processes move to `Supervisor::finishing` until their requests and cron runs end. Each process has a folder of its own (`a<id>n<n>/`), so two versions never share one. If the new version doesn't start, the old one stays and it's tried again later (`Procs::failed`). A removed app is drained under the lock instead.
 - **An object runs in one process, also during a deploy.** `App::claim` notes which process works on which object; a request for an object another process still works on waits (`node/objects.rs`).
 - **Each app is looked after on its own.** `Supervisor::reap` runs one future per app and tick, so an app that takes long to drain, stop or start holds up no other.
@@ -133,7 +142,7 @@ The gate has unit tests in `apps/gate.rs`, including a concurrent enter-vs-close
 | **A wait queue before shedding** | `proxy/handler.rs` | Today a request over `max_in_flight` gets 503 at once. A short queue in `enter` could hold it a few ms for a slot first. |
 | **Deploys, versions, rollback** | `store/`, `cli/`, `api/`, `catalog/bucket.rs`, `apps/supervisor.rs` (done: RustFS/S3 and directory stores; the deploy service with accounts, teams, tokens, encrypted app secrets and an audit log) | Next: compare-and-swap on `current.json` for concurrent deploys, and cache cleanup. |
 | **Isolation and limits** | `launcher/` (done) | Clean environment, private folder, rlimits, and a memory watchdog everywhere. Linux adds bubblewrap, cgroup v2 and a seccomp filter (`launcher/seccomp.rs`); macOS adds `sandbox-exec`. Next: a separate user per app, disk quotas, and a microVM `Launcher` for untrusted code. |
-| **Several nodes** | `node/`, `platform/src/link/`, a router in the main server's node | Done: nodes connect to each other and share data. Next: a router. Each node reports the numbers in `node/stats.rs` (in flight, req/s, CPU, memory per app) to a control plane. A router uses the same `resolve` rules and sends traffic to a node that runs the app, or asks one to start it. |
+| **Several nodes** | `node/`, `platform/src/link/`, `router/` | Done: nodes connect to each other, share data, and the main server's node shares requests between them. Next: the same router on every node, with Caddy and the certificates there too, so any of them takes visitors when the main server is down; then DNS that sends visitors to the closest one. |
 | **Metrics export** | `telemetry/` | Read the same counters (`App::counters`, gates, pools) and expose them, for example at `/metrics`. |
 | **Custom domains** | `proxy/resolve.rs` | A host-to-app table checked before the subdomain rule. |
 | **Other runtimes** (`dart compile exe`, JIT) | `launcher.rs`, `catalog.rs` | Another `Launcher`, and an `AppSpec` that names the artifact kind. |
