@@ -3801,6 +3801,86 @@
         }
       }
     },
+    "/v1/fleet": {
+      "get": {
+        "tags": [
+          "nodes"
+        ],
+        "summary": "Settings for all machines together (admins only).",
+        "operationId": "fleet",
+        "responses": {
+          "200": {
+            "description": "OK",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/FleetDto"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Not allowed",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "token": []
+          }
+        ]
+      },
+      "put": {
+        "tags": [
+          "nodes"
+        ],
+        "summary": "Changes them (admins only). Machines follow at once.",
+        "operationId": "update_fleet",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/FleetDto"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "description": "OK",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/FleetDto"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Not allowed",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "token": []
+          }
+        ]
+      }
+    },
     "/v1/invite-requests": {
       "post": {
         "tags": [
@@ -9906,6 +9986,19 @@
           }
         }
       },
+      "FleetDto": {
+        "type": "object",
+        "description": "Settings for all machines together.",
+        "required": [
+          "share_requests"
+        ],
+        "properties": {
+          "share_requests": {
+            "type": "boolean",
+            "description": "The main machine passes visitors' requests on to the others when they\nsuit an app better. Off at first."
+          }
+        }
+      },
       "HttpsStatus": {
         "type": "object",
         "description": "The console's certificate.",
@@ -11043,6 +11136,7 @@
           "mem_bytes",
           "paused",
           "plain_http",
+          "open_port",
           "can_update"
         ],
         "properties": {
@@ -11093,6 +11187,10 @@
           "online": {
             "type": "boolean",
             "description": "Reported in the last 15 seconds."
+          },
+          "open_port": {
+            "type": "boolean",
+            "description": "Anyone can reach its apps' port: it doesn't listen on its own machine\nonly."
           },
           "paused": {
             "type": "boolean",
@@ -11217,6 +11315,10 @@
               "$ref": "#/components/schemas/MinuteReport"
             },
             "description": "Per-minute summaries that finished since the last report."
+          },
+          "open_port": {
+            "type": "boolean",
+            "description": "It serves apps on more than its loopback address."
           },
           "output": {
             "type": "array",
@@ -11448,7 +11550,8 @@
         "required": [
           "version",
           "peers",
-          "removed"
+          "removed",
+          "share"
         ],
         "properties": {
           "peers": {
@@ -11463,6 +11566,10 @@
               "type": "string"
             },
             "description": "Ids of removed nodes: what they own is free to take over."
+          },
+          "share": {
+            "type": "boolean",
+            "description": "For the main node: share visitors' requests with the others."
           },
           "version": {
             "type": "string",

@@ -46,7 +46,7 @@ pub fn router() -> OpenApiRouter<AppState> {
     responses((status = 200, description = "Kept", body = ReportAnswer), (status = 401, description = "Not a node token", body = ErrorBody)))]
 async fn report(node: AuthNode, ClientIp(from): ClientIp, State(s): State<AppState>, Json(r): Json<NodeReport>) -> ApiResult<Json<ReportAnswer>> {
     let apps_url = s.site.app_url().map(|u| u.pattern());
-    let update = s.updates.instruction(&node.node, &r.version).await?;
+    let update = s.updates.instruction(&node.node, &r.version, r.can_update).await?;
     if let Some(l) = &r.link {
         s.nodes.linked(&node.node, l, from, s.domains.public_ip().as_deref()).await?;
     }

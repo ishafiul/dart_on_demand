@@ -188,6 +188,7 @@ export const NodeReport = zod.object({
   "s5xx": zod.int(),
   "samples": zod.int().optional().describe('The process sampled while it ran: how many times, the sums and peaks\nof CPU (hundredths of a percent of one core) and memory (bytes).')
 }).describe('One app\'s requests in one minute, from a node.')).optional().describe('Per-minute summaries that finished since the last report.'),
+  "open_port": zod.boolean().optional().describe('It serves apps on more than its loopback address.'),
   "output": zod.array(zod.object({
   "app": zod.string(),
   "at": zod.int().min(nodeReportOutputItemAtMin).describe('Unix time in milliseconds.'),

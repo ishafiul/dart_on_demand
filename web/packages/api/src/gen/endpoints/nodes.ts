@@ -32,6 +32,7 @@ import {
   Changes,
   CreatedNode,
   EnvKey,
+  FleetDto,
   NodeConfig,
   NodeDto,
   NodeEnv,
@@ -99,7 +100,235 @@ const withQueryKey = <T extends object, K>(query: T, queryKey: K): T & { queryKe
   return result;
 };
 
-export const getNodeEnvUrl = (name: string,) => {
+export const getFleetUrl = () => {
+
+
+
+
+  return `/v1/fleet`
+}
+
+/**
+ * @summary Settings for all machines together (admins only).
+ */
+export const fleet = async ( options?: Parameters<typeof apiFetch>[1]): Promise<FleetDto> => {
+
+  return apiFetch<FleetDto>(getFleetUrl(),
+  {
+    ...options,
+    method: 'GET'
+
+    ,
+    schema: FleetDto
+  }
+);}
+
+
+
+
+
+export const getFleetQueryKey = () => {
+    return [
+    `/v1/fleet`
+    ] as const;
+    }
+
+
+export const getFleetQueryOptions = <TData = Awaited<ReturnType<typeof fleet>>, TError = ErrorType<ErrorBody>>( options?: { query?:Partial<UseQueryOptions<Awaited<ReturnType<typeof fleet>>, TError, TData>>, request?: SecondParameter<typeof apiFetch>}
+) => {
+
+const {query: queryOptions, request: requestOptions} = options ?? {};
+
+  const queryKey =  queryOptions?.queryKey ?? getFleetQueryKey();
+
+
+
+    const queryFn: QueryFunction<Awaited<ReturnType<typeof fleet>>> = ({ signal }) => fleet({ signal, ...requestOptions });
+
+
+
+
+
+   return  { queryKey, queryFn, ...queryOptions} as UseQueryOptions<Awaited<ReturnType<typeof fleet>>, TError, TData> & { queryKey: DataTag<QueryKey, TData, TError> }
+}
+
+export type FleetQueryResult = NonNullable<Awaited<ReturnType<typeof fleet>>>
+export type FleetQueryError = ErrorType<ErrorBody>
+
+
+/** @summary Settings for all machines together (admins only). */
+export function useFleet<TData = Awaited<ReturnType<typeof fleet>>, TError = ErrorType<ErrorBody>>(
+  options: { query:Partial<UseQueryOptions<Awaited<ReturnType<typeof fleet>>, TError, TData>> & Pick<
+        DefinedInitialDataOptions<
+          Awaited<ReturnType<typeof fleet>>,
+          TError,
+          Awaited<ReturnType<typeof fleet>>
+        > , 'initialData'
+      >, request?: SecondParameter<typeof apiFetch>}
+ , queryClient?: QueryClient
+  ):  DefinedUseQueryResult<TData, TError> & { queryKey: DataTag<QueryKey, TData, TError> }
+/** @summary Settings for all machines together (admins only). */
+export function useFleet<TData = Awaited<ReturnType<typeof fleet>>, TError = ErrorType<ErrorBody>>(
+  options?: { query?:Partial<UseQueryOptions<Awaited<ReturnType<typeof fleet>>, TError, TData>> & Pick<
+        UndefinedInitialDataOptions<
+          Awaited<ReturnType<typeof fleet>>,
+          TError,
+          Awaited<ReturnType<typeof fleet>>
+        > , 'initialData'
+      >, request?: SecondParameter<typeof apiFetch>}
+ , queryClient?: QueryClient
+  ):  UseQueryResult<TData, TError> & { queryKey: DataTag<QueryKey, TData, TError> }
+/** @summary Settings for all machines together (admins only). */
+export function useFleet<TData = Awaited<ReturnType<typeof fleet>>, TError = ErrorType<ErrorBody>>(
+  options?: { query?:Partial<UseQueryOptions<Awaited<ReturnType<typeof fleet>>, TError, TData>>, request?: SecondParameter<typeof apiFetch>}
+ , queryClient?: QueryClient
+  ):  UseQueryResult<TData, TError> & { queryKey: DataTag<QueryKey, TData, TError> }
+/** @summary Settings for all machines together (admins only). */
+export function useFleet<TData = Awaited<ReturnType<typeof fleet>>, TError = ErrorType<ErrorBody>>(
+  options?: { query?:Partial<UseQueryOptions<Awaited<ReturnType<typeof fleet>>, TError, TData>>, request?: SecondParameter<typeof apiFetch>}
+ , queryClient?: QueryClient
+ ):  UseQueryResult<TData, TError> & { queryKey: DataTag<QueryKey, TData, TError> } {
+
+  const queryOptions = getFleetQueryOptions(options)
+
+  const query = useQuery(queryOptions, queryClient) as  UseQueryResult<TData, TError> & { queryKey: DataTag<QueryKey, TData, TError> };
+
+  return withQueryKey(query, queryOptions.queryKey);
+}
+
+
+
+
+
+
+export const getFleetSuspenseQueryOptions = <TData = Awaited<ReturnType<typeof fleet>>, TError = ErrorType<ErrorBody>>( options?: { query?:Partial<UseSuspenseQueryOptions<Awaited<ReturnType<typeof fleet>>, TError, TData>>, request?: SecondParameter<typeof apiFetch>}
+) => {
+
+const {query: queryOptions, request: requestOptions} = options ?? {};
+
+  const queryKey =  queryOptions?.queryKey ?? getFleetQueryKey();
+
+
+
+    const queryFn: QueryFunction<Awaited<ReturnType<typeof fleet>>> = ({ signal }) => fleet({ signal, ...requestOptions });
+
+
+
+
+
+   return  queryOptionsBuilder({ queryKey, ...queryOptions, queryFn: queryOptions?.queryFn ?? queryFn}) as UseSuspenseQueryOptions<Awaited<ReturnType<typeof fleet>>, TError, TData> & { queryKey: DataTag<QueryKey, TData, TError> } & { throwOnError?: ((this: never, error: TError) => boolean) & { readonly __inferenceOnly: never } }
+}
+
+export type FleetSuspenseQueryResult = NonNullable<Awaited<ReturnType<typeof fleet>>>
+export type FleetSuspenseQueryError = ErrorType<ErrorBody>
+
+
+/** @summary Settings for all machines together (admins only). */
+export function useFleetSuspense<TData = Awaited<ReturnType<typeof fleet>>, TError = ErrorType<ErrorBody>>(
+  options: { query:Partial<UseSuspenseQueryOptions<Awaited<ReturnType<typeof fleet>>, TError, TData>>, request?: SecondParameter<typeof apiFetch>}
+ , queryClient?: QueryClient
+  ):  UseSuspenseQueryResult<TData, TError> & { queryKey: DataTag<QueryKey, TData, TError> }
+/** @summary Settings for all machines together (admins only). */
+export function useFleetSuspense<TData = Awaited<ReturnType<typeof fleet>>, TError = ErrorType<ErrorBody>>(
+  options?: { query?:Partial<UseSuspenseQueryOptions<Awaited<ReturnType<typeof fleet>>, TError, TData>>, request?: SecondParameter<typeof apiFetch>}
+ , queryClient?: QueryClient
+  ):  UseSuspenseQueryResult<TData, TError> & { queryKey: DataTag<QueryKey, TData, TError> }
+/** @summary Settings for all machines together (admins only). */
+export function useFleetSuspense<TData = Awaited<ReturnType<typeof fleet>>, TError = ErrorType<ErrorBody>>(
+  options?: { query?:Partial<UseSuspenseQueryOptions<Awaited<ReturnType<typeof fleet>>, TError, TData>>, request?: SecondParameter<typeof apiFetch>}
+ , queryClient?: QueryClient
+  ):  UseSuspenseQueryResult<TData, TError> & { queryKey: DataTag<QueryKey, TData, TError> }
+/** @summary Settings for all machines together (admins only). */
+export function useFleetSuspense<TData = Awaited<ReturnType<typeof fleet>>, TError = ErrorType<ErrorBody>>(
+  options?: { query?:Partial<UseSuspenseQueryOptions<Awaited<ReturnType<typeof fleet>>, TError, TData>>, request?: SecondParameter<typeof apiFetch>}
+ , queryClient?: QueryClient
+ ):  UseSuspenseQueryResult<TData, TError> & { queryKey: DataTag<QueryKey, TData, TError> } {
+
+  const queryOptions = getFleetSuspenseQueryOptions(options)
+
+  const query = useSuspenseQuery(queryOptions, queryClient) as  UseSuspenseQueryResult<TData, TError> & { queryKey: DataTag<QueryKey, TData, TError> };
+
+  return withQueryKey(query, queryOptions.queryKey);
+}
+
+
+
+
+
+
+export const getUpdateFleetUrl = () => {
+
+
+
+
+  return `/v1/fleet`
+}
+
+/**
+ * @summary Changes them (admins only). Machines follow at once.
+ */
+export const updateFleet = async (fleetDto: FleetDto, options?: Parameters<typeof apiFetch>[1]): Promise<FleetDto> => {
+
+  return apiFetch<FleetDto>(getUpdateFleetUrl(),
+  {
+    ...options,
+    method: 'PUT',
+    headers: getHeaders({ 'Content-Type': 'application/json' }, options?.headers),
+    body: JSON.stringify(fleetDto),
+    schema: FleetDto
+  }
+);}
+
+
+
+
+
+export const getUpdateFleetMutationKey = () => ['updateFleet'] as const;
+
+export const getUpdateFleetMutationOptions = <TError = ErrorType<ErrorBody>,
+    TContext = unknown>(options?: { mutation?:UseMutationOptions<Awaited<ReturnType<typeof updateFleet>>, TError,UpdateFleetMutationVariables, TContext>, request?: SecondParameter<typeof apiFetch>}
+): UseMutationOptions<Awaited<ReturnType<typeof updateFleet>>, TError,UpdateFleetMutationVariables, TContext> => {
+
+const mutationKey = getUpdateFleetMutationKey();
+const {mutation: mutationOptions, request: requestOptions} = options ?
+      options.mutation && 'mutationKey' in options.mutation && options.mutation.mutationKey ?
+      options
+      : {...options, mutation: {...options.mutation, mutationKey}}
+      : {mutation: { mutationKey, }, request: undefined};
+
+
+
+
+      const mutationFn: MutationFunction<Awaited<ReturnType<typeof updateFleet>>, UpdateFleetMutationVariables> = (props) => {
+          const {data} = props ?? {};
+
+          return  updateFleet(data,requestOptions)
+        }
+
+
+
+
+
+
+  return  { mutationFn, ...mutationOptions }}
+
+    export type UpdateFleetMutationResult = NonNullable<Awaited<ReturnType<typeof updateFleet>>>
+    export type UpdateFleetMutationBody = FleetDto
+    export type UpdateFleetMutationError = ErrorType<ErrorBody>
+    export type UpdateFleetMutationVariables = {data: FleetDto}
+
+    /** @summary Changes them (admins only). Machines follow at once. */
+export const useUpdateFleet = <TError = ErrorType<ErrorBody>,
+    TContext = unknown>(options?: { mutation?:UseMutationOptions<Awaited<ReturnType<typeof updateFleet>>, TError,UpdateFleetMutationVariables, TContext>, request?: SecondParameter<typeof apiFetch>}
+ , queryClient?: QueryClient): UseMutationResult<
+        Awaited<ReturnType<typeof updateFleet>>,
+        TError,
+        UpdateFleetMutationVariables,
+        TContext
+      > => {
+      return useMutation(getUpdateFleetMutationOptions(options), queryClient);
+    }
+    export const getNodeEnvUrl = (name: string,) => {
 
 
 

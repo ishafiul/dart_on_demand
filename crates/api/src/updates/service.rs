@@ -1,5 +1,5 @@
 use std::sync::{Arc, Mutex};
-use std::time::Duration;
+use std::time::{Duration, Instant};
 
 use chrono::{DateTime, Utc};
 use sea_orm::DatabaseConnection;
@@ -17,6 +17,10 @@ const TARGET: &str = "update_target";
 /// When the target was set (RFC 3339): a new start of the same release is a
 /// new request, so a machine whose update failed tries again.
 const TARGET_AT: &str = "update_target_at";
+
+/// A machine has this long to come back with the new release, before the next
+/// one gets its turn.
+const TURN: Duration = Duration::from_secs(600);
 
 /// How often the latest release is checked, and again after a failed check.
 const CHECK_EVERY: Duration = Duration::from_secs(3600);
@@ -46,11 +50,13 @@ pub struct UpdateService {
     live: LiveService,
     cfg: Arc<UpdateConfig>,
     latest: Arc<Mutex<Latest>>,
+    /// The machine that updates now, to which request, and since when.
+    turn: Arc<Mutex<Option<(i64, String, Instant)>>>,
 }
 
 impl UpdateService {
     pub fn new(db: DatabaseConnection, live: LiveService, cfg: UpdateConfig) -> UpdateService {
-        UpdateService { db, live, cfg: Arc::new(cfg), latest: Default::default() }
+        UpdateService { db, live, cfg: Arc::new(cfg), latest: Default::default(), turn: Default::default() }
     }
 
     pub fn with_config(mut self, cfg: UpdateConfig) -> UpdateService {
@@ -195,8 +201,9 @@ impl UpdateService {
 
     /// What to tell a node that reports `version`: the release to update to
     /// and the request's id, or None. Never to the release it runs or an
-    /// older one; the main node only once every other online node runs it.
-    pub async fn instruction(&self, n: &node::Model, version: &str) -> ApiResult<Option<(String, String)>> {
+    /// older one. One at a time, so the others take its requests meanwhile,
+    /// and the main node only once every other online node runs it.
+    pub async fn instruction(&self, n: &node::Model, version: &str, can_update: bool) -> ApiResult<Option<(String, String)>> {
         let Some((target, at)) = self.target().await? else { return Ok(None) };
         if !newer(&target, version) {
             return Ok(None);
@@ -211,6 +218,29 @@ impl UpdateService {
                     return Ok(None);
                 }
             }
+        }
+        // Only those that follow an instruction take a turn.
+        if !can_update {
+            return Ok(Some((target, at)));
+        }
+        let held = || self.turn.lock().unwrap().clone().filter(|(id, of, since)| *id != n.id && *of == at && since.elapsed() < TURN);
+        let holder = held().map(|(id, _, _)| id);
+        if let Some(id) = holder {
+            let all = crate::nodes::repo::all(&self.db).await?;
+            let busy = all.iter().find(|o| o.id == id).and_then(|o| self.live.node(&o.name)).is_some_and(|l| {
+                let failed = l.update_status.as_deref().is_some_and(|s| s.starts_with(&format!("failed {target}")));
+                newer(&target, &l.version) && !failed
+            });
+            if busy {
+                return Ok(None);
+            }
+        }
+        let mut turn = self.turn.lock().unwrap();
+        match &*turn {
+            Some((id, of, _)) if *id == n.id && *of == at => {}
+            // Another one took it meanwhile.
+            Some((id, of, _)) if *of == at && Some(*id) != holder && *id != n.id => return Ok(None),
+            _ => *turn = Some((n.id, at.clone(), Instant::now())),
         }
         Ok(Some((target, at)))
     }

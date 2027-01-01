@@ -137,6 +137,7 @@ impl LiveService {
             mem_bytes: r.apps.iter().filter_map(|a| a.mem_bytes).sum(),
             paused: r.paused,
             plain_http: r.plain_http,
+            open_port: r.open_port,
             can_update: r.can_update,
             update_status: r.update_status.clone(),
             link: r.link.map(|l| crate::nodes::links::NodeLink { by_hand: l.key.is_none(), problem: l.problem, peers: l.peers }),
