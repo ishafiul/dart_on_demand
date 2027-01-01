@@ -12,7 +12,8 @@ export const Platform = zod.object({
   "dart": zod.string().describe('The Dart version, like `3.14.1`; empty if the node didn\'t say.'),
   "nodes": zod.array(zod.string()).describe('The nodes that run it.'),
   "target": zod.string().describe('`linux-x64`, `linux-arm64`, `macos-arm64`, ...')
-})).describe('One entry per platform and Dart version in use; empty until a node\nhas reported (they do every few seconds).')
+})).describe('One entry per platform and Dart version in use; empty until a node\nhas reported (they do every few seconds).'),
+  "deploy_checks": zod.boolean().describe('A deploy can ask for a check first (`check`): a service without this\nwould leave it out and deploy.')
 }).describe('`GET /v1/platform`: what builds must be made for, from what the nodes\nreported. `dod deploy` builds for this, wherever it runs.')
 
 export type Platform = zod.input<typeof Platform>;

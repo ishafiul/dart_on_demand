@@ -15,6 +15,7 @@ use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
 
 use serde_json::Value;
+use store::bucket::Manifest;
 use store::work::{Done, Job, Task, UNKNOWN};
 use tokio::sync::{oneshot, Notify};
 
@@ -29,6 +30,9 @@ pub use handlers::router;
 const ANSWER_WITHIN: Duration = Duration::from_millis(if cfg!(test) { 300 } else { 30_000 });
 /// How long it waits for a node to take it.
 const TAKEN_WITHIN: Duration = Duration::from_millis(if cfg!(test) { 100 } else { 10_000 });
+/// How long a node may take to check a version: it may download the build
+/// first, and the app may take long to start.
+const CHECKED_WITHIN: Duration = Duration::from_millis(if cfg!(test) { 300 } else { 180_000 });
 /// A node asks again at once after each answer: gone for longer than this,
 /// it isn't there.
 const BETWEEN_ASKS: Duration = Duration::from_secs(5);
@@ -79,6 +83,8 @@ pub struct Failed {
     error: ApiError,
     /// A node had it, so part or all of it may be done.
     reached: bool,
+    /// The node that had it and didn't answer in time.
+    late: Option<String>,
 }
 
 /// What a change is called in the audit log. No names from the app's data:
@@ -163,10 +169,32 @@ impl Drop for Pending<'_> {
 }
 
 impl WorkFeed {
+    /// Has a node start the version `m` without making it live. An error if
+    /// it doesn't start, or no node can say: then it isn't to be deployed.
+    pub async fn check(&self, m: &Manifest) -> ApiResult<()> {
+        let task = Task::Check { manifest: Box::new(m.clone()) };
+        match self.run_within(&m.app, None, task, CHECKED_WITHIN).await {
+            Ok(_) => Ok(()),
+            Err(Failed { error: ApiError::Conflict(why), .. }) => {
+                Err(ApiError::Conflict(format!("the new version didn't start, so it wasn't deployed: {why}")))
+            }
+            Err(Failed { late: Some(node), .. }) => Err(ApiError::Unavailable(format!(
+                "nothing was deployed: node {node} didn't say in time whether the new version starts. Try again, or deploy without the check"
+            ))),
+            Err(Failed { error, .. }) => {
+                Err(ApiError::Unavailable(format!("nothing was deployed, as the new version couldn't be checked: {error}. Try again, or deploy without the check")))
+            }
+        }
+    }
+
     /// Has a node do `task` for `app`: the one called `owner` if it is
     /// there. Its result, or its refusal as an error.
     async fn run(&self, app: &str, owner: Option<&str>, task: Task) -> Result<Value, Failed> {
-        let not_sent = |error| Failed { error, reached: false };
+        self.run_within(app, owner, task, ANSWER_WITHIN).await
+    }
+
+    async fn run_within(&self, app: &str, owner: Option<&str>, task: Task, within: Duration) -> Result<Value, Failed> {
+        let not_sent = |error| Failed { error, reached: false, late: None };
         let id = crate::auth::token::random_id();
         let (answer, mut answered) = oneshot::channel();
         {
@@ -188,12 +216,12 @@ impl WorkFeed {
         let taken = || self.0.state.lock().unwrap().taken.get(&pending.id).map(|(node, _)| node.clone());
         let mut done = tokio::time::timeout(TAKEN_WITHIN, &mut answered).await;
         if done.is_err() && taken().is_some() {
-            done = tokio::time::timeout(ANSWER_WITHIN - TAKEN_WITHIN, &mut answered).await;
+            done = tokio::time::timeout(within - TAKEN_WITHIN, &mut answered).await;
         }
         let taken = taken();
         match done {
-            Ok(Ok(done)) => result(done).map_err(|error| Failed { error, reached: true }),
-            _ => Err(Failed { reached: taken.is_some(), error: ApiError::Unavailable(match taken {
+            Ok(Ok(done)) => result(done).map_err(|error| Failed { error, reached: true, late: None }),
+            _ => Err(Failed { reached: taken.is_some(), late: taken.clone(), error: ApiError::Unavailable(match taken {
                 Some(node) => format!("node {node} didn't answer in time: the change may or may not have been made"),
                 None => "no node took this in time, so nothing was changed; try again".into(),
             }) }),
@@ -295,7 +323,7 @@ mod tests {
         tokio::task::yield_now().await;
         let job = f.next("node-1", "n1", LONG).await.unwrap();
         f.done("node-1", &job.id, Done::error(429, "used up"));
-        assert!(matches!(asked.await.unwrap(), Err(Failed { error: ApiError::TooMany(m, _), reached: true }) if m == "used up"));
+        assert!(matches!(asked.await.unwrap(), Err(Failed { error: ApiError::TooMany(m, _), reached: true, .. }) if m == "used up"));
     }
 
     #[tokio::test]

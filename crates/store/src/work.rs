@@ -9,6 +9,8 @@ use base64::engine::general_purpose::STANDARD;
 use base64::Engine;
 use serde::{Deserialize, Serialize};
 
+use crate::bucket::Manifest;
+
 /// One piece of work, for one app.
 #[derive(Serialize, Deserialize, Debug, Clone, PartialEq)]
 pub struct Job {
@@ -32,6 +34,11 @@ pub enum Task {
     QueueEdit { queue: String, edit: QueueEdit },
     /// Changes a `[[cron]]` job, by name. Answers `{}`.
     CronEdit { job: String, edit: CronEdit },
+    /// Starts a version that isn't live, to see that it starts listening, and
+    /// stops it. It gets no requests, cron runs, queue messages or durable
+    /// objects. Answers `{"ready_ms": n}`, or 409 with why not and what it
+    /// printed.
+    Check { manifest: Box<Manifest> },
 }
 
 #[derive(Serialize, Deserialize, Debug, Clone, PartialEq)]

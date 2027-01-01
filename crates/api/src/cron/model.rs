@@ -5,8 +5,10 @@ use utoipa::ToSchema;
 #[derive(Serialize, ToSchema)]
 pub struct AppCronJob {
     pub name: String,
-    /// Five fields, in UTC: `0 3 * * *`.
+    /// Five fields: `0 3 * * *`.
     pub schedule: String,
+    /// Whose clock that is: `Europe/Berlin`. None: UTC.
+    pub timezone: Option<String>,
     /// Where the app's web server takes it; none if its `CronJobs.on`
     /// handler does.
     pub path: Option<String>,

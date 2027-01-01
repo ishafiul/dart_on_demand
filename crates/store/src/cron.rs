@@ -1,7 +1,7 @@
 //! Cron schedules: when a `[[cron]]` job runs. Pure functions of the
 //! expression and a time; the node's alarms do the waking.
 //!
-//! The usual five fields, in UTC, to the minute:
+//! The usual five fields, in UTC or the job's own time zone, to the minute:
 //!
 //! ```text
 //! ┌ minute 0-59
@@ -16,10 +16,17 @@
 //! crontab, when both day fields are restricted a day matching either runs
 //! it, and a field starting with `*` isn't restricted.
 //!
+//! Where clocks change, a time of day that is skipped runs once, when the
+//! clock jumps, and one that comes twice runs the first time only. A schedule
+//! for every hour (`*/10 * * * *`) just goes on through both.
+//!
 //! Also what a job's cell holds (binding [`CRON`](crate::kv::CRON), see
 //! [`crate::kv`]), besides its alarm: the next run. The runtime writes it; the
 //! deploy service reads it to show an app's jobs in the console.
 
+use chrono::offset::LocalResult;
+use chrono::{DateTime, Offset, TimeZone};
+use chrono_tz::Tz;
 use serde::{Deserialize, Serialize};
 
 /// Where a cell keeps its [`Owed`].
@@ -75,6 +82,9 @@ pub fn cell_id(name: &str) -> String {
 
 const MINUTE: i64 = 60_000;
 const DAY: i64 = 1440;
+/// How far back the clock may be set at once, in minutes.
+const SET_BACK: i64 = 180;
+const ALL_HOURS: u64 = (1 << 24) - 1;
 /// The calendar repeats every 400 years: a schedule with no match in that
 /// many days never runs.
 const CYCLE_DAYS: i64 = 146_097;
@@ -110,6 +120,13 @@ pub struct Schedule {
     weekdays: u64,
     /// Both day fields are restricted: either one is enough.
     either_day: bool,
+    /// Whose clock the fields are for.
+    zone: Tz,
+}
+
+/// The time zone called `name`, like `Europe/Berlin`.
+pub fn zone(name: &str) -> Result<Tz, String> {
+    name.parse().map_err(|_| format!("{name:?} is no time zone: use a name like \"Europe/Berlin\" or \"America/New_York\""))
 }
 
 impl Schedule {
@@ -132,11 +149,17 @@ impl Schedule {
             weekdays: (bits[4] | bits[4] >> 7) & 0x7f,
             either_day: !parts[2].starts_with('*') && !parts[4].starts_with('*'),
             text: text.clone(),
+            zone: Tz::UTC,
         };
         if s.next_after(0).is_none() {
             return Err(fail("never runs: no month has that day".into()));
         }
         Ok(s)
+    }
+
+    /// The same schedule by the clock of `zone`.
+    pub fn in_zone(self, zone: Tz) -> Schedule {
+        Schedule { zone, ..self }
     }
 
     /// As written, with single spaces.
@@ -147,6 +170,10 @@ impl Schedule {
     /// Whether the minute `at` (ms since the epoch) falls in is a run.
     pub fn matches(&self, at: u64) -> bool {
         let minute = (at as i64).div_euclid(MINUTE);
+        if self.zone != Tz::UTC {
+            let start = (minute * MINUTE) as u64;
+            return self.next_after(start.saturating_sub(1)) == Some(start);
+        }
         let time = minute.rem_euclid(DAY);
         self.on_day(minute.div_euclid(DAY)) && self.hours >> (time / 60) & 1 == 1 && self.minutes >> (time % 60) & 1 == 1
     }
@@ -154,18 +181,43 @@ impl Schedule {
     /// The first run strictly after `after`, both in ms since the epoch.
     pub fn next_after(&self, after: u64) -> Option<u64> {
         let from = (after as i64).div_euclid(MINUTE) + 1;
-        let today = from.div_euclid(DAY);
-        for day in today..=today + CYCLE_DAYS {
-            if !self.on_day(day) {
-                continue;
-            }
-            let start = if day == today { from.rem_euclid(DAY) } else { 0 };
-            let time = (start..DAY).find(|t| self.hours >> (t / 60) & 1 == 1 && self.minutes >> (t % 60) & 1 == 1);
-            if let Some(t) = time {
-                return Some(((day * DAY + t) * MINUTE) as u64);
-            }
+        match self.zone {
+            Tz::UTC => self.minutes_from(from).next().map(|m| (m * MINUTE) as u64),
+            zone => self.next_in(zone, from).map(|m| (m * MINUTE) as u64),
         }
-        None
+    }
+
+    /// The minutes the fields match, from `from` on, all since the epoch.
+    fn minutes_from(&self, from: i64) -> impl Iterator<Item = i64> + '_ {
+        let today = from.div_euclid(DAY);
+        (today..=today + CYCLE_DAYS).filter(|day| self.on_day(*day)).flat_map(move |day| {
+            let start = if day == today { from.rem_euclid(DAY) } else { 0 };
+            let fits = |t: &i64| self.hours >> (t / 60) & 1 == 1 && self.minutes >> (t % 60) & 1 == 1;
+            (start..DAY).filter(fits).map(move |t| day * DAY + t)
+        })
+    }
+
+    /// The first run from the UTC minute `from` on, by the clock of `zone`.
+    fn next_in(&self, zone: Tz, from: i64) -> Option<i64> {
+        let every_hour = self.hours == ALL_HOURS;
+        let mut best: Option<i64> = None;
+        // From before the clock was last set back: what it shows comes again.
+        for local in self.minutes_from(shown(zone, from) - SET_BACK) {
+            let (first, second) = match utc(zone, local) {
+                LocalResult::Single(at) => (at, None),
+                LocalResult::Ambiguous(a, b) => (a, Some(b)),
+                // It runs at the end of the gap anyway.
+                LocalResult::None if every_hour => continue,
+                LocalResult::None => ((local + 1..=local + DAY).find_map(|l| utc(zone, l).earliest())?, None),
+            };
+            // `first` only grows from here, so nothing sooner comes.
+            if best.is_some_and(|b| b <= first) {
+                break;
+            }
+            let run = [Some(first), second.filter(|_| every_hour)].into_iter().flatten().find(|at| *at >= from);
+            best = best.into_iter().chain(run).min();
+        }
+        best
     }
 
     /// `day`: days since 1970-01-01, a Thursday.
@@ -175,6 +227,19 @@ impl Schedule {
         let weekday = self.weekdays >> (day + 4).rem_euclid(7) & 1 == 1;
         self.months >> month & 1 == 1 && if self.either_day { date || weekday } else { date && weekday }
     }
+}
+
+/// What the clock of `zone` shows at the UTC minute `at`, as minutes since the
+/// epoch on that clock.
+fn shown(zone: Tz, at: i64) -> i64 {
+    let time = DateTime::from_timestamp(at * 60, 0).unwrap_or_default().naive_utc();
+    at + i64::from(zone.offset_from_utc_datetime(&time).fix().local_minus_utc()).div_euclid(60)
+}
+
+/// When that clock shows `local`, as UTC minutes.
+fn utc(zone: Tz, local: i64) -> LocalResult<i64> {
+    let time = DateTime::from_timestamp(local * 60, 0).unwrap_or_default().naive_utc();
+    zone.offset_from_local_datetime(&time).map(|o| local - i64::from(o.fix().local_minus_utc()).div_euclid(60))
 }
 
 fn field(text: &str, f: &Field) -> Result<u64, String> {
@@ -290,6 +355,55 @@ mod tests {
         // 2100 is not a leap year: from 2096 the next one is 2104.
         let y2096 = s.next_after(3_981_225_600_000).unwrap();
         assert_eq!((s.next_after(y2096).unwrap() - y2096) / (24 * HOUR), 2921);
+    }
+
+    /// The first `n` runs after `after`, as UTC times.
+    fn times(text: &str, name: &str, after: &str, n: usize) -> Vec<String> {
+        let s = Schedule::parse(text).unwrap().in_zone(zone(name).unwrap());
+        let mut at = format!("{after}:00Z").parse::<DateTime<chrono::Utc>>().unwrap().timestamp_millis() as u64;
+        (0..n)
+            .map(|_| {
+                at = s.next_after(at).unwrap();
+                assert!(s.matches(at) && s.matches(at + 59_999), "{text} at {at}");
+                DateTime::from_timestamp_millis(at as i64).unwrap().format("%m-%dT%H:%M").to_string()
+            })
+            .collect()
+    }
+
+    #[test]
+    fn a_zone_moves_with_its_clock() {
+        // 8:00 in Berlin: UTC+1, then UTC+2 from 2027-03-28.
+        assert_eq!(times("0 8 * * *", "Europe/Berlin", "2027-03-26T08:00", 3), ["03-27T07:00", "03-28T06:00", "03-29T06:00"]);
+        assert_eq!(times("30 0 * * MON", "Asia/Kolkata", "2027-01-01T00:00", 2), ["01-03T19:00", "01-10T19:00"]);
+        assert_eq!(times("0 20 31 12 *", "America/New_York", "2027-01-01T00:59", 2), ["01-01T01:00", "01-01T01:00"]);
+        let s = Schedule::parse("0 8 * * *").unwrap();
+        assert!(s.clone().in_zone(Tz::UTC) == s);
+        assert!(!s.in_zone(zone("Europe/Berlin").unwrap()).matches(FRIDAY + 8 * HOUR));
+        for bad in ["", "Berlin", "europe/berlin", "+02:00", "Europe/Berlin "] {
+            assert!(zone(bad).is_err(), "{bad:?}");
+        }
+    }
+
+    #[test]
+    fn a_skipped_time_runs_once() {
+        // Berlin goes from 2:00 to 3:00 on 2027-03-28, at 1:00 UTC.
+        assert_eq!(times("30 2 * * *", "Europe/Berlin", "2027-03-27T00:00", 3), ["03-27T01:30", "03-28T01:00", "03-29T00:30"]);
+        assert_eq!(times("*/20 2 * * *", "Europe/Berlin", "2027-03-27T02:00", 2), ["03-28T01:00", "03-29T00:00"], "not three times");
+        assert_eq!(times("0 2,3 * * *", "Europe/Berlin", "2027-03-27T12:00", 2), ["03-28T01:00", "03-29T00:00"], "both are then");
+        assert_eq!(times("*/30 * * * *", "Europe/Berlin", "2027-03-28T00:00", 3), ["03-28T00:30", "03-28T01:00", "03-28T01:30"]);
+    }
+
+    #[test]
+    fn a_time_that_comes_twice_runs_once() {
+        // Berlin goes from 3:00 back to 2:00 on 2027-10-31, at 1:00 UTC.
+        assert_eq!(times("30 2 * * *", "Europe/Berlin", "2027-10-30T12:00", 2), ["10-31T00:30", "11-01T01:30"]);
+        assert_eq!(times("30 2 * * *", "Europe/Berlin", "2027-10-31T00:45", 1), ["11-01T01:30"]);
+        assert_eq!(times("0 */2 * * *", "Europe/Berlin", "2027-10-30T23:00", 2), ["10-31T00:00", "10-31T03:00"]);
+        // Every hour means every hour.
+        assert_eq!(
+            times("*/30 * * * *", "Europe/Berlin", "2027-10-30T23:30", 6),
+            ["10-31T00:00", "10-31T00:30", "10-31T01:00", "10-31T01:30", "10-31T02:00", "10-31T02:30"]
+        );
     }
 
     #[test]

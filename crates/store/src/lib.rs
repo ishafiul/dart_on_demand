@@ -36,3 +36,37 @@ pub const VERSION: &str = match option_env!("DOD_VERSION") {
     Some(v) => v,
     None => concat!(env!("CARGO_PKG_VERSION"), "-dev"),
 };
+
+/// `v1.2.3` -> (1, 2, 3). None for anything else: development builds,
+/// prereleases (`v1.2.3-rc.1`) and garbage, which are never updated to or from.
+pub fn release(v: &str) -> Option<(u64, u64, u64)> {
+    let mut parts = v.strip_prefix('v')?.split('.');
+    let mut n = || parts.next()?.parse::<u64>().ok();
+    let r = (n()?, n()?, n()?);
+    parts.next().is_none().then_some(r)
+}
+
+/// Both are releases, and `a` is the newer one.
+pub fn newer(a: &str, b: &str) -> bool {
+    matches!((release(a), release(b)), (Some(a), Some(b)) if a > b)
+}
+
+/// The header in which the deploy service tells signed-in clients its
+/// version, so `dod` can say when it is the older one.
+pub const VERSION_HEADER: &str = "x-dod-version";
+
+#[cfg(test)]
+mod tests {
+    use super::{newer, release};
+
+    #[test]
+    fn releases() {
+        assert_eq!(release("v0.12.3"), Some((0, 12, 3)));
+        for bad in ["0.1.2", "v0.1", "v0.1.2.3", "v0.1.2-rc.1", "0.0.1-dev", "dev-abc1234", ""] {
+            assert_eq!(release(bad), None, "{bad}");
+        }
+        assert!(newer("v0.8.1", "v0.8.0") && !newer("v0.8.0", "v0.8.1"), "a patch counts");
+        assert!(newer("v0.10.0", "v0.9.9") && !newer("v0.3.0", "v0.3.0") && !newer("v0.2.0", "v0.3.0"));
+        assert!(!newer("v0.3.0", "0.0.1-dev"), "development builds aren't updated");
+    }
+}

@@ -11,11 +11,13 @@ use store::valid_name;
 use store::settings::{parse_settings, Limits, Maximums};
 
 use crate::changes::ChangeFeed;
+use crate::work::WorkFeed;
 use tokio::io::AsyncWriteExt;
 use tokio::sync::OwnedMutexGuard;
 
 use super::model::{
-    AppDto, AssetsDto, BuildDto, BuildQuery, DeployRequest, DeployResult, EventDto, LibsDto, PreviewOf, RollbackResult, VersionDto,
+    AppDto, AssetsDto, BuildDto, BuildQuery, DeployRequest, DeployResult, EventDto, LibsDto, PreviewOf,
+    RollbackResult, VersionDto,
 };
 use super::repo;
 use crate::audit::{self, Event};
@@ -45,6 +47,8 @@ pub struct AppService {
     pub(crate) quotas: QuotaService,
     /// Tells nodes about every change to what's live.
     changes: Arc<ChangeFeed>,
+    /// Has a node check a version before it goes live.
+    work: WorkFeed,
 }
 
 pub(super) fn check_name(name: &str) -> ApiResult<()> {
@@ -123,7 +127,7 @@ impl AppService {
         site: crate::site::Site,
     ) -> AppService {
         let quotas = QuotaService::new(db.clone(), bucket.clone(), teams.clone());
-        AppService { quotas, db, bucket, teams, tmp_dir, max_build, site, locks: Default::default(), files: Default::default(), maximums: Maximums::default(), changes: Default::default() }
+        AppService { quotas, db, bucket, teams, tmp_dir, max_build, site, locks: Default::default(), files: Default::default(), maximums: Maximums::default(), changes: Default::default(), work: Default::default() }
     }
 
     /// The most any app may use (`RUNTIME_MAX_*`).
@@ -136,6 +140,11 @@ impl AppService {
     /// What nodes wait on (`GET /v1/node/changes`).
     pub fn changes(&self) -> &ChangeFeed {
         &self.changes
+    }
+
+    /// What nodes do for the service (`GET /v1/node/work`).
+    pub fn work(&self) -> &WorkFeed {
+        &self.work
     }
 
     pub(crate) fn bucket(&self) -> Arc<Bucket> {
@@ -306,6 +315,7 @@ impl AppService {
             let live = live.map(|m| VersionDto::of(&m, true));
             out.push(AppDto { name: a.name, label: a.label, team, live, url, runtime: None, preview });
         }
+        self.name_deployers(out.iter_mut().filter_map(|a| a.live.as_mut()).collect()).await?;
         Ok(out)
     }
 
@@ -314,7 +324,8 @@ impl AppService {
         let preview = self.preview_of(&a).await?;
         let live = self.current(&a.name).await?;
         let url = self.url_of(&a.name, live.as_ref());
-        let live = live.map(|m| VersionDto::of(&m, true));
+        let mut live = live.map(|m| VersionDto::of(&m, true));
+        self.name_deployers(live.iter_mut().collect()).await?;
         Ok(AppDto { name: a.name, label: a.label, team: t.name, live, url, runtime: None, preview })
     }
 
@@ -323,7 +334,23 @@ impl AppService {
         let (b, n) = (self.bucket.clone(), a.name);
         let (all, live) = blocking(move || Ok((b.versions(&n)?, b.current(&n)?))).await?;
         let live = live.map(|m| m.version);
-        Ok(all.iter().map(|m| VersionDto::of(m, live.as_deref() == Some(m.version.as_str()))).collect())
+        let mut all: Vec<_> = all.iter().map(|m| VersionDto::of(m, live.as_deref() == Some(m.version.as_str()))).collect();
+        self.name_deployers(all.iter_mut().collect()).await?;
+        Ok(all)
+    }
+
+    /// Fills in who deployed each version: the bucket only has their ids.
+    pub(crate) async fn name_deployers(&self, versions: Vec<&mut VersionDto>) -> ApiResult<()> {
+        let mut sources: Vec<_> = versions.into_iter().filter_map(|v| v.source.as_mut()).collect();
+        let ids: std::collections::BTreeSet<i64> = sources.iter().filter_map(|s| s.by_id).collect();
+        if ids.is_empty() {
+            return Ok(());
+        }
+        let emails = users::repo::emails(&self.db, ids).await?;
+        for s in &mut sources {
+            s.by = s.by_id.and_then(|id| emails.get(&id).cloned());
+        }
+        Ok(())
     }
 
     pub async fn build(&self, me: &AuthUser, team: &str, sha: &str) -> ApiResult<BuildDto> {
@@ -573,13 +600,14 @@ impl AppService {
     /// label.
     pub(crate) async fn publish(&self, me: &AuthUser, to: Target<'_>, req: DeployRequest) -> ApiResult<DeployResult> {
         self.check_settings(&req.settings)?;
+        let source = req.source.checked(me.id()).map_err(ApiError::BadRequest)?;
         let Target { existing, team, id: name, label, preview, note } = to;
         let _guard = self.lock(name).await;
         let existing = match existing {
             Some(was) => Some(self.as_locked(&was).await?),
             None => None,
         };
-        let _files = self.files.read().await;
+        let files = self.files.read().await;
         let wanted = [(Some(&req.build).filter(|b| !b.is_empty()), build_key as fn(&str) -> String), (req.assets.as_ref(), assets_key), (req.libs.as_ref(), libs_key)];
         for (sha, key) in wanted {
             if let Some(sha) = sha {
@@ -621,22 +649,31 @@ impl AppService {
         let built = build.as_ref().map(|b| Built { dart: b.dart.clone(), target: b.target.clone() }).unwrap_or_default();
         let (sha, size) = build.map(|b| (b.sha256, b.size as u64)).unwrap_or_default();
         let secrets = existing.as_ref().map_or(0, |a| a.secrets_rev as u64);
+        let note = if source.note.is_empty() { note } else { format!("{note}: {}", source.note) };
+        let ready = blocking(move || {
+            b.prepare(&n, &sha, size, &settings, &built, Some(secrets), assets.as_ref(), libs.as_ref(), preview.as_ref())
+        })
+        .await?;
+        let ready = Manifest { source: Some(source), ..ready };
+        // Its files are off the list of unused ones, so they stay for days
+        // without the lock: nobody else has to wait for the check.
+        drop(files);
+        if req.check && !ready.is_static() {
+            self.work.check(&ready).await?;
+        }
         // Two deploys of one team at once don't both get its last room.
         let _team = self.lock(&format!("team:{}", team.id)).await;
         if existing.is_none() {
             self.quotas.check_new_app(&team).await?;
         }
-        self.quotas.check_memory(&team, name, (!req.build.is_empty()).then_some(settings.as_str())).await?;
+        self.quotas.check_memory(&team, name, (!ready.is_static()).then_some(ready.settings.as_str())).await?;
         // Its row first: an app that is live always has a team.
         let new = match existing {
             None => Some(repo::insert(&self.db, name, &label, team.id).await?),
             Some(_) => None,
         };
-        let published =
-            blocking(move || {
-                b.publish_preview(&n, &sha, size, &settings, &built, Some(secrets), assets.as_ref(), libs.as_ref(), preview.as_ref())
-            })
-            .await;
+        let b = self.bucket.clone();
+        let published = blocking(move || b.make_live(ready)).await;
         let d = match published {
             Ok(d) => d,
             Err(e) => {
@@ -690,6 +727,28 @@ impl AppService {
         audit::record(&self.db, Event { user_id: Some(me.id()), team_id: Some(team.id), app: Some(name), action: "rollback", detail })
             .await?;
         Ok(RollbackResult { app: name.into(), version, previous: cur })
+    }
+
+    /// Has the nodes that run the app start it again: a new process, which
+    /// takes over like a new version's does.
+    pub async fn restart(&self, me: &AuthUser, name: &str) -> ApiResult<(app::Model, Manifest)> {
+        let (app, team) = self.access(me, name).await?;
+        let _guard = self.lock(&app.name).await;
+        let app = self.as_locked(&app).await?;
+        let (b, n) = (self.bucket.clone(), app.name.clone());
+        let live = blocking(move || match b.current(&n)? {
+            Some(m) if m.is_static() => Ok(Some(m)),
+            _ => b.restart(&n),
+        })
+        .await?
+        .ok_or_else(|| ApiError::Conflict(format!("{} is not live: deploy it, or roll back to bring it back", app.label)))?;
+        if live.is_static() {
+            return Err(ApiError::Conflict(format!("{} is a static site: it has no process to restart", app.label)));
+        }
+        self.changes.changed(&app.name);
+        let e = Event { user_id: Some(me.id()), team_id: Some(team.id), app: Some(&app.name), action: "restart", detail: live.version.clone() };
+        audit::record(&self.db, e).await?;
+        Ok((app, live))
     }
 
     /// Deletes everything an offline app stored: its KV stores, durable

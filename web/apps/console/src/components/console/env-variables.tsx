@@ -1,6 +1,11 @@
-import { useState } from "react"
+import { useRef, useState } from "react"
 import { useQueryClient } from "@tanstack/react-query"
-import { useChangeEnv, useChangePreviewEnv, useListEnv, useListPreviewEnv } from "@workspace/api/endpoints/env"
+import {
+  useChangeEnv,
+  useChangePreviewEnv,
+  useListEnv,
+  useListPreviewEnv,
+} from "@workspace/api/endpoints/env"
 import { Alert, AlertDescription } from "@workspace/ui/components/alert"
 import { Button } from "@workspace/ui/components/button"
 import { Card, CardContent } from "@workspace/ui/components/card"
@@ -13,7 +18,13 @@ import {
   DialogTitle,
   DialogTrigger,
 } from "@workspace/ui/components/dialog"
-import { Field, FieldDescription, FieldGroup, FieldLabel } from "@workspace/ui/components/field"
+import {
+  Field,
+  FieldDescription,
+  FieldError,
+  FieldGroup,
+  FieldLabel,
+} from "@workspace/ui/components/field"
 import { Input } from "@workspace/ui/components/input"
 import { SecretTextarea } from "@workspace/ui/components/textarea"
 import { Skeleton } from "@workspace/ui/components/skeleton"
@@ -29,6 +40,7 @@ import { Lock, Plus } from "lucide-react"
 
 import { Confirm } from "@/components/console/confirm"
 import { ApiErrorAlert } from "@/components/api-error"
+import { parseEnvFile, type EnvVar } from "@/lib/env-file"
 import { ago } from "@/lib/format"
 
 function useChange(previews: boolean) {
@@ -38,7 +50,13 @@ function useChange(previews: boolean) {
 }
 
 /** An app's variables, or with `previews`, those its previews get. */
-export function EnvVariables({ app, previews = false }: { app: string; previews?: boolean }) {
+export function EnvVariables({
+  app,
+  previews = false,
+}: {
+  app: string
+  previews?: boolean
+}) {
   const own = useListEnv(app, { query: { enabled: !previews } })
   const theirs = useListPreviewEnv(app, { query: { enabled: previews } })
   const env = previews ? theirs : own
@@ -123,7 +141,11 @@ export function EnvVariables({ app, previews = false }: { app: string; previews?
                             </Button>
                           }
                         />
-                        <RemoveVariable app={app} previews={previews} name={v.name} />
+                        <RemoveVariable
+                          app={app}
+                          previews={previews}
+                          name={v.name}
+                        />
                       </div>
                     </TableCell>
                   </TableRow>
@@ -137,7 +159,8 @@ export function EnvVariables({ app, previews = false }: { app: string; previews?
   )
 }
 
-/** Add a variable, or replace one (`name` given). */
+/** Add a variable, or replace one (`name` given). Pasting a `.env` file into
+ * the name adds all it has. */
 function SetVariable({
   app,
   previews,
@@ -152,13 +175,44 @@ function SetVariable({
   const [open, setOpen] = useState(false)
   const [key, setKey] = useState(name ?? "")
   const [value, setValue] = useState("")
+  const [file, setFile] = useState<Array<EnvVar>>()
+  const [pasteError, setPasteError] = useState<string>()
+  const done = useRef<HTMLButtonElement>(null)
   const change = useChange(previews)
   const queryClient = useQueryClient()
 
+  const paste = (e: React.ClipboardEvent) => {
+    const text = e.clipboardData.getData("text")
+    if (name || !text.includes("=")) return
+    e.preventDefault()
+    try {
+      const vars = parseEnvFile(text)
+      if (vars.length === 0) {
+        setPasteError("Nothing pasted: it has only comments.")
+        return
+      }
+      setPasteError(undefined)
+      if (vars.length === 1) {
+        setKey(vars[0].name)
+        setValue(vars[0].value)
+      } else {
+        setFile(vars)
+        // The field that had the focus is gone.
+        requestAnimationFrame(() => done.current?.focus())
+      }
+    } catch (problem) {
+      setPasteError(`Nothing pasted: ${(problem as Error).message}`)
+    }
+  }
+
   const save = (e: React.FormEvent) => {
     e.preventDefault()
+    const vars = file ?? [{ name: key.trim(), value }]
     change.mutate(
-      { name: app, data: { set: { [key.trim()]: value } } },
+      {
+        name: app,
+        data: { set: Object.fromEntries(vars.map((v) => [v.name, v.value])) },
+      },
       {
         onSuccess: () => {
           void queryClient.invalidateQueries()
@@ -176,6 +230,8 @@ function SetVariable({
         if (o) {
           setKey(name ?? "")
           setValue("")
+          setFile(undefined)
+          setPasteError(undefined)
           change.reset()
         }
       }}
@@ -184,11 +240,17 @@ function SetVariable({
       <DialogContent>
         <form onSubmit={save} className="flex flex-col gap-4">
           <DialogHeader>
-            <DialogTitle>{name ? `Replace ${name}` : "Add a variable"}</DialogTitle>
+            <DialogTitle>
+              {name
+                ? `Replace ${name}`
+                : file
+                  ? `Add ${file.length} variables`
+                  : "Add a variable"}
+            </DialogTitle>
             <DialogDescription>
               {previews
-                ? `Previews of ${app} get it with their next deploy.`
-                : `${app} restarts with the new value in about 30 ms.`}
+                ? `Previews of ${app} get ${file ? "them" : "it"} with their next deploy.`
+                : `${app} restarts with the new ${file ? "values" : "value"} in about 30 ms.`}
             </DialogDescription>
           </DialogHeader>
           {change.isError && (
@@ -196,38 +258,96 @@ function SetVariable({
               <AlertDescription>{change.error.message}</AlertDescription>
             </Alert>
           )}
-          <FieldGroup>
-            <Field>
-              <FieldLabel htmlFor="env-name">Name</FieldLabel>
-              <Input
-                id="env-name"
-                font="mono"
-                required
-                readOnly={Boolean(name)}
-                pattern="[A-Za-z_][A-Za-z0-9_]*"
-                value={key}
-                onChange={(e) => setKey(e.target.value)}
-              />
-            </Field>
-            <Field>
-              <FieldLabel htmlFor="env-value">Value</FieldLabel>
-              <SecretTextarea
-                id="env-value"
-                value={value}
-                onChange={(e) => setValue(e.target.value)}
-              />
-              <FieldDescription>
-                Can have several lines, like a key file. Hidden once it&apos;s saved: only the running
-                app can read it.
-              </FieldDescription>
-            </Field>
-          </FieldGroup>
+          {file ? (
+            <div className="flex flex-col items-start gap-3">
+              <ul
+                aria-label="Variables from the file"
+                className="max-h-64 w-full overflow-y-auto rounded-lg border px-3 py-2 text-sm"
+              >
+                {file.map((v) => (
+                  <li key={v.name}>
+                    <code className="font-mono break-all">{v.name}</code>
+                    {v.value === "" && (
+                      <span className="text-muted-foreground"> · empty</span>
+                    )}
+                  </li>
+                ))}
+              </ul>
+              <p className="text-sm text-muted-foreground">
+                One that the app has already gets the value from the file.
+              </p>
+              <Button
+                type="button"
+                variant="outline"
+                size="sm"
+                onClick={() => setFile(undefined)}
+              >
+                Start over
+              </Button>
+            </div>
+          ) : (
+            <FieldGroup>
+              <Field data-invalid={pasteError !== undefined}>
+                <FieldLabel htmlFor="env-name">Name</FieldLabel>
+                <Input
+                  id="env-name"
+                  font="mono"
+                  required
+                  readOnly={Boolean(name)}
+                  pattern="[A-Za-z_][A-Za-z0-9_]*"
+                  value={key}
+                  autoCapitalize="none"
+                  autoCorrect="off"
+                  spellCheck={false}
+                  aria-invalid={pasteError !== undefined}
+                  aria-describedby={name ? undefined : "env-name-help"}
+                  onPaste={paste}
+                  onChange={(e) => {
+                    setKey(e.target.value)
+                    setPasteError(undefined)
+                  }}
+                />
+                {pasteError !== undefined && (
+                  <FieldError>{pasteError}</FieldError>
+                )}
+                {!name && (
+                  <FieldDescription id="env-name-help">
+                    Or paste a whole .env file here to add all it has.
+                  </FieldDescription>
+                )}
+              </Field>
+              <Field>
+                <FieldLabel htmlFor="env-value">Value</FieldLabel>
+                <SecretTextarea
+                  id="env-value"
+                  value={value}
+                  onChange={(e) => setValue(e.target.value)}
+                />
+                <FieldDescription>
+                  Can have several lines, like a key file. Hidden once it&apos;s
+                  saved: only the running app can read it.
+                </FieldDescription>
+              </Field>
+            </FieldGroup>
+          )}
           <DialogFooter>
-            <Button type="button" variant="outline" onClick={() => setOpen(false)}>
+            <Button
+              type="button"
+              variant="outline"
+              onClick={() => setOpen(false)}
+            >
               Cancel
             </Button>
-            <Button type="submit" disabled={change.isPending || key.trim() === ""}>
-              {change.isPending ? "Saving…" : previews ? "Save" : "Save and restart"}
+            <Button
+              ref={done}
+              type="submit"
+              disabled={change.isPending || (!file && key.trim() === "")}
+            >
+              {change.isPending
+                ? "Saving…"
+                : previews
+                  ? "Save"
+                  : "Save and restart"}
             </Button>
           </DialogFooter>
         </form>
@@ -236,7 +356,15 @@ function SetVariable({
   )
 }
 
-function RemoveVariable({ app, previews, name }: { app: string; previews: boolean; name: string }) {
+function RemoveVariable({
+  app,
+  previews,
+  name,
+}: {
+  app: string
+  previews: boolean
+  name: string
+}) {
   const change = useChange(previews)
   const queryClient = useQueryClient()
   return (

@@ -12,7 +12,7 @@ import {
   DialogTitle,
   DialogTrigger,
 } from "@workspace/ui/components/dialog"
-import { Field, FieldLabel } from "@workspace/ui/components/field"
+import { Field, FieldDescription, FieldLabel } from "@workspace/ui/components/field"
 import {
   Select,
   SelectContent,
@@ -22,6 +22,7 @@ import {
 } from "@workspace/ui/components/select"
 
 import { ago } from "@/lib/format"
+import { sourceText } from "@/lib/source"
 
 /** Make an earlier version live, after asking which one. */
 export function RollbackDialog({
@@ -43,6 +44,7 @@ export function RollbackDialog({
   const choices = (versions.data ?? []).filter((v) => !v.live)
   const [picked, setPicked] = useState<string | undefined>(version)
   const target = picked ?? choices[0]?.version
+  const chosen = choices.find((v) => v.version === target)
 
   const confirm = () => {
     if (!target) return
@@ -97,6 +99,9 @@ export function RollbackDialog({
               ))}
             </SelectContent>
           </Select>
+          {sourceText(chosen?.source) && (
+            <FieldDescription>{sourceText(chosen?.source)}</FieldDescription>
+          )}
         </Field>
         <DialogFooter>
           <Button variant="outline" onClick={() => setOpen(false)}>

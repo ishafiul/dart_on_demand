@@ -2,7 +2,7 @@ use chrono::{DateTime, Utc};
 use serde::{Deserialize, Serialize};
 use utoipa::ToSchema;
 
-use crate::apps::model::{DeployResult, VersionDto};
+use crate::apps::model::{DeployResult, DeploySource, VersionDto};
 
 /// How many days a preview stays after its last deploy, unless it says.
 pub const DAYS: u32 = 7;
@@ -33,6 +33,12 @@ pub struct DeployPreview {
     /// Days until it's deleted, from now (1 to 90; default 7).
     #[serde(default)]
     pub days: Option<u32>,
+    /// Have a node start it first. It goes live only if it starts listening;
+    /// if not, the answer is a 409 with what it printed.
+    #[serde(default)]
+    pub check: bool,
+    #[serde(flatten)]
+    pub source: DeploySource,
 }
 
 #[derive(Serialize, ToSchema)]

@@ -65,7 +65,7 @@ The repo root is a Cargo workspace; binaries go to `target/release/`:
 
 ## CI and releases
 
-Every pull request runs [`ci.yml`](../.github/workflows/ci.yml): clippy (warnings fail it), the Rust tests, the Postgres pool's against a real database, a Linux `dod build` of two examples that are then started, and the web apps' type checks.
+Every pull request runs [`ci.yml`](../.github/workflows/ci.yml): clippy (warnings fail it), the Rust tests, the Postgres pool's against a real database, a Linux `dod build` of two examples and of what `dod init` makes, which are then started, and the web apps' type checks.
 
 A tag makes a release ([`release.yml`](../.github/workflows/release.yml)):
 

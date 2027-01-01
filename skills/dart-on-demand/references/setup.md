@@ -22,6 +22,8 @@ curl -fsSL https://github.com/ishafiul/dart_on_demand/releases/latest/download/d
 dod --version
 ```
 
+Later, `dod update` replaces it with the newest release. `dod` says when the server is newer.
+
 Building Dart apps also needs a Dart SDK of **the same version as the server's** (`dod deploy` says which, if it differs). `DART_SDK=/path/to/dart-sdk`, also in a `.env` file in the project, picks one. A Flutter web app needs Flutter instead (`FLUTTER_ROOT`, or on `PATH`).
 
 ## Set the address and sign in

@@ -45,9 +45,10 @@ binding = "ROOMS"
 binding = "DB"
 max_connections = 10
 
-[[cron]]              # CronJobs.on('cleanup', ...); always UTC
+[[cron]]              # CronJobs.on('cleanup', ...)
 name = "cleanup"
 schedule = "0 3 * * *"
+timezone = "Europe/Berlin"   # default: UTC
 
 [[queue]]             # Queues.on('emails', ...)
 name = "emails"

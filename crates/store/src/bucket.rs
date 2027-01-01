@@ -97,9 +97,39 @@ pub struct Manifest {
     /// The app whose KV stores it uses instead of its own; empty: its own.
     #[serde(default, skip_serializing_if = "String::is_empty")]
     pub kv_of: String,
+    /// How often somebody asked for a fresh process (`dod restart`). Only in
+    /// the live manifest, and it stays with the app through deploys. Nodes
+    /// older than this don't restart for it.
+    #[serde(default, skip_serializing_if = "is_zero")]
+    pub restarts: u64,
+    /// Where it comes from and who deployed it. Of its latest deploy: the same
+    /// build and settings deployed again are the same version.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub source: Option<Source>,
 }
 
-/// How a preview differs from an app of its own, for [`Bucket::publish_preview`].
+/// What a deploy says about itself. All but `by` is what `dod` was given.
+#[derive(Serialize, Deserialize, Clone, Debug, Default, PartialEq)]
+pub struct Source {
+    /// The git commit it was built from, in full.
+    #[serde(default, skip_serializing_if = "String::is_empty")]
+    pub commit: String,
+    /// The first line of that commit's message.
+    #[serde(default, skip_serializing_if = "String::is_empty")]
+    pub title: String,
+    /// The project had changes that weren't committed.
+    #[serde(default, skip_serializing_if = "is_false")]
+    pub uncommitted: bool,
+    /// `dod deploy -m "..."`.
+    #[serde(default, skip_serializing_if = "String::is_empty")]
+    pub note: String,
+    /// The deploy service's id of the user who deployed it. Not their address:
+    /// the bucket outlives accounts.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub by: Option<i64>,
+}
+
+/// How a preview differs from an app of its own, for [`Bucket::prepare`].
 #[derive(Clone, Debug, Default, PartialEq)]
 pub struct AsPreview {
     /// The app whose KV stores it uses; None: its own.
@@ -144,8 +174,9 @@ impl Manifest {
     }
 
     /// What a node runs: the version, and the secrets revision if any
-    /// (`3368bf4e09af` or `3368bf4e09af+env2`), and its main domain, which it
-    /// gets as `APP_URL`. When it changes, the app is restarted.
+    /// (`3368bf4e09af` or `3368bf4e09af+env2`), its main domain, which it gets
+    /// as `APP_URL`, and the restarts asked for. When it changes, the app is
+    /// restarted.
     pub fn revision(&self) -> String {
         let mut r = self.version.clone();
         if self.secrets != 0 {
@@ -156,6 +187,9 @@ impl Manifest {
         }
         if !self.kv_of.is_empty() {
             r += "+shared";
+        }
+        if self.restarts != 0 {
+            r += &format!("+r{}", self.restarts);
         }
         r
     }
@@ -468,12 +502,15 @@ impl Bucket {
         assets: Option<&Assets>,
         libs: Option<&Assets>,
     ) -> Result<Deployed, String> {
-        self.publish_preview(app, build, size, settings, built, secrets, assets, libs, None)
+        let m = self.prepare(app, build, size, settings, built, secrets, assets, libs, None)?;
+        self.make_live(m)
     }
 
-    /// [`Bucket::publish`], for a preview of another app if `preview` is there.
+    /// The version that [`Bucket::publish`] would make live, or a preview of
+    /// another app if `preview` is there. Checks it all and writes nothing:
+    /// [`Bucket::make_live`] does.
     #[allow(clippy::too_many_arguments)]
-    pub fn publish_preview(
+    pub fn prepare(
         &self,
         app: &str,
         build: &str,
@@ -484,7 +521,7 @@ impl Bucket {
         assets: Option<&Assets>,
         libs: Option<&Assets>,
         preview: Option<&AsPreview>,
-    ) -> Result<Deployed, String> {
+    ) -> Result<Manifest, String> {
         check_app(app)?;
         let parsed = parse_settings(settings, &Limits::default()).map_err(|e| format!("settings: {e}"))?;
         if build.is_empty() {
@@ -525,8 +562,11 @@ impl Bucket {
         }
         let version = hex(&h.finalize())[..12].to_string();
 
-        let previous = self.current(app)?;
-        let manifest = Manifest {
+        let secrets = match secrets {
+            Some(s) => s,
+            None => self.current(app)?.map_or(0, |p| p.secrets),
+        };
+        Ok(Manifest {
             app: app.into(),
             version,
             build: build.into(),
@@ -535,20 +575,33 @@ impl Bucket {
             settings: settings.into(),
             dart: built.dart.clone(),
             target: built.target.clone(),
-            secrets: secrets.unwrap_or_else(|| previous.as_ref().map_or(0, |p| p.secrets)),
+            secrets,
             assets: assets.map(|a| a.sha.clone()).unwrap_or_default(),
             assets_size: assets.map_or(0, |a| a.size),
             libs: libs.map(|l| l.sha.clone()).unwrap_or_default(),
             libs_size: libs.map_or(0, |l| l.size),
             spa: parsed.spa,
             domains: Vec::new(),
-            main_domain: String::new(),
+            // For a check before it goes live, where the app is told of it.
+            main_domain: self.domains(app)?.main,
             preview: preview.is_some(),
             kv_of: preview.and_then(|p| p.kv_of.clone()).unwrap_or_default(),
-        };
-        let body = serde_json::to_vec_pretty(&manifest).map_err(|e| e.to_string())?;
-        self.store.put(&version_key(app, &manifest.version), &body)?;
-        let manifest = self.go_live(app, manifest)?;
+            restarts: 0,
+            source: None,
+        })
+    }
+
+    /// Writes the version `m` and switches `current.json` to it. `uploaded`
+    /// in the result is false.
+    pub fn make_live(&self, m: Manifest) -> Result<Deployed, String> {
+        let app = m.app.clone();
+        check_app(&app)?;
+        let previous = self.current(&app)?;
+        let version = Manifest { domains: Vec::new(), main_domain: String::new(), restarts: 0, ..m };
+        let body = serde_json::to_vec_pretty(&version).map_err(|e| e.to_string())?;
+        self.store.put(&version_key(&app, &version.version), &body)?;
+        let restarts = previous.as_ref().map_or(0, |p| p.restarts);
+        let manifest = self.go_live(&app, Manifest { restarts, ..version })?;
         Ok(Deployed { manifest, uploaded: false, previous })
     }
 
@@ -576,6 +629,7 @@ impl Bucket {
         }
         let mut target = target.clone();
         target.secrets = secrets.unwrap_or_else(|| current.as_ref().map_or(target.secrets, |c| c.secrets));
+        target.restarts = current.as_ref().map_or(0, |c| c.restarts);
         let target = self.go_live(app, target)?;
         Ok((current, target))
     }
@@ -623,6 +677,16 @@ impl Bucket {
         let body = serde_json::to_vec_pretty(&m).map_err(|e| e.to_string())?;
         self.store.put(&current_key(app), &body)?;
         Ok(true)
+    }
+
+    /// Asks nodes for fresh processes of the live version. None if the app
+    /// isn't live.
+    pub fn restart(&self, app: &str) -> Result<Option<Manifest>, String> {
+        let Some(mut m) = self.current(app)? else { return Ok(None) };
+        m.restarts += 1;
+        let body = serde_json::to_vec_pretty(&m).map_err(|e| e.to_string())?;
+        self.store.put(&current_key(app), &body)?;
+        Ok(Some(m))
     }
 
     /// Writes the app's secrets at `revision`, sealed with the fleet's env
@@ -908,6 +972,44 @@ mod tests {
         assert!(!b.remove("hello").unwrap());
         assert_eq!(b.apps().unwrap(), vec!["other"]);
         std::fs::remove_dir_all(root).unwrap();
+    }
+
+    #[test]
+    fn a_restart_stays_with_the_app() {
+        let (b, root) = setup("restart");
+        let (one, two) = (snapshot(&root, "1.aot", b"one"), snapshot(&root, "2.aot", b"two"));
+        assert_eq!(b.restart("shop").unwrap(), None);
+        let v1 = b.deploy("shop", &one, "").unwrap().manifest;
+        assert_eq!(b.restart("shop").unwrap().unwrap().revision(), format!("{}+r1", v1.version));
+        b.restart("shop").unwrap();
+        // The same version again isn't a reason to restart once more.
+        assert_eq!(b.deploy("shop", &one, "").unwrap().manifest.revision(), format!("{}+r2", v1.version));
+        let v2 = b.deploy("shop", &two, "").unwrap().manifest;
+        assert_eq!(v2.revision(), format!("{}+r2", v2.version));
+        assert_eq!(b.rollback("shop", Some(&v1.version), None).unwrap().1.restarts, 2);
+        // It is the app's, not the version's.
+        assert!(b.versions("shop").unwrap().iter().all(|m| m.restarts == 0));
+        let _ = std::fs::remove_dir_all(&root);
+    }
+
+    #[test]
+    fn a_version_says_where_its_last_deploy_came_from() {
+        let (b, root) = setup("source");
+        let (sha, size, _) = b.upload_build(&snapshot(&root, "1.aot", b"one")).unwrap();
+        let prepared = || b.prepare("shop", &sha, size, "", &Built::default(), None, None, None, None).unwrap();
+        prepared();
+        assert!(b.current("shop").unwrap().is_none() && b.versions("shop").unwrap().is_empty(), "nothing is written yet");
+        let deploy = |note: &str| {
+            let source = Some(Source { note: note.into(), by: Some(7), ..Default::default() });
+            b.make_live(Manifest { source, ..prepared() }).unwrap().manifest
+        };
+        let first = deploy("one");
+        assert_eq!(deploy("two").version, first.version);
+        assert_eq!(b.versions("shop").unwrap()[0].source.as_ref().unwrap().note, "two");
+        // As written before there was any of this.
+        let old = r#"{"app":"a","version":"v","build":"","size":0,"deployed_at":1}"#;
+        assert_eq!(serde_json::from_str::<Manifest>(old).unwrap().source, None);
+        let _ = std::fs::remove_dir_all(&root);
     }
 
     #[test]

@@ -11,10 +11,15 @@ pub mod password;
 pub mod scope;
 pub mod token;
 
-use axum::extract::FromRequestParts;
+use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::Arc;
+
+use axum::extract::{FromRequestParts, Request};
 use axum::http::header::AUTHORIZATION;
 use axum::http::request::Parts;
-use axum::http::Method;
+use axum::http::{HeaderValue, Method};
+use axum::middleware::Next;
+use axum::response::Response;
 use chrono::{DateTime, Utc};
 
 use self::scope::{Scope, Scopes};
@@ -138,6 +143,23 @@ impl FromRequestParts<AppState> for AuthUser {
     }
 }
 
+/// Left on each request: whether its answer may name the service's version.
+#[derive(Clone, Default)]
+struct TellVersion(Arc<AtomicBool>);
+
+/// Tells `dod`, once its token is known, which version the service is
+/// ([`store::VERSION_HEADER`]), so it can say when it is the older one. Nobody
+/// else hears it: a version tells which of its bugs are still there.
+pub async fn tell_version(mut req: Request, next: Next) -> Response {
+    let tell = TellVersion::default();
+    req.extensions_mut().insert(tell.clone());
+    let mut r = next.run(req).await;
+    if tell.0.load(Ordering::Relaxed) {
+        r.headers_mut().insert(store::VERSION_HEADER, HeaderValue::from_static(store::VERSION));
+    }
+    r
+}
+
 /// Like [`AuthUser`], also for an account that has yet to set up the
 /// two-step sign-in an admin requires: only for what it needs to do that.
 pub struct SignedIn(pub AuthUser);
@@ -154,7 +176,11 @@ impl FromRequestParts<AppState> for SignedIn {
             .map(str::trim)
             .filter(|t| !t.is_empty());
         if let Some(raw) = bearer {
-            return state.tokens.authenticate(raw).await.map(SignedIn);
+            let me = state.tokens.authenticate(raw).await?;
+            if let Some(v) = parts.extensions.get::<TellVersion>() {
+                v.0.store(true, Ordering::Relaxed);
+            }
+            return Ok(SignedIn(me));
         }
         let raw = crate::login::session::sent(parts, state.login.secure_cookies()).ok_or(ApiError::Unauthorized)?;
         let (_, user) = state.login.session(&raw).await?.ok_or(ApiError::Unauthorized)?;

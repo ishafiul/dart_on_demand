@@ -816,22 +816,27 @@ impl Catalog for BucketCatalog {
                 None => return Ok(None),
             },
         };
+        let spec = self.load_version(&m)?;
+        self.index.write().unwrap().entry(name.to_string()).or_insert(m);
+        Ok(Some(spec))
+    }
+
+    fn load_version(&self, m: &Manifest) -> Result<AppSpec, String> {
         if m.is_static() {
             return Err(format!("version {} is a static site: it has no server to start", m.version));
         }
-        self.check_compatible(&m)?;
+        self.check_compatible(m)?;
         let s = parse_settings(&m.settings, &self.defaults).map_err(|e| format!("version {}: {e}", m.version))?;
         let mut env = s.env;
         if m.secrets > 0 {
-            env.extend(self.secrets_of(name, m.secrets)?); // over the settings file's [env]
+            env.extend(self.secrets_of(&m.app, m.secrets)?); // over the settings file's [env]
         }
-        let (artifact, root) = self.local_run(&m)?;
+        let (artifact, root) = self.local_run(m)?;
         let version = Some(m.revision());
         let main_domain = Some(m.main_domain.clone()).filter(|d| !d.is_empty());
         let kv_of = Some(m.kv_of.clone()).filter(|a| !a.is_empty());
-        self.index.write().unwrap().entry(name.to_string()).or_insert(m);
-        Ok(Some(AppSpec {
-            name: name.to_string(),
+        Ok(AppSpec {
+            name: m.app.clone(),
             artifact,
             root,
             limits: s.limits,
@@ -849,7 +854,7 @@ impl Catalog for BucketCatalog {
             postgres: s.postgres,
             version,
             main_domain,
-        }))
+        })
     }
 
     fn names(&self) -> Vec<String> {

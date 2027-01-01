@@ -55,7 +55,7 @@ const READS: &[&str] = &[
 /// Commands that add something or can be taken back. All others are marked
 /// as destructive, so a new command is until someone says it isn't.
 const ADDS: &[&str] = &[
-    "build", "deploy", "preview_promote", "rollback", "rename", "domain_add", "domain_check", "domain_main", "queue_send",
+    "init", "update", "restart", "build", "deploy", "preview_promote", "rollback", "rename", "domain_add", "domain_check", "domain_main", "queue_send",
     "queue_retry", "queue_pause", "queue_resume", "cron_run", "cron_pause", "cron_resume", "token_create", "team_create",
     "team_rename", "team_accept", "node_add", "node_resume",
 ];
@@ -180,7 +180,8 @@ impl Tool {
             }
             if self.name == "env_set" && id == "vars" {
                 help = "KEY=VALUE each. The values go through this chat: for a secret, have the user run \
-                        `dod env set KEY` in their own terminal instead, which asks for it."
+                        `dod env set KEY` in their own terminal instead, which asks for it, or pass the .env file it's in as `file` \
+                        without reading it."
                     .into();
             }
             if !help.is_empty() {
@@ -249,7 +250,7 @@ impl Tool {
             }
         }
         // These would wait for someone to type.
-        if self.name == "env_set" {
+        if self.name == "env_set" && !given.contains_key("from_file") {
             if let Some(v) = last.iter().find(|v| !v.contains('=')) {
                 return Err(format!(
                     "{v} has no value. Have the user run `dod env set {v}` in their own terminal (in the project's folder, or \
@@ -259,6 +260,9 @@ impl Tool {
         }
         if self.name == "kv_set" && !given.contains_key("value") && !given.contains_key("file") {
             return Err("kv_set needs \"value\" or \"file\"".into());
+        }
+        if self.name == "env_set" && ["file", "from_file"].iter().any(|f| given.get(*f).is_some_and(|v| v == "-")) {
+            return Err("env_set reads a file: \"-\" has nothing to read here".into());
         }
         if self.name == "kv_import" && last.last().is_some_and(|f| f == "-") {
             return Err("kv_import reads a file: \"-\" has nothing to read here".into());
@@ -364,6 +368,9 @@ struct Running {
 }
 
 struct Server {
+    /// This program's file, as it was at the start: after `dod update` the
+    /// system no longer knows where a running one came from.
+    me: PathBuf,
     read_only: bool,
     tools: Vec<Tool>,
     /// Calls being worked on, by their request's id.
@@ -385,7 +392,8 @@ fn send(m: &Value) {
 /// Serves until stdin ends.
 pub fn serve(read_only: bool) -> Result<(), String> {
     let tools = tools().into_iter().filter(|t| !read_only || t.reads()).collect();
-    let s = Arc::new(Server { read_only, tools, calls: Mutex::default(), sign_in: Mutex::default() });
+    let me = std::env::current_exe().map_err(|e| format!("can't find dod itself: {e}"))?;
+    let s = Arc::new(Server { me, read_only, tools, calls: Mutex::default(), sign_in: Mutex::default() });
     for line in std::io::stdin().lock().split(b'\n') {
         let line = line.map_err(|e| format!("reading stdin: {e}"))?;
         if line.iter().all(u8::is_ascii_whitespace) {
@@ -531,7 +539,7 @@ impl Server {
 
     /// Runs `dod` with `words`; what it printed, as the error if it failed.
     fn run(&self, key: &str, words: &[String], dir: Option<&Path>, progress: &Value) -> Result<String, String> {
-        let mut cmd = dod()?;
+        let mut cmd = dod(&self.me);
         cmd.args(words).stdin(Stdio::null()).stdout(Stdio::piped()).stderr(Stdio::piped());
         if let Some(d) = dir {
             cmd.current_dir(d);
@@ -638,7 +646,7 @@ impl Server {
         if let Some(mut old) = going.take() {
             end_sign_in(&mut old);
         }
-        let mut cmd = dod()?;
+        let mut cmd = dod(&self.me);
         cmd.arg("login").args(data.then_some("--data"));
         let mut child = cmd
             .stdin(Stdio::piped())
@@ -707,12 +715,11 @@ fn info() -> Value {
 
 /// This program, in a process group of its own, so that stopping it also
 /// stops the compiler it runs.
-fn dod() -> Result<Command, String> {
-    let me = std::env::current_exe().map_err(|e| format!("can't find dod itself: {e}"))?;
+fn dod(me: &Path) -> Command {
     let mut cmd = Command::new(me);
     #[cfg(unix)]
     std::os::unix::process::CommandExt::process_group(&mut cmd, 0);
-    Ok(cmd)
+    cmd
 }
 
 /// Stops a process of [`dod`] and what it started.
@@ -858,7 +865,6 @@ mod tests {
             for a in t.args.iter().filter(|a| a.is_required_set()) {
                 let v = match json_type(a) {
                     "integer" => json!(3),
-                    _ if t.name == "env_set" => json!("A=b"),
                     _ => json!("x"),
                 };
                 args.insert(a.get_id().to_string(), if is_list(a) { json!([v]) } else { v });
@@ -868,6 +874,7 @@ mod tests {
             }
             match t.name.as_str() {
                 "kv_set" => drop(args.insert("value".into(), json!("-1"))),
+                "env_set" => drop(args.insert("vars".into(), json!(["A=b"]))),
                 "queue_retry" | "queue_delete" => drop(args.insert("all".into(), json!(true))),
                 _ => {}
             }
@@ -899,6 +906,9 @@ mod tests {
     #[test]
     fn nothing_waits_for_someone_to_type() {
         assert!(words("env_set", json!({ "vars": ["A=1", "SECRET"] })).unwrap_err().contains("dod env set SECRET"));
+        assert_eq!(words("env_set", json!({ "file": ".env" })).unwrap(), "env set --file=.env");
+        assert_eq!(words("env_set", json!({ "vars": ["KEY"], "from_file": "k.pem" })).unwrap(), "env set --from-file=k.pem -- KEY");
+        assert!(words("env_set", json!({ "file": "-" })).is_err());
         assert!(words("kv_set", json!({ "store": "C", "key": "k" })).is_err());
         assert!(!find("logs").args.iter().any(|a| a.get_id() == "follow"));
     }

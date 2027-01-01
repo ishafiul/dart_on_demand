@@ -23,6 +23,9 @@ inputs:
   days:
     description: Days until a preview is deleted, from its last deploy (default 7).
     default: ""
+  check:
+    description: "true: start the new version first, and make it live only if it starts."
+    default: "false"
   comment:
     description: "Say the preview's address in a comment on the pull request. Needs `pull-requests: write`."
     default: "true"
@@ -64,9 +67,13 @@ runs:
         PREVIEW: ${{ inputs.preview }}
         SHARE_DATA: ${{ inputs.share-data }}
         DAYS: ${{ inputs.days }}
+        CHECK: ${{ inputs.check }}
         COMMENT: ${{ inputs.comment }}
         GH_TOKEN: ${{ inputs.github-token }}
         EVENT: ${{ github.event_name }}
         EVENT_ACTION: ${{ github.event.action }}
         PR: ${{ github.event.pull_request.number }}
-        COMMIT: ${{ github.event.pull_request.head.sha || github.sha }}
+        # dod keeps these two with the version. The checkout of a pull request
+        # is at a merge, so the commit there isn't the branch's.
+        DOD_COMMIT: ${{ github.event.pull_request.head.sha || github.sha }}
+        DOD_MESSAGE: ${{ github.event.pull_request.title }}

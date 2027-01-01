@@ -10,6 +10,8 @@ use serde::{Deserialize, Serialize};
 use serde_json::json;
 use ureq::Agent;
 
+use crate::source::Source;
+
 pub struct Client {
     api: String,
     auth: String,
@@ -19,6 +21,28 @@ pub struct Client {
 #[derive(Deserialize)]
 struct ErrorBody {
     error: String,
+}
+
+/// An answer, or a part of one, as the service gave it (for `--json`) and as
+/// what it is.
+pub struct Raw<T> {
+    pub json: serde_json::Value,
+    pub is: T,
+}
+
+impl<'de, T: DeserializeOwned> Deserialize<'de> for Raw<T> {
+    fn deserialize<D: serde::Deserializer<'de>>(d: D) -> Result<Self, D::Error> {
+        let json = serde_json::Value::deserialize(d)?;
+        let is = T::deserialize(&json).map_err(serde::de::Error::custom)?;
+        Ok(Raw { json, is })
+    }
+}
+
+impl<T> std::ops::Deref for Raw<T> {
+    type Target = T;
+    fn deref(&self) -> &T {
+        &self.is
+    }
 }
 
 #[derive(Deserialize)]
@@ -112,6 +136,9 @@ pub struct Version {
     pub deployed_at: DateTime<Utc>,
     pub live: bool,
     pub settings: Settings,
+    /// Empty from an older service.
+    #[serde(default)]
+    pub source: Source,
 }
 
 #[derive(Deserialize)]
@@ -140,6 +167,20 @@ pub struct Preview {
     pub expires_at: Option<DateTime<Utc>>,
 }
 
+/// What to deploy, all of it uploaded.
+#[derive(Serialize)]
+pub struct Deploy<'a> {
+    /// Empty: a static site.
+    pub build: &'a str,
+    pub settings: &'a str,
+    pub assets: Option<&'a str>,
+    pub libs: Option<&'a str>,
+    /// Have a node start it first.
+    pub check: bool,
+    #[serde(flatten)]
+    pub source: &'a Source,
+}
+
 /// What a deploy made live; also what `--json` writes.
 #[derive(Deserialize, Serialize)]
 pub struct Deployed {
@@ -160,6 +201,12 @@ pub struct Deployed {
     pub expires_at: Option<DateTime<Utc>>,
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub missing_env: Vec<String>,
+}
+
+#[derive(Deserialize)]
+pub struct Restarted {
+    /// It was running: its nodes start it again now.
+    pub running: bool,
 }
 
 #[derive(Deserialize)]
@@ -197,6 +244,9 @@ pub struct Node {
 #[derive(Deserialize)]
 pub struct Platform {
     pub builds: Vec<PlatformBuild>,
+    /// It can check a version before it deploys it.
+    #[serde(default)]
+    pub deploy_checks: bool,
 }
 
 #[derive(Deserialize)]
@@ -219,6 +269,39 @@ pub struct CreatedNode {
 pub struct OutputFilter {
     pub search: Option<String>,
     pub errors: bool,
+    /// Unix time in milliseconds.
+    pub from: Option<u64>,
+}
+
+/// Which requests `dod logs --requests` wants.
+pub struct RequestFilter {
+    /// In the path.
+    pub search: Option<String>,
+    /// `5xx`, `errors`, ...
+    pub status: Option<String>,
+    /// Unix time in milliseconds.
+    pub from: Option<u64>,
+}
+
+#[derive(Deserialize)]
+pub struct RequestPage {
+    /// Newest first.
+    pub logs: Vec<Raw<LoggedRequest>>,
+    /// Passed as `before`, for older ones.
+    pub next: Option<i64>,
+}
+
+#[derive(Deserialize)]
+pub struct LoggedRequest {
+    pub log_id: i64,
+    /// Unix time in milliseconds.
+    pub at: u64,
+    pub method: String,
+    pub path: String,
+    pub status: u16,
+    pub micros: u64,
+    #[serde(default)]
+    pub note: String,
 }
 
 #[derive(Deserialize)]
@@ -232,7 +315,7 @@ pub struct OutputLine {
 
 #[derive(Deserialize)]
 pub struct OutputPage {
-    pub lines: Vec<OutputLine>,
+    pub lines: Vec<Raw<OutputLine>>,
     pub more: bool,
 }
 
@@ -299,7 +382,7 @@ pub struct KvStore {
 
 #[derive(Deserialize)]
 pub struct KvKeyPage {
-    pub keys: Vec<KvKey>,
+    pub keys: Vec<Raw<KvKey>>,
     pub cursor: Option<String>,
 }
 
@@ -329,7 +412,7 @@ pub struct Queue {
 
 #[derive(Deserialize)]
 pub struct QueueMessages {
-    pub messages: Vec<QueueMessage>,
+    pub messages: Vec<Raw<QueueMessage>>,
     pub cursor: Option<String>,
 }
 
@@ -363,6 +446,9 @@ pub struct MessagesChanged {
 pub struct CronJob {
     pub name: String,
     pub schedule: String,
+    /// The time zone of the schedule; None: UTC.
+    #[serde(default)]
+    pub timezone: Option<String>,
     pub paused: bool,
     pub next_run: Option<u64>,
     pub last_run: Option<CronRun>,
@@ -444,6 +530,8 @@ fn no_previews(e: String) -> String {
     }
 }
 
+/// What a list is given as is up to the caller: its type here, or for
+/// `--json` the `serde_json::Value` the service sent, with all it says.
 impl Client {
     pub fn new(api: &str, token: &str) -> Client {
         let agent: Agent = Agent::config_builder()
@@ -469,6 +557,7 @@ impl Client {
     /// Turns an answer into `T`, or the service's error message.
     fn read<T: DeserializeOwned>(&self, r: Result<ureq::http::Response<ureq::Body>, ureq::Error>) -> Result<Option<T>, String> {
         let mut resp = r.map_err(|e| format!("cannot reach the deploy service at {}: {e}", self.api))?;
+        crate::update::server_is(resp.headers());
         let status = resp.status().as_u16();
         if status == 404 {
             return Ok(None);
@@ -515,7 +604,7 @@ impl Client {
         self.must::<()>(self.agent.delete(self.url(path)).header("authorization", &self.auth).call())
     }
 
-    pub fn me(&self) -> Result<Me, String> {
+    pub fn me<T: DeserializeOwned>(&self) -> Result<T, String> {
         self.get("/me")
     }
 
@@ -524,7 +613,7 @@ impl Client {
         self.read(self.agent.get(self.url("/platform")).header("authorization", &self.auth).call())
     }
 
-    pub fn tokens(&self) -> Result<Vec<Token>, String> {
+    pub fn tokens<T: DeserializeOwned>(&self) -> Result<T, String> {
         self.get("/tokens")
     }
 
@@ -553,7 +642,7 @@ impl Client {
         self.delete(&format!("/tokens/{id}"))
     }
 
-    pub fn teams(&self) -> Result<Vec<Team>, String> {
+    pub fn teams<T: DeserializeOwned>(&self) -> Result<T, String> {
         self.get("/teams")
     }
 
@@ -569,7 +658,7 @@ impl Client {
         self.delete(&format!("/teams/{}", seg(team)))
     }
 
-    pub fn members(&self, team: &str) -> Result<Vec<Member>, String> {
+    pub fn members<T: DeserializeOwned>(&self, team: &str) -> Result<T, String> {
         self.get(&format!("/teams/{}/members", seg(team)))
     }
 
@@ -584,7 +673,7 @@ impl Client {
 
     /// Teams that added you and wait for you to accept. None from an older
     /// service, which doesn't ask.
-    pub fn invitations(&self) -> Result<Vec<Invitation>, String> {
+    pub fn invitations<T: DeserializeOwned>(&self) -> Result<T, String> {
         self.get("/team-invitations")
     }
 
@@ -596,7 +685,7 @@ impl Client {
         self.delete(&format!("/team-invitations/{}", seg(team)))
     }
 
-    pub fn apps(&self) -> Result<Vec<App>, String> {
+    pub fn apps<T: DeserializeOwned>(&self) -> Result<T, String> {
         self.get("/apps")
     }
 
@@ -605,11 +694,11 @@ impl Client {
         self.read(self.agent.get(self.url(&format!("/apps/{}", seg(name)))).header("authorization", &self.auth).call())
     }
 
-    pub fn versions(&self, app: &str) -> Result<Vec<Version>, String> {
+    pub fn versions<T: DeserializeOwned>(&self, app: &str) -> Result<T, String> {
         self.get(&format!("/apps/{}/versions", seg(app)))
     }
 
-    pub fn events(&self, app: &str) -> Result<Vec<Event>, String> {
+    pub fn events<T: DeserializeOwned>(&self, app: &str) -> Result<T, String> {
         self.get(&format!("/apps/{}/events", seg(app)))
     }
 
@@ -623,10 +712,29 @@ impl Client {
         if q.errors {
             path.push_str("&kind=problems");
         }
+        if let Some(from) = q.from {
+            path.push_str(&format!("&from={from}"));
+        }
         self.get(&path)
     }
 
-    pub fn kv(&self, app: &str) -> Result<KvStores, String> {
+    /// A page of the requests `app` answered, newest first.
+    pub fn requests(&self, app: &str, q: &RequestFilter, before: Option<i64>, limit: usize) -> Result<RequestPage, String> {
+        let mut path = format!("/apps/{}/logs?limit={limit}", seg(app));
+        for (name, v) in [("search", &q.search), ("status", &q.status)] {
+            if let Some(v) = v {
+                path.push_str(&format!("&{name}={}", seg(v)));
+            }
+        }
+        for (name, v) in [("before", before), ("from", q.from.map(|f| f as i64))] {
+            if let Some(v) = v {
+                path.push_str(&format!("&{name}={v}"));
+            }
+        }
+        self.get(&path)
+    }
+
+    pub fn kv<T: DeserializeOwned>(&self, app: &str) -> Result<T, String> {
         self.get(&format!("/apps/{}/kv", seg(app)))
     }
 
@@ -646,7 +754,7 @@ impl Client {
         self.delete(&format!("/apps/{}/kv/{}/value?key={}", seg(app), seg(store), seg(key)))
     }
 
-    pub fn queues(&self, app: &str) -> Result<Queues, String> {
+    pub fn queues<T: DeserializeOwned>(&self, app: &str) -> Result<T, String> {
         self.get(&format!("/apps/{}/queues", seg(app)))
     }
 
@@ -667,11 +775,11 @@ impl Client {
         self.send("PATCH", &format!("/apps/{}/queues/{}", seg(app), seg(id)), json!({ "paused": paused }))
     }
 
-    pub fn cron_jobs(&self, app: &str) -> Result<Vec<CronJob>, String> {
+    pub fn cron_jobs<T: DeserializeOwned>(&self, app: &str) -> Result<T, String> {
         self.get(&format!("/apps/{}/cron", seg(app)))
     }
 
-    pub fn cron_runs(&self, app: &str, job: &str) -> Result<Vec<CronRun>, String> {
+    pub fn cron_runs<T: DeserializeOwned>(&self, app: &str, job: &str) -> Result<T, String> {
         self.get(&format!("/apps/{}/cron/{}/runs", seg(app), seg(job)))
     }
 
@@ -683,7 +791,7 @@ impl Client {
         self.send("PATCH", &format!("/apps/{}/cron/{}", seg(app), seg(job)), json!({ "paused": paused }))
     }
 
-    pub fn stats(&self, app: &str, range: &str) -> Result<Stats, String> {
+    pub fn stats<T: DeserializeOwned>(&self, app: &str, range: &str) -> Result<T, String> {
         self.get(&format!("/apps/{}/stats?range={range}", seg(app)))
     }
 
@@ -751,36 +859,21 @@ impl Client {
         })
     }
 
-    pub fn deploy(
-        &self,
-        app: &str,
-        team: &str,
-        build: &str,
-        settings: &str,
-        assets: Option<&str>,
-        libs: Option<&str>,
-    ) -> Result<Deployed, String> {
-        let body = json!({ "build": build, "settings": settings, "team": team, "assets": assets, "libs": libs });
+    pub fn deploy(&self, app: &str, team: &str, d: &Deploy) -> Result<Deployed, String> {
+        let mut body = json!(d);
+        body["team"] = team.into();
         self.send("POST", &format!("/apps/{}/deploys", seg(app)), body)
     }
 
-    pub fn deploy_preview(
-        &self,
-        app: &str,
-        p: &crate::preview::Wanted,
-        build: &str,
-        settings: &str,
-        assets: Option<&str>,
-        libs: Option<&str>,
-    ) -> Result<Deployed, String> {
-        let body = json!({
-            "preview": p.name, "build": build, "settings": settings, "assets": assets, "libs": libs,
-            "shared_data": p.share_data, "days": p.days,
-        });
+    pub fn deploy_preview(&self, app: &str, p: &crate::preview::Wanted, d: &Deploy) -> Result<Deployed, String> {
+        let mut body = json!(d);
+        body["preview"] = p.name.as_str().into();
+        body["shared_data"] = p.share_data.into();
+        body["days"] = json!(p.days);
         self.send("POST", &format!("/apps/{}/previews", seg(app)), body).map_err(no_previews)
     }
 
-    pub fn previews(&self, app: &str) -> Result<Vec<Preview>, String> {
+    pub fn previews<T: DeserializeOwned>(&self, app: &str) -> Result<T, String> {
         self.get(&format!("/apps/{}/previews", seg(app))).map_err(no_previews)
     }
 
@@ -792,7 +885,7 @@ impl Client {
         self.delete(&format!("/apps/{}/previews/{}", seg(app), seg(preview))).map_err(no_previews)
     }
 
-    pub fn preview_env(&self, app: &str) -> Result<Vec<EnvVar>, String> {
+    pub fn preview_env<T: DeserializeOwned>(&self, app: &str) -> Result<T, String> {
         self.get(&format!("/apps/{}/preview-env", seg(app))).map_err(no_previews)
     }
 
@@ -809,6 +902,14 @@ impl Client {
         self.send("POST", &format!("/apps/{}/rollback", seg(app)), json!({ "version": version }))
     }
 
+    pub fn restart(&self, app: &str) -> Result<Restarted, String> {
+        // The service's own 404 names the app; one from before restarts has no such page.
+        self.send("POST", &format!("/apps/{}/restart", seg(app)), json!({})).map_err(|e| match e.as_str() {
+            "not found" | "" => "the deploy service can't restart apps yet: update it".into(),
+            _ => e,
+        })
+    }
+
     pub fn remove(&self, app: &str) -> Result<(), String> {
         self.delete(&format!("/apps/{}/live", seg(app)))
     }
@@ -817,7 +918,7 @@ impl Client {
         self.delete(&format!("/apps/{}/data", seg(app)))
     }
 
-    pub fn domains(&self, app: &str) -> Result<Vec<AppDomain>, String> {
+    pub fn domains<T: DeserializeOwned>(&self, app: &str) -> Result<T, String> {
         self.get(&format!("/apps/{}/domains", seg(app)))
     }
 
@@ -850,7 +951,7 @@ impl Client {
         self.delete(&format!("/apps/{}/versions/{}", seg(app), seg(version)))
     }
 
-    pub fn env(&self, app: &str) -> Result<Vec<EnvVar>, String> {
+    pub fn env<T: DeserializeOwned>(&self, app: &str) -> Result<T, String> {
         self.get(&format!("/apps/{}/env", seg(app)))
     }
 
@@ -865,7 +966,7 @@ impl Client {
         self.send("PATCH", &format!("/apps/{}/env", seg(app)), body)
     }
 
-    pub fn nodes(&self) -> Result<Vec<Node>, String> {
+    pub fn nodes<T: DeserializeOwned>(&self) -> Result<T, String> {
         self.get("/nodes")
     }
 

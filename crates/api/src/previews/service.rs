@@ -3,7 +3,7 @@ use sea_orm::DatabaseConnection;
 use store::bucket::AsPreview;
 
 use super::model::{DeployPreview, PreviewDeployed, PreviewDto, DAYS, MOST_DAYS};
-use crate::apps::model::{DeployRequest, DeployResult, VersionDto};
+use crate::apps::model::{DeployRequest, DeploySource, DeployResult, VersionDto};
 use crate::apps::repo;
 use crate::apps::service::{AppService, Target};
 use crate::auth::AuthUser;
@@ -77,6 +77,7 @@ impl PreviewService {
                 expires_at: p.expires_at,
             });
         }
+        self.apps.name_deployers(out.iter_mut().filter_map(|p| p.live.as_mut()).collect()).await?;
         Ok(out)
     }
 
@@ -99,7 +100,15 @@ impl PreviewService {
             Err(e) => return Err(e),
         };
         let expires_at = Utc::now() + Duration::days(days.into());
-        let live = DeployRequest { build: req.build, settings: req.settings, team: None, assets: req.assets, libs: req.libs };
+        let live = DeployRequest {
+            build: req.build,
+            settings: req.settings,
+            team: None,
+            assets: req.assets,
+            libs: req.libs,
+            check: req.check,
+            source: req.source,
+        };
         let done = self.fill_and_publish(me, &of, team, p.clone(), live, req.shared_data, expires_at).await;
         match done {
             Ok((mut deployed, missing_env)) => {
@@ -164,7 +173,16 @@ impl PreviewService {
         let live = self.apps.current(&p.name).await?;
         let m = live.ok_or_else(|| ApiError::Conflict(format!("the preview {preview} is offline: deploy it again")))?;
         let some = |sha: String| Some(sha).filter(|s| !s.is_empty());
-        let req = DeployRequest { build: m.build, settings: m.settings, team: None, assets: some(m.assets), libs: some(m.libs) };
+        let req = DeployRequest {
+            build: m.build,
+            settings: m.settings,
+            team: None,
+            assets: some(m.assets),
+            libs: some(m.libs),
+            // It runs as the preview already.
+            check: false,
+            source: DeploySource::of(m.source.unwrap_or_default()),
+        };
         let _label = self.apps.lock(&format!("label:{}", of.label)).await;
         let (id, label) = (of.name.clone(), of.label.clone());
         let to = Target { existing: Some(of), team, id: &id, label, preview: None, note: format!(", from the preview {preview}") };

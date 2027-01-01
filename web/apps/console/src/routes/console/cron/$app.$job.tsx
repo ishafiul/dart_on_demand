@@ -73,7 +73,7 @@ function Job() {
         <CardHeader>
           <CardTitle>Schedule</CardTitle>
           <CardDescription>
-            <code className="font-mono">{job.schedule}</code> in UTC, handled by{" "}
+            <code className="font-mono">{job.schedule}</code> in {job.timezone ?? "UTC"}, handled by{" "}
             <code className="font-mono">{job.path ?? "CronJobs.on"}</code>.{" "}
             {job.next_run != null ? (
               <>

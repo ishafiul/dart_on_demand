@@ -213,7 +213,7 @@ With your own proxy instead of Caddy, add `--no-caddy --public-url https://deplo
 
 ## Updates
 
-The **Fleet** page shows the release this server runs and, when there's a newer one, **Update every machine to v…**. The deploy service checks GitHub for the latest release every 6 hours.
+The **Fleet** page shows the release this server runs and, when there's a newer one, **Update every machine to v…**. The deploy service checks GitHub for the latest release every hour, and **Check now** on that page does it at once. For admins, **Fleet** in the menu is marked when there is one.
 
 When you start an update:
 

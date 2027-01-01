@@ -1,0 +1,7 @@
+name: my_app
+publish_to: none
+environment:
+  sdk: ^3.14.0
+dependencies:
+  runtime_sdk:
+    git: { url: https://github.com/ishafiul/dart_on_demand.git, path: sdk }

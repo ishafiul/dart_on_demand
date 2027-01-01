@@ -109,6 +109,7 @@ It needs the server: `dart run` can't do sockets to objects. Clients should reco
 [[cron]]
 name = "cleanup"
 schedule = "0 3 * * *"
+timezone = "Europe/Berlin"
 ```
 
 ```dart
@@ -117,7 +118,7 @@ CronJobs.on('cleanup', (run) async {
 });
 ```
 
-Five fields, always **UTC**: convert the user's local time, and say so. Or add `path = "/jobs/cleanup"` to get a `POST` instead of a handler; check for the header `x-dod-cron`, since anyone can call the path.
+Five fields, in **UTC** unless `timezone` names a zone: set it when the user means their local time. `run.scheduledTime` is UTC either way. Or add `path = "/jobs/cleanup"` to get a `POST` instead of a handler; check for the header `x-dod-cron`, since anyone can call the path.
 
 A failed run is tried again, up to 6 times in all. A run can, rarely, happen twice: `run.scheduledTime` is the same both times. A run may take 15 minutes (`timeout`). To try a job now: `cron_run`, and `await CronJobs.trigger('cleanup')` in a test.
 

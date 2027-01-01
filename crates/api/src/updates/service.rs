@@ -3,6 +3,7 @@ use std::time::Duration;
 
 use chrono::{DateTime, Utc};
 use sea_orm::DatabaseConnection;
+use store::{newer, release};
 
 use super::model::UpdatesDto;
 use crate::audit::{self, Event};
@@ -18,25 +19,10 @@ const TARGET: &str = "update_target";
 const TARGET_AT: &str = "update_target_at";
 
 /// How often the latest release is checked, and again after a failed check.
-const CHECK_EVERY: Duration = Duration::from_secs(6 * 3600);
-const RETRY_EVERY: Duration = Duration::from_secs(3600);
-
-/// `v1.2.3` -> (1, 2, 3). None for anything else: development builds,
-/// prereleases (`v1.2.3-rc.1`) and garbage, which are never updated to or from.
-pub fn release(v: &str) -> Option<(u64, u64, u64)> {
-    let mut parts = v.strip_prefix('v')?.split('.');
-    let mut n = || parts.next()?.parse::<u64>().ok();
-    let r = (n()?, n()?, n()?);
-    parts.next().is_none().then_some(r)
-}
-
-/// `a` is a release newer than `b` (or `b` isn't a release at all).
-fn newer(a: &str, b: &str) -> bool {
-    match (release(a), release(b)) {
-        (Some(a), Some(b)) => a > b,
-        _ => false,
-    }
-}
+const CHECK_EVERY: Duration = Duration::from_secs(3600);
+const RETRY_EVERY: Duration = Duration::from_secs(600);
+/// A check asked for so soon after the last one gets that one's answer.
+const CHECK_AT_MOST_EVERY: chrono::Duration = chrono::Duration::seconds(30);
 
 #[derive(Clone, Debug, Default)]
 pub struct UpdateConfig {
@@ -72,7 +58,7 @@ impl UpdateService {
         self
     }
 
-    /// Checks the latest release now, then every few hours.
+    /// Checks the latest release now, then every hour.
     pub fn watch(&self) {
         let Some(repo) = self.cfg.repo.clone() else { return };
         let me = self.clone();
@@ -146,6 +132,21 @@ impl UpdateService {
         self.dto().await
     }
 
+    /// Looks for a newer release now. One that fails says why in its answer.
+    pub async fn check_now(&self, me: &AuthUser) -> ApiResult<UpdatesDto> {
+        me.require_admin()?;
+        let Some(repo) = &self.cfg.repo else {
+            return Err(ApiError::Conflict("checks for newer releases are off on this server (API_UPDATE_CHECK)".into()));
+        };
+        let last = self.latest.lock().unwrap().checked_at;
+        if last.is_none_or(|t| Utc::now() - t >= CHECK_AT_MOST_EVERY) {
+            if let Err(e) = self.check(repo).await {
+                tracing::warn!("checking for a newer release: {e}");
+            }
+        }
+        self.dto().await
+    }
+
     async fn dto(&self) -> ApiResult<UpdatesDto> {
         let target = self.target().await?;
         let l = self.latest.lock().unwrap();
@@ -212,20 +213,5 @@ impl UpdateService {
             }
         }
         Ok(Some((target, at)))
-    }
-}
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-
-    #[test]
-    fn releases() {
-        assert_eq!(release("v0.12.3"), Some((0, 12, 3)));
-        for bad in ["0.1.2", "v0.1", "v0.1.2.3", "v0.1.2-rc.1", "0.0.1-dev", "dev-abc1234", ""] {
-            assert_eq!(release(bad), None, "{bad}");
-        }
-        assert!(newer("v0.10.0", "v0.9.9") && !newer("v0.3.0", "v0.3.0") && !newer("v0.2.0", "v0.3.0"));
-        assert!(!newer("v0.3.0", "0.0.1-dev"), "development builds aren't updated");
     }
 }

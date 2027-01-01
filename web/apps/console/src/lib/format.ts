@@ -58,6 +58,18 @@ export function ago(iso: string) {
   return fromNow(Date.parse(iso))
 }
 
+/** `Jan 5, 2027, 3:00 AM GMT+1`: a Unix time in milliseconds as the clocks of
+ * a time zone show it. */
+export function timeIn(ms: number, timeZone: string) {
+  const options = { timeZone, dateStyle: "medium", timeStyle: "long" } as const
+  try {
+    return new Date(ms).toLocaleString("en-US", options)
+  } catch {
+    // A zone the server knows and this browser doesn't.
+    return new Date(ms).toLocaleString("en-US", { ...options, timeZone: "UTC" })
+  }
+}
+
 /** `3 minutes ago`, `in 2 hours` for a Unix time in milliseconds. */
 export function fromNow(ms: number) {
   const secs = Math.round((ms - Date.now()) / 1000)

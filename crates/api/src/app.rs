@@ -139,7 +139,7 @@ pub fn with_console(state: AppState, console: Option<&Path>) -> Router {
     let headers = from_fn(move |req: Request, next: Next| headers.clone().add(req, next));
     let answers = state.answers.clone();
     let count = from_fn(move |req: Request, next: Next| answers.clone().count(req, next));
-    router.layer(from_fn(finish)).layer(headers).layer(count).layer(TraceLayer::new_for_http()).with_state(state)
+    router.layer(from_fn(crate::auth::tell_version)).layer(from_fn(finish)).layer(headers).layer(count).layer(TraceLayer::new_for_http()).with_state(state)
 }
 
 /// Runs a request that changes something to its end, even when its client

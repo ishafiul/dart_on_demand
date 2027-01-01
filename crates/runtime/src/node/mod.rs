@@ -105,6 +105,7 @@ impl Node {
             extra_copies: cfg.extra_copies,
             stopping: Default::default(),
             paused: Default::default(),
+            checks: Default::default(),
         };
         // Paused before it stopped: stay paused, so it serves nothing in
         // the seconds before its first report says so.

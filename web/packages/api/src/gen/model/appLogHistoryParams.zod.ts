@@ -15,7 +15,9 @@ export const AppLogHistoryParams = zod.object({
   "limit": zod.int().min(appLogHistoryParamsLimitMin).nullish(),
   "status": zod.string().nullish(),
   "method": zod.string().nullish(),
-  "search": zod.string().nullish()
+  "search": zod.string().nullish(),
+  "from": zod.int().nullish(),
+  "to": zod.int().nullish()
 })
 
 export type AppLogHistoryParams = zod.input<typeof AppLogHistoryParams>;

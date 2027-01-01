@@ -129,6 +129,9 @@ pub struct Platform {
     /// One entry per platform and Dart version in use; empty until a node
     /// has reported (they do every few seconds).
     pub builds: Vec<PlatformBuild>,
+    /// A deploy can ask for a check first (`check`): a service without this
+    /// would leave it out and deploy.
+    pub deploy_checks: bool,
 }
 
 #[derive(Serialize, ToSchema, PartialEq, Eq, PartialOrd, Ord, Debug)]

@@ -13,6 +13,7 @@ docker compose up -d                  # RustFS: S3 API on 127.0.0.1:9000, consol
 cargo install --path crates/cli       # puts dod on PATH (with asdf, then: asdf reshim rust)
 dod login                             # opens the browser to sign in
 
+dod init my_api --template shelf      # a new project: plain, shelf or site; in one that's there, only an app.toml
 cd examples/shelf_hello && dod deploy # build this Dart project, upload it, make it live
 dod deploy examples/hello --name greet # the first deploy prints its address: greet-k3f9x2.your-domain
 dod deploy --settings prod.toml       # limits/env; default: app.toml in the project
@@ -20,11 +21,14 @@ dod deploy --settings prod.toml       # limits/env; default: app.toml in the pro
 dod deploy apps/hello.aot             # an already built snapshot (name: hello); ../lib/ next to its bin/ goes too
 dod deploy ./site                     # a folder of files, or a Flutter app: a static site (static-files.md)
 dod deploy --preview                  # try it at an address of its own first (previews.md)
+dod deploy --check                    # goes live only if it starts (see below)
+dod deploy --message "before the sale" # a note kept with the version
 dod build                             # build only: .dart_tool/dod/<name>/ (bin/<name>.aot, lib/)
 dod apps                              # live version of each app
-dod versions hello                    # every version, * = live
+dod versions hello                    # every version, * = live, who deployed it and from which commit
 dod rollback hello [VERSION]          # the version before the live one, or a given one (a prefix is enough)
 dod logs hello --follow               # what it prints, and its starts and crashes (see Logs)
+dod restart hello                     # a new process, same version and env
 dod stats hello --range 7d            # its requests, errors, speed, CPU and memory
 dod rename hello greet                # another name; its address stays
 dod move hello --to acme              # to another of your teams, with all it has
@@ -36,6 +40,10 @@ dod kv, dod queue, dod cron           # its data and jobs (kv.md, queues.md, cro
 ```
 
 An AI assistant can run all of these as tools: see [AI assistants](ai.md).
+
+**For scripts:** `--json` on a command that lists or shows something (`dod apps`, `versions`, `history`, `logs`, `stats`, `whoami`, and every `list`) prints what the [service's API](accounts.md) answers, as JSON. Logs, a store's keys and queue messages are one object a line. Errors go to stderr, with exit code 1. `dod deploy --json FILE` writes what was deployed to a file.
+
+**Newer versions of `dod`:** when the server is newer, `dod` says so in the terminal. `dod update` downloads the newest release, checks it against the release's `SHA256SUMS` and replaces itself. Where `dod` belongs to root (`/usr/local/bin`), that's `sudo dod update`.
 
 `.env` holds this machine's settings and credentials: `RUNTIME_BUCKET=s3://apps`, `S3_ENDPOINT`, `AWS_REGION`, `AWS_ACCESS_KEY_ID`, `AWS_SECRET_ACCESS_KEY`. The deploy service, the runtime and `docker compose` read it; `dod` takes only `DART_SDK` and `FLUTTER_ROOT` from it, never a server or a token, so a cloned project can't send your login elsewhere (compose gives the same key pair to RustFS as its admin login, which is also the console login). Variables set in the shell win. Apps never see any of it: their environment is cleared. The same settings work for Cloudflare R2, MinIO or AWS S3 by changing `S3_ENDPOINT` and the keys. `RUNTIME_BUCKET` can also be a directory (or `file://...`), for tests or offline use.
 
@@ -53,6 +61,9 @@ What happens:
 - **Both versions run for a moment**, so both must work with the same database, and a timer in the app can run in both. They use up to twice the app's memory meanwhile. A durable object never runs in both: a request for an object the old version still works on waits until that's done.
 - **When a node stops** (an update, a restart), its apps finish their requests first, for at most 30 s. Open WebSockets are cut at once: clients connect again.
 - **If the new version doesn't start** while the old one is answering, the old one keeps running, the app's log says why, and the node tries again after 2 s, then less and less often (up to every minute). It's no safety net for a quiet app: an app without a request for a second is just stopped, and its next request starts the new version (or fails). `dod rollback` goes back.
+- **To be sure before it goes live**, deploy with `--check`. A node starts the new version first, with the app's own env, limits and sandbox, but without sending it requests. Only when it listens does the version go live; if it doesn't, the version before stays and `dod` prints why, with the app's last lines. The app runs its `main` once more for this, with `DOD_CHECK=1` in its environment (and `APP_COPY` 1, like a second copy), so work in `main` that must happen once can look at that. A static site has nothing to check. It needs a node that is online and up to date; leave out `--check` to deploy without one.
+- **Where a version comes from:** `dod deploy` in a git repository sends the commit, the first line of its message, and whether there were changes that weren't committed. With `--message`, also a note. `dod versions` and the console show them, and who deployed it. In CI, `DOD_COMMIT` and `DOD_MESSAGE` say them instead, which [the action](previews.md#a-preview-for-every-pull-request) sets.
+- **Restarting an app** (`dod restart`, or **Restart** in the console) starts a new process with the same version and env, for one that hangs or holds on to something old. It goes like a deploy: the new process takes over before the old one stops. A node older than this keeps the process it has, so update every node first.
 - A removed app gets no new requests, finishes the ones in flight and stops.
 - **Builds live on the node's disk** in `RUNTIME_CACHE`, named by hash. As soon as the node hears of a deploy, it downloads the new build and checks its SHA-256 (a build changed in the bucket is refused). So the first request after a deploy doesn't wait for a download, and no cold start reads the bucket: the node already knows each app's live version. A cold start only downloads when the build isn't there yet (for example, right after the node starts, or an app it hasn't seen). Measured with RustFS: 75 ms with a download, 41 ms from disk.
 - **The cache cleans itself:** once an hour it removes builds that aren't live and weren't used for 7 days (a rollback to one downloads it again), and leftover partial downloads. Live builds are always kept.

@@ -2,7 +2,7 @@ import { Link } from "@tanstack/react-router"
 import type { AppCronJob, AppQueue } from "@workspace/api/model"
 import { Badge } from "@workspace/ui/components/badge"
 
-import { count, fromNow } from "@/lib/format"
+import { count, fromNow, timeIn } from "@/lib/format"
 
 const link = "font-mono font-medium underline-offset-4 hover:underline"
 
@@ -63,7 +63,7 @@ export function NextRun({ job }: { job: AppCronJob }) {
   if (job.next_run == null) return <span className="text-muted-foreground">-</span>
   const when = job.next_run <= Date.now() ? "running or due" : fromNow(job.next_run)
   return (
-    <span title={new Date(job.next_run).toLocaleString()}>
+    <span title={timeIn(job.next_run, job.timezone ?? "UTC")}>
       {when}
       {job.retry && (
         <span className="text-muted-foreground"> · retry after {job.retry.tries} failed</span>

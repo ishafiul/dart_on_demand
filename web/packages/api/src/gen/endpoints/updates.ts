@@ -384,3 +384,75 @@ export const useStopUpdate = <TError = ErrorType<ErrorBody>,
       > => {
       return useMutation(getStopUpdateMutationOptions(options), queryClient);
     }
+    export const getCheckUpdatesUrl = () => {
+
+
+
+
+  return `/v1/updates/check`
+}
+
+/**
+ * @summary Look for a newer release now, not at the next hourly check (admins).
+ */
+export const checkUpdates = async ( options?: Parameters<typeof apiFetch>[1]): Promise<UpdatesDto> => {
+
+  return apiFetch<UpdatesDto>(getCheckUpdatesUrl(),
+  {
+    ...options,
+    method: 'POST'
+
+    ,
+    schema: UpdatesDto
+  }
+);}
+
+
+
+
+
+export const getCheckUpdatesMutationKey = () => ['checkUpdates'] as const;
+
+export const getCheckUpdatesMutationOptions = <TError = ErrorType<ErrorBody>,
+    TContext = unknown>(options?: { mutation?:UseMutationOptions<Awaited<ReturnType<typeof checkUpdates>>, TError,void, TContext>, request?: SecondParameter<typeof apiFetch>}
+): UseMutationOptions<Awaited<ReturnType<typeof checkUpdates>>, TError,void, TContext> => {
+
+const mutationKey = getCheckUpdatesMutationKey();
+const {mutation: mutationOptions, request: requestOptions} = options ?
+      options.mutation && 'mutationKey' in options.mutation && options.mutation.mutationKey ?
+      options
+      : {...options, mutation: {...options.mutation, mutationKey}}
+      : {mutation: { mutationKey, }, request: undefined};
+
+
+
+
+      const mutationFn: MutationFunction<Awaited<ReturnType<typeof checkUpdates>>, void> = () => {
+
+
+          return  checkUpdates(requestOptions)
+        }
+
+
+
+
+
+
+  return  { mutationFn, ...mutationOptions }}
+
+    export type CheckUpdatesMutationResult = NonNullable<Awaited<ReturnType<typeof checkUpdates>>>
+
+    export type CheckUpdatesMutationError = ErrorType<ErrorBody>
+
+
+    /** @summary Look for a newer release now, not at the next hourly check (admins). */
+export const useCheckUpdates = <TError = ErrorType<ErrorBody>,
+    TContext = unknown>(options?: { mutation?:UseMutationOptions<Awaited<ReturnType<typeof checkUpdates>>, TError,void, TContext>, request?: SecondParameter<typeof apiFetch>}
+ , queryClient?: QueryClient): UseMutationResult<
+        Awaited<ReturnType<typeof checkUpdates>>,
+        TError,
+        void,
+        TContext
+      > => {
+      return useMutation(getCheckUpdatesMutationOptions(options), queryClient);
+    }

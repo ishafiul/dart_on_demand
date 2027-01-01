@@ -1,7 +1,7 @@
 //! Updating every machine from the console.
 //!
-//! The service checks the project's latest release now and then
-//! ([`UpdateService::watch`]). An admin starts an update: that release
+//! The service checks the project's latest release every hour
+//! ([`UpdateService::watch`]), and when an admin asks. An admin starts an update: that release
 //! becomes the fleet's target, and each node hears it in the answer to its
 //! report ([`UpdateService::instruction`]). The node writes it into its
 //! update request file, and a root-owned systemd unit the installer made
@@ -18,4 +18,4 @@ pub mod model;
 mod service;
 
 pub use handlers::router;
-pub use service::{release, UpdateConfig, UpdateService};
+pub use service::{UpdateConfig, UpdateService};

@@ -39,7 +39,8 @@ export const AppCronJob = zod.object({
   "scheduled_at": zod.int().min(appCronJobRetryOneScheduledAtMin).describe('The run\'s own time, ms since the epoch.'),
   "tries": zod.int().min(appCronJobRetryOneTriesMin).describe('Attempts that failed.')
 }).describe('Set while a failed run waits to be tried again.'),zod.null()]).optional(),
-  "schedule": zod.string().describe('Five fields, in UTC: `0 3 * * *`.')
+  "schedule": zod.string().describe('Five fields: `0 3 * * *`.'),
+  "timezone": zod.string().nullish().describe('Whose clock that is: `Europe/Berlin`. None: UTC.')
 }).describe('A `[[cron]]` job in the live version\'s settings.')
 
 export type AppCronJob = zod.input<typeof AppCronJob>;

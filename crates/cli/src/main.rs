@@ -11,12 +11,17 @@
 mod browser;
 mod build;
 mod data;
+mod envfile;
 mod guide;
+mod init;
 mod login;
+mod logs;
 mod mcp;
 mod preview;
 mod remote;
 mod site;
+mod source;
+mod update;
 
 use std::path::{Path, PathBuf};
 use std::time::Duration;
@@ -32,6 +37,20 @@ use remote::Client;
 struct Cli {
     #[command(subcommand)]
     cmd: Cmd,
+}
+
+/// For commands that list or show something.
+#[derive(clap::Args)]
+struct AsJson {
+    /// Print JSON instead, as the service gives it, for scripts.
+    #[arg(long)]
+    json: bool,
+}
+
+/// What `--json` prints.
+fn print_json(v: &serde_json::Value) -> Result<(), String> {
+    let text = serde_json::to_string_pretty(v).map_err(|e| e.to_string())?;
+    data::printed(std::io::Write::write_all(&mut std::io::stdout(), (text + "\n").as_bytes()))
 }
 
 #[derive(Subcommand)]
@@ -56,7 +75,19 @@ enum Cmd {
     /// Sign out: revoke this machine's token and forget it.
     Logout,
     /// Who you are signed in as, and your teams.
-    Whoami,
+    Whoami {
+        #[command(flatten)]
+        out: AsJson,
+    },
+    /// Make a new project, ready to deploy. In a folder with a project, it
+    /// only adds an app.toml. Files that are there stay as they are.
+    Init {
+        /// The folder to make it in, which also names the app (default: this one).
+        folder: Option<PathBuf>,
+        /// What to start from (default: plain).
+        #[arg(long, short, value_enum)]
+        template: Option<init::Template>,
+    },
     /// Build a Dart project, upload it and make it the app's live version.
     /// A Flutter app or a folder of files (no pubspec.yaml) deploys as a
     /// static site.
@@ -104,6 +135,14 @@ enum Cmd {
         /// Days until the preview is deleted, from this deploy (1 to 90; default 7).
         #[arg(long, requires = "preview", value_name = "DAYS")]
         days: Option<u32>,
+        /// Have the server start it first: it goes live only if it starts
+        /// listening. Otherwise the version before stays live, and this says
+        /// what it printed.
+        #[arg(long)]
+        check: bool,
+        /// What this deploy is about, for `dod versions` and the console.
+        #[arg(long, short)]
+        message: Option<String>,
         /// Also write what was deployed (its address, version, ...) to FILE
         /// as JSON, for scripts and CI.
         #[arg(long, value_name = "FILE")]
@@ -123,11 +162,25 @@ enum Cmd {
         target: Option<String>,
     },
     /// List deployed apps and their live version.
-    Apps,
-    /// List an app's versions, newest first (* = live).
-    Versions { app: String },
+    Apps {
+        #[command(flatten)]
+        out: AsJson,
+    },
+    /// List an app's versions, newest first (* = live), with who deployed
+    /// them and from which commit.
+    Versions {
+        app: String,
+        #[command(flatten)]
+        out: AsJson,
+    },
     /// Make an earlier version live: VERSION (a prefix is enough), or the one before.
     Rollback { app: String, version: Option<String> },
+    /// Start an app's process again, with the version and env it has: for one
+    /// that hangs or holds on to something old. Requests go on meanwhile.
+    Restart {
+        /// Default: the Dart project in this folder.
+        app: Option<String>,
+    },
     /// Take an app offline. Its versions and stored data stay, so a rollback
     /// brings it back.
     Remove { app: String },
@@ -163,25 +216,14 @@ enum Cmd {
         name: Option<String>,
     },
     /// Who deployed, rolled back or removed an app, newest first.
-    History { app: String },
-    /// What an app printed, and its starts, stops and crashes. Needs a login
-    /// with --data.
-    Logs {
-        /// Default: the Dart project in this folder.
-        app: Option<String>,
-        /// Keep printing new lines until Ctrl-C.
-        #[arg(long, short)]
-        follow: bool,
-        /// How many of the newest lines to start with (at most 1000).
-        #[arg(long, short = 'n', default_value_t = 100, value_name = "N")]
-        lines: u32,
-        /// Only lines with this text.
-        #[arg(long, short, value_name = "TEXT")]
-        search: Option<String>,
-        /// Only what it wrote to stderr, crashes, limits and warnings.
-        #[arg(long, short)]
-        errors: bool,
+    History {
+        app: String,
+        #[command(flatten)]
+        out: AsJson,
     },
+    /// What an app printed, and its starts, stops and crashes; with
+    /// --requests, the requests it answered. Needs a login with --data.
+    Logs(logs::LogsArgs),
     /// Domains of an app's own, like www.example.com.
     #[command(subcommand)]
     Domain(DomainCmd),
@@ -201,6 +243,8 @@ enum Cmd {
         /// 1h, 24h or 7d.
         #[arg(long, short, default_value = "24h", value_parser = ["1h", "24h", "7d"])]
         range: String,
+        #[command(flatten)]
+        out: AsJson,
     },
     /// An app's env variables and secrets. Values are encrypted and can't be
     /// read back; the app restarts with them.
@@ -215,6 +259,8 @@ enum Cmd {
     /// Runtime nodes that may fetch app secrets (admins only).
     #[command(subcommand)]
     Node(NodeCmd),
+    /// Update dod itself to the newest release.
+    Update,
     /// Serve these commands as tools to an AI assistant (Model Context
     /// Protocol, over stdin and stdout). The assistant's app starts it.
     Mcp {
@@ -231,6 +277,8 @@ enum DomainCmd {
         /// Default: the Dart project in this folder.
         #[arg(long, short)]
         app: Option<String>,
+        #[command(flatten)]
+        out: AsJson,
     },
     /// Add a domain, like www.example.com. Prints the DNS records to make.
     Add {
@@ -270,6 +318,9 @@ enum KvCmd {
         /// Default: the Dart project in this folder.
         #[arg(long, short)]
         app: Option<String>,
+        /// Print JSON instead, for scripts: of a store's keys, one a line.
+        #[arg(long)]
+        json: bool,
     },
     /// Print a key's value, as it is.
     Get {
@@ -327,6 +378,8 @@ enum QueueCmd {
         /// Default: the Dart project in this folder.
         #[arg(long, short)]
         app: Option<String>,
+        #[command(flatten)]
+        out: AsJson,
     },
     /// Show the messages waiting in a queue, the first due first.
     Messages {
@@ -336,6 +389,9 @@ enum QueueCmd {
         lines: usize,
         #[arg(long, short)]
         app: Option<String>,
+        /// Print JSON instead, one message a line, for scripts.
+        #[arg(long)]
+        json: bool,
     },
     /// Send a message, as the app would: JSON, like '{"to": "ada"}'.
     Send {
@@ -385,12 +441,16 @@ enum CronCmd {
         /// Default: the Dart project in this folder.
         #[arg(long, short)]
         app: Option<String>,
+        #[command(flatten)]
+        out: AsJson,
     },
     /// Show a job's last 20 runs.
     Runs {
         job: String,
         #[arg(long, short)]
         app: Option<String>,
+        #[command(flatten)]
+        out: AsJson,
     },
     /// Start a job now, paused or not. Needs a login with --data.
     Run {
@@ -422,12 +482,21 @@ enum EnvCmd {
         /// The variables the app's previews get, instead of the app's own.
         #[arg(long)]
         previews: bool,
+        #[command(flatten)]
+        out: AsJson,
     },
     /// Set variables: KEY=VALUE, or just KEY to type the value without echo
     /// (keeps secrets out of your shell history).
     Set {
-        #[arg(required = true, value_name = "KEY[=VALUE]")]
+        #[arg(required_unless_present = "file", value_name = "KEY[=VALUE]")]
         vars: Vec<String>,
+        /// Set all in this .env file (`-`: stdin). Those given beside it win.
+        #[arg(long, value_name = "FILE")]
+        file: Option<PathBuf>,
+        /// Take the value of the one KEY from this file, as it is: a key or a
+        /// certificate.
+        #[arg(long, value_name = "FILE", conflicts_with = "file", requires = "vars")]
+        from_file: Option<PathBuf>,
         #[arg(long, short)]
         app: Option<String>,
         /// The team that gets the app, if it's new.
@@ -452,7 +521,10 @@ enum EnvCmd {
 #[derive(Subcommand)]
 enum NodeCmd {
     /// List nodes.
-    List,
+    List {
+        #[command(flatten)]
+        out: AsJson,
+    },
     /// Add a node; prints the token for its RUNTIME_NODE_TOKEN.
     Add {
         name: String,
@@ -472,7 +544,10 @@ enum NodeCmd {
 #[derive(Subcommand)]
 enum TokenCmd {
     /// List your tokens.
-    List,
+    List {
+        #[command(flatten)]
+        out: AsJson,
+    },
     /// Create a token; it's shown once.
     Create {
         name: String,
@@ -485,8 +560,11 @@ enum TokenCmd {
 
 #[derive(Subcommand)]
 enum TeamCmd {
-    /// List your teams.
-    List,
+    /// List your teams, and those that added you.
+    List {
+        #[command(flatten)]
+        out: AsJson,
+    },
     /// Create a team; you become its owner.
     Create { name: String },
     /// Rename a team. Its apps keep their addresses.
@@ -499,7 +577,11 @@ enum TeamCmd {
         yes: bool,
     },
     /// List a team's members.
-    Members { team: String },
+    Members {
+        team: String,
+        #[command(flatten)]
+        out: AsJson,
+    },
     /// Add someone with an account to a team, or change their role.
     Add {
         team: String,
@@ -528,8 +610,15 @@ fn main() {
     // folder is also where the repo's Dart SDK is (.cache/dart-sdk). Not for
     // `mcp`: the commands it runs would get it instead of their project's.
     let env_dir = if matches!(args.cmd, Cmd::Mcp { .. }) { None } else { login::read_env_file() };
-    if let Err(e) = run(args.cmd, env_dir.as_deref()) {
+    let quiet = matches!(args.cmd, Cmd::Mcp { .. } | Cmd::Update);
+    let done = run(args.cmd, env_dir.as_deref());
+    if let Err(e) = &done {
         eprintln!("dod: {e}");
+    }
+    if !quiet {
+        update::notice();
+    }
+    if done.is_err() {
         std::process::exit(1);
     }
 }
@@ -568,14 +657,18 @@ fn run(cmd: Cmd, env_dir: Option<&Path>) -> Result<(), String> {
             }
             Ok(())
         }
-        Cmd::Deploy { path, name, entry, settings, no_settings, team, target, spa, preview, share_data, days, json } => {
+        Cmd::Deploy { path, name, entry, settings, no_settings, team, target, spa, preview, share_data, days, check, message, json } => {
             let c = client()?; // before building: without an account there's nothing to deploy to
             let path = path.unwrap_or_else(|| ".".into());
+            let source = source::Source::of(&path, message); // as it is before the build changes anything
             let preview = preview.map(|p| preview::Wanted::new(&p, &path, share_data, days)).transpose()?;
             let is_aot = path.extension().is_some_and(|e| e == "aot");
             let kind = if is_aot { site::Kind::Dart } else { site::Kind::of(&path) };
             if kind != site::Kind::Dart && (entry.is_some() || target.is_some()) {
                 return Err("--entry and --target are for building a Dart project, not a static site".into());
+            }
+            if check && kind == site::Kind::Dart && !c.platform()?.is_some_and(|p| p.deploy_checks) {
+                return Err("the deploy service can't check a version before it deploys it yet: update it, or leave out --check".into());
             }
             let (app, build, libs, default_settings, site) = match kind {
                 _ if is_aot => {
@@ -613,11 +706,22 @@ fn run(cmd: Cmd, env_dir: Option<&Path>) -> Result<(), String> {
                 (None, _) => Some(default_settings).filter(|p| p.is_file()),
             };
             let build = build.as_ref().map(|(aot, built)| (aot.as_path(), built));
-            deploy_api(&c, &app, build, libs.as_deref(), settings, team, site.as_ref(), spa, preview, json.as_deref())
+            let options = Options { settings, team, spa, preview, json, check, source };
+            deploy_api(&c, &app, build, libs.as_deref(), site.as_ref(), options)
         }
         Cmd::Preview(cmd) => preview::run(&client()?, cmd),
-        Cmd::Apps => apps_api(&client()?),
-        Cmd::Versions { app } => versions_api(&client()?, &app),
+        Cmd::Init { folder, template } => init::run(folder, template),
+        Cmd::Update => update::run(),
+        Cmd::Apps { out } => apps_api(&client()?, &out),
+        Cmd::Versions { app, out } => versions_api(&client()?, &app, &out),
+        Cmd::Restart { app } => {
+            let app = app_name(app)?;
+            match client()?.restart(&app)?.running {
+                true => println!("{app}: restarting. Its nodes start a new process within seconds, and stop the old one when its requests are done."),
+                false => println!("{app}: its next request gets a new process. It sleeps now, or has only just started."),
+            }
+            Ok(())
+        }
         Cmd::Rollback { app, version } => {
             let r = client()?.rollback(&app, version.as_deref())?;
             let was = r.previous.map(|v| format!(" (was {v})")).unwrap_or_default();
@@ -662,14 +766,19 @@ fn run(cmd: Cmd, env_dir: Option<&Path>) -> Result<(), String> {
             println!("{} is now {} in team {}, with its address, versions, secrets and data.", a.name, a.label, a.team);
             Ok(())
         }
-        Cmd::History { app } => history(&client()?, &app),
-        Cmd::Logs { app, follow, lines, search, errors } => {
-            let q = remote::OutputFilter { search, errors };
-            logs(&client()?, &app_name(app)?, &q, lines.clamp(1, 1000), follow)
+        Cmd::History { app, out } => history(&client()?, &app, &out),
+        Cmd::Logs(mut args) => {
+            let app = app_name(args.app.take())?;
+            logs::run(&client()?, &app, args)
         }
-        Cmd::Whoami => {
+        Cmd::Whoami { out } => {
             let c = client()?;
-            let me = c.me()?;
+            if out.json {
+                let mut me: serde_json::Value = c.me()?;
+                me["api"] = c.describe().into();
+                return print_json(&me);
+            }
+            let me: remote::Me = c.me()?;
             println!("{}{} on {}", me.email, if me.admin { " (admin)" } else { "" }, c.describe());
             let teams: Vec<_> = me.teams.iter().map(|t| format!("{} ({})", t.name, t.role)).collect();
             println!("teams: {}", if teams.is_empty() { "none".into() } else { teams.join(", ") });
@@ -680,7 +789,7 @@ fn run(cmd: Cmd, env_dir: Option<&Path>) -> Result<(), String> {
         Cmd::Kv(cmd) => data::kv(&client()?, cmd),
         Cmd::Queue(cmd) => data::queue(&client()?, cmd),
         Cmd::Cron(cmd) => data::cron(&client()?, cmd),
-        Cmd::Stats { app, range } => stats(&client()?, &app_name(app)?, &range),
+        Cmd::Stats { app, range, out } => stats(&client()?, &app_name(app)?, &range, &out),
         Cmd::Env(cmd) => env(&client()?, cmd),
         Cmd::Node(cmd) => nodes(&client()?, cmd),
         Cmd::Token(cmd) => tokens(&client()?, cmd),
@@ -704,7 +813,7 @@ fn sign_in(api: Option<String>, token: Option<String>, paste: bool, data: bool) 
     }
     // Check it before saving, and show what it can do.
     let c = Client::new(&api, &token);
-    let me = c.me()?;
+    let me: remote::Me = c.me()?;
     let path = login::save(&login::Login { api: api.clone(), token })?;
     println!("\nSuccessfully logged in as {}{} on {api}", me.email, if me.admin { " (admin)" } else { "" });
     let scopes = if me.scopes.is_empty() { "your account only".into() } else { me.scopes.join(", ") };
@@ -753,21 +862,29 @@ fn build_target(c: &Client, sdk: &build::Sdk, given: Option<String>) -> Result<S
     }
 }
 
+/// What `dod deploy` was asked for, beside the files.
+struct Options {
+    settings: Option<PathBuf>,
+    team: Option<String>,
+    spa: bool,
+    preview: Option<preview::Wanted>,
+    /// Also say what was deployed in this file.
+    json: Option<PathBuf>,
+    check: bool,
+    source: source::Source,
+}
+
 /// Deploys `build` (a snapshot and what it was built with), or with None,
 /// the static site `site`.
-#[allow(clippy::too_many_arguments)]
 fn deploy_api(
     c: &Client,
     app: &str,
     build: Option<(&Path, &Built)>,
     libs_dir: Option<&Path>,
-    settings_file: Option<PathBuf>,
-    team: Option<String>,
     site: Option<&site::Site>,
-    spa: bool,
-    preview: Option<preview::Wanted>,
-    json: Option<&Path>,
+    options: Options,
 ) -> Result<(), String> {
+    let Options { settings: settings_file, team, spa, preview, json, check, source } = options;
     if !store::valid_name(app) {
         return Err(format!("{app:?} can't be an app name: use letters, digits, - and _ (pass --name <name>)"));
     }
@@ -821,7 +938,7 @@ fn deploy_api(
         None => match c.app(app)? {
             Some(a) => a.team,
             None => {
-                let me = c.me()?;
+                let me: remote::Me = c.me()?;
                 match me.teams.as_slice() {
                     [only] => only.name.clone(),
                     [] => return Err("you're not in any team".into()),
@@ -872,9 +989,15 @@ fn deploy_api(
         Some(p) if e.starts_with("settings:") => format!("{}: {}", p.display(), &e["settings: ".len()..]),
         _ => e,
     };
+    match (check, build.is_some()) {
+        (true, true) => println!("checking that it starts"),
+        (true, false) => println!("nothing to check: a static site has no process"),
+        _ => {}
+    }
+    let what = remote::Deploy { build: sha, settings: &text, assets, libs, check: check && build.is_some(), source: &source };
     let d = match &preview {
-        Some(p) => c.deploy_preview(app, p, sha, &text, assets, libs),
-        None => c.deploy(app, &team, sha, &text, assets, libs),
+        Some(p) => c.deploy_preview(app, p, &what),
+        None => c.deploy(app, &team, &what),
     }
     .map_err(in_file)?;
     match (&preview, &d.previous) {
@@ -887,13 +1010,16 @@ fn deploy_api(
     if let Some(url) = &d.url {
         println!("  {url}");
     }
+    if let Some(from) = source.line() {
+        println!("  from {from}");
+    }
     if let Some(t) = d.expires_at {
         println!("  deleted {}, unless it's deployed again", preview::left(t));
     }
     if !d.missing_env.is_empty() {
         println!("  without the app's {}: set values for previews with `dod env set --previews`, or pass --share-data", d.missing_env.join(", "));
     }
-    if let Some(p) = json {
+    if let Some(p) = &json {
         let text = serde_json::to_string_pretty(&d).map_err(|e| e.to_string())?;
         std::fs::write(p, text + "\n").map_err(|e| format!("it's deployed, but {} can't be written: {e}", p.display()))?;
     }
@@ -939,8 +1065,11 @@ impl Drop for Bundle {
     }
 }
 
-fn apps_api(c: &Client) -> Result<(), String> {
-    let all = c.apps()?;
+fn apps_api(c: &Client, out: &AsJson) -> Result<(), String> {
+    if out.json {
+        return print_json(&c.apps()?);
+    }
+    let all: Vec<remote::App> = c.apps()?;
     if all.is_empty() {
         println!("no apps yet. Deploy one: run `dod deploy` in a Dart project folder");
         return Ok(());
@@ -971,12 +1100,15 @@ fn ask_name(app: &str, what: &str) -> Result<(), String> {
     }
 }
 
-fn versions_api(c: &Client, app: &str) -> Result<(), String> {
-    let all = c.versions(app)?;
+fn versions_api(c: &Client, app: &str, out: &AsJson) -> Result<(), String> {
+    if out.json {
+        return print_json(&c.versions(app)?);
+    }
+    let all: Vec<remote::Version> = c.versions(app)?;
     if all.is_empty() {
         return Err(format!("{app} was never deployed"));
     }
-    println!("  {:<13} {:>8}  {:<14} {:<13} SETTINGS", "VERSION", "SIZE", "DEPLOYED", "BUILD");
+    println!("  {:<13} {:>8}  {:<14} {:<24} {:<13} SETTINGS", "VERSION", "SIZE", "DEPLOYED", "BY", "BUILD");
     for v in &all {
         let mut parts = v.settings.limits.clone();
         if !v.settings.env.is_empty() {
@@ -984,7 +1116,11 @@ fn versions_api(c: &Client, app: &str) -> Result<(), String> {
         }
         let settings = if parts.is_empty() { "defaults".into() } else { parts.join(", ") };
         let mark = if v.live { "*" } else { " " };
-        println!("{mark} {:<13} {:>8}  {:<14} {:<13} {settings}", v.version, mb(v.size), since(v.deployed_at), v.build.get(..12).unwrap_or("static site"));
+        let (by, build) = (v.source.by.as_deref().unwrap_or("-"), v.build.get(..12).unwrap_or("static site"));
+        println!("{mark} {:<13} {:>8}  {:<14} {by:<24} {build:<13} {settings}", v.version, mb(v.size), since(v.deployed_at));
+        if let Some(from) = v.source.line() {
+            println!("    {from}");
+        }
     }
     if !all.iter().any(|v| v.live) {
         println!("(removed: no version is live; `dod rollback {app}` makes the newest one live)");
@@ -992,70 +1128,16 @@ fn versions_api(c: &Client, app: &str) -> Result<(), String> {
     Ok(())
 }
 
-fn history(c: &Client, app: &str) -> Result<(), String> {
-    let events = c.events(app)?;
+fn history(c: &Client, app: &str, out: &AsJson) -> Result<(), String> {
+    if out.json {
+        return print_json(&c.events(app)?);
+    }
+    let events: Vec<remote::Event> = c.events(app)?;
     println!("{:<14} {:<10} {:<24} DETAIL", "WHEN", "ACTION", "BY");
     for e in events {
         println!("{:<14} {:<10} {:<24} {}", since(e.at), e.action, e.by.unwrap_or_else(|| "-".into()), e.detail);
     }
     Ok(())
-}
-
-fn logs(c: &Client, app: &str, q: &remote::OutputFilter, lines: u32, follow: bool) -> Result<(), String> {
-    use std::io::Write;
-    let print = |page: &remote::OutputPage| -> std::io::Result<()> {
-        let mut out = std::io::stdout().lock();
-        for l in &page.lines {
-            writeln!(out, "{}", output_line(l))?;
-        }
-        out.flush()
-    };
-    let page = c.output(app, q, &format!("limit={lines}")).map_err(|e| match e.contains(browser::DATA_READ) {
-        true => format!("this login may not read what apps print: run `dod login --data` (or use a token with {})", browser::DATA_READ),
-        false => e,
-    })?;
-    if page.lines.is_empty() && !follow {
-        eprintln!("{app} printed nothing{} that is still kept", if q.search.is_some() || q.errors { " like that" } else { "" });
-    }
-    let mut last = page.lines.last().map_or(0, |l| l.seq);
-    // A closed pipe (`dod logs shop | head`) ends it quietly.
-    if print(&page).is_err() || !follow {
-        return Ok(());
-    }
-    let mut failing = false;
-    loop {
-        std::thread::sleep(std::time::Duration::from_secs(1));
-        // Everything since the last line, however much that is.
-        loop {
-            match c.output(app, q, &format!("limit=1000&after={last}")) {
-                Ok(page) => {
-                    failing = false;
-                    last = page.lines.last().map_or(last, |l| l.seq);
-                    if print(&page).is_err() {
-                        return Ok(());
-                    }
-                    if !page.more {
-                        break;
-                    }
-                }
-                // The service restarts for an update, or the network is away.
-                Err(e) => {
-                    if !std::mem::replace(&mut failing, true) {
-                        eprintln!("{e}; trying again");
-                    }
-                    break;
-                }
-            }
-        }
-    }
-}
-
-/// `2026-12-25 14:03:11.042  err  text`, in local time. Control characters
-/// are left out: they could change the terminal.
-fn output_line(l: &remote::OutputLine) -> String {
-    let at = chrono::DateTime::from_timestamp_millis(l.at as i64).unwrap_or_default().with_timezone(&chrono::Local);
-    let text: String = l.text.chars().filter(|c| *c == '\t' || !c.is_control()).collect();
-    format!("{}  {:<7}  {text}", at.format("%Y-%m-%d %H:%M:%S%.3f"), l.kind)
 }
 
 /// `--app`, or the Dart project in this folder.
@@ -1079,9 +1161,12 @@ fn domain(c: &Client, cmd: DomainCmd) -> Result<(), String> {
         }
     };
     match cmd {
-        DomainCmd::List { app } => {
+        DomainCmd::List { app, out } => {
             let app = app_name(app)?;
-            let all = c.domains(&app)?;
+            if out.json {
+                return print_json(&c.domains(&app)?);
+            }
+            let all: Vec<remote::AppDomain> = c.domains(&app)?;
             if all.is_empty() {
                 println!("{app} has no domains of its own: dod domain add www.example.com");
             }
@@ -1137,28 +1222,18 @@ fn env(c: &Client, cmd: EnvCmd) -> Result<(), String> {
         }
     };
     match cmd {
-        EnvCmd::List { app, previews: true } => {
+        EnvCmd::List { app, previews, out } => {
             let app = app_name(app)?;
-            print(&format!("{app} (its previews)"), &c.preview_env(&app)?);
-        }
-        EnvCmd::List { app, .. } => {
-            let app = app_name(app)?;
-            print(&app, &c.env(&app)?);
-        }
-        EnvCmd::Set { vars, app, team, previews } => {
-            let app = app_name(app)?;
-            let mut set = std::collections::BTreeMap::new();
-            for v in vars {
-                let (k, val) = match v.split_once('=') {
-                    Some((k, val)) => (k.to_string(), val.to_string()),
-                    None => {
-                        let val = rpassword::prompt_password(format!("{v} for {app}: "))
-                            .map_err(|e| format!("reading {v}: {e}"))?;
-                        (v, val)
-                    }
-                };
-                set.insert(k, val);
+            match (out.json, previews) {
+                (true, true) => print_json(&c.preview_env(&app)?)?,
+                (true, false) => print_json(&c.env(&app)?)?,
+                (false, true) => print(&format!("{app} (its previews)"), &c.preview_env::<Vec<_>>(&app)?),
+                (false, false) => print(&app, &c.env::<Vec<_>>(&app)?),
             }
+        }
+        EnvCmd::Set { vars, file, from_file, app, team, previews } => {
+            let app = app_name(app)?;
+            let set = wanted_env(&app, vars, file.as_deref(), from_file.as_deref())?;
             let names: Vec<_> = set.keys().cloned().collect();
             if previews {
                 c.change_preview_env(&app, &set, &[])?;
@@ -1191,6 +1266,47 @@ fn env(c: &Client, cmd: EnvCmd) -> Result<(), String> {
     Ok(())
 }
 
+/// What `dod env set` sets. Only their names are ever printed.
+fn wanted_env(
+    app: &str,
+    vars: Vec<String>,
+    file: Option<&Path>,
+    from_file: Option<&Path>,
+) -> Result<std::collections::BTreeMap<String, String>, String> {
+    let read = |f: &Path| -> Result<String, String> {
+        let mut text = String::new();
+        data::read_input(Some(f))?.read_to_string(&mut text).map_err(|e| match e.kind() {
+            std::io::ErrorKind::InvalidData => format!("{}: it isn't text (UTF-8), and a variable has to be", f.display()),
+            _ => format!("{}: {e}", f.display()),
+        })?;
+        Ok(text)
+    };
+    if let Some(f) = from_file {
+        return match vars.as_slice() {
+            [name] if !name.contains('=') => Ok([(name.clone(), read(f)?)].into()),
+            _ => Err("--from-file has the value of one variable: dod env set TLS_KEY --from-file key.pem".into()),
+        };
+    }
+    let mut set = std::collections::BTreeMap::new();
+    if let Some(f) = file {
+        set.extend(envfile::parse(&read(f)?).map_err(|e| format!("{}: {e}", f.display()))?);
+        if set.is_empty() {
+            return Err(format!("{}: no variables in it", f.display()));
+        }
+    }
+    for v in vars {
+        let (k, val) = match v.split_once('=') {
+            Some((k, val)) => (k.to_string(), val.to_string()),
+            None => {
+                let val = rpassword::prompt_password(format!("{v} for {app}: ")).map_err(|e| format!("reading {v}: {e}"))?;
+                (v, val)
+            }
+        };
+        set.insert(k, val);
+    }
+    Ok(set)
+}
+
 /// ` in shop of team acme`: which of your teams' apps it was. Empty if that
 /// can't be told; the change is made by then.
 fn team_of(c: &Client, app: &str, given: Option<&str>) -> String {
@@ -1200,9 +1316,12 @@ fn team_of(c: &Client, app: &str, given: Option<&str>) -> String {
 
 fn nodes(c: &Client, cmd: NodeCmd) -> Result<(), String> {
     match cmd {
-        NodeCmd::List => {
+        NodeCmd::List { out } => {
+            if out.json {
+                return print_json(&c.nodes()?);
+            }
             println!("{:<24} {:<14} LAST SEEN", "NODE", "ADDED");
-            for n in c.nodes()? {
+            for n in c.nodes::<Vec<remote::Node>>()? {
                 let seen = n.last_seen_at.map(since).unwrap_or_else(|| "never".into());
                 let paused = if n.paused { "  (paused)" } else { "" };
                 println!("{:<24} {:<14} {seen}{paused}", n.name, since(n.created_at));
@@ -1238,7 +1357,7 @@ fn nodes(c: &Client, cmd: NodeCmd) -> Result<(), String> {
 /// The names of the tokens that end with token `id` (None: the one in use):
 /// those made with it, and with them.
 fn made_with(c: &Client, id: Option<i64>) -> Vec<String> {
-    let all = c.tokens().unwrap_or_default();
+    let all: Vec<remote::Token> = c.tokens().unwrap_or_default();
     let mut ids: Vec<i64> = id.or_else(|| all.iter().find(|t| t.current).map(|t| t.id)).into_iter().collect();
     let mut names = Vec::new();
     let mut at = 0;
@@ -1272,8 +1391,11 @@ fn also(names: &[String]) -> String {
 
 fn tokens(c: &Client, cmd: TokenCmd) -> Result<(), String> {
     match cmd {
-        TokenCmd::List => {
-            let all = c.tokens()?;
+        TokenCmd::List { out } => {
+            if out.json {
+                return print_json(&c.tokens()?);
+            }
+            let all: Vec<remote::Token> = c.tokens()?;
             let w = all.iter().map(|t| t.name.chars().count()).max().unwrap_or(0).clamp(4, 40);
             println!("{:>4}  {:<w$} {:<13} {:<14} {:<14} EXPIRES", "ID", "NAME", "TOKEN", "CREATED", "LAST USED");
             for t in all {
@@ -1307,11 +1429,15 @@ fn tokens(c: &Client, cmd: TokenCmd) -> Result<(), String> {
 
 fn teams(c: &Client, cmd: TeamCmd) -> Result<(), String> {
     match cmd {
-        TeamCmd::List => {
-            for t in c.teams()? {
+        TeamCmd::List { out } => {
+            if out.json {
+                let (teams, invitations): (serde_json::Value, serde_json::Value) = (c.teams()?, c.invitations()?);
+                return print_json(&serde_json::json!({ "teams": teams, "invitations": invitations }));
+            }
+            for t in c.teams::<Vec<remote::Team>>()? {
                 println!("{:<24} {}", t.name, t.role);
             }
-            for i in c.invitations().unwrap_or_default() {
+            for i in c.invitations::<Vec<remote::Invitation>>().unwrap_or_default() {
                 println!("{:<24} {}, not joined yet: {} added you. `dod team accept {}` to join", i.team, i.role, i.owners.join(", "), i.team);
             }
         }
@@ -1330,8 +1456,11 @@ fn teams(c: &Client, cmd: TeamCmd) -> Result<(), String> {
             c.delete_team(&team)?;
             println!("the team {team} is deleted.");
         }
-        TeamCmd::Members { team } => {
-            for m in c.members(&team)? {
+        TeamCmd::Members { team, out } => {
+            if out.json {
+                return print_json(&c.members(&team)?);
+            }
+            for m in c.members::<Vec<remote::Member>>(&team)? {
                 println!("{:<32} {}{}", m.email, m.role, if m.pending { " (hasn't accepted yet)" } else { "" });
             }
         }
@@ -1358,8 +1487,11 @@ fn teams(c: &Client, cmd: TeamCmd) -> Result<(), String> {
     Ok(())
 }
 
-fn stats(c: &Client, app: &str, range: &str) -> Result<(), String> {
-    let s = c.stats(app, range)?;
+fn stats(c: &Client, app: &str, range: &str, out: &AsJson) -> Result<(), String> {
+    if out.json {
+        return print_json(&c.stats(app, range)?);
+    }
+    let s: remote::Stats = c.stats(app, range)?;
     let t = &s.totals;
     println!("{app}, last {range}");
     println!("requests     {}  ({} ok, {} redirects, {} client errors, {} server errors)", t.requests, t.s2xx, t.s3xx, t.s4xx, t.s5xx);
