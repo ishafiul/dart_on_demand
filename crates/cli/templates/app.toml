@@ -1,0 +1,17 @@
+# Settings of the app, sent with each `dod deploy`. All of them are optional:
+# take away a # to use one. Keys without a [section] come first.
+
+# memory = "256MB"      # over it, the app is stopped and starts again
+# idle_timeout = 120    # quiet seconds before it stops, 5 to 600
+# assets = "public"     # a folder of files served without waking the app
+
+# [env]                 # not for secrets: those go in with `dod env set NAME`
+# LOG_LEVEL = "info"
+
+# [[kv]]                # a key-value store: Kv('CACHE') with dod_platform
+# binding = "CACHE"
+
+# [[cron]]              # CronJobs.on('cleanup', ...) with dod_platform
+# name = "cleanup"
+# schedule = "0 3 * * *"
+# timezone = "Europe/Berlin"

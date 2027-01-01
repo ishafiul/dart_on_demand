@@ -36,11 +36,11 @@ If the `dod` MCP tools are there (`status`, `deploy`, `logs`, ...), use them; ot
 ## The usual path
 
 1. **Check the setup:** `status`, or `dod whoami`. If there's no server or sign-in, follow [setup](references/setup.md).
-2. **Make or change the project**, and add an `app.toml` next to `pubspec.yaml` only if it needs settings.
+2. **Make or change the project** (`dod init` starts a new one), and add an `app.toml` next to `pubspec.yaml` only if it needs settings.
 3. **Run it on this machine first:** `dart run bin/server.dart`, then a request with `curl`. `PORT` picks the port. A failed deploy costs more time than a local run.
 4. **Set secrets before the first deploy**, so that the app doesn't start without them.
 5. **Deploy:** `deploy`, or `dod deploy`. It prints the address: a new app gets a random suffix, like `shop-k3f9x2.example.com`.
-6. **Check it:** request that address, then read `logs` with `errors`. A deploy that worked says only that the build was uploaded, not that the app starts.
+6. **Check it:** request that address, then read `logs` with `errors`. A deploy that worked says only that the build was uploaded, not that the app starts, unless it was made with `--check`.
 
 If the new version is broken, `rollback` brings the last one back at once. Do that first when visitors are affected, and look for the cause after.
 
@@ -48,5 +48,5 @@ If the new version is broken, `rollback` brings the last one back at once. Do th
 
 - **Secrets stay out of the chat, the code and `app.toml`.** Have the user run `dod env set NAME` in their own terminal: it asks for the value without showing it. The console can do it too.
 - **Ask before** taking an app offline (`remove`), `erase`, `delete`, deleting keys or messages, changing who is in a team, making tokens, and node commands. `erase` and `delete` can't be undone.
-- **A deploy goes live at once.** When the user wants to look first, or the app has visitors and the change is risky, deploy a preview: `dod deploy --preview`.
+- **A deploy goes live at once.** When the user wants to look first, or the app has visitors and the change is risky, deploy a preview: `dod deploy --preview`. With `--check`, a version that doesn't start never goes live.
 - **Don't guess the server's address or the team.** Ask.

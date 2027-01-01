@@ -1,0 +1,21 @@
+[
+  { "file": "", "vars": [] },
+  { "file": "A=1\nB=two words\n", "vars": [["A", "1"], ["B", "two words"]] },
+  { "file": "\ufeff# settings\r\n\r\nA=1\r\n  B = 2  \r\n", "vars": [["A", "1"], ["B", "2"]] },
+  { "file": "export TOKEN=abc", "vars": [["TOKEN", "abc"]] },
+  { "file": "A=1 # a comment\nB=x#y\nC= # only a comment\nD=#z", "vars": [["A", "1"], ["B", "x#y"], ["C", ""], ["D", ""]] },
+  { "file": "EMPTY=\nQUOTED=\"\"", "vars": [["EMPTY", ""], ["QUOTED", ""]] },
+  { "file": "URL=postgres://u:p=$1@db/x?a=b&c=${PORT}", "vars": [["URL", "postgres://u:p=$1@db/x?a=b&c=${PORT}"]] },
+  { "file": "A='a \\n $B # \"c\"' # why", "vars": [["A", "a \\n $B # \"c\""]] },
+  { "file": "A=\"a\\n\\\"b\\\" \\$c \\\\ \\d # e\"", "vars": [["A", "a\n\"b\" $c \\ \\d # e"]] },
+  { "file": "KEY=\"-----BEGIN-----\nabc\n-----END-----\"\nB='1\n\n2'\nC=3", "vars": [["KEY", "-----BEGIN-----\nabc\n-----END-----"], ["B", "1\n\n2"], ["C", "3"]] },
+  { "file": "A=1\nB=2\nA=3", "vars": [["A", "3"], ["B", "2"]] },
+  { "file": "NAME=Ærø 🦀\nQ=\"é\"", "vars": [["NAME", "Ærø 🦀"], ["Q", "é"]] },
+  { "file": "A=it's", "vars": [["A", "it's"]] },
+  { "file": "A=1\nsecret", "error": "line 2: expected NAME=value" },
+  { "file": "A='1\n2'\n\n2B=1", "error": "line 4: expected NAME=value" },
+  { "file": "=1", "error": "line 1: expected NAME=value" },
+  { "file": "a-b=1", "error": "line 1: expected NAME=value" },
+  { "file": "\nA=\"1\n2", "error": "line 2: A has no closing \"" },
+  { "file": "A='1' 2", "error": "line 1: A goes on after its closing '" }
+]

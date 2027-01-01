@@ -81,8 +81,11 @@ jobs:
 | `name` | the app's name (default: from the project) |
 | `preview` | the preview's name (default: `pr-<number>`; on a push, naming one deploys a preview instead of the app) |
 | `share-data`, `days` | as with `dod deploy` |
+| `check` | `"true"`: it goes live only if it starts, as with `dod deploy --check` |
 | `comment` | `"false"`: no comment |
 | `version` | the `dod` release to use (default: the latest) |
+
+With each version it keeps the commit, and the pull request's title as its message: both are in `dod versions` and the console.
 
 Its outputs `url` and `version` are for later steps, such as tests against the preview. Instead of `@main`, name a release's tag or a commit, so it changes only when you say so.
 

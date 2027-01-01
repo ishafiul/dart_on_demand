@@ -23,7 +23,7 @@ Stats print only while an app is running, plus one line when the last one stops.
 
 ## The request log
 
-Besides these lines, the node sends every request to the deploy service, which keeps it for 7 days (`API_KEEP_LOGS`, see [Accounts](accounts.md)). The console shows them under an app's **Logs**, to everyone in its team.
+Besides these lines, the node sends every request to the deploy service, which keeps it for 7 days (`API_KEEP_LOGS`, see [Accounts](accounts.md)). The console shows them under an app's **Logs**, to everyone in its team, and so does `dod logs --requests`.
 
 What is kept of each request: the time, method, path with its query string, status, how long it took, CPU and memory if measured, the host name, the visitor's address and country, HTTP version, user agent, referrer, sizes, content type, and the node's own note (like `cold start`). Bodies, cookies and other headers aren't. While someone watches an app's live logs, headers are shown too, but not kept; those that hold credentials (`authorization`, `cookie`, names with `token` or `secret`) show only their length.
 
@@ -52,6 +52,9 @@ dod logs                   # in the app's folder; or: dod logs shop
 dod logs --follow          # and new lines as they come
 dod logs --errors          # stderr, crashes and warnings only
 dod logs --search timeout --lines 500
+dod logs --since 2h        # all of the last 2 hours; also 30m, 7d, 1h30m
+dod logs --requests        # the request log instead (see above)
+dod logs --requests --status 5xx --since 1d --search /cart
 ```
 
 `dod login` alone doesn't ask for this, because an app's output can hold private data. A token for a script needs the `data:read` scope.

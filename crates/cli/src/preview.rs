@@ -6,8 +6,8 @@ use std::process::Command;
 
 use clap::Subcommand;
 
-use crate::remote::Client;
-use crate::{app_name, dur};
+use crate::remote::{Client, Preview};
+use crate::{app_name, dur, print_json, AsJson};
 
 /// The longest name the service takes.
 const LONGEST: usize = 30;
@@ -19,6 +19,8 @@ pub enum PreviewCmd {
         /// Default: the Dart project in this folder.
         #[arg(long, short)]
         app: Option<String>,
+        #[command(flatten)]
+        out: AsJson,
     },
     /// Make what a preview runs the app's live version, without building it
     /// again. The app keeps its own env and data, and the preview stays.
@@ -96,9 +98,12 @@ pub fn left(t: chrono::DateTime<chrono::Utc>) -> String {
 
 pub fn run(c: &Client, cmd: PreviewCmd) -> Result<(), String> {
     match cmd {
-        PreviewCmd::List { app } => {
+        PreviewCmd::List { app, out } => {
             let app = app_name(app)?;
-            let all = c.previews(&app)?;
+            if out.json {
+                return print_json(&c.previews(&app)?);
+            }
+            let all: Vec<Preview> = c.previews(&app)?;
             if all.is_empty() {
                 println!("{app} has no previews. Make one in its folder: dod deploy --preview");
                 return Ok(());
@@ -109,6 +114,9 @@ pub fn run(c: &Client, cmd: PreviewCmd) -> Result<(), String> {
                 let data = if p.shared_data { "shared" } else { "own" };
                 let until = p.expires_at.map(left).unwrap_or_else(|| "-".into());
                 println!("{:<30} {version:<13} {data:<7} {until:<12} {}", p.preview, p.url.as_deref().unwrap_or(&p.app));
+                if let Some(from) = p.live.as_ref().and_then(|v| v.source.line()) {
+                    println!("    {from}");
+                }
             }
         }
         PreviewCmd::Promote { preview, app } => {

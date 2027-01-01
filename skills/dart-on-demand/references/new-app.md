@@ -13,13 +13,18 @@ Ask what the app has to do, then pick the smallest thing that does it.
 
 If the user already likes a framework, use that one: all of them work ([convert](convert.md) has the line each needs).
 
-## A Shelf API
+## Start with `dod init`
 
 ```sh
-dart create -t console my_api && cd my_api
+dod init my_api --template shelf   # or plain (one handler), or site (files only)
+cd my_api
 ```
 
-`pubspec.yaml`. The SDK isn't on pub.dev, so it comes from git. `name` becomes the app's name. Keep the `dev_dependencies` that `dart create` wrote:
+It writes the files below and an `app.toml` with every common setting as a comment. The folder's name becomes the app's name. In a project that is there already, `dod init` only adds the `app.toml`.
+
+## A Shelf API
+
+`pubspec.yaml`. The SDK isn't on pub.dev, so it comes from git. `name` becomes the app's name:
 
 ```yaml
 name: my_api
@@ -33,7 +38,7 @@ dependencies:
   shelf_router: ^1.1.4
 ```
 
-`bin/server.dart`. Delete the `bin/my_api.dart` that `dart create` made, and its test and `lib/` file if they aren't used:
+`bin/server.dart`:
 
 ```dart
 import 'dart:convert';

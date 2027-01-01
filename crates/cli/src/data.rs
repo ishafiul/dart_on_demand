@@ -7,8 +7,8 @@ use std::path::{Path, PathBuf};
 use base64::engine::general_purpose::STANDARD;
 use base64::Engine;
 
-use crate::remote::{Client, CronRun, KvEntry};
-use crate::{app_name, browser, mb, CronCmd, KvCmd, MessagesArg, QueueCmd};
+use crate::remote::{Client, CronJob, CronRun, KvEntry, KvStores, Queues};
+use crate::{app_name, browser, mb, print_json, CronCmd, KvCmd, MessagesArg, QueueCmd};
 
 /// Sent together by an import: both well under what the service takes.
 const CHUNK_KEYS: usize = 500;
@@ -27,7 +27,7 @@ fn allowed(e: String) -> String {
 }
 
 /// A closed pipe (`dod kv export … | head`) ends it quietly.
-fn printed(r: std::io::Result<()>) -> Result<(), String> {
+pub fn printed(r: std::io::Result<()>) -> Result<(), String> {
     match r {
         Err(e) if e.kind() == std::io::ErrorKind::BrokenPipe => std::process::exit(0),
         r => r.map_err(|e| e.to_string()),
@@ -44,7 +44,7 @@ pub fn shown(s: &str) -> String {
     s.chars().map(|c| if c.is_control() { '\u{fffd}' } else { c }).collect()
 }
 
-fn read_input(file: Option<&Path>) -> Result<Box<dyn BufRead>, String> {
+pub fn read_input(file: Option<&Path>) -> Result<Box<dyn BufRead>, String> {
     Ok(match file.filter(|f| *f != Path::new("-")) {
         Some(f) => Box::new(std::io::BufReader::new(std::fs::File::open(f).map_err(|e| format!("{}: {e}", f.display()))?)),
         None => Box::new(std::io::stdin().lock()),
@@ -61,9 +61,12 @@ fn entry(key: String, value: Vec<u8>, ttl: Option<f64>) -> KvEntry {
 
 pub fn kv(c: &Client, cmd: KvCmd) -> Result<(), String> {
     match cmd {
-        KvCmd::List { store: None, app, .. } => {
+        KvCmd::List { store: None, app, json, .. } => {
             let app = app_name(app)?;
-            let o = c.kv(&app)?;
+            if json {
+                return print_json(&c.kv(&app)?);
+            }
+            let o: KvStores = c.kv(&app)?;
             if o.stores.is_empty() {
                 println!("{app} has no key-value stores: declare one in its settings as [[kv]]");
             }
@@ -72,14 +75,17 @@ pub fn kv(c: &Client, cmd: KvCmd) -> Result<(), String> {
                 println!("{:<24} {:>8} keys {:>10} {:>8} writes this month{gone}", s.binding, s.keys, mb(s.bytes), s.writes);
             }
         }
-        KvCmd::List { store: Some(store), prefix, app } => {
+        KvCmd::List { store: Some(store), prefix, app, json } => {
             let app = app_name(app)?;
             let mut out = std::io::stdout().lock();
             let mut cursor = None;
             loop {
                 let page = c.kv_keys(&app, &store, prefix.as_deref(), cursor.as_deref()).map_err(allowed)?;
                 for k in &page.keys {
-                    printed(writeln!(out, "{:<48} {:>9} bytes  {}", shown(&k.name), k.size, when(k.expires_at)))?;
+                    printed(match json {
+                        true => writeln!(out, "{}", k.json),
+                        false => writeln!(out, "{:<48} {:>9} bytes  {}", shown(&k.name), k.size, when(k.expires_at)),
+                    })?;
                 }
                 cursor = page.cursor;
                 if cursor.is_none() {
@@ -182,6 +188,13 @@ fn local(ms: u64) -> String {
     chrono::DateTime::from_timestamp_millis(ms as i64).unwrap_or_default().with_timezone(&chrono::Local).format("%m-%d %H:%M:%S").to_string()
 }
 
+/// The same time where the job's schedule has it; empty without a zone.
+fn in_zone(ms: u64, zone: Option<&str>) -> String {
+    let at = chrono::DateTime::from_timestamp_millis(ms as i64).unwrap_or_default();
+    let there = zone.and_then(|z| store::cron::zone(z).ok()).map(|z| at.with_timezone(&z).format("%m-%d %H:%M").to_string());
+    there.map(|t| format!(" here, {t} there")).unwrap_or_default()
+}
+
 fn went(r: &CronRun) -> String {
     let mut s = format!("{}  {} in {:.1}s", local(r.started_at), if r.error.is_none() { "ok" } else { "failed" }, r.took_ms as f64 / 1000.0);
     if r.attempt > 1 {
@@ -198,25 +211,32 @@ fn went(r: &CronRun) -> String {
 
 pub fn cron(c: &Client, cmd: CronCmd) -> Result<(), String> {
     match cmd {
-        CronCmd::List { app } => {
+        CronCmd::List { app, out } => {
             let app = app_name(app)?;
-            let jobs = c.cron_jobs(&app)?;
+            if out.json {
+                return print_json(&c.cron_jobs(&app)?);
+            }
+            let jobs: Vec<CronJob> = c.cron_jobs(&app)?;
             if jobs.is_empty() {
                 println!("{app} has no cron jobs: declare one in its settings as [[cron]] (a preview's don't run)");
             }
             for j in &jobs {
                 let next = match j.next_run {
                     Some(at) if at as i64 <= chrono::Utc::now().timestamp_millis() => "running or due".into(),
-                    Some(at) => format!("next {}", local(at)),
+                    Some(at) => format!("next {}{}", local(at), in_zone(at, j.timezone.as_deref())),
                     None => "paused".into(),
                 };
                 let paused = if j.paused && j.next_run.is_some() { ", paused" } else { "" };
-                println!("{:<24} {:<16} {next}{paused}", j.name, j.schedule);
+                println!("{:<24} {:<16} {:<4} {next}{paused}", j.name, j.schedule, j.timezone.as_deref().unwrap_or("UTC"));
                 println!("    {}", j.last_run.as_ref().map_or("no runs yet".into(), |r| format!("last {}", went(r))));
             }
         }
-        CronCmd::Runs { job, app } => {
-            let runs = c.cron_runs(&app_name(app)?, &job)?;
+        CronCmd::Runs { job, app, out } => {
+            let app = app_name(app)?;
+            if out.json {
+                return print_json(&c.cron_runs(&app, &job)?);
+            }
+            let runs: Vec<CronRun> = c.cron_runs(&app, &job)?;
             if runs.is_empty() {
                 println!("{job} hasn't run yet");
             }
@@ -252,9 +272,12 @@ pub fn queue(c: &Client, cmd: QueueCmd) -> Result<(), String> {
     let id = |name: &str| store::queue::cell_id(name);
     let named = |queue: &str, e: String| allowed(e).replace(&id(queue), queue);
     match cmd {
-        QueueCmd::List { app } => {
+        QueueCmd::List { app, out } => {
             let app = app_name(app)?;
-            let o = c.queues(&app)?;
+            if out.json {
+                return print_json(&c.queues(&app)?);
+            }
+            let o: Queues = c.queues(&app)?;
             if o.queues.is_empty() {
                 println!("{app} has no queues: declare one in its settings as [[queue]]");
             }
@@ -274,13 +297,17 @@ pub fn queue(c: &Client, cmd: QueueCmd) -> Result<(), String> {
                 println!("{}", line.trim_end());
             }
         }
-        QueueCmd::Messages { queue, lines, app } => {
+        QueueCmd::Messages { queue, lines, app, json } => {
             let app = app_name(app)?;
             let mut out = std::io::stdout().lock();
             let (mut left, mut cursor) = (lines, None);
             while left > 0 {
                 let page = c.queue_messages(&app, &id(&queue), cursor.as_deref(), left.min(100)).map_err(|e| named(&queue, e))?;
                 for m in &page.messages {
+                    if json {
+                        printed(writeln!(out, "{}", m.json))?;
+                        continue;
+                    }
                     let due = if m.due_at as i64 <= chrono::Utc::now().timestamp_millis() { "now".into() } else { local(m.due_at) };
                     let failed = if m.tries > 0 { format!("  failed {} times", m.tries) } else { String::new() };
                     printed(writeln!(out, "{}  due {due}{failed}", m.id))?;
@@ -295,7 +322,7 @@ pub fn queue(c: &Client, cmd: QueueCmd) -> Result<(), String> {
                     break;
                 }
             }
-            if left == lines {
+            if left == lines && !json {
                 println!("nothing waits in {queue}");
             }
         }

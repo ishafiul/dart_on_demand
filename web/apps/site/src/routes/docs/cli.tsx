@@ -24,18 +24,24 @@ function CliDocs() {
       <H2 id="account">Your account</H2>
       <Code>{`
 dod login --api https://deploy.craftiq.studio   # sign in (opens the browser)
+dod update                                       # get the newest dod
 dod whoami                                       # who you are, your teams, what you may do
 dod logout                                       # sign out and revoke this machine's token
 `}</Code>
 
       <H2 id="apps">Apps</H2>
       <Code>{`
+dod init my_app             # start a project (--template plain, shelf or site)
 dod deploy                  # build this folder for the server, upload, make it live
+dod deploy --check          # make it live only if it starts
+dod deploy -m "New prices"  # with a note, for dod versions and the console
 dod build                   # build only, into .dart_tool/dod/<name>/
 dod apps                    # your apps and their live versions
 dod versions demo           # an app's versions, newest first (* = live)
 dod rollback demo           # make the version before live again
 dod rollback demo 3f2a      # or a version by its id (a prefix is enough)
+dod restart demo            # a new process with the same version
+dod logs demo --requests --status 5xx --since 1h   # the last hour's failed requests
 dod history demo            # who deployed, rolled back or removed it
 dod remove demo             # take it offline (it can be rolled back)
 dod erase demo              # delete what an offline app stored
@@ -49,6 +55,7 @@ dod erase demo              # delete what an offline app stored
       <Code>{`
 dod env set API_KEY         # type the value without it showing
 dod env set MODE=prod       # or give it here
+dod env set --file .env     # every variable of a file
 dod env list                # names only, never values
 dod env unset MODE
 `}</Code>

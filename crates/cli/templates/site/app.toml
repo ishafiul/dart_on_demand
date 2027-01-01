@@ -1,0 +1,4 @@
+# Settings of the site, sent with each `dod deploy`.
+assets = "public"     # the folder that is served
+
+# spa = true          # pages that no file has get index.html, for a router in the page

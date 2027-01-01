@@ -1,6 +1,6 @@
 # When something fails
 
-Start with `dod logs --errors` (or `logs` with `errors`): it has the crash and what the app printed before it. `dod versions` and `dod history` say what changed. If visitors are affected, `dod rollback` first.
+Start with `dod logs --errors` (or `logs` with `errors`): it has the crash and what the app printed before it. `dod logs --requests --errors --since 1h` has the requests that failed. `dod versions` and `dod history` say what changed. If visitors are affected, `dod rollback` first.
 
 ## Setup
 
@@ -22,6 +22,7 @@ Start with `dod logs --errors` (or `logs` with `errors`): it has the crash and w
 | `is new and you're in several teams` | ask the user which, then `--team` |
 | `a package's build hook failed` | the package compiles native code for this machine only: build on a machine like the server, or use one with prebuilt libraries |
 | an unknown field in the settings | a typo, or a plain key below a `[section]`. Or the server is older than the setting |
+| `the new version didn't start` | `--check` stopped the deploy, and what the app printed follows. The version before is still live |
 | `dart_frog` can't run | `dart pub global activate dart_frog_cli` |
 | it made a second app | the project's `name` isn't the app's name: deploy with `--name`. Ask before you delete the extra one |
 
@@ -32,6 +33,7 @@ Start with `dod logs --errors` (or `logs` with `errors`): it has the crash and w
 | it doesn't start, or **Crashing** | a missing variable (`dod env list`), or an error in `main`. After crashes in a row each start waits longer, up to 30 s; a deploy starts at once |
 | never ready, then `503` | it doesn't serve what the node gave it: use `bindApp()`, or `listen = "port"` and read `PORT` |
 | works at first, loses data later | state in memory or in files: [convert](convert.md), step 3 |
+| it hangs, or holds on to an old connection or address | `dod restart` |
 | a timer or job doesn't run | the app sleeps: use `[[cron]]` |
 | `504` | the answer didn't start within 30 s: `request_timeout`, or a queue |
 | `503` with `Retry-After` when busy | more than `max_in_flight` at once: `max_copies`, or make requests faster |

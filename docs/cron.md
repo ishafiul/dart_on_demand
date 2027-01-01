@@ -49,7 +49,8 @@ Answer with any 2xx status when the work is done: the app may be stopped once it
 | Key | |
 |---|---|
 | `name` | The job's name, as in `CronJobs.on('<name>', ...)`. A new name is a new job. |
-| `schedule` | Five fields: minute, hour, day of the month, month, day of the week. Always UTC. |
+| `schedule` | Five fields: minute, hour, day of the month, month, day of the week. |
+| `timezone` | Optional: the time zone of the schedule, like `"Europe/Berlin"` or `"America/New_York"`. Default: UTC. |
 | `path` | Optional: `POST` here instead of calling the handler. |
 | `timeout` | How many seconds a run may take: 1 to 86400, default 900 (15 minutes). |
 
@@ -61,6 +62,8 @@ Up to 100 jobs per app. Fields take numbers, names (`JAN`, `MON`), ranges (`1-5`
 | `0 3 * * *` | every day at 03:00 |
 | `0 8 * * MON-FRI` | at 08:00 on weekdays |
 | `0 0 1 * *` | on the 1st of the month at midnight |
+
+**With a `timezone`**, a job at 08:00 runs at 08:00 there in summer and in winter. On the day clocks go forward, a time that is skipped runs when the clock jumps; on the day they go back, a time that comes twice runs once. Jobs every few minutes or every hour just go on. `run.scheduledTime` is always UTC. Update the deploy service, every node and `dod` before you use it: older ones don't know the key and refuse the settings.
 
 ## What to expect
 

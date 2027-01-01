@@ -2,6 +2,8 @@
 
 Each `dod` command is also a tool of `dod mcp`, with `_` between the words: `dod kv set` is `kv_set`. Options are arguments: `--share-data` is `share_data`. `dod <command> --help` has every option.
 
+Commands that list or show something take `--json`, for scripts. Logs, a store's keys and queue messages come as one object a line.
+
 Commands that take `--app` default to the project in the current folder, or in `dir` with the tools.
 
 ## Setup
@@ -11,13 +13,15 @@ Commands that take `--app` default to the project in the current folder, or in `
 | `dod login --api URL` | set the server and sign in in the browser; `--data` also asks for logs and stored data. As tools: `set_server`, `login`, `status` |
 | `dod logout` | revoke this computer's token and forget it |
 | `dod whoami` | who is signed in, their teams and permissions |
+| `dod update` | replace `dod` with the newest release. An assistant gets it after a restart |
 | `dod mcp` | serve these commands to an assistant; `--read-only` |
 
 ## Deploy
 
 | Command | |
 |---|---|
-| `dod deploy [PATH]` | build and make live. `--name`, `--entry`, `--settings`, `--no-settings`, `--team`, `--target`, `--spa`, `--preview [NAME]`, `--share-data`, `--days`, `--json FILE` |
+| `dod init [FOLDER]` | a new project. `--template plain`, `shelf` or `site`. In a project that's there, it only adds an `app.toml` |
+| `dod deploy [PATH]` | build and make live. `--check` (only if it starts), `--message TEXT`, `--name`, `--entry`, `--settings`, `--no-settings`, `--team`, `--target`, `--spa`, `--preview [NAME]`, `--share-data`, `--days`, `--json FILE` |
 | `dod build [PATH]` | build only, into `.dart_tool/dod/<name>/` |
 | `dod preview list` | an app's previews |
 | `dod preview promote PREVIEW` | make a preview's version live |
@@ -28,10 +32,12 @@ Commands that take `--app` default to the project in the current folder, or in `
 | Command | |
 |---|---|
 | `dod apps` | the apps and their live versions |
-| `dod versions APP` | its versions, `*` is live |
+| `dod versions APP` | its versions, who deployed each, and from which commit. `*` is live |
 | `dod rollback APP [VERSION]` | the version before, or a given one |
 | `dod history APP` | who deployed, rolled back or removed it |
-| `dod logs [APP]` | what it printed, and crashes. `--errors`, `--search`, `--lines`; `--follow` in the terminal |
+| `dod restart [APP]` | a new process with the same version and env |
+| `dod logs [APP]` | what it printed, and crashes. `--errors`, `--search`, `--since 2h`, `--lines`; `--follow` in the terminal |
+| `dod logs [APP] --requests` | the requests it answered: time, status, duration, path. Also `--status 5xx` |
 | `dod stats [APP]` | requests, errors, speed, CPU, memory. `--range 1h`, `24h`, `7d` |
 | `dod rename APP NEW_NAME` | its address stays |
 | `dod move APP --to TEAM` | to another team, with all it has |
@@ -46,7 +52,7 @@ As tools, `erase`, `delete` and `team_delete` need `confirm`: the name once more
 | Command | |
 |---|---|
 | `dod env list` | names of the variables. `--previews` for those of previews, here and below |
-| `dod env set KEY[=VALUE]...` | without a value it asks for it (terminal only) |
+| `dod env set KEY[=VALUE]...` | without a value it asks for it (terminal only). `--file .env` sets all in a file; `KEY --from-file key.pem` takes one value from a file |
 | `dod env unset KEY...` | |
 | `dod domain list` | domains and the DNS records they need |
 | `dod domain add DOMAIN` | |

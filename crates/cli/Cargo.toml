@@ -19,3 +19,5 @@ chrono = { version = "0.4.45", default-features = false, features = ["serde", "c
 getrandom = "0.4.3"
 sha2 = "0.10"
 base64 = "0.23.1"
+flate2 = { version = "1", default-features = false, features = ["rust_backend"] }
+tar = { version = "0.4", default-features = false }
