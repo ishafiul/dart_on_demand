@@ -1,6 +1,7 @@
-import { createFileRoute } from "@tanstack/react-router"
+import { Link, createFileRoute } from "@tanstack/react-router"
 import { useListApps } from "@workspace/api/endpoints/apps"
 import { Alert, AlertDescription, AlertTitle } from "@workspace/ui/components/alert"
+import { Button } from "@workspace/ui/components/button"
 import {
   Card,
   CardContent,
@@ -19,14 +20,16 @@ import { counted } from "@/lib/format"
 import { useTeam } from "@/lib/team"
 
 export const Route = createFileRoute("/console/")({
-  validateSearch: (s: Record<string, unknown>): { welcome?: boolean } =>
-    s.welcome === true || s.welcome === "true" ? { welcome: true } : {},
+  validateSearch: (s: Record<string, unknown>): { welcome?: boolean; github?: "failed" } => ({
+    ...(s.welcome === true || s.welcome === "true" ? { welcome: true } : {}),
+    ...(s.github === "failed" ? { github: "failed" } : {}),
+  }),
   head: () => ({ meta: [{ title: "Apps · Dart on Demand" }] }),
   component: Apps,
 })
 
 function Apps() {
-  const { welcome } = Route.useSearch()
+  const { welcome, github } = Route.useSearch()
   // Live state changes by the second; nodes report every 2 s.
   const apps = useListApps({ query: { refetchInterval: 3000 } })
   const { team, mixed } = useTeam()
@@ -47,9 +50,23 @@ function Apps() {
           </AlertDescription>
         </Alert>
       )}
-      <div>
-        <h1 className="font-heading text-2xl font-semibold">Apps</h1>
-        <p className="text-muted-foreground">{team ? `The apps of ${team}` : "Your teams' apps"} and what's live, last deployed first.</p>
+      {github && (
+        <Alert variant="destructive">
+          <AlertTitle>That didn&apos;t work with GitHub</AlertTitle>
+          <AlertDescription>
+            It was cancelled, took too long, or was for another account here. Try again from where
+            you started; the server&apos;s log says more.
+          </AlertDescription>
+        </Alert>
+      )}
+      <div className="flex flex-wrap items-start justify-between gap-4">
+        <div>
+          <h1 className="font-heading text-2xl font-semibold">Apps</h1>
+          <p className="text-muted-foreground">{team ? `The apps of ${team}` : "Your teams' apps"} and what's live, last deployed first.</p>
+        </div>
+        <Button variant="outline" asChild>
+          <Link to="/console/import">Import from GitHub</Link>
+        </Button>
       </div>
       {apps.isPending ? (
         <div className="flex flex-col gap-4">

@@ -18,6 +18,7 @@ const topics = {
   queues: { repo: "queues.md" },
   cron: { repo: "cron.md" },
   objects: { page: "/docs/objects", repo: "durable-objects.md" },
+  github: { repo: "github.md" },
   logDrains: { repo: "log-drains.md" },
   quotas: { repo: "accounts.md#team-quotas" },
   backups: { repo: "install.md#restore" },

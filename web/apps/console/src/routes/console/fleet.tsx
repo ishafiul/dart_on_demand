@@ -83,6 +83,7 @@ import {
 } from "lucide-react"
 
 import { ApiErrorAlert } from "@/components/api-error"
+import { GithubServer } from "@/components/console/github"
 import { CopyField } from "@/components/copy-field"
 import { PageHeader } from "@/components/page-header"
 import { ago, cpu, megabytes } from "@/lib/format"
@@ -184,6 +185,7 @@ function Fleet() {
           </CardContent>
         </Card>
       )}
+      {admin && <GithubServer />}
     </div>
   )
 }
