@@ -1,6 +1,6 @@
 use chrono::{DateTime, TimeZone, Utc};
 use serde::{Deserialize, Serialize};
-use store::bucket::Manifest;
+use store::bucket::{Manifest, Source};
 use utoipa::{IntoParams, ToSchema};
 
 use crate::entity::{asset_bundle, build, lib_bundle};
@@ -60,6 +60,27 @@ pub struct VersionDto {
     pub libs: Option<String>,
     /// A single-page app: pages no file has get `index.html`.
     pub spa: bool,
+    /// Where it comes from and who deployed it, last. None for one from
+    /// before this was kept.
+    pub source: Option<SourceDto>,
+}
+
+/// What a deploy said about itself, and who made it.
+#[derive(Serialize, ToSchema)]
+pub struct SourceDto {
+    /// The git commit it was built from, in full.
+    pub commit: Option<String>,
+    /// The first line of that commit's message.
+    pub title: Option<String>,
+    /// The project had changes that weren't committed.
+    pub uncommitted: bool,
+    /// What it was deployed with: `dod deploy -m "..."`.
+    pub note: Option<String>,
+    /// Who deployed it; none if that account is gone.
+    pub by: Option<String>,
+    /// Their id, until `by` is looked up.
+    #[serde(skip)]
+    pub by_id: Option<i64>,
 }
 
 #[derive(Serialize, ToSchema)]
@@ -115,6 +136,10 @@ impl VersionDto {
             assets: Some(m.assets.clone()).filter(|a| !a.is_empty()),
             libs: Some(m.libs.clone()).filter(|l| !l.is_empty()),
             spa: m.spa,
+            source: m.source.as_ref().map(|s| {
+                let some = |v: &String| Some(v.clone()).filter(|v| !v.is_empty());
+                SourceDto { commit: some(&s.commit), title: some(&s.title), uncommitted: s.uncommitted, note: some(&s.note), by: None, by_id: s.by }
+            }),
         }
     }
 }
@@ -195,6 +220,71 @@ pub struct DeployRequest {
     /// this version's build. None: none.
     #[serde(default)]
     pub libs: Option<String>,
+    /// Have a node start it first. It goes live only if it starts listening;
+    /// if not, the answer is a 409 with what it printed.
+    #[serde(default)]
+    pub check: bool,
+    #[serde(flatten)]
+    pub source: DeploySource,
+}
+
+/// Where a version comes from, for its team to see. All of it may be left
+/// out.
+#[derive(Deserialize, ToSchema, Clone, Default)]
+pub struct DeploySource {
+    /// The git commit it was built from (7 to 64 hex digits).
+    #[serde(default)]
+    pub commit: Option<String>,
+    /// The first line of that commit's message.
+    #[serde(default)]
+    pub title: Option<String>,
+    /// The project had changes that weren't committed.
+    #[serde(default)]
+    pub uncommitted: bool,
+    /// What this deploy is about, at most 500 characters.
+    #[serde(default)]
+    pub note: Option<String>,
+}
+
+/// Longer titles are cut.
+const MAX_TITLE: usize = 200;
+const MAX_NOTE: usize = 500;
+
+/// On one line, without characters that could change how a terminal shows
+/// what's around it.
+fn one_line(text: Option<String>) -> String {
+    let text = text.unwrap_or_default().replace(|c: char| c.is_control() || matches!(c, '\u{202a}'..='\u{202e}' | '\u{2066}'..='\u{2069}'), " ");
+    text.split_whitespace().collect::<Vec<_>>().join(" ")
+}
+
+impl DeploySource {
+    /// As it's kept with the version, deployed by the user `by`.
+    pub fn checked(self, by: i64) -> Result<Source, String> {
+        let commit = self.commit.unwrap_or_default().to_ascii_lowercase();
+        if !commit.is_empty() && !((7..=64).contains(&commit.len()) && commit.bytes().all(|b| b.is_ascii_hexdigit())) {
+            return Err(format!("commit {commit:?}: want a git commit's hash, 7 to 64 hex digits"));
+        }
+        let note = one_line(self.note);
+        if note.chars().count() > MAX_NOTE {
+            return Err(format!("the message can have at most {MAX_NOTE} characters, it has {}", note.chars().count()));
+        }
+        let title = one_line(self.title).chars().take(MAX_TITLE).collect();
+        Ok(Source { uncommitted: self.uncommitted && !commit.is_empty(), commit, title, note, by: Some(by) })
+    }
+
+    /// Of a version that is there already, to deploy it again.
+    pub fn of(s: Source) -> DeploySource {
+        DeploySource { commit: Some(s.commit), title: Some(s.title), uncommitted: s.uncommitted, note: Some(s.note) }
+    }
+}
+
+#[derive(Serialize, ToSchema)]
+pub struct RestartResult {
+    pub app: String,
+    pub version: String,
+    /// It was running, so its nodes start a new process now. Otherwise its
+    /// next request starts one.
+    pub running: bool,
 }
 
 /// What to change; what's left out stays.
@@ -245,4 +335,26 @@ pub struct EventDto {
     pub detail: String,
     /// Who did it.
     pub by: Option<String>,
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_source_is_short_and_on_one_line() {
+        let of = |commit: &str, title: &str, note: &str| DeploySource {
+            commit: Some(commit.into()),
+            title: Some(title.into()),
+            uncommitted: true,
+            note: Some(note.into()),
+        };
+        let s = of("ABCDEF1", "Fix\u{1b}[31m it", " two\nlines\u{202e} ").checked(7).unwrap();
+        assert_eq!((s.commit.as_str(), s.title.as_str(), s.note.as_str(), s.by), ("abcdef1", "Fix [31m it", "two lines", Some(7)));
+        assert!(s.uncommitted && !of("", "", "").checked(7).unwrap().uncommitted, "of no commit");
+        assert_eq!(of("", &"é".repeat(300), "").checked(7).unwrap().title.chars().count(), MAX_TITLE);
+        for bad in [of("abc", "", ""), of("main", "", ""), of(&"a".repeat(65), "", ""), of("", "", &"x".repeat(501))] {
+            assert!(bad.checked(7).is_err());
+        }
+    }
 }

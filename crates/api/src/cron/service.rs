@@ -30,7 +30,18 @@ struct SettingsFile {
 struct Entry {
     name: String,
     schedule: String,
+    timezone: Option<String>,
     path: Option<String>,
+}
+
+impl Entry {
+    fn schedule(&self) -> Option<Schedule> {
+        let s = Schedule::parse(&self.schedule).ok()?;
+        match &self.timezone {
+            Some(z) => Some(s.in_zone(cron::zone(z).ok()?)),
+            None => Some(s),
+        }
+    }
 }
 
 fn cell(job: &str) -> String {
@@ -96,11 +107,12 @@ impl CronService {
                 Ok::<_, ApiError>(AppCronJob {
                     paused,
                     // Not armed yet, a moment after a deploy: by the schedule.
-                    next_run: alarm.or_else(|| Schedule::parse(&e.schedule).ok().filter(|_| !paused)?.next_after(now)),
+                    next_run: alarm.or_else(|| e.schedule().filter(|_| !paused)?.next_after(now)),
                     retry: owed.map(|o| CronRetry { scheduled_at: o.at, tries: o.tried }),
                     last_run: last.map(CronLastRun::from),
                     name: e.name,
                     schedule: e.schedule,
+                    timezone: e.timezone,
                     path: e.path,
                 })
             })

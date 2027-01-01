@@ -257,7 +257,7 @@ impl LiveService {
             })
             .collect();
         builds.sort();
-        Platform { builds }
+        Platform { builds, deploy_checks: true }
     }
 
     fn watched(&self) -> Vec<String> {
@@ -353,6 +353,12 @@ impl LiveService {
         }
         if let Some(m) = q.method.as_deref().filter(|m| !m.is_empty()) {
             find = find.filter(request_log::Column::Method.eq(m.to_uppercase()));
+        }
+        if let Some(from) = q.from {
+            find = find.filter(request_log::Column::At.gte(from));
+        }
+        if let Some(to) = q.to {
+            find = find.filter(request_log::Column::At.lte(to));
         }
         if let Some(text) = q.search.as_deref().filter(|t| !t.is_empty()) {
             find = find.filter(request_log::Column::Path.contains(text));
@@ -518,6 +524,9 @@ pub struct LogQuery {
     pub method: Option<String>,
     /// Text the path (with its query) contains.
     pub search: Option<String>,
+    /// Unix time in milliseconds: not before, and not after.
+    pub from: Option<i64>,
+    pub to: Option<i64>,
 }
 
 fn logged(r: request_log::Model) -> LoggedRequest {

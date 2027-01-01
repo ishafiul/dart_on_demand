@@ -966,7 +966,17 @@
             }
           },
           "409": {
-            "description": "Conflicts with the current state",
+            "description": "Conflicts with the current state, or the version didn't pass its check",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
+          "503": {
+            "description": "No node could check it",
             "content": {
               "application/json": {
                 "schema": {
@@ -2025,6 +2035,32 @@
                 "null"
               ]
             }
+          },
+          {
+            "name": "from",
+            "in": "query",
+            "description": "Unix time in milliseconds: not before this.",
+            "required": false,
+            "schema": {
+              "type": [
+                "integer",
+                "null"
+              ],
+              "format": "int64"
+            }
+          },
+          {
+            "name": "to",
+            "in": "query",
+            "description": "Unix time in milliseconds: not after this.",
+            "required": false,
+            "schema": {
+              "type": [
+                "integer",
+                "null"
+              ],
+              "format": "int64"
+            }
           }
         ],
         "responses": {
@@ -2071,7 +2107,7 @@
         "tags": [
           "apps"
         ],
-        "summary": "Live logs: the app's requests as they finish, as server-sent events\n(`request` events with a `RequestDto`). Nodes send them only while\nsomeone is connected; closing the connection stops them.",
+        "summary": "Live logs: the app's requests as they finish, as server-sent events\n(`request` events with a `RequestDto`). Nodes send them only while\nsomeone is connected; closing the connection stops them. The stream ends\nwhen the token or session stops working, or no longer reaches the app.",
         "operationId": "app_logs",
         "parameters": [
           {
@@ -3153,6 +3189,62 @@
           },
           "503": {
             "description": "No node can do it now",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "token": []
+          }
+        ]
+      }
+    },
+    "/v1/apps/{name}/restart": {
+      "post": {
+        "tags": [
+          "apps"
+        ],
+        "summary": "Start the app again: a new process takes over, and the one before first\nfinishes its requests. One that isn't running starts with its next\nrequest anyway.",
+        "operationId": "restart",
+        "parameters": [
+          {
+            "name": "name",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "OK",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/RestartResult"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "Not found",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "The app is offline, or a static site",
             "content": {
               "application/json": {
                 "schema": {
@@ -8050,7 +8142,14 @@
           },
           "schedule": {
             "type": "string",
-            "description": "Five fields, in UTC: `0 3 * * *`."
+            "description": "Five fields: `0 3 * * *`."
+          },
+          "timezone": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "Whose clock that is: `Europe/Berlin`. None: UTC."
           }
         }
       },
@@ -9240,85 +9339,107 @@
         }
       },
       "DeployPreview": {
-        "type": "object",
-        "required": [
-          "preview"
-        ],
-        "properties": {
-          "assets": {
-            "type": [
-              "string",
-              "null"
+        "allOf": [
+          {
+            "$ref": "#/components/schemas/DeploySource"
+          },
+          {
+            "type": "object",
+            "required": [
+              "preview"
             ],
-            "description": "sha256 of its static files' bundle."
-          },
-          "build": {
-            "type": "string",
-            "description": "sha256 of a build this team uploaded; empty for a static site."
-          },
-          "days": {
-            "type": [
-              "integer",
-              "null"
-            ],
-            "format": "int32",
-            "description": "Days until it's deleted, from now (1 to 90; default 7).",
-            "minimum": 0
-          },
-          "libs": {
-            "type": [
-              "string",
-              "null"
-            ],
-            "description": "sha256 of its native libraries' bundle."
-          },
-          "preview": {
-            "type": "string",
-            "description": "What it's called, unique for the app: `pr-12`. Lower-case letters,\ndigits and `-`, at most 30. Deploying to the same name again changes\nthat preview."
-          },
-          "settings": {
-            "type": "string",
-            "description": "The app's settings file (TOML); empty for defaults."
-          },
-          "shared_data": {
-            "type": "boolean",
-            "description": "Use the app's secrets and KV stores. Otherwise the preview starts with\nempty stores, and only the variables set for previews."
+            "properties": {
+              "assets": {
+                "type": [
+                  "string",
+                  "null"
+                ],
+                "description": "sha256 of its static files' bundle."
+              },
+              "build": {
+                "type": "string",
+                "description": "sha256 of a build this team uploaded; empty for a static site."
+              },
+              "check": {
+                "type": "boolean",
+                "description": "Have a node start it first. It goes live only if it starts listening;\nif not, the answer is a 409 with what it printed."
+              },
+              "days": {
+                "type": [
+                  "integer",
+                  "null"
+                ],
+                "format": "int32",
+                "description": "Days until it's deleted, from now (1 to 90; default 7).",
+                "minimum": 0
+              },
+              "libs": {
+                "type": [
+                  "string",
+                  "null"
+                ],
+                "description": "sha256 of its native libraries' bundle."
+              },
+              "preview": {
+                "type": "string",
+                "description": "What it's called, unique for the app: `pr-12`. Lower-case letters,\ndigits and `-`, at most 30. Deploying to the same name again changes\nthat preview."
+              },
+              "settings": {
+                "type": "string",
+                "description": "The app's settings file (TOML); empty for defaults."
+              },
+              "shared_data": {
+                "type": "boolean",
+                "description": "Use the app's secrets and KV stores. Otherwise the preview starts with\nempty stores, and only the variables set for previews."
+              }
+            }
           }
-        }
+        ]
       },
       "DeployRequest": {
-        "type": "object",
-        "properties": {
-          "assets": {
-            "type": [
-              "string",
-              "null"
-            ],
-            "description": "sha256 of a bundle of static files this team uploaded, served with\nthis version. None: no static files."
+        "allOf": [
+          {
+            "$ref": "#/components/schemas/DeploySource"
           },
-          "build": {
-            "type": "string",
-            "description": "sha256 of a build this team uploaded. Empty for a static site, which\nis only its static files (`assets`) and never runs a process."
-          },
-          "libs": {
-            "type": [
-              "string",
-              "null"
-            ],
-            "description": "sha256 of a bundle of native libraries this team uploaded, loaded by\nthis version's build. None: none."
-          },
-          "settings": {
-            "type": "string",
-            "description": "The app's settings file (TOML: limits and `[env]`); empty for defaults."
-          },
-          "team": {
-            "type": [
-              "string",
-              "null"
-            ],
-            "description": "The team that gets the app on its first deploy. Default: your only team."
+          {
+            "type": "object",
+            "properties": {
+              "assets": {
+                "type": [
+                  "string",
+                  "null"
+                ],
+                "description": "sha256 of a bundle of static files this team uploaded, served with\nthis version. None: no static files."
+              },
+              "build": {
+                "type": "string",
+                "description": "sha256 of a build this team uploaded. Empty for a static site, which\nis only its static files (`assets`) and never runs a process."
+              },
+              "check": {
+                "type": "boolean",
+                "description": "Have a node start it first. It goes live only if it starts listening;\nif not, the answer is a 409 with what it printed."
+              },
+              "libs": {
+                "type": [
+                  "string",
+                  "null"
+                ],
+                "description": "sha256 of a bundle of native libraries this team uploaded, loaded by\nthis version's build. None: none."
+              },
+              "settings": {
+                "type": "string",
+                "description": "The app's settings file (TOML: limits and `[env]`); empty for defaults."
+              },
+              "team": {
+                "type": [
+                  "string",
+                  "null"
+                ],
+                "description": "The team that gets the app on its first deploy. Default: your only team."
+              }
+            }
           }
-        }
+        ]
       },
       "DeployResult": {
         "type": "object",
@@ -9361,6 +9482,37 @@
           },
           "version": {
             "type": "string"
+          }
+        }
+      },
+      "DeploySource": {
+        "type": "object",
+        "description": "Where a version comes from, for its team to see. All of it may be left\nout.",
+        "properties": {
+          "commit": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "The git commit it was built from (7 to 64 hex digits)."
+          },
+          "note": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "What this deploy is about, at most 500 characters."
+          },
+          "title": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "The first line of that commit's message."
+          },
+          "uncommitted": {
+            "type": "boolean",
+            "description": "The project had changes that weren't committed."
           }
         }
       },
@@ -11008,7 +11160,8 @@
         "type": "object",
         "description": "`GET /v1/platform`: what builds must be made for, from what the nodes\nreported. `dod deploy` builds for this, wherever it runs.",
         "required": [
-          "builds"
+          "builds",
+          "deploy_checks"
         ],
         "properties": {
           "builds": {
@@ -11017,6 +11170,10 @@
               "$ref": "#/components/schemas/PlatformBuild"
             },
             "description": "One entry per platform and Dart version in use; empty until a node\nhas reported (they do every few seconds)."
+          },
+          "deploy_checks": {
+            "type": "boolean",
+            "description": "A deploy can ask for a check first (`check`): a service without this\nwould leave it out and deploy."
           }
         }
       },
@@ -11699,6 +11856,26 @@
           }
         }
       },
+      "RestartResult": {
+        "type": "object",
+        "required": [
+          "app",
+          "version",
+          "running"
+        ],
+        "properties": {
+          "app": {
+            "type": "string"
+          },
+          "running": {
+            "type": "boolean",
+            "description": "It was running, so its nodes start a new process now. Otherwise its\nnext request starts one."
+          },
+          "version": {
+            "type": "string"
+          }
+        }
+      },
       "Role": {
         "type": "string",
         "enum": [
@@ -11961,6 +12138,47 @@
           "name": {
             "type": "string",
             "description": "What its button says."
+          }
+        }
+      },
+      "SourceDto": {
+        "type": "object",
+        "description": "What a deploy said about itself, and who made it.",
+        "required": [
+          "uncommitted"
+        ],
+        "properties": {
+          "by": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "Who deployed it; none if that account is gone."
+          },
+          "commit": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "The git commit it was built from, in full."
+          },
+          "note": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "What it was deployed with: `dod deploy -m \"...\"`."
+          },
+          "title": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "The first line of that commit's message."
+          },
+          "uncommitted": {
+            "type": "boolean",
+            "description": "The project had changes that weren't committed."
           }
         }
       },
@@ -12736,6 +12954,17 @@
             "type": "integer",
             "format": "int64",
             "minimum": 0
+          },
+          "source": {
+            "oneOf": [
+              {
+                "$ref": "#/components/schemas/SourceDto",
+                "description": "Where it comes from and who deployed it, last. None for one from\nbefore this was kept."
+              },
+              {
+                "type": "null"
+              }
+            ]
           },
           "spa": {
             "type": "boolean",

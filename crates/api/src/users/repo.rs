@@ -1,3 +1,5 @@
+use std::collections::HashMap;
+
 use chrono::{DateTime, Utc};
 use sea_orm::sea_query::OnConflict;
 use sea_orm::{ActiveModelTrait, ColumnTrait, ConnectionTrait, DbErr, EntityTrait, PaginatorTrait, QueryFilter, QueryOrder, Set};
@@ -6,6 +8,12 @@ use crate::entity::{email_change, invite, member, oauth_code, session, token, us
 
 pub async fn by_id<C: ConnectionTrait>(db: &C, id: i64) -> Result<Option<user::Model>, DbErr> {
     user::Entity::find_by_id(id).one(db).await
+}
+
+/// The addresses of these accounts, by id; those that are gone are left out.
+pub async fn emails<C: ConnectionTrait>(db: &C, ids: impl IntoIterator<Item = i64>) -> Result<HashMap<i64, String>, DbErr> {
+    let all = user::Entity::find().filter(user::Column::Id.is_in(ids)).all(db).await?;
+    Ok(all.into_iter().map(|u| (u.id, u.email)).collect())
 }
 
 pub async fn by_email<C: ConnectionTrait>(db: &C, email: &str) -> Result<Option<user::Model>, DbErr> {

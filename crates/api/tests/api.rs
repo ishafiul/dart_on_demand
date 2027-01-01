@@ -1499,6 +1499,11 @@ async fn every_request_is_logged_and_searchable() {
     assert_eq!((ids(&p2), p2["next"].clone()), (vec!["r1".to_string()], Value::Null));
     assert_eq!(api.get("/v1/apps/shop/logs?status=6xx", &bob).await.0, StatusCode::BAD_REQUEST);
 
+    // A time range, both ends included.
+    let at = |from: u64, to: u64| format!("/v1/apps/shop/logs?from={from}&to={to}");
+    assert_eq!(ids(&api.get(&at(now, now), &bob).await.1).len(), 4);
+    assert!(ids(&api.get(&at(now + 1, now + 9), &bob).await.1).is_empty() && ids(&api.get(&at(0, now - 1), &bob).await.1).is_empty());
+
     let carol = api.user(&admin, "carol@example.com").await;
     assert_eq!(api.get("/v1/apps/shop/logs", &carol).await.0, StatusCode::NOT_FOUND);
 }
@@ -1833,7 +1838,7 @@ async fn cron_jobs_next_and_last_runs() {
     let carol = api.user(&admin, "carol@example.com").await;
     let (v1, sha1) = snapshot("cron");
     api.upload("bob", &bob, &sha1, &v1).await;
-    let settings = "[[cron]]\nname = \"cleanup\"\nschedule = \"0 3 * * *\"\n\n[[cron]]\nname = \"report\"\nschedule = \"0 0 1 1 *\"\npath = \"/report\"\n\n[[queue]]\nname = \"emails\"\n\n[[kv]]\nbinding = \"CACHE\"\n";
+    let settings = "[[cron]]\nname = \"cleanup\"\nschedule = \"0 3 * * *\"\n\n[[cron]]\nname = \"report\"\nschedule = \"0 0 1 1 *\"\ntimezone = \"Asia/Dhaka\"\npath = \"/report\"\n\n[[queue]]\nname = \"emails\"\n\n[[kv]]\nbinding = \"CACHE\"\n";
     let (s, d) = api.send(Method::POST, "/v1/apps/shop/deploys", &bob, json!({ "build": sha1, "settings": settings })).await;
     assert_eq!(s, StatusCode::CREATED, "{d}");
     let shop = app_id(&d);
@@ -1861,11 +1866,13 @@ async fn cron_jobs_next_and_last_runs() {
     assert_eq!(s, StatusCode::OK, "{jobs}");
     assert_eq!(
         jobs[0],
-        json!({ "name": "cleanup", "schedule": "0 3 * * *", "path": null, "paused": false, "next_run": 9_000, "retry": { "scheduled_at": 1_000, "tries": 2 },
+        json!({ "name": "cleanup", "schedule": "0 3 * * *", "timezone": null, "path": null, "paused": false, "next_run": 9_000, "retry": { "scheduled_at": 1_000, "tries": 2 },
                 "last_run": { "scheduled_at": 1_000, "started_at": 2_000, "took_ms": 30, "attempt": 2, "error": "500 boom", "manual": false } })
     );
     assert_eq!((jobs[1]["path"].as_str(), &jobs[1]["last_run"], &jobs[1]["retry"]), (Some("/report"), &Value::Null, &Value::Null));
-    assert!(jobs[1]["next_run"].as_u64().unwrap() > 1_790_000_000_000, "by its schedule");
+    let next = jobs[1]["next_run"].as_u64().unwrap();
+    assert!(next > 1_790_000_000_000, "by its schedule");
+    assert_eq!((next / 3_600_000 % 24, jobs[1]["timezone"].as_str()), (18, Some("Asia/Dhaka")), "midnight there");
     // Another alarm: the retry it owed is over.
     write(2, 10_000);
     let (_, jobs) = api.get("/v1/apps/shop/cron", &bob).await;
@@ -3860,4 +3867,137 @@ async fn variables_for_a_new_app_count_against_the_apps_quota() {
     assert_eq!(api.get("/v1/apps/two", &bob).await.0, StatusCode::NOT_FOUND);
     // And the first still takes them
     assert_eq!(api.patch("/v1/apps/one/env", &bob, set).await.0, StatusCode::OK);
+}
+
+#[tokio::test]
+async fn a_version_says_where_it_comes_from_and_who_deployed_it() {
+    let (api, admin) = setup(1 << 20).await;
+    let bob = api.user(&admin, "bob@example.com").await;
+    let (v1, sha1) = snapshot("source");
+    api.upload("bob", &bob, &sha1, &v1).await;
+    let commit = "0123456789abcdef0123456789abcdef01234567";
+    let body = json!({ "build": sha1, "commit": commit, "title": "Fix the cart", "uncommitted": true, "note": "before the sale" });
+    let (s, d) = api.send(Method::POST, "/v1/apps/shop/deploys", &bob, body.clone()).await;
+    assert_eq!(s, StatusCode::CREATED, "{d}");
+    let (_, v) = api.get("/v1/apps/shop/versions", &bob).await;
+    let of_bob = json!({ "commit": commit, "title": "Fix the cart", "uncommitted": true, "note": "before the sale", "by": "bob@example.com" });
+    assert_eq!(v[0]["source"], of_bob);
+    assert_eq!(api.get("/v1/apps/shop", &bob).await.1["live"]["source"], of_bob);
+    assert_eq!(api.get("/v1/apps", &bob).await.1[0]["live"]["source"], of_bob);
+    let (_, e) = api.get("/v1/apps/shop/events", &bob).await;
+    assert_eq!(e[0]["detail"], json!(format!("{}: before the sale", d["version"].as_str().unwrap())));
+
+    // An admin deploys the same again: the version is what it was, its last deploy theirs.
+    let (s, again) = api.send(Method::POST, "/v1/apps/shop/deploys", &admin, json!({ "build": sha1, "team": "bob" })).await;
+    assert_eq!((s, &again["version"]), (StatusCode::CREATED, &d["version"]), "{again}");
+    let (_, v) = api.get("/v1/apps/shop/versions", &bob).await;
+    assert_eq!((&v[0]["source"]["commit"], v[0]["source"]["by"].as_str()), (&Value::Null, Some("admin@example.com")));
+
+    // A preview's goes with it when it's promoted.
+    let preview = json!({ "preview": "pr-1", "build": sha1, "settings": "memory = \"64MB\"", "commit": commit, "note": "try it" });
+    assert_eq!(api.send(Method::POST, "/v1/apps/shop/previews", &bob, preview).await.0, StatusCode::CREATED);
+    let (_, p) = api.get("/v1/apps/shop/previews", &bob).await;
+    assert_eq!(p[0]["live"]["source"]["by"], json!("bob@example.com"));
+    let (s, _) = api.send(Method::POST, &format!("/v1/apps/{}/previews/pr-1/promote", app_id(&d)), &admin, Value::Null).await;
+    assert_eq!(s, StatusCode::OK);
+    let (_, v) = api.get("/v1/apps/shop", &bob).await;
+    let source = &v["live"]["source"];
+    assert_eq!((source["commit"].as_str(), source["note"].as_str(), source["by"].as_str()), (Some(commit), Some("try it"), Some("admin@example.com")));
+
+    let bad = json!({ "build": sha1, "commit": "main" });
+    assert_eq!(api.send(Method::POST, "/v1/apps/shop/deploys", &bob, bad).await.0, StatusCode::BAD_REQUEST);
+}
+
+#[tokio::test]
+async fn an_app_is_restarted() {
+    let (api, admin) = setup(1 << 20).await;
+    let bob = api.user(&admin, "bob@example.com").await;
+    let (v1, sha1) = snapshot("restart");
+    api.upload("bob", &bob, &sha1, &v1).await;
+    let (_, d) = api.send(Method::POST, "/v1/apps/shop/deploys", &bob, json!({ "build": sha1 })).await;
+    let shop = app_id(&d);
+    let (_, n) = api.send(Method::POST, "/v1/nodes", &admin, json!({ "name": "node-1", "allow_http": true })).await;
+    let node = n["token"].as_str().unwrap().to_string();
+    let (_, before) = api.get("/v1/node/changes?wait=0", &node).await;
+    let restart = "/v1/apps/shop/restart";
+
+    let (s, r) = api.send(Method::POST, restart, &bob, Value::Null).await;
+    assert_eq!((s, r), (StatusCode::OK, json!({ "app": shop, "version": d["version"], "running": false })));
+    let live = api.bucket.current(&shop).unwrap().unwrap();
+    assert_eq!(live.revision(), format!("{}+r1", d["version"].as_str().unwrap()), "nodes start what has another revision");
+    let after = format!("/v1/node/changes?wait=0&epoch={}&after={}", before["epoch"].as_str().unwrap(), before["seq"]);
+    assert_eq!(api.get(&after, &node).await.1["apps"], json!([shop]));
+    let (_, e) = api.get("/v1/apps/shop/events", &bob).await;
+    assert_eq!((e[0]["action"].as_str(), e[0]["by"].as_str()), (Some("restart"), Some("bob@example.com")));
+
+    // Who can't deploy can't restart, and there must be something to start.
+    let (reads, _) = token(&api, &bob, json!({ "name": "reads", "scopes": "apps:read" })).await;
+    assert_eq!(api.send(Method::POST, restart, &reads, Value::Null).await.0, StatusCode::FORBIDDEN);
+    let carol = api.user(&admin, "carol@example.com").await;
+    assert_eq!(api.send(Method::POST, restart, &carol, Value::Null).await.0, StatusCode::NOT_FOUND);
+    api.send(Method::DELETE, "/v1/apps/shop/live", &bob, Value::Null).await;
+    let (s, e) = api.send(Method::POST, restart, &bob, Value::Null).await;
+    assert!(s == StatusCode::CONFLICT && e["error"].as_str().unwrap().contains("not live"), "{e}");
+}
+
+#[tokio::test]
+async fn a_version_that_doesnt_start_isnt_deployed() {
+    let (api, admin) = setup(1 << 20).await;
+    let bob = api.user(&admin, "bob@example.com").await;
+    let (v1, sha1) = snapshot("check");
+    api.upload("bob", &bob, &sha1, &v1).await;
+    assert_eq!(api.get("/v1/platform", &bob).await.1["deploy_checks"], json!(true));
+    let deploys = "/v1/apps/shop/deploys";
+    let checked = json!({ "build": sha1, "settings": "memory = \"64MB\"", "check": true });
+
+    // No node can say: nothing is deployed.
+    let (s, e) = api.send(Method::POST, deploys, &bob, checked.clone()).await;
+    assert!(s == StatusCode::SERVICE_UNAVAILABLE && e["error"].as_str().unwrap().contains("nothing was deployed"), "{e}");
+    let (_, n) = api.send(Method::POST, "/v1/nodes", &admin, json!({ "name": "node-1", "allow_http": true })).await;
+    let node = n["token"].as_str().unwrap().to_string();
+    api.get("/v1/node/work?node=n1&wait=0", &node).await;
+    let works = |answer: Value| {
+        let (api, node) = (&api, &node);
+        async move {
+            let (_, job) = api.get("/v1/node/work?node=n1&wait=10", node).await;
+            let live = api.bucket.current(job["app"].as_str().unwrap()).unwrap();
+            api.send(Method::POST, &format!("/v1/node/work/{}", job["id"].as_str().unwrap()), node, answer).await;
+            (job["task"].clone(), live)
+        }
+    };
+    let fails = json!({ "status": 409, "body": { "error": "exited during startup: exit status: 1. The last it printed:\nno DATABASE_URL" } });
+    let ((s, e), (task, live)) = tokio::join!(api.send(Method::POST, deploys, &bob, checked.clone()), works(fails.clone()));
+    let said = e["error"].as_str().unwrap();
+    assert!(s == StatusCode::CONFLICT && said.contains("wasn't deployed") && said.ends_with("no DATABASE_URL"), "{e}");
+    assert_eq!((task["do"].as_str(), task["manifest"]["build"].as_str()), (Some("check"), Some(sha1.as_str())));
+    assert!(live.is_none(), "not live while it's checked");
+    assert_eq!(api.get("/v1/apps", &bob).await.1, json!([]), "no app is left of it");
+
+    let ((s, d), _) = tokio::join!(api.send(Method::POST, deploys, &bob, checked.clone()), works(json!({ "status": 200, "body": { "ready_ms": 9 } })));
+    assert_eq!(s, StatusCode::CREATED, "{d}");
+    // A node from before checks.
+    let other = json!({ "build": sha1, "check": true });
+    let ((s, e), _) = tokio::join!(api.send(Method::POST, deploys, &bob, other.clone()), works(json!({ "status": 501, "body": { "error": "?" } })));
+    assert!(s == StatusCode::SERVICE_UNAVAILABLE && e["error"].as_str().unwrap().contains("older version"), "{e}");
+    assert_eq!(api.get("/v1/apps/shop", &bob).await.1["live"]["version"], d["version"]);
+
+    // A preview that fails leaves none behind; a static site has nothing to start.
+    let preview = json!({ "preview": "pr-1", "build": sha1, "check": true });
+    let ((s, _), _) = tokio::join!(api.send(Method::POST, "/v1/apps/shop/previews", &bob, preview), works(fails));
+    assert_eq!((s, api.get("/v1/apps/shop/previews", &bob).await.1), (StatusCode::CONFLICT, json!([])));
+}
+
+#[tokio::test]
+async fn only_who_is_signed_in_hears_the_version() {
+    let (api, admin) = setup(1 << 20).await;
+    let ask = |path: &'static str, token: &str| {
+        let req = axum::http::Request::builder().uri(path).header("authorization", format!("Bearer {token}")).body(Body::empty()).unwrap();
+        api.router.clone().oneshot(req)
+    };
+    let version = |r: &axum::response::Response| r.headers().get(store::VERSION_HEADER).map(|v| v.to_str().unwrap().to_string());
+    assert_eq!(version(&ask("/v1/apps", &admin).await.unwrap()).as_deref(), Some(store::VERSION));
+    assert_eq!(version(&ask("/v1/apps/nope", &admin).await.unwrap()).as_deref(), Some(store::VERSION), "with an error too");
+    for (path, token) in [("/v1/apps", "dod_wrong"), ("/health", "dod_wrong"), ("/v1/nope", admin.as_str())] {
+        assert_eq!(version(&ask(path, token).await.unwrap()), None, "{path}");
+    }
 }

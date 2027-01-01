@@ -133,6 +133,10 @@ struct LogParams {
     method: Option<String>,
     /// Text the path (with its query) contains.
     search: Option<String>,
+    /// Unix time in milliseconds: not before this.
+    from: Option<i64>,
+    /// Unix time in milliseconds: not after this.
+    to: Option<i64>,
 }
 
 /// The request log: every request (no headers), newest first, kept 7 days
@@ -147,7 +151,15 @@ async fn app_log_history(
     Query(p): Query<LogParams>,
 ) -> ApiResult<Json<LogPage>> {
     me.require(Scope::DataRead)?;
-    let q = LogQuery { before: p.before, limit: p.limit.unwrap_or(50), status: p.status, method: p.method, search: p.search };
+    let q = LogQuery {
+        before: p.before,
+        limit: p.limit.unwrap_or(50),
+        status: p.status,
+        method: p.method,
+        search: p.search,
+        from: p.from,
+        to: p.to,
+    };
     Ok(Json(s.live.logs(&me, &name, q).await?))
 }
 

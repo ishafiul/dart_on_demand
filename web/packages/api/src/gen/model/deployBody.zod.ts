@@ -8,12 +8,18 @@
 import * as zod from 'zod';
 
 export const DeployBody = zod.object({
+  "commit": zod.string().nullish().describe('The git commit it was built from (7 to 64 hex digits).'),
+  "note": zod.string().nullish().describe('What this deploy is about, at most 500 characters.'),
+  "title": zod.string().nullish().describe('The first line of that commit\'s message.'),
+  "uncommitted": zod.boolean().optional().describe('The project had changes that weren\'t committed.')
+}).describe('Where a version comes from, for its team to see. All of it may be left\nout.').and(zod.object({
   "assets": zod.string().nullish().describe('sha256 of a bundle of static files this team uploaded, served with\nthis version. None: no static files.'),
   "build": zod.string().optional().describe('sha256 of a build this team uploaded. Empty for a static site, which\nis only its static files (`assets`) and never runs a process.'),
+  "check": zod.boolean().optional().describe('Have a node start it first. It goes live only if it starts listening;\nif not, the answer is a 409 with what it printed.'),
   "libs": zod.string().nullish().describe('sha256 of a bundle of native libraries this team uploaded, loaded by\nthis version\'s build. None: none.'),
   "settings": zod.string().optional().describe('The app\'s settings file (TOML: limits and `[env]`); empty for defaults.'),
   "team": zod.string().nullish().describe('The team that gets the app on its first deploy. Default: your only team.')
-})
+}))
 
 export type DeployBody = zod.input<typeof DeployBody>;
 export type DeployBodyOutput = zod.output<typeof DeployBody>;

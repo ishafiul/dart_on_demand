@@ -18,4 +18,4 @@ pub mod model;
 mod service;
 
 pub use handlers::router;
-pub use service::{release, UpdateConfig, UpdateService};
+pub use service::{UpdateConfig, UpdateService};

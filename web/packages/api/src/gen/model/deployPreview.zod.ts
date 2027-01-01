@@ -7,18 +7,24 @@
  */
 import * as zod from 'zod';
 
-export const deployPreviewDaysMin = 0;
+export const deployPreviewTwoDaysMin = 0;
 
 
 export const DeployPreview = zod.object({
+  "commit": zod.string().nullish().describe('The git commit it was built from (7 to 64 hex digits).'),
+  "note": zod.string().nullish().describe('What this deploy is about, at most 500 characters.'),
+  "title": zod.string().nullish().describe('The first line of that commit\'s message.'),
+  "uncommitted": zod.boolean().optional().describe('The project had changes that weren\'t committed.')
+}).describe('Where a version comes from, for its team to see. All of it may be left\nout.').and(zod.object({
   "assets": zod.string().nullish().describe('sha256 of its static files\' bundle.'),
   "build": zod.string().optional().describe('sha256 of a build this team uploaded; empty for a static site.'),
-  "days": zod.int().min(deployPreviewDaysMin).nullish().describe('Days until it\'s deleted, from now (1 to 90; default 7).'),
+  "check": zod.boolean().optional().describe('Have a node start it first. It goes live only if it starts listening;\nif not, the answer is a 409 with what it printed.'),
+  "days": zod.int().min(deployPreviewTwoDaysMin).nullish().describe('Days until it\'s deleted, from now (1 to 90; default 7).'),
   "libs": zod.string().nullish().describe('sha256 of its native libraries\' bundle.'),
   "preview": zod.string().describe('What it\'s called, unique for the app: `pr-12`. Lower-case letters,\ndigits and `-`, at most 30. Deploying to the same name again changes\nthat preview.'),
   "settings": zod.string().optional().describe('The app\'s settings file (TOML); empty for defaults.'),
   "shared_data": zod.boolean().optional().describe('Use the app\'s secrets and KV stores. Otherwise the preview starts with\nempty stores, and only the variables set for previews.')
-})
+}))
 
 export type DeployPreview = zod.input<typeof DeployPreview>;
 export type DeployPreviewOutput = zod.output<typeof DeployPreview>;

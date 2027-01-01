@@ -37,6 +37,7 @@ import {
   EventDto,
   LogPage,
   OutputPage,
+  RestartResult,
   RollbackResult,
   VersionDto
 } from '../model';
@@ -1707,7 +1708,8 @@ export const getAppLogsUrl = (name: string,) => {
 /**
  * @summary Live logs: the app's requests as they finish, as server-sent events
 (`request` events with a `RequestDto`). Nodes send them only while
-someone is connected; closing the connection stops them.
+someone is connected; closing the connection stops them. The stream ends
+when the token or session stops working, or no longer reaches the app.
  */
 export const appLogs = async (name: string, options?: Parameters<typeof apiFetch>[1]): Promise<unknown> => {
 
@@ -1756,7 +1758,8 @@ export type AppLogsQueryError = ErrorType<ErrorBody>
 /**
  * @summary Live logs: the app's requests as they finish, as server-sent events
 (`request` events with a `RequestDto`). Nodes send them only while
-someone is connected; closing the connection stops them.
+someone is connected; closing the connection stops them. The stream ends
+when the token or session stops working, or no longer reaches the app.
  */
 export function useAppLogs<TData = Awaited<ReturnType<typeof appLogs>>, TError = ErrorType<ErrorBody>>(
  name: string, options: { query:Partial<UseQueryOptions<Awaited<ReturnType<typeof appLogs>>, TError, TData>> & Pick<
@@ -1771,7 +1774,8 @@ export function useAppLogs<TData = Awaited<ReturnType<typeof appLogs>>, TError =
 /**
  * @summary Live logs: the app's requests as they finish, as server-sent events
 (`request` events with a `RequestDto`). Nodes send them only while
-someone is connected; closing the connection stops them.
+someone is connected; closing the connection stops them. The stream ends
+when the token or session stops working, or no longer reaches the app.
  */
 export function useAppLogs<TData = Awaited<ReturnType<typeof appLogs>>, TError = ErrorType<ErrorBody>>(
  name: string, options?: { query?:Partial<UseQueryOptions<Awaited<ReturnType<typeof appLogs>>, TError, TData>> & Pick<
@@ -1786,7 +1790,8 @@ export function useAppLogs<TData = Awaited<ReturnType<typeof appLogs>>, TError =
 /**
  * @summary Live logs: the app's requests as they finish, as server-sent events
 (`request` events with a `RequestDto`). Nodes send them only while
-someone is connected; closing the connection stops them.
+someone is connected; closing the connection stops them. The stream ends
+when the token or session stops working, or no longer reaches the app.
  */
 export function useAppLogs<TData = Awaited<ReturnType<typeof appLogs>>, TError = ErrorType<ErrorBody>>(
  name: string, options?: { query?:Partial<UseQueryOptions<Awaited<ReturnType<typeof appLogs>>, TError, TData>>, request?: SecondParameter<typeof apiFetch>}
@@ -1795,7 +1800,8 @@ export function useAppLogs<TData = Awaited<ReturnType<typeof appLogs>>, TError =
 /**
  * @summary Live logs: the app's requests as they finish, as server-sent events
 (`request` events with a `RequestDto`). Nodes send them only while
-someone is connected; closing the connection stops them.
+someone is connected; closing the connection stops them. The stream ends
+when the token or session stops working, or no longer reaches the app.
  */
 export function useAppLogs<TData = Awaited<ReturnType<typeof appLogs>>, TError = ErrorType<ErrorBody>>(
  name: string, options?: { query?:Partial<UseQueryOptions<Awaited<ReturnType<typeof appLogs>>, TError, TData>>, request?: SecondParameter<typeof apiFetch>}
@@ -1839,7 +1845,8 @@ export type AppLogsSuspenseQueryError = ErrorType<ErrorBody>
 /**
  * @summary Live logs: the app's requests as they finish, as server-sent events
 (`request` events with a `RequestDto`). Nodes send them only while
-someone is connected; closing the connection stops them.
+someone is connected; closing the connection stops them. The stream ends
+when the token or session stops working, or no longer reaches the app.
  */
 export function useAppLogsSuspense<TData = Awaited<ReturnType<typeof appLogs>>, TError = ErrorType<ErrorBody>>(
  name: string, options: { query:Partial<UseSuspenseQueryOptions<Awaited<ReturnType<typeof appLogs>>, TError, TData>>, request?: SecondParameter<typeof apiFetch>}
@@ -1848,7 +1855,8 @@ export function useAppLogsSuspense<TData = Awaited<ReturnType<typeof appLogs>>, 
 /**
  * @summary Live logs: the app's requests as they finish, as server-sent events
 (`request` events with a `RequestDto`). Nodes send them only while
-someone is connected; closing the connection stops them.
+someone is connected; closing the connection stops them. The stream ends
+when the token or session stops working, or no longer reaches the app.
  */
 export function useAppLogsSuspense<TData = Awaited<ReturnType<typeof appLogs>>, TError = ErrorType<ErrorBody>>(
  name: string, options?: { query?:Partial<UseSuspenseQueryOptions<Awaited<ReturnType<typeof appLogs>>, TError, TData>>, request?: SecondParameter<typeof apiFetch>}
@@ -1857,7 +1865,8 @@ export function useAppLogsSuspense<TData = Awaited<ReturnType<typeof appLogs>>, 
 /**
  * @summary Live logs: the app's requests as they finish, as server-sent events
 (`request` events with a `RequestDto`). Nodes send them only while
-someone is connected; closing the connection stops them.
+someone is connected; closing the connection stops them. The stream ends
+when the token or session stops working, or no longer reaches the app.
  */
 export function useAppLogsSuspense<TData = Awaited<ReturnType<typeof appLogs>>, TError = ErrorType<ErrorBody>>(
  name: string, options?: { query?:Partial<UseSuspenseQueryOptions<Awaited<ReturnType<typeof appLogs>>, TError, TData>>, request?: SecondParameter<typeof apiFetch>}
@@ -1866,7 +1875,8 @@ export function useAppLogsSuspense<TData = Awaited<ReturnType<typeof appLogs>>, 
 /**
  * @summary Live logs: the app's requests as they finish, as server-sent events
 (`request` events with a `RequestDto`). Nodes send them only while
-someone is connected; closing the connection stops them.
+someone is connected; closing the connection stops them. The stream ends
+when the token or session stops working, or no longer reaches the app.
  */
 export function useAppLogsSuspense<TData = Awaited<ReturnType<typeof appLogs>>, TError = ErrorType<ErrorBody>>(
  name: string, options?: { query?:Partial<UseSuspenseQueryOptions<Awaited<ReturnType<typeof appLogs>>, TError, TData>>, request?: SecondParameter<typeof apiFetch>}
@@ -2163,7 +2173,85 @@ export function useAppOutputSuspense<TData = Awaited<ReturnType<typeof appOutput
 
 
 
-export const getRollbackUrl = (name: string,) => {
+export const getRestartUrl = (name: string,) => {
+
+
+
+
+  return `/v1/apps/${name}/restart`
+}
+
+/**
+ * @summary Start the app again: a new process takes over, and the one before first
+finishes its requests. One that isn't running starts with its next
+request anyway.
+ */
+export const restart = async (name: string, options?: Parameters<typeof apiFetch>[1]): Promise<RestartResult> => {
+
+  return apiFetch<RestartResult>(getRestartUrl(name),
+  {
+    ...options,
+    method: 'POST'
+
+    ,
+    schema: RestartResult
+  }
+);}
+
+
+
+
+
+export const getRestartMutationKey = () => ['restart'] as const;
+
+export const getRestartMutationOptions = <TError = ErrorType<ErrorBody>,
+    TContext = unknown>(options?: { mutation?:UseMutationOptions<Awaited<ReturnType<typeof restart>>, TError,RestartMutationVariables, TContext>, request?: SecondParameter<typeof apiFetch>}
+): UseMutationOptions<Awaited<ReturnType<typeof restart>>, TError,RestartMutationVariables, TContext> => {
+
+const mutationKey = getRestartMutationKey();
+const {mutation: mutationOptions, request: requestOptions} = options ?
+      options.mutation && 'mutationKey' in options.mutation && options.mutation.mutationKey ?
+      options
+      : {...options, mutation: {...options.mutation, mutationKey}}
+      : {mutation: { mutationKey, }, request: undefined};
+
+
+
+
+      const mutationFn: MutationFunction<Awaited<ReturnType<typeof restart>>, RestartMutationVariables> = (props) => {
+          const {name} = props ?? {};
+
+          return  restart(name,requestOptions)
+        }
+
+
+
+
+
+
+  return  { mutationFn, ...mutationOptions }}
+
+    export type RestartMutationResult = NonNullable<Awaited<ReturnType<typeof restart>>>
+
+    export type RestartMutationError = ErrorType<ErrorBody>
+    export type RestartMutationVariables = {name: string}
+
+    /**
+ * @summary Start the app again: a new process takes over, and the one before first
+finishes its requests. One that isn't running starts with its next
+request anyway.
+ */
+export const useRestart = <TError = ErrorType<ErrorBody>,
+    TContext = unknown>(options?: { mutation?:UseMutationOptions<Awaited<ReturnType<typeof restart>>, TError,RestartMutationVariables, TContext>, request?: SecondParameter<typeof apiFetch>}
+ , queryClient?: QueryClient): UseMutationResult<
+        Awaited<ReturnType<typeof restart>>,
+        TError,
+        RestartMutationVariables,
+        TContext
+      > => {
+      return useMutation(getRestartMutationOptions(options), queryClient);
+    }
+    export const getRollbackUrl = (name: string,) => {
 
 
 

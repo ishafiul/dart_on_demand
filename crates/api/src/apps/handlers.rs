@@ -6,8 +6,8 @@ use utoipa_axum::router::OpenApiRouter;
 use utoipa_axum::routes;
 
 use super::model::{
-    AppDto, AssetsDto, BuildDto, BuildQuery, ChangeApp, DeployRequest, DeployResult, EventDto, LibsDto, RollbackRequest, RollbackResult,
-    VersionDto,
+    AppDto, AssetsDto, BuildDto, BuildQuery, ChangeApp, DeployRequest, DeployResult, EventDto, LibsDto, RestartResult, RollbackRequest,
+    RollbackResult, VersionDto,
 };
 use crate::auth::scope::Scope;
 use crate::auth::AuthUser;
@@ -22,6 +22,7 @@ pub fn router() -> OpenApiRouter<AppState> {
         .routes(routes!(delete_version))
         .routes(routes!(deploy))
         .routes(routes!(rollback))
+        .routes(routes!(restart))
         .routes(routes!(remove))
         .routes(routes!(erase_data))
         .routes(routes!(list_events))
@@ -66,7 +67,8 @@ async fn list_versions(me: AuthUser, State(s): State<AppState>, Path(name): Path
 #[utoipa::path(post, path = "/apps/{name}/deploys", tag = "apps", security(("token" = [])),
     params(("name" = String, Path)), request_body = DeployRequest,
     responses((status = 201, description = "Created", body = DeployResult), (status = 400, description = "The request is invalid", body = ErrorBody), (status = 404, description = "Not found", body = ErrorBody),
-        (status = 409, description = "Conflicts with the current state", body = ErrorBody)))]
+        (status = 409, description = "Conflicts with the current state, or the version didn't pass its check", body = ErrorBody),
+        (status = 503, description = "No node could check it", body = ErrorBody)))]
 async fn deploy(
     me: AuthUser,
     State(s): State<AppState>,
@@ -90,6 +92,19 @@ async fn rollback(
     me.require(Scope::AppsDeploy)?;
     let version = req.and_then(|Json(r)| r.version);
     Ok(Json(s.apps.rollback(&me, &name, version).await?))
+}
+
+/// Start the app again: a new process takes over, and the one before first
+/// finishes its requests. One that isn't running starts with its next
+/// request anyway.
+#[utoipa::path(post, path = "/apps/{name}/restart", tag = "apps", security(("token" = [])),
+    params(("name" = String, Path)),
+    responses((status = 200, description = "OK", body = RestartResult), (status = 404, description = "Not found", body = ErrorBody), (status = 409, description = "The app is offline, or a static site", body = ErrorBody)))]
+async fn restart(me: AuthUser, State(s): State<AppState>, Path(name): Path<String>) -> ApiResult<Json<RestartResult>> {
+    me.require(Scope::AppsDeploy)?;
+    let (app, live) = s.apps.restart(&me, &name).await?;
+    let running = matches!(s.live.summary(&app.name).state.as_str(), "serving" | "idle");
+    Ok(Json(RestartResult { app: app.name, version: live.version, running }))
 }
 
 /// Delete everything an offline app stored: its KV stores, durable objects

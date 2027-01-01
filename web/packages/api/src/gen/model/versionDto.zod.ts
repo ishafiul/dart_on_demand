@@ -26,6 +26,13 @@ export const VersionDto = zod.object({
   "queues": zod.array(zod.string()).describe('Its `[[queue]]`s\' names.')
 }),
   "size": zod.int().min(versionDtoSizeMin),
+  "source": zod.union([zod.object({
+  "by": zod.string().nullish().describe('Who deployed it; none if that account is gone.'),
+  "commit": zod.string().nullish().describe('The git commit it was built from, in full.'),
+  "note": zod.string().nullish().describe('What it was deployed with: `dod deploy -m "..."`.'),
+  "title": zod.string().nullish().describe('The first line of that commit\'s message.'),
+  "uncommitted": zod.boolean().describe('The project had changes that weren\'t committed.')
+}).describe('Where it comes from and who deployed it, last. None for one from\nbefore this was kept.'),zod.null()]).optional(),
   "spa": zod.boolean().describe('A single-page app: pages no file has get `index.html`.'),
   "target": zod.string(),
   "version": zod.string()
