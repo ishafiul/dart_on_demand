@@ -45,6 +45,7 @@ fi
 
 args=(deploy --json "$out")
 [[ -n "$APP_NAME" ]] && args+=(--name "$APP_NAME")
+[[ "$CHECK" == true ]] && args+=(--check)
 if [[ -n "$slot" ]]; then
   args+=(--preview "$slot")
   [[ "$SHARE_DATA" == true ]] && args+=(--share-data)
@@ -59,7 +60,7 @@ version="$(jq -r .version "$out")"
   echo "version=$version"
 } >> "$GITHUB_OUTPUT"
 if [[ -n "$slot" ]]; then
-  text="Preview **$slot**: ${url:-$(jq -r .app "$out")}"$'\n\n'"Version \`$version\` of commit ${COMMIT:0:7}. Deleted on $(jq -r '.expires_at[:10]' "$out"), or when this pull request is closed."
+  text="Preview **$slot**: ${url:-$(jq -r .app "$out")}"$'\n\n'"Version \`$version\` of commit ${DOD_COMMIT:0:7}. Deleted on $(jq -r '.expires_at[:10]' "$out"), or when this pull request is closed."
   comment "$text"
 else
   text="Version \`$version\` is live: $url"
