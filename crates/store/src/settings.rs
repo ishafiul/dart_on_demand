@@ -501,6 +501,8 @@ pub struct CronEntry {
     /// `CronJobs.on('cleanup', ...)`.
     pub name: String,
     pub schedule: String,
+    /// Whose clock the schedule is for: `Europe/Berlin`. None: UTC.
+    pub timezone: Option<String>,
     pub path: Option<String>,
     pub timeout: Option<f64>,
 }
@@ -701,6 +703,10 @@ fn cron_jobs(entries: Vec<CronEntry>) -> Result<Vec<CronJob>, String> {
             return Err(format!("cron {name:?} is declared twice"));
         }
         let schedule = Schedule::parse(&c.schedule).map_err(|e| format!("cron {name}: {e}"))?;
+        let schedule = match &c.timezone {
+            Some(z) => schedule.in_zone(crate::cron::zone(z).map_err(|e| format!("cron {name}: timezone {e}"))?),
+            None => schedule,
+        };
         if let Some(p) = &c.path {
             let ok = p.starts_with('/') && !p.starts_with("//") && p.bytes().all(|b| b.is_ascii_graphic() && b != b'#');
             if !ok {
@@ -940,6 +946,8 @@ mod tests {
         assert_eq!((jobs[1].timeout.as_secs(), jobs[1].path.as_deref()), (60, Some("/tasks/sync?full=1")));
         let job = |extra: &str| parse(&format!("[[cron]]\nname = \"a\"\nschedule = \"0 8 * * *\"\n{extra}"));
         assert!(job("").is_ok());
+        assert_ne!(job("timezone = \"Europe/Berlin\"\n").unwrap()[0].schedule, job("").unwrap()[0].schedule);
+        assert!(job("timezone = \"Mars\"\n").unwrap_err().contains("cron a: timezone \"Mars\" is no time zone"));
         for bad in ["path = \"tasks\"\n", "path = \"//evil.com/x\"\n", "path = \"/a b\"\n", "timeout = 0\n", "timeout = 90000\n", "every = 5\n"] {
             assert!(job(bad).is_err(), "{bad}");
         }

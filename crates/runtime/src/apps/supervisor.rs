@@ -4,15 +4,16 @@
 //! detection, a limit kill, an idle stop, adding or retiring a copy, a move to
 //! a new deploy, shutdown. Requests to a running app never take it.
 
-use std::collections::HashSet;
+use std::collections::{BTreeMap, HashSet, VecDeque};
 use std::path::PathBuf;
-use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::sync::Arc;
 use std::time::{Duration, Instant};
 
 use futures_util::future::{join, join_all};
 use futures_util::stream::{FuturesUnordered, StreamExt};
 use futures_util::FutureExt;
+use store::bucket::Manifest;
 use tokio::io::AsyncReadExt;
 
 use super::app::{App, DirGuard, Failed, Instance, Procs, Running};
@@ -64,6 +65,9 @@ pub struct Supervisor {
     /// Paused by an admin in the console: apps are stopped and none starts
     /// until resumed.
     pub paused: AtomicBool,
+    /// Versions checked so far ([`Supervisor::check`]), to tell their folders
+    /// apart.
+    pub checks: AtomicU64,
 }
 
 /// A process a new version took over from.
@@ -80,6 +84,46 @@ impl Finishing {
     fn done(&self) -> bool {
         let i = &self.process.instance;
         i.crons() == 0 && (i.requests() == 0 || Instant::now() >= self.until)
+    }
+}
+
+/// A process that listens.
+struct Started {
+    process: Running,
+    /// `, port 1234` when it has one, for the log.
+    port: String,
+    took: Duration,
+}
+
+/// The last lines a process printed.
+#[derive(Clone, Default)]
+struct Tail(Arc<std::sync::Mutex<VecDeque<String>>>);
+
+impl Tail {
+    const LINES: usize = 40;
+    const BYTES: usize = 4 << 10;
+
+    fn add(&self, line: &str) {
+        let mut l = self.0.lock().unwrap();
+        l.push_back(line.to_string());
+        while l.len() > Self::LINES || (l.len() > 1 && l.iter().map(String::len).sum::<usize>() > Self::BYTES) {
+            l.pop_front();
+        }
+    }
+
+    /// All of it, once whoever reads the process's output is done: it exited,
+    /// but its last words may still be in the pipe. A process it left behind
+    /// may hold that open: then what there is after a second.
+    async fn all(self) -> String {
+        for _ in 0..100 {
+            if Arc::strong_count(&self.0) == 1 {
+                break;
+            }
+            tokio::time::sleep(Duration::from_millis(10)).await;
+        }
+        let text = self.0.lock().unwrap().iter().cloned().collect::<Vec<_>>().join("\n");
+        let from = (text.len().saturating_sub(Self::BYTES)..=text.len()).find(|i| text.is_char_boundary(*i)).unwrap_or(0);
+        text[from..].to_string()
     }
 }
 
@@ -313,16 +357,40 @@ impl Supervisor {
 
     /// Starts copy `k`. `why` ends its log line.
     async fn start(&self, app: &App, k: usize, spec: AppSpec, why: &str) -> Result<Running, String> {
+        let name = app.name().to_string();
+        let printed = move |event: Event, line: &str| log(event, &name, line);
+        let started = self.launch(k, spec, self.next_dir(app), BTreeMap::new(), printed).await?;
+        app.counters.starts.fetch_add(1, Ordering::Relaxed);
+        let (spec, pid) = (&started.process.instance.spec, started.process.instance.pid);
+        let version = spec.version.as_deref().map(|v| format!("version {v}, ")).unwrap_or_default();
+        log(
+            Event::Start,
+            app.name(),
+            format!("{}{version}pid {pid}{}, ready in {}{}{why}", copy_note(k), started.port, ms(started.took), limits_note(spec)),
+        );
+        Ok(started.process)
+    }
+
+    /// Starts a process of `spec` in the private directory `dir`
+    /// (`a<id>n<n>/{s.sock, home/, tmp/}`, one for each start) and waits until
+    /// it listens. Each line it prints goes to `printed`.
+    async fn launch(
+        &self,
+        k: usize,
+        spec: AppSpec,
+        dir: PathBuf,
+        extra: BTreeMap<String, String>,
+        printed: impl Fn(Event, &str) + Clone + Send + 'static,
+    ) -> Result<Started, String> {
         self.firewall_in_place().await?;
-        // Private directory: a<id>n<n>/{s.sock, home/, tmp/}, one for each start.
-        let dir = self.next_dir(app);
         let _ = std::fs::remove_dir_all(&dir);
         std::fs::create_dir_all(&dir).map_err(|e| format!("create {}: {e}", dir.display()))?;
         let dir_guard = DirGuard(dir.clone());
-        let platform = self.platform.serve(app.name(), spec.kv_of.as_deref(), &spec.kv, &spec.objects, &spec.queues, &dir.join(crate::launcher::PLATFORM_SOCKET))?;
+        let platform = self.platform.serve(&spec.name, spec.kv_of.as_deref(), &spec.kv, &spec.objects, &spec.queues, &dir.join(crate::launcher::PLATFORM_SOCKET))?;
         // Its databases: local sockets, and variables in place of the real URLs.
         let dbs = crate::pg::AppDbs { app: &spec.name, bindings: &spec.postgres, env: &spec.env, network: spec.limits.network };
-        let (pg, pg_env) = self.pg.serve(&dbs, &dir)?;
+        let (pg, mut env) = self.pg.serve(&dbs, &dir)?;
+        env.extend(extra);
         let t0 = Instant::now();
         // The free port's probe socket is made in the same turn: an app forked
         // while it is open would keep it listening on the port this app gets.
@@ -331,15 +399,15 @@ impl Supervisor {
             Listen::Socket => Target::Unix(dir.join("s.sock")),
             Listen::Port => Target::free_port()?,
         };
-        let spawned = self.launcher.spawn(&LaunchCtx { spec: &spec, dir: &dir, target: &target, copy: k, extra: &pg_env })?;
+        let spawned = self.launcher.spawn(&LaunchCtx { spec: &spec, dir: &dir, target: &target, copy: k, extra: &env })?;
         drop(turn);
         let mut child = spawned.child;
         let spawned_pid = child.id().unwrap_or(0);
         if let Some(out) = child.stdout.take() {
-            pipe_logs(app.name().to_string(), out, Event::Out);
+            pipe_lines(out, Event::Out, printed.clone());
         }
         if let Some(err) = child.stderr.take() {
-            pipe_logs(app.name().to_string(), err, Event::Err);
+            pipe_lines(err, Event::Err, printed);
         }
 
         // Ready when the socket or port accepts a connection; keep it as the
@@ -365,30 +433,61 @@ impl Supervisor {
             tokio::time::sleep(Duration::from_millis(2)).await;
         }
         let pid = self.launcher.app_pid(spawned_pid).unwrap_or(spawned_pid);
-        app.counters.starts.fetch_add(1, Ordering::Relaxed);
-        let version = spec.version.as_deref().map(|v| format!("version {v}, ")).unwrap_or_default();
-        log(
-            Event::Start,
-            app.name(),
-            format!("{}{version}pid {pid}{port}, ready in {}{}{why}", copy_note(k), ms(t0.elapsed()), limits_note(&spec)),
-        );
         let instance = Arc::new(Instance::new(pid, pool, Arc::new(spec), k, dir));
-        Ok(Running { child, instance, cgroup: spawned.cgroup, _platform: platform, _pg: pg, _dir: dir_guard })
+        let process = Running { child, instance, cgroup: spawned.cgroup, _platform: platform, _pg: pg, _dir: dir_guard };
+        Ok(Started { process, port, took: t0.elapsed() })
     }
 
-    /// SIGTERM, then SIGKILL after the grace period. The app must be closed.
+    /// Starts a version that isn't live, beside the app if that runs, waits
+    /// until it listens and stops it again. How long that took, or why it
+    /// didn't start and the last it printed. It isn't the app's: no request,
+    /// cron run, queue message or durable object reaches it.
+    pub async fn check(&self, m: Manifest, registry: &Registry) -> Result<Duration, String> {
+        let (catalog, app, version) = (self.catalog.clone(), m.app.clone(), m.version.clone());
+        let loaded = tokio::task::spawn_blocking(move || catalog.load_version(&m)).await;
+        let mut spec = loaded.unwrap_or_else(|e| Err(format!("catalog: {e}")))?;
+        self.maximums.hold(&mut spec.limits);
+        // Serving a store makes a note of which ones the app has, and this
+        // version may have others than the one that runs: add to the note,
+        // like a preview that shares them, instead of writing a new one.
+        spec.kv_of.get_or_insert_with(|| app.clone());
+        let need = registry.get(&app).map_or(0, |a| a.last_rss.load(Ordering::Relaxed));
+        self.make_room(registry, Some((&app, need))).await;
+        let dir = self.socket_dir.join(format!("c{}", self.checks.fetch_add(1, Ordering::Relaxed)));
+        let tail = Tail::default();
+        let t = tail.clone();
+        // Not copy 0: that one may do work of which there is one per app.
+        let extra = BTreeMap::from([("DOD_CHECK".to_string(), "1".to_string())]);
+        match self.launch(1, spec, dir, extra, move |_, line| t.add(line)).await {
+            Ok(Started { mut process, took, .. }) => {
+                self.end(&mut process).await;
+                log(Event::Info, &app, format!("version {version} was checked before its deploy: ready in {}", ms(took)));
+                Ok(took)
+            }
+            Err(e) => {
+                log(Event::Info, &app, format!("version {version} didn't pass the check before its deploy: {e}"));
+                let printed = tail.all().await;
+                Err(if printed.is_empty() { format!("{e}. It printed nothing") } else { format!("{e}. The last it printed:\n{printed}") })
+            }
+        }
+    }
+
+    /// SIGTERM, then SIGKILL after the grace period. Whether it took that.
+    async fn end(&self, r: &mut Running) -> bool {
+        r.instance.pool.clear(); // close our spare connections first
+        unsafe { libc::kill(r.instance.pid as i32, libc::SIGTERM) };
+        let in_time = tokio::time::timeout(self.stop_grace, r.child.wait()).await.is_ok();
+        if !in_time {
+            let _ = r.child.kill().await;
+        }
+        !in_time
+    }
+
+    /// Ends a process of the app and logs it. The app must be closed.
     async fn stop(&self, app: &App, mut r: Running, why: &str) {
         let t0 = Instant::now();
         let pid = r.instance.pid;
-        r.instance.pool.clear(); // close our spare connections first
-        unsafe { libc::kill(pid as i32, libc::SIGTERM) };
-        let how = match tokio::time::timeout(self.stop_grace, r.child.wait()).await {
-            Ok(_) => "",
-            Err(_) => {
-                let _ = r.child.kill().await;
-                ", killed: no exit after SIGTERM"
-            }
-        };
+        let how = if self.end(&mut r).await { ", killed: no exit after SIGTERM" } else { "" };
         log(
             Event::Stop,
             app.name(),
@@ -902,8 +1001,8 @@ fn limits_note(spec: &AppSpec) -> String {
 /// node holds no more of a line, however long the app makes it.
 const MAX_LOG_LINE: usize = 16 << 10;
 
-fn pipe_logs<R: tokio::io::AsyncRead + Unpin + Send + 'static>(app: String, r: R, event: Event) {
-    tokio::spawn(read_lines(r, MAX_LOG_LINE, move |line| log(event, &app, line)));
+fn pipe_lines<R: tokio::io::AsyncRead + Unpin + Send + 'static>(r: R, event: Event, each: impl Fn(Event, &str) + Send + 'static) {
+    tokio::spawn(read_lines(r, MAX_LOG_LINE, move |line| each(event, line)));
 }
 
 /// Calls `each` for every line of `r` until it ends. Bytes that aren't UTF-8
@@ -933,6 +1032,177 @@ async fn read_lines<R: tokio::io::AsyncRead + Unpin>(mut r: R, max: usize, mut e
     }
     if !line.is_empty() {
         give(&mut line);
+    }
+}
+
+#[cfg(test)]
+mod check_tests {
+    use super::*;
+    use crate::catalog::{Limits, Site};
+    use crate::launcher::Spawned;
+    use crate::platform::{kv, PlatformConfig};
+    use std::process::Stdio;
+
+    /// Runs the spec's first argument in a shell. The test itself listens for
+    /// it, unless the app is to fail.
+    struct Shell(std::sync::Mutex<Vec<BTreeMap<String, String>>>);
+
+    impl Launcher for Arc<Shell> {
+        fn spawn(&self, ctx: &LaunchCtx) -> Result<Spawned, String> {
+            self.0.lock().unwrap().push(ctx.extra.clone());
+            assert_eq!(ctx.copy, 1, "never the copy with the app's timers");
+            if let (Target::Unix(path), false) = (ctx.target, ctx.spec.args[0].contains("exit")) {
+                std::mem::forget(std::os::unix::net::UnixListener::bind(path).unwrap());
+            }
+            let child = tokio::process::Command::new("/bin/sh")
+                .arg("-c")
+                .arg(&ctx.spec.args[0])
+                .stdout(Stdio::piped())
+                .stderr(Stdio::piped())
+                .kill_on_drop(true)
+                .spawn()
+                .map_err(|e| e.to_string())?;
+            Ok(Spawned { child, cgroup: None })
+        }
+        fn describe(&self) -> Vec<String> {
+            Vec::new()
+        }
+        fn enforces_memory(&self) -> bool {
+            true
+        }
+        fn app_pid(&self, spawned: u32) -> Option<u32> {
+            Some(spawned)
+        }
+    }
+
+    /// The version's settings are what its process runs.
+    struct Versions;
+
+    impl Catalog for Versions {
+        fn exists(&self, _: &str) -> bool {
+            false
+        }
+        fn load(&self, _: &str) -> Result<Option<AppSpec>, String> {
+            Ok(None)
+        }
+        fn load_version(&self, m: &Manifest) -> Result<AppSpec, String> {
+            Ok(AppSpec {
+                name: m.app.clone(),
+                artifact: PathBuf::new(),
+                root: None,
+                limits: Limits::default(),
+                env: BTreeMap::new(),
+                listen: Listen::Socket,
+                args: vec![m.settings.clone()],
+                version: Some(m.revision()),
+                idle_timeout: None,
+                max_copies: None,
+                max_in_flight: None,
+                request_timeout: None,
+                main_domain: None,
+                kv_of: None,
+                kv: vec!["NEW".into()],
+                objects: Vec::new(),
+                queues: Vec::new(),
+                postgres: Vec::new(),
+            })
+        }
+        fn names(&self) -> Vec<String> {
+            Vec::new()
+        }
+        fn describe(&self) -> String {
+            String::new()
+        }
+        fn all_settings(&self) -> BTreeMap<String, String> {
+            BTreeMap::new()
+        }
+        fn request_rules(&self, _: &str) -> Arc<store::settings::RequestRules> {
+            Arc::default()
+        }
+        fn site(&self, _: &str) -> Option<Site> {
+            None
+        }
+    }
+
+    #[tokio::test(flavor = "multi_thread")]
+    async fn a_version_is_checked_and_leaves_nothing() {
+        // Not the temp dir: a socket's path has to be short.
+        let dir = PathBuf::from("/tmp").join(format!("dod-check-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(dir.join("s")).unwrap();
+        let platform = Platform::open(&PlatformConfig {
+            data_dir: dir.join("data"),
+            bucket: None,
+            kv_bucket: None,
+            peer_listen: None,
+            peer_url: None,
+            peer_token: None,
+            kv_durability: kv::Durability::Bucket,
+            kv_release: Duration::from_secs(3600),
+            kv_write_limit: None,
+            kv_store_limit: None,
+            kv_app_limit: None,
+            queue_limit: None,
+        })
+        .unwrap();
+        let shell = Arc::new(Shell(Default::default()));
+        let catalog: Arc<dyn Catalog> = Arc::new(Versions);
+        let s = Supervisor {
+            launcher: Box::new(shell.clone()),
+            catalog: catalog.clone(),
+            platform,
+            pg: Arc::new(crate::pg::Postgres::new(crate::pg::PgConfig {
+                listen: None,
+                allow_private: false,
+                max_connections: 1,
+                idle: Duration::from_secs(60),
+                wait: Duration::from_secs(1),
+                ca_dir: dir.join("ca"),
+            })),
+            socket_dir: dir.join("s"),
+            startup_timeout: Duration::from_millis(500),
+            stop_grace: Duration::from_secs(5),
+            maximums: Default::default(),
+            idle_timeout: Duration::from_secs(60),
+            apps_memory: None,
+            drain_timeout: Duration::from_secs(1),
+            pool_max_idle: 1,
+            max_copies: 1,
+            extra_copies: 0,
+            apps_firewall: None,
+            firewall_ready: Default::default(),
+            finishing: Default::default(),
+            growing: Default::default(),
+            stopping: Default::default(),
+            paused: Default::default(),
+            checks: Default::default(),
+        };
+        let registry = Registry::new(catalog);
+        let version = |sh: &str| serde_json::from_value::<Manifest>(serde_json::json!({
+            "app": "shop", "version": "v1", "build": "b", "size": 1, "deployed_at": 1, "settings": sh,
+        })).unwrap();
+
+        s.check(version("exec sleep 60"), &registry).await.unwrap();
+        assert_eq!(shell.0.lock().unwrap()[0].get("DOD_CHECK").map(String::as_str), Some("1"));
+        let e = s.check(version("echo starting; echo 'no DATABASE_URL' >&2; exit 3"), &registry).await.unwrap_err();
+        assert!(e.contains("exited during startup") && e.contains("starting") && e.contains("no DATABASE_URL"), "{e}");
+        let e = s.check(version("sleep 60; exit"), &registry).await.unwrap_err();
+        assert!(e.contains("not ready after 500ms") && e.contains("printed nothing"), "{e}");
+        assert_eq!(std::fs::read_dir(dir.join("s")).unwrap().count(), 0, "its folders are gone");
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[tokio::test]
+    async fn only_the_last_it_printed() {
+        let t = Tail::default();
+        (0..100).for_each(|i| t.add(&format!("line {i}")));
+        t.add(&"é".repeat(3000));
+        let all = t.all().await;
+        assert!(all.len() <= Tail::BYTES && all.chars().all(|c| c == 'é'), "{}", all.len());
+        let t = Tail::default();
+        (0..100).for_each(|i| t.add(&format!("line {i}")));
+        let all = t.all().await;
+        assert!(all.starts_with("line 60\n") && all.ends_with("line 99"), "{all}");
     }
 }
 

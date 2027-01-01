@@ -8,6 +8,8 @@ publish = false
 [dependencies]
 aes-gcm = "0.11.1"
 base64 = "0.23.1"
+chrono = { version = "0.4.45", default-features = false, features = ["alloc"] }
+chrono-tz = { version = "0.10.4", default-features = false }
 flate2 = { version = "1", default-features = false, features = ["rust_backend"] }
 getrandom = "0.4.3"
 percent-encoding = "2"

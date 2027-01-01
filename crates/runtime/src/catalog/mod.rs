@@ -16,6 +16,7 @@ use std::collections::BTreeMap;
 use std::path::PathBuf;
 use std::sync::Arc;
 
+use store::bucket::Manifest;
 use store::settings::RequestRules;
 
 pub use bucket::BucketCatalog;
@@ -140,6 +141,11 @@ pub trait Catalog: Send + Sync {
     /// settings are invalid or its build can't be fetched. May block (it can
     /// download a build); callers on the async runtime use `spawn_blocking`.
     fn load(&self, name: &str) -> Result<Option<AppSpec>, String>;
+    /// The spec of a version that isn't live, to check it. Blocks like
+    /// [`Catalog::load`].
+    fn load_version(&self, _m: &Manifest) -> Result<AppSpec, String> {
+        Err("this node runs apps from a folder, not deployed ones".into())
+    }
     /// Names of all apps, sorted.
     fn names(&self) -> Vec<String>;
     /// Where apps come from, for the log.

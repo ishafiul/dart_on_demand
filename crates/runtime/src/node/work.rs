@@ -4,7 +4,7 @@
 use std::sync::Arc;
 use std::time::Duration;
 
-use store::work::{Done, Job};
+use store::work::{Done, Job, Task};
 use tokio::sync::Semaphore;
 
 use super::Node;
@@ -54,6 +54,19 @@ impl Client {
     }
 }
 
+/// Checking a version takes the supervisor; all else is about stored data.
+async fn work(node: &Node, app: &str, task: serde_json::Value) -> Done {
+    match serde_json::from_value(task.clone()) {
+        Ok(Task::Check { manifest }) if manifest.app == app => {
+            match node.supervisor.check(*manifest, &node.apps).await {
+                Ok(took) => Done::ok(serde_json::json!({ "ready_ms": took.as_millis() as u64 })),
+                Err(e) => Done::error(409, e),
+            }
+        }
+        _ => node.supervisor.platform.work(app, task).await,
+    }
+}
+
 pub async fn run(node: Arc<Node>, api: Service, token: String) {
     let agent = ureq::Agent::config_builder()
         .http_status_as_error(false)
@@ -91,7 +104,7 @@ pub async fn run(node: Arc<Node>, api: Service, token: String) {
                 let ready = deliver.ready();
                 tokio::spawn(async move {
                     let done = match ready {
-                        true => node.supervisor.platform.work(&job.app, job.task).await,
+                        true => work(&node, &job.app, job.task).await,
                         false => Done::error(503, "the node is stopping or paused, and nothing was changed; try again"),
                     };
                     let _ = tokio::task::spawn_blocking(move || c.answer(&job.id, &done)).await;
