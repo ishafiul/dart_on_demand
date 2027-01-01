@@ -52,6 +52,30 @@ Future<void> answer(HttpRequest r) async {
     final [kind, ...rest] = r.uri.pathSegments;
     final name = rest.join('/');
     switch ((r.method, kind)) {
+      case ('GET', 'wait'):
+        await Future<void>.delayed(Duration(milliseconds: int.parse(name)));
+        to.write(pid);
+      case ('GET', 'headers'):
+        r.headers.forEach((k, v) => to.writeln('$k: ${v.join(', ')}'));
+      case ('GET', 'refuse'):
+        // Only nodes may say this. From an app it means nothing.
+        to.headers.set('x-dod-refused', 'full');
+        await mark('refused', name);
+        to.statusCode = 503;
+      case ('POST', 'once'):
+        await mark('once', name);
+        await Future<void>.delayed(const Duration(seconds: 3));
+        to.write(pid);
+      case ('POST', 'size'):
+        var n = 0;
+        await for (final part in r) {
+          n += part.length;
+        }
+        to.write('$n $pid');
+      case ('GET', 'echo'):
+        final ws = await WebSocketTransformer.upgrade(r);
+        ws.listen((m) => ws.add('$m from $pid'));
+        return;
       case ('GET', 'pid'):
         to.write(pid);
       case ('GET', 'note'):

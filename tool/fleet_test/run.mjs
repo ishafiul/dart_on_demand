@@ -5,12 +5,12 @@
 //   cargo build --release -p api -p runtime -p dod
 //   node tool/fleet_test/run.mjs
 //
-// It takes about two minutes: cron jobs run once a minute. It uses its own
+// It takes about two and a half minutes: cron jobs run once a minute. It uses its own
 // bucket server, ports and folder, and removes them at the end (KEEP=1 keeps
 // the folder, with the logs).
 import { spawn, execFileSync } from "node:child_process"
 import { randomBytes } from "node:crypto"
-import { createWriteStream, mkdirSync, mkdtempSync, readFileSync, rmSync } from "node:fs"
+import { createWriteStream, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs"
 import http from "node:http"
 import { tmpdir } from "node:os"
 import { dirname, join, resolve } from "node:path"
@@ -225,9 +225,16 @@ async function main_() {
   await connected(nodes)
   say("ok  three nodes reach each other, with nothing set up")
 
-  execFileSync(bin("dod"), ["deploy", join(here, "app"), "--name", "fleet"], { stdio: ["ignore", "ignore", "inherit"],
-    env: { ...process.env, DOD_API: api, DOD_TOKEN: admin, DART_SDK: sdk, XDG_CONFIG_HOME: dir } })
-  const host = `${(await call("GET", "/v1/apps"))[0].name}.localhost`
+  const deploy = (name, ...more) => execFileSync(bin("dod"), ["deploy", join(here, "app"), "--name", name, ...more], {
+    stdio: ["ignore", "ignore", "inherit"], env: { ...process.env, DOD_API: api, DOD_TOKEN: admin, DART_SDK: sdk, XDG_CONFIG_HOME: dir } })
+  deploy("fleet")
+  // The same app, allowed on two machines at once.
+  const settings = join(dir, "shop.toml")
+  writeFileSync(settings, 'listen = "port"\nmax_nodes = 2\nmax_in_flight = 20\n\n[[kv]]\nbinding = "NOTES"\n\n[[queue]]\nname = "jobs"\n\n' +
+    '[[durable_objects]]\nbinding = "COUNTERS"\n\n[[durable_objects]]\nbinding = "ROOMS"\n\n[[cron]]\nname = "tick"\nschedule = "* * * * *"\n')
+  deploy("shop", "--settings", settings)
+  const names = (await call("GET", "/v1/apps")).map((a) => a.name)
+  const [host, shopHost] = ["fleet", "shop"].map((n) => `${names.find((a) => a.startsWith(n))}.localhost`)
   const app = (n, method, path, body) => ask(n.port, method, path, { host, body })
   const ok = async (n, method, path, body) => {
     const r = await app(n, method, path, body)
@@ -236,13 +243,17 @@ async function main_() {
   }
   for (const n of nodes) await until(`${n.name} has the app`, 20, async () => (await app(n, "GET", "/pid")).status === 200)
 
-  await tests({ app, ok, host })
+  const shop = (n, method, path, body, headers) => ask(n.port, method, path, { host: shopHost, body, headers })
+  await until("every node has the other app", 20, async () =>
+    (await Promise.all(nodes.map((n) => shop(n, "GET", "/pid")))).every((r) => r.status === 200))
+
+  await tests({ app, ok, host, shop, shopHost })
   say("everything passed")
 }
 
 // --- the tests ---------------------------------------------------------------
 
-async function tests({ app, ok, host }) {
+async function tests({ app, ok, host, shop, shopHost }) {
   const keys = async (n, prefix) => JSON.parse(await ok(n, "GET", `/notes/${prefix}`))
   const cronFrom = Date.now()
 
@@ -290,6 +301,8 @@ async function tests({ app, ok, host }) {
   await connected(nodes)
   say("ok  nodes work together while the deploy service is down")
 
+  const shared = await sharing({ shop, shopHost })
+
   // A removed node: the others have its data at once, and it has none.
   await ok(third, "POST", "/count/third")
   await call("DELETE", `/v1/nodes/${third.name}`)
@@ -300,22 +313,163 @@ async function tests({ app, ok, host }) {
   })
   say(`ok  a removed node is cut off, and its data is with the others after ${took.toFixed(1)} s`)
 
-  // Cron, over at least two whole minutes' starts.
-  await sleep(Math.max(0, (Math.floor(cronFrom / 60_000) + 2) * 60_000 + 5_000 - Date.now()))
+  // Cron, over at least two whole minutes' starts. Meanwhile little is asked
+  // of the shop: one machine is enough for it.
+  const last = []
+  while (Date.now() < Math.max((Math.floor(cronFrom / 60_000) + 2) * 60_000 + 5_000, shared.quietFrom + 55_000)) {
+    last.push((await shop(main, "GET", "/pid")).text)
+    await sleep(1000)
+  }
+  same(new Set(last.slice(-5)).size, 1, "machines that get a quiet app's requests")
+  say("ok  a quiet app is back on one machine")
   const ticks = (await keys(main, "tick")).map((k) => k.split(":")[1])
   if (ticks.length < 2) throw new Error(`cron ran ${ticks.length} times`)
   same(ticks.length, new Set(ticks).size, "cron runs, each time once")
   same(sockets.slice(0, 2).map((s) => s.open), [true, true], "the WebSockets of the nodes that stayed")
   say(`ok  cron: ${ticks.length} times, each on one node; WebSockets stayed open`)
 
+  await speed({ host })
+
   // A node that dies: its data moves once its lease has run out.
   await ok(second, "POST", "/count/second")
-  await stop(second.name, "SIGKILL")
+  await dying({ shop })
   const moved = await until("the object of the dead node runs elsewhere", 30, async () => {
     const r = await app(main, "POST", "/count/second")
     return r.status === 200 && JSON.parse(r.text).n === 2
   })
   say(`ok  a killed node's data is with the others after ${moved.toFixed(1)} s`)
+}
+
+/** Visitors' requests, which all come to the main node. */
+async function sharing({ shop, shopHost }) {
+  const pidOf = async (n) => (await shop(n, "GET", "/pid")).text
+  const many = (n, path) => Promise.all(Array.from({ length: n }, () => shop(main, "GET", path)))
+
+  // Off: everything stays on the machine it came to.
+  same(new Set((await many(18, "/wait/300")).map((r) => r.text)).size, 1, "processes, while sharing is off")
+  await call("PUT", "/v1/fleet", { share_requests: true })
+  await until("requests are shared", 20, async () => (await many(36, "/wait/300")).every((r) => r.status === 200))
+  const ws = await socket(main.port, shopHost, "/echo")
+
+  const got = await many(38, "/wait/500")
+  same([...new Set(got.map((r) => r.status))], [200], "answers, with more requests than one machine takes")
+  const pids = { [await pidOf(main)]: "main", [await pidOf(second)]: second.name, [await pidOf(third)]: third.name }
+  const used = [...new Set(got.map((r) => pids[r.text]))]
+  same(used.length, 2, "machines that answer")
+  const over = await many(60, "/wait/500")
+  same([...new Set(over.map((r) => r.status))].sort(), [200, 503], "two machines take 40, and may not become three")
+  const busy = over.find((r) => r.status === 503)
+  same([busy.headers["retry-after"], busy.headers["x-dod-refused"]], ["1", undefined], "the answer of a full app")
+  say("ok  a busy app starts on a second machine, and they share its requests")
+
+  // What a visitor sends can't pass for a node's word, nor an app's answer.
+  const fake = { "x-dod-app": "other", "x-dod-front": "load", "x-dod-client": "1.2.3.4", "x-dod-cron": "tick", "x-forwarded-for": "203.0.113.9" }
+  const seen = await Promise.all(Array.from({ length: 30 }, () => shop(main, "GET", "/headers", undefined, fake)))
+  for (const r of seen) if (r.status === 200 && /x-dod-/.test(r.text)) throw new Error(`the app got ${r.text}`)
+  same((await shop(main, "GET", "/refuse/x")).status, 503, "an app's own refusal")
+  const marks = async (prefix) => JSON.parse((await shop(main, "GET", `/notes/${prefix}`)).text)
+  same((await marks("refused")).length, 1, "times it ran")
+  await until("the log has the visitor's address, from both machines", 15, async () => {
+    const { logs } = await call("GET", `/v1/apps/${shopHost.split(".")[0]}/logs?search=headers`)
+    const from = logs.filter((r) => r.path === "/headers")
+    return from.length === 30 && from.every((r) => r.client_ip === "203.0.113.9")
+  })
+  say("ok  headers can't be faked; the log has each request once, with the visitor's address")
+
+  // Small and large bodies, to whichever machine.
+  const bodies = [1, 1000, 64 << 10, 65 << 10, 3 << 20]
+  const hold = many(25, "/wait/1500")
+  await sleep(200)
+  const sizes = await Promise.all(bodies.map((n) => shop(main, "POST", "/size", Buffer.alloc(n, 1))))
+  same(sizes.map((r) => Number(r.text.split(" ")[0])), bodies, "bytes that arrived")
+  await hold
+  say("ok  request bodies arrive whole, large ones too")
+
+  // Paused while it works: nothing is lost, and it gets no more.
+  const joined = nodes.find((n) => n !== main && used.includes(n.name))
+  let on = true
+  const bad = []
+  const traffic = Promise.all(Array.from({ length: 24 }, async () => {
+    while (on) {
+      const r = await shop(main, "GET", "/wait/400").catch((e) => ({ status: e.message }))
+      if (r.status !== 200) bad.push(r.status)
+    }
+  }))
+  await sleep(1500)
+  await call("PATCH", `/v1/nodes/${joined.name}`, { paused: true })
+  const pausedAfter = await until("it is paused", 10, async () => (await fleet())[joined.name].live.paused)
+  await sleep(1500)
+  on = false
+  await traffic
+  same(bad, [], "requests that failed while a machine was paused")
+  const after = new Set((await many(36, "/wait/300")).map((r) => r.text))
+  if ([...after].some((p) => pids[p] === joined.name)) throw new Error("a paused machine got requests")
+  await call("PATCH", `/v1/nodes/${joined.name}`, { paused: false })
+  say(`ok  a machine was paused under traffic in ${pausedAfter.toFixed(1)} s, and no request was lost`)
+
+  ws.send("still")
+  await until("the WebSocket still answers", 5, () => ws.got.some((m) => m.startsWith("still from")))
+  say("ok  a WebSocket stayed open meanwhile")
+  return { quietFrom: Date.now() }
+}
+
+/** What the way over the main node costs. */
+async function speed({ host }) {
+  // The app runs on the second machine only.
+  let alone = Date.now()
+  await until("the app sleeps on the main machine", 60, async () => {
+    await ask(second.port, "GET", "/pid", { host })
+    if ((await call("GET", `/v1/apps/${host.split(".")[0]}/live`)).copies !== 1) alone = Date.now()
+    // Longer than a report takes, so the one that runs is the second's.
+    return Date.now() - alone > 5000
+  })
+  const there = (await ask(second.port, "GET", "/pid", { host })).text
+  const time = async (port) => {
+    const agent = new http.Agent({ keepAlive: true, maxSockets: 1 })
+    const took = []
+    for (let i = 0; i < 3000; i++) {
+      const from = process.hrtime.bigint()
+      const text = await new Promise((done, failed) => {
+        http.get({ host: "127.0.0.1", port, path: "/pid", agent, headers: { host } }, (r) => {
+          let t = ""
+          r.on("data", (d) => (t += d)).on("end", () => done(t))
+        }).on("error", failed)
+      })
+      if (text !== there) throw new Error("it ran on another machine")
+      if (i >= 500) took.push(Number(process.hrtime.bigint() - from) / 1e6)
+    }
+    agent.destroy()
+    took.sort((a, b) => a - b)
+    return [took[took.length >> 1], took[Math.floor(took.length * 0.99)]]
+  }
+  const [direct, routed] = [await time(second.port), await time(main.port)]
+  const ms = ([p50, p99]) => `${p50.toFixed(2)} ms (p99 ${p99.toFixed(2)})`
+  say(`ok  one request at a time takes ${ms(direct)} straight to its machine, ${ms(routed)} over the main one`)
+}
+
+/** A machine that dies with requests in it. */
+async function dying({ shop }) {
+  const busy = () => Promise.all(Array.from({ length: 36 }, () => shop(main, "GET", "/wait/300")))
+  await until("the second machine has requests", 20, async () => (await busy()).every((r) => r.status === 200))
+  const hold = busy()
+  await sleep(100)
+  const once = Array.from({ length: 12 }, (_, i) => shop(main, "POST", `/once/o${i}`))
+  await sleep(1000)
+  await stop(second.name, "SIGKILL")
+  const killed = Date.now()
+  await hold.catch(() => {})
+  const ends = (await Promise.all(once)).map((r) => r.status)
+  if (!ends.includes(502)) throw new Error(`none was on the machine that died: ${ends}`)
+  let lastBad = killed
+  while (Date.now() - killed < 6000) {
+    const r = await Promise.all(Array.from({ length: 10 }, () => shop(main, "GET", "/wait/20")))
+    if (r.some((r) => r.status !== 200)) lastBad = Date.now()
+  }
+  if (lastBad - killed > 4000) throw new Error(`requests failed for ${lastBad - killed} ms`)
+  await until("its stores are read elsewhere", 30, async () => (await shop(main, "GET", "/notes/once")).status === 200)
+  const ran = JSON.parse((await shop(main, "GET", "/notes/once")).text).map((k) => k.split(":")[1])
+  same(ran.length, new Set(ran).size, "times each request ran")
+  say(`ok  a machine died: ${ends.filter((s) => s === 502).length} requests it had got 502 and ran once; new ones failed for ${lastBad - killed} ms`)
 }
 
 let failed = false
