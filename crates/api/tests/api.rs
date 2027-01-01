@@ -2678,7 +2678,22 @@ async fn every_machine_updates_with_the_main_one_last() {
     let eu1 = nodes.as_array().unwrap().iter().find(|n| n["name"] == "eu-1").unwrap();
     assert_eq!((eu1["live"]["version"].as_str(), eu1["live"]["can_update"].as_bool()), (Some("v0.5.0"), Some(true)));
 
+    // The update ends by itself once every machine runs it, and not before:
+    // the main server's restart makes this service a new one.
+    let after = state.clone().with_updates(api::updates::UpdateConfig { repo: None, current: "v0.4.0".into() });
+    let new = Api { router: api::app::router(after), tokens: api.tokens.clone(), apps: api.apps.clone(), bucket: api.bucket.clone(), _dir: tempfile::tempdir().unwrap() };
+    new.send(Method::POST, "/v1/nodes", &admin, json!({ "name": "never-joined", "allow_http": true })).await;
+    let target = || async { new.get("/v1/updates", &admin).await.1["target"].clone() };
+    new.send(Method::POST, "/v1/node/report", &tokens[1], report("v0.4.0")).await;
+    assert_eq!(target().await, "v0.4.0", "the main server isn't done");
+    for _ in 0..2 {
+        new.send(Method::POST, "/v1/node/report", &tokens[0], report("v0.4.0")).await;
+    }
+    assert_eq!(target().await, Value::Null);
+
     // Stopped: nobody is told any more.
+    api.send(Method::POST, "/v1/updates", &admin, json!({ "version": "v0.4.0" })).await;
+    api.send(Method::POST, "/v1/node/report", &tokens[0], report("v0.3.0")).await;
     assert_eq!(api.send(Method::DELETE, "/v1/updates", &admin, json!(null)).await.1["target"], Value::Null);
     assert_eq!(told(&api.send(Method::POST, "/v1/node/report", &tokens[0], report("v0.3.0")).await.1), None);
 }

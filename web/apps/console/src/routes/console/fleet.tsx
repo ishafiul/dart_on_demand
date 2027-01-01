@@ -193,6 +193,14 @@ function runs(nodes: NodeDto[], version: string) {
   return nodes.filter((n) => n.live?.online && n.live.version === version)
 }
 
+/** The server's release when this page was loaded. */
+let loadedWith: string | undefined
+
+function firstSeen(current: string) {
+  loadedWith ??= current
+  return loadedWith
+}
+
 /** This server's release, a newer one, and updating every machine to it. */
 function VersionCard({
   updates,
@@ -205,6 +213,15 @@ function VersionCard({
   const versions = new Set(online.map((n) => n.live?.version))
   const target = updates.target
   const done = target ? runs(nodes, target).length : 0
+  // Only offline machines are left, which update when they're back.
+  const waiting =
+    target !== undefined &&
+    target !== null &&
+    updates.current === target &&
+    online.length > 0 &&
+    done === online.length
+  const offline = nodes.filter((n) => !n.live?.online && n.last_seen_at)
+  const [loaded] = useState(() => firstSeen(updates.current))
   const byHand = nodes.filter(
     (n) =>
       n.live?.online &&
@@ -231,7 +248,35 @@ function VersionCard({
       <CardContent>
         {/* Announced as machines finish. */}
         <div role="status" className="flex flex-col gap-4">
-          {target ? (
+          {loaded !== updates.current && (
+            <Alert>
+              <CircleAlert />
+              <AlertTitle>The console was updated</AlertTitle>
+              <AlertDescription>
+                <p>This page is still the one from {loaded}.</p>
+                <Button
+                  variant="outline"
+                  className="w-fit"
+                  onClick={() => window.location.reload()}
+                >
+                  Reload
+                </Button>
+              </AlertDescription>
+            </Alert>
+          )}
+          {waiting && offline.length > 0 ? (
+            <Alert>
+              <CircleArrowUp />
+              <AlertTitle>Every online machine runs {target}</AlertTitle>
+              <AlertDescription>
+                <p>
+                  {offline.map((n) => n.name).join(", ")}{" "}
+                  {offline.length === 1 ? "updates" : "update"} when back
+                  online. Remove machines that won't come back.
+                </p>
+              </AlertDescription>
+            </Alert>
+          ) : waiting ? null : target ? (
             <Alert>
               <CircleArrowUp />
               <AlertTitle>
@@ -279,12 +324,10 @@ function VersionCard({
               {byHand.length === 1 ? " it updates" : " they update"} from here.
             </p>
           )}
-          {target ? (
-            <StopUpdate />
-          ) : (
-            updates.available &&
-            updates.latest && <StartUpdate version={updates.latest} />
-          )}
+          {target
+            ? (!waiting || offline.length > 0) && <StopUpdate />
+            : updates.available &&
+              updates.latest && <StartUpdate version={updates.latest} />}
           {!target && updates.checked_at && (
             <CheckForUpdate failed={updates.check_error} />
           )}
