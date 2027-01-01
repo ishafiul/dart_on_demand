@@ -520,7 +520,7 @@ impl Objects {
             .header("host", "node")
             .header("connection", "upgrade")
             .header("upgrade", "dod-tunnel")
-            .body(http_body_util::Full::<bytes::Bytes>::default())
+            .body(crate::link::whole(bytes::Bytes::new()))
             .map_err(|e| e.to_string())?;
         let resp = send.send_request(req).await.map_err(|e| e.to_string())?;
         if resp.status() != hyper::StatusCode::SWITCHING_PROTOCOLS {

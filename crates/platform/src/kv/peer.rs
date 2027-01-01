@@ -32,7 +32,7 @@ use tokio::io::{AsyncRead, AsyncWrite};
 use tokio::net::TcpListener;
 
 use super::{Action, Entry, Kv, KvError, Outcome, Page, MOVED};
-use crate::link::{Failed, Link};
+use crate::link::{whole, Body, Failed, Link};
 use crate::objects::Objects;
 use nodelog::log::{log, Event};
 
@@ -88,6 +88,14 @@ pub fn call(link: &Link, addr: &str, app: &str, binding: &str, action: &Action) 
 /// don't use for 20 seconds.
 const HEADERS_WITHIN: Duration = Duration::from_secs(60);
 
+/// Answers what other nodes ask of the node itself, not of its data: their
+/// visitors' requests. One per connection.
+pub type Front = Arc<dyn Fn(Request<hyper::body::Incoming>) -> futures_util::future::BoxFuture<'static, hyper::Response<Body>> + Send + Sync>;
+
+/// On requests for [`Front`]. Nobody but a node gets to send one: it counts
+/// only on the encrypted link.
+pub const FRONT: &str = "x-dod-front";
+
 /// Answers other nodes' requests on `listener`, over plain HTTP with a shared
 /// token: for nodes connected by hand.
 pub async fn serve(listener: TcpListener, kv: Arc<Kv>, objects: Option<Arc<Objects>>, token: String) {
@@ -95,7 +103,7 @@ pub async fn serve(listener: TcpListener, kv: Arc<Kv>, objects: Option<Arc<Objec
     let mut errors = nodelog::AcceptErrors::default();
     loop {
         match listener.accept().await {
-            Ok((stream, _)) => drop(tokio::spawn(connection(stream, kv.clone(), objects.clone(), Some(token.clone())))),
+            Ok((stream, _)) => drop(tokio::spawn(connection(stream, kv.clone(), objects.clone(), Some(token.clone()), None))),
             Err(e) => tokio::time::sleep(errors.pause("the port for other nodes", &e)).await,
         }
     }
@@ -104,12 +112,12 @@ pub async fn serve(listener: TcpListener, kv: Arc<Kv>, objects: Option<Arc<Objec
 /// Answers the requests on one connection: kv (`/kv/...`) and, with
 /// `objects`, durable objects (`/do/...`). With a `token`, each request must
 /// carry it; without, the connection itself proved it's a node's.
-pub async fn connection<S>(io: S, kv: Arc<Kv>, objects: Option<Arc<Objects>>, token: Option<Arc<str>>)
+pub async fn connection<S>(io: S, kv: Arc<Kv>, objects: Option<Arc<Objects>>, token: Option<Arc<str>>, front: Option<Front>)
 where
     S: AsyncRead + AsyncWrite + Unpin + Send + 'static,
 {
     let svc = service_fn(move |req: Request<hyper::body::Incoming>| {
-        let (kv, objects, token) = (kv.clone(), objects.clone(), token.clone());
+        let (kv, objects, token, front) = (kv.clone(), objects.clone(), token.clone(), front.clone());
         async move {
             let ok = token.is_none_or(|token| {
                 req.headers().get("authorization").is_some_and(|v| {
@@ -118,23 +126,26 @@ where
                 })
             });
             if !ok {
-                return Ok::<_, hyper::Error>(crate::error(hyper::StatusCode::UNAUTHORIZED, "bad peer token"));
+                return Ok::<_, hyper::Error>(crate::error(hyper::StatusCode::UNAUTHORIZED, "bad peer token").map(whole));
+            }
+            if let Some(front) = front.filter(|_| req.headers().contains_key(FRONT)) {
+                return Ok(front(req).await);
             }
             let path = req.uri().path().to_string();
             if path == "/ping" {
-                return Ok(hyper::Response::new(Full::default()));
+                return Ok(hyper::Response::new(whole(Bytes::new())));
             }
             if let (Some(o), true) = (&objects, path.starts_with("/do/")) {
-                return Ok(crate::objects::peer_http(o, &path, req).await);
+                return Ok(crate::objects::peer_http(o, &path, req).await.map(whole));
             }
             if let (Some(o), true) = (&objects, path.starts_with("/ws/")) {
-                return Ok(crate::sockets::peer_tunnel(o, &path, req));
+                return Ok(crate::sockets::peer_tunnel(o, &path, req).map(whole));
             }
             let Some((app, rest)) = path.strip_prefix("/kv/").and_then(|r| r.split_once('/')) else {
-                return Ok(crate::error(hyper::StatusCode::NOT_FOUND, "no such endpoint"));
+                return Ok(crate::error(hyper::StatusCode::NOT_FOUND, "no such endpoint").map(whole));
             };
             let (app, rest) = (app.to_string(), rest.to_string());
-            Ok(crate::kv_http(kv, app, &rest, None, true, req).await)
+            Ok(crate::kv_http(kv, app, &rest, None, true, req).await.map(whole))
         }
     });
     let conn = http1::Builder::new()

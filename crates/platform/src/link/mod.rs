@@ -30,7 +30,7 @@ use tokio::io::AsyncWriteExt;
 use tokio::net::{TcpListener, TcpStream};
 use tokio::sync::{watch, Semaphore};
 
-pub use client::Failed;
+pub use client::{whole, Body, BodyError, Failed, Kept, Unpassed};
 use nodelog::log::{log, Event};
 use tls::{Cuttable, Identity};
 
@@ -83,6 +83,10 @@ pub struct Peers {
     /// Ids of nodes that were removed: what they say they own is free.
     #[serde(default)]
     pub removed: Vec<String>,
+    /// This node shares visitors' requests with the others (the main one,
+    /// once an admin turned that on).
+    #[serde(default)]
+    pub share: bool,
 }
 
 /// What a node says about its link in its report.
@@ -190,6 +194,11 @@ impl Link {
             log(Event::Warn, "-", format!("{}: {e}", self.file.display()));
         }
         self.list.send_replace(Arc::new(list));
+    }
+
+    /// The other nodes, and whether to share visitors' requests with them.
+    pub fn others(&self) -> Arc<Peers> {
+        self.list.borrow().clone()
     }
 
     fn peer(&self, node: &str) -> Option<Peer> {
