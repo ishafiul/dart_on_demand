@@ -167,6 +167,11 @@ pub trait Catalog: Send + Sync {
     /// What the request log keeps of the app's requests and how many it takes,
     /// as its live version says. Asked on every request.
     fn request_rules(&self, name: &str) -> Arc<RequestRules>;
+    /// Whether a node with this platform and Dart version can run the app's
+    /// live version. From memory.
+    fn runs_on(&self, _name: &str, _target: &str, _dart: &str) -> bool {
+        true
+    }
     /// The app whose own domain this is (lower case, no port), from memory.
     fn by_domain(&self, _host: &str) -> Option<String> {
         None

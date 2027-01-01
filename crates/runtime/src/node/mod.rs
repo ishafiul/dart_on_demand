@@ -1,9 +1,8 @@
 //! One node: the registry, the supervisor, and the proxy, run together until
 //! SIGINT/SIGTERM.
 //!
-//! On several machines, each would run a node like this one and report its
-//! load (the numbers in [`stats`]) to a control plane; a router in front would
-//! send each app's traffic to a node that runs it, or ask one to start it.
+//! On several machines, each runs a node like this one. The main one may
+//! share visitors' requests with the others: see [`crate::router`].
 
 pub mod cron;
 pub mod metrics;
@@ -40,6 +39,10 @@ pub struct Node {
     pub service: Option<Service>,
     /// The key for secrets sealed in the bucket.
     pub env_keys: Option<Arc<EnvKeys>>,
+    /// Shares visitors' requests with the other nodes, on the main one.
+    pub router: crate::router::Router,
+    /// The builds it runs: its platform and Dart version.
+    pub built: store::bucket::Built,
     /// When HTTPS to the deploy service was last tried.
     https_tried: std::sync::Mutex<Option<std::time::Instant>>,
 }
@@ -49,14 +52,14 @@ impl Node {
         let platform = Platform::open(&cfg.platform())?;
         let service = cfg.api.as_deref().map(|api| moved(api.into(), &cfg.data_dir));
         let mut keys = None;
+        // dartaotruntime is <sdk>/bin/dartaotruntime; the SDK has a `version` file.
+        let sdk = cfg.aot_runtime.parent().and_then(|bin| bin.parent());
+        let built = store::bucket::Built {
+            dart: sdk.and_then(store::bucket::sdk_version).unwrap_or_default(),
+            target: store::bucket::host_target(),
+        };
         let catalog: Arc<dyn Catalog> = match &cfg.bucket {
             Some(url) => {
-                // dartaotruntime is <sdk>/bin/dartaotruntime; the SDK has a `version` file.
-                let sdk = cfg.aot_runtime.parent().and_then(|bin| bin.parent());
-                let node = store::bucket::Built {
-                    dart: sdk.and_then(store::bucket::sdk_version).unwrap_or_default(),
-                    target: store::bucket::host_target(),
-                };
                 let secrets = match (&service, &cfg.node_token) {
                     (Some(api), Some(token)) => Some(SecretsClient::new(api.clone(), token)),
                     (None, None) => None,
@@ -66,7 +69,7 @@ impl Node {
                     store::blob::open(url)?,
                     cfg.cache_dir.clone(),
                     cfg.default_limits.clone(),
-                    node,
+                    built.clone(),
                     secrets,
                 )?;
                 c.set_removals(platform.clone());
@@ -107,6 +110,7 @@ impl Node {
             extra_copies: cfg.extra_copies,
             stopping: Default::default(),
             paused: Default::default(),
+            machine_cpu: Default::default(),
             checks: Default::default(),
         };
         // Paused before it stopped: stay paused, so it serves nothing in
@@ -116,7 +120,7 @@ impl Node {
             supervisor.paused.store(true, std::sync::atomic::Ordering::SeqCst);
             log(Event::Info, "-", "paused from the console before it stopped: starting no apps until resumed");
         }
-        Ok(Node { apps: Registry::new(catalog), supervisor, cfg, app_urls, service, env_keys: keys, https_tried: Default::default() })
+        Ok(Node { apps: Registry::new(catalog), supervisor, cfg, app_urls, service, env_keys: keys, router: Default::default(), built, https_tried: Default::default() })
     }
 
     /// Keeps whether the node is paused in RUNTIME_DATA, for its next start.
@@ -332,6 +336,7 @@ pub async fn run(mut cfg: Config) -> Result<(), String> {
         let node = node.clone();
         async move { node.supervisor.reap(&node.apps).await }
     });
+    tokio::spawn(crate::router::run(node.clone()));
     tokio::spawn(cron::follow(node.clone()));
     tokio::spawn(stats::report(node.clone()));
     let mut reporting = None;
@@ -356,7 +361,8 @@ pub async fn run(mut cfg: Config) -> Result<(), String> {
     }
     log::blank();
     log(Event::Info, "-", "shutting down");
-    node.supervisor.shutdown(&node.apps).await;
+    // Requests at other nodes end there; this one only passes their answers on.
+    tokio::join!(node.supervisor.shutdown(&node.apps), node.router.finish(crate::apps::supervisor::SHUTDOWN_DRAIN));
     // Durable objects' WebSockets: clients reconnect to whoever runs them next.
     node.supervisor.platform.objects.sockets.close_all(1001, "the server is restarting");
     // Ship what's left and let other nodes have the cells right away.

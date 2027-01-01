@@ -27,12 +27,13 @@ use percent_encoding::percent_decode_str;
 use tokio::net::TcpStream;
 use tokio_tungstenite::tungstenite::handshake::derive_accept_key;
 
-use super::body::{text, InFlight, Own};
+use super::body::{text, InFlight, Own, Upload};
 use super::conn::ConnCtx;
-use super::handler::{enter, failed, limited, not_found, Fail};
+use super::handler::{enter, failed, limited, not_found, Fail, Next};
 use super::reqlog::ReqLog;
 use super::resolve::{app_name, valid_name};
 use crate::node::Node;
+use crate::router::{self, refused_by, Kind, Passed, Refusal, Via};
 use crate::platform::objects::{id_from_name, valid_id, ObjReq, Target};
 use crate::telemetry::log::{log, Event};
 use crate::upstream::{connect_unix, Target as Upstream};
@@ -52,23 +53,37 @@ pub fn is_websocket<B>(req: &Request<B>) -> bool {
 /// Headers that describe the handshake itself, copied to the client's 101.
 const HANDSHAKE: &[&str] = &["upgrade", "connection", "sec-websocket-accept", "sec-websocket-protocol", "sec-websocket-extensions"];
 
-pub async fn handle(node: &Arc<Node>, ctx: &ConnCtx, mut req: Request<Incoming>, rl: &mut ReqLog) -> Result<(String, Response<Own>), Fail> {
-    let Some(name) = app_name(&req, || node.is_local(), |h| node.apps.catalog.by_domain(h)) else {
+pub(crate) async fn handle(node: &Arc<Node>, ctx: &ConnCtx, mut req: Request<Incoming>, rl: &mut ReqLog, via: Option<Via>) -> Result<(String, Response<Own>), Fail> {
+    let passed = via.is_some();
+    let name = match via {
+        Some(v) => Some(v.app),
+        None => app_name(&req, || node.is_local(), |h| node.apps.catalog.by_domain(h)),
+    };
+    let Some(name) = name else {
         return Err(("-".into(), text(StatusCode::BAD_REQUEST, "no app selected\n")));
     };
     if !valid_name(&name) {
         return Err(("-".into(), text(StatusCode::BAD_REQUEST, "invalid app name\n")));
     }
-    let Some(app) = ctx.app(&node.apps, &name) else { return Err((name.clone(), not_found(node, &name))) };
-    app.counters.requests.fetch_add(1, Ordering::Relaxed);
+    let Some(app) = ctx.app(&node.apps, &name) else { return Err((name.clone(), refused_by(not_found(node, &name), Refusal::Gone))) };
+    let count = || app.counters.requests.fetch_add(1, Ordering::Relaxed);
+    let share = !passed && node.router.on();
+    if !passed && !share {
+        count();
+    }
     rl.known(node.apps.catalog.request_rules(&name));
     rl.note = "websocket".into();
     if node.apps.catalog.site(&name).is_some_and(|s| s.only) {
         rl.note = "websocket to a static site".into();
         return Err((name, text(StatusCode::NOT_FOUND, "a static site has no WebSockets\n")));
     }
-    if let Some(resp) = limited(&app, rl) {
-        return Err((name, resp));
+    if !passed {
+        if let Some(resp) = limited(&app, rl) {
+            if share {
+                count();
+            }
+            return Err((name, resp));
+        }
     }
     let Some(key) = req.headers().get("sec-websocket-key").map(|k| k.as_bytes().to_vec()) else {
         return Err((name, text(StatusCode::BAD_REQUEST, "a WebSocket handshake needs Sec-WebSocket-Key\n")));
@@ -78,10 +93,60 @@ pub async fn handle(node: &Arc<Node>, ctx: &ConnCtx, mut req: Request<Incoming>,
     let headers: Vec<(String, String)> =
         req.headers().iter().filter_map(|(k, v)| Some((k.to_string(), v.to_str().ok()?.to_string()))).collect();
     let client = hyper::upgrade::on(&mut req);
-
-    let (instance, _cold, _) = enter(node, &app, false, rl).await?;
-    let in_flight = InFlight(app.clone(), instance.clone());
+    let mut req = req.map(|b| Upload::new(b).0);
     let limit = rl.rules.request_timeout.unwrap_or(node.cfg.request_timeout);
+
+    // The node that suits it best, and the next one as long as no app saw it.
+    let (mut next, mut there) = (Next::default(), None);
+    let (instance, _cold, _) = loop {
+        if !share {
+            let e = enter(node, &app, false, rl).await?;
+            if passed {
+                count();
+            }
+            break e;
+        }
+        let Some(t) = next.pick(node, &app, Kind::Socket, rl) else {
+            count();
+            return Err((name, next.give_up(&app, rl)));
+        };
+        if router::is_here(node, &t.id) {
+            match enter(node, &app, false, rl).await {
+                Ok(e) => {
+                    count();
+                    there = Some(t);
+                    break e;
+                }
+                Err((_, resp)) => next.refused(node, &app, &t.id, resp, std::mem::take(&mut rl.note)),
+            }
+            continue;
+        }
+        match router::pass(node, &t.id, &name, rl.client, req, limit).await {
+            Passed::Answer(mut resp, kept) => {
+                rl.elsewhere = true;
+                if resp.status() == StatusCode::SWITCHING_PROTOCOLS {
+                    let other = hyper::upgrade::on(&mut resp);
+                    tokio::spawn(router::tunnel(node.clone(), t, client, other));
+                    return Ok((name, resp.map(|_| Own::empty())));
+                }
+                let (parts, body) = resp.into_parts();
+                let body = Limited::new(body, 1 << 20).collect().await.map(|b| b.to_bytes());
+                if body.is_ok() {
+                    kept.give_back();
+                }
+                return Ok((name, Response::from_parts(parts, Own::from(body.unwrap_or_default()))));
+            }
+            Passed::Not(said, back) => {
+                req = *back;
+                next.not(node, &app, &t.id, said);
+            }
+            Passed::Broken(e) | Passed::Unread(e) => {
+                count();
+                return Err((name, failed(node, app.name(), "didn't answer", &e, rl)));
+            }
+        }
+    };
+    let in_flight = InFlight(app.clone(), instance.clone());
     let sent = tokio::time::timeout(limit, send(&instance.pool.target, req)).await;
     let mut resp = match sent {
         Ok(Ok(r)) => r,
@@ -102,7 +167,7 @@ pub async fn handle(node: &Arc<Node>, ctx: &ConnCtx, mut req: Request<Incoming>,
         let (counted, at) = (app.clone(), instance.clone());
         tokio::spawn(async move {
             // Held until the socket closes: the app stays awake meanwhile.
-            let _awake = in_flight;
+            let _awake = (in_flight, there);
             counted.socket(&at, true);
             if let (Ok(c), Ok(a)) = (client.await, upstream.await) {
                 let _ = tokio::io::copy_bidirectional(&mut TokioIo::new(c), &mut TokioIo::new(a)).await;
@@ -194,8 +259,8 @@ fn offered(headers: &[(String, String)]) -> Vec<String> {
 
 /// Sends the handshake to the app on a connection of its own (it may become
 /// the socket), never a pooled one.
-async fn send(target: &Upstream, req: Request<Incoming>) -> Result<Response<Incoming>, String> {
-    async fn over<S>(stream: S, req: Request<Incoming>) -> Result<Response<Incoming>, String>
+async fn send(target: &Upstream, req: Request<Upload>) -> Result<Response<Incoming>, String> {
+    async fn over<S>(stream: S, req: Request<Upload>) -> Result<Response<Incoming>, String>
     where
         S: tokio::io::AsyncRead + tokio::io::AsyncWrite + Unpin + Send + 'static,
     {

@@ -15,6 +15,7 @@ export const PeerList = zod.object({
   "node": zod.string().describe('Its id in the bucket.')
 }).describe('Another node, for a node.')),
   "removed": zod.array(zod.string()).describe('Ids of removed nodes: what they own is free to take over.'),
+  "share": zod.boolean().describe('For the main node: share visitors\' requests with the others.'),
   "version": zod.string().describe('Send it back as `have`.')
 }).describe('`GET /v1/node/peers`.')
 

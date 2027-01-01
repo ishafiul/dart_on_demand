@@ -137,6 +137,17 @@ impl Drop for DirGuard {
     }
 }
 
+/// An app's CPU on this node, looked at every tick of the reaper.
+#[derive(Clone, Copy, Debug, Default, PartialEq)]
+pub struct Work {
+    /// Cores its copies used since the look before.
+    pub cpu: f64,
+    /// Cores one copy can use.
+    pub per_copy: f64,
+    /// Copies it could have here now.
+    pub copies_most: usize,
+}
+
 #[derive(Default)]
 pub struct Counters {
     pub requests: AtomicU64,
@@ -224,6 +235,9 @@ pub struct App {
     /// seen): what a start is expected to need.
     pub last_rss: AtomicU64,
     pub counters: Counters,
+    /// How much it uses of what it could here, for a node that shares
+    /// requests between machines.
+    pub work: std::sync::Mutex<Work>,
     /// Its crashes in a row. Never held for long.
     pub crashed: std::sync::Mutex<Crashes>,
     /// Its `[rate_limit]` counts.
@@ -258,6 +272,7 @@ impl App {
             copies_noted: AtomicBool::new(false),
             last_rss: AtomicU64::new(0),
             counters: Counters::default(),
+            work: Default::default(),
             crashed: Default::default(),
             rate: Rate::default(),
             pace: Pace::default(),

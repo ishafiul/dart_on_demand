@@ -17,6 +17,7 @@ pub fn router() -> OpenApiRouter<AppState> {
         .routes(routes!(storage))
         .routes(routes!(node_config))
         .routes(routes!(super::links::node_peers))
+        .routes(routes!(super::links::fleet, super::links::update_fleet))
 }
 
 /// Pause a node (it stops its apps and serves none) or resume it (admins

@@ -21,6 +21,7 @@ subprocess = false    # running other programs
 
 idle_timeout = 120    # quiet seconds before it stops, 5 to 600
 max_copies = 4        # copies when it's busy, 1 to 16
+max_nodes = 2         # machines at once when it's busy, 1 to 64 (default 1)
 max_in_flight = 500   # requests a copy works on at once; more get 503
 request_timeout = 120 # seconds until an answer has to start, 1 to 3600
 
@@ -62,6 +63,7 @@ name = "failed-emails"
 - **Unknown keys are refused**, so a typo stops the deploy. A server older than a setting refuses it too: update the server.
 - **The operator can set maximums.** A deploy over one is refused, and says which.
 - **`max_copies = 1`** for an app that must be one process. Better: move its state out of memory.
+- **`max_nodes`** only for an app that keeps nothing in memory: machines share none, and each has an `APP_COPY` `0`. It needs a server with several machines and *Share requests between machines* on.
 - **`idle_timeout`** up for an app that is slow to warm up. It keeps its memory that long.
 
 Other files: `dod deploy --settings prod.toml`. The full pages are `isolation` (limits), `static-files` and `logs`.

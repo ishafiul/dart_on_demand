@@ -7,24 +7,27 @@ use std::sync::Arc;
 use std::task::{Context, Poll};
 
 use bytes::Bytes;
-use http_body_util::{Either, Full};
+use http_body_util::{BodyExt, Either, Full};
 use hyper::body::{Body, Frame, Incoming};
 use hyper::{Response, StatusCode};
 use tokio::io::{AsyncRead, AsyncReadExt};
 
 use super::conn::ConnCtx;
 use super::reqlog::ReqLog;
+use crate::platform::link;
+use crate::router::Relay;
 use crate::apps::app::now_ms;
 use crate::apps::{App, Instance};
 use crate::upstream::Conn;
 
 /// A response made by the node (errors, small static files), the app's own
 /// body, or one of the node's that is counted or paced as it goes out.
-pub type RespBody = Either<Own, Either<AppBody, Served>>;
+/// Or one that another node answers with.
+pub type RespBody = Either<Own, Either<AppBody, Either<Served, Relay>>>;
 
 /// The request's body on its way to the app.
 pub struct Upload {
-    inner: Incoming,
+    inner: Either<Incoming, link::Body>,
     /// When the last part of it went on to the app (`now_ms`).
     at: Option<Arc<AtomicU64>>,
 }
@@ -33,15 +36,25 @@ impl Upload {
     /// The body, and when its last part went on; None if there is no body.
     pub fn new(inner: Incoming) -> (Upload, Option<Arc<AtomicU64>>) {
         let at = (!inner.is_end_stream()).then(|| Arc::new(AtomicU64::new(now_ms())));
-        (Upload { inner, at: at.clone() }, at)
+        (Upload { inner: Either::Left(inner), at: at.clone() }, at)
+    }
+
+    /// One that another node didn't take.
+    pub fn from_link(b: link::Body) -> Upload {
+        Upload { inner: Either::Right(b), at: None }
+    }
+
+    /// For another node.
+    pub fn into_link(self) -> link::Body {
+        self.boxed_unsync()
     }
 }
 
 impl Body for Upload {
     type Data = Bytes;
-    type Error = hyper::Error;
+    type Error = link::BodyError;
 
-    fn poll_frame(mut self: Pin<&mut Self>, cx: &mut Context<'_>) -> Poll<Option<Result<Frame<Bytes>, hyper::Error>>> {
+    fn poll_frame(mut self: Pin<&mut Self>, cx: &mut Context<'_>) -> Poll<Option<Result<Frame<Bytes>, link::BodyError>>> {
         let r = Pin::new(&mut self.inner).poll_frame(cx);
         if let (Poll::Ready(_), Some(at)) = (&r, &self.at) {
             at.store(now_ms(), Ordering::Relaxed);
@@ -160,7 +173,7 @@ impl Hold {
     }
 
     /// Ready when more may be sent.
-    fn poll(&mut self, cx: &mut Context<'_>) -> Poll<()> {
+    pub(crate) fn poll(&mut self, cx: &mut Context<'_>) -> Poll<()> {
         if let Some(w) = &mut self.wait {
             std::task::ready!(w.as_mut().poll(cx));
             self.wait = None;
@@ -168,7 +181,7 @@ impl Hold {
         Poll::Ready(())
     }
 
-    fn sent(&mut self, app: &App, bytes: usize) {
+    pub(crate) fn sent(&mut self, app: &App, bytes: usize) {
         let Some(rate) = self.rate else { return };
         let wait = app.pace.sent(bytes, rate, crate::apps::app::now_ns());
         if !wait.is_zero() {
@@ -256,6 +269,7 @@ pub struct AppBody {
     pub log: ReqLog,
     pub in_flight: InFlight,
     pub hold: Hold,
+    pub(crate) _there: Option<crate::router::There>,
 }
 
 impl Body for AppBody {

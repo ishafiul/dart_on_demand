@@ -62,6 +62,7 @@ const names: Record<string, string> = {
   "node.create": "Added a node",
   "node.token": "Gave a node a new token",
   "node.pause": "Paused a node",
+  "node.share": "Changed sharing requests between machines",
   "node.resume": "Resumed a node",
   "node.remove": "Removed a node",
   update: "Started an update",

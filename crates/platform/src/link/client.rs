@@ -1,9 +1,12 @@
 //! Requests to other nodes, over connections that are used again.
 
+use std::sync::Arc;
 use std::time::{Duration, Instant};
 
 use bytes::Bytes;
+use http_body_util::combinators::UnsyncBoxBody;
 use http_body_util::{BodyExt, Full, Limited};
+use hyper::body::Incoming;
 use hyper::client::conn::http1::SendRequest;
 use hyper::{Request, Response};
 use hyper_util::rt::TokioIo;
@@ -20,9 +23,20 @@ const CONNECT_PLAIN: Duration = Duration::from_secs(2);
 /// An unused connection is kept this long: less than the other side keeps it.
 const KEEP_FOR: Duration = Duration::from_secs(20);
 /// Unused connections kept per node.
-const KEEP: usize = 32;
+const KEEP: usize = 256;
+/// For a visitor's request, which can go to another node instead.
+const CONNECT_SOON: Duration = Duration::from_secs(2);
 
-pub(super) type Sender = SendRequest<Full<Bytes>>;
+/// A body between nodes, whole or as it comes.
+pub type Body = UnsyncBoxBody<Bytes, BodyError>;
+pub type BodyError = Box<dyn std::error::Error + Send + Sync>;
+
+/// A body that is there already.
+pub fn whole(b: impl Into<Full<Bytes>>) -> Body {
+    b.into().map_err(|e| match e {}).boxed_unsync()
+}
+
+pub(super) type Sender = SendRequest<Body>;
 pub(super) type Idle = (Sender, Instant);
 
 /// A request that got no answer.
@@ -33,6 +47,27 @@ pub struct Failed {
     pub why: String,
 }
 
+/// A visitor's request that got no answer.
+pub struct Unpassed {
+    pub why: String,
+    /// The request, if the other node surely didn't get it.
+    pub unsent: Option<Request<Body>>,
+}
+
+/// The connection an answer comes over. Give it back once the answer was
+/// read to its end; dropped before, it closes.
+pub struct Kept {
+    link: Arc<Link>,
+    addr: String,
+    sender: Sender,
+}
+
+impl Kept {
+    pub fn give_back(self) {
+        self.link.keep(&self.addr, self.sender);
+    }
+}
+
 trait Io: AsyncRead + AsyncWrite + Unpin + Send {}
 impl<T: AsyncRead + AsyncWrite + Unpin + Send> Io for T {}
 
@@ -40,7 +75,8 @@ impl Link {
     /// Sends `req` (its URI is the path) to the node at `addr`, and reads the
     /// whole answer, of at most `max` bytes. Sent again only when the node
     /// surely didn't get it.
-    pub async fn send(&self, addr: &str, mut req: Request<Full<Bytes>>, within: Duration, max: usize) -> Result<Response<Bytes>, Failed> {
+    pub async fn send(&self, addr: &str, req: Request<Full<Bytes>>, within: Duration, max: usize) -> Result<Response<Bytes>, Failed> {
+        let mut req = req.map(whole);
         if let Some(t) = self.token_for(addr) {
             let v = t.parse().map_err(|_| Failed { reached: false, why: "RUNTIME_PEER_TOKEN can't be sent in a header".into() })?;
             req.headers_mut().insert("authorization", v);
@@ -72,6 +108,31 @@ impl Link {
             };
             self.keep(addr, sender);
             return Ok(Response::from_parts(head, body));
+        }
+    }
+
+    /// Sends a visitor's request to `node` and gives its answer as it comes.
+    /// The request comes back when the node surely didn't get it.
+    pub async fn pass(self: &Arc<Self>, node: &str, mut req: Request<Body>) -> Result<(Response<Incoming>, Kept), Box<Unpassed>> {
+        let addr = format!("{MANAGED}{node}");
+        loop {
+            let (mut sender, reused) = match self.idle(&addr) {
+                Some(s) => (s, true),
+                None => {
+                    let opened = tokio::time::timeout(CONNECT_SOON, self.connect(&addr)).await;
+                    match opened.unwrap_or_else(|_| Err("no connection in time".into())) {
+                        Ok(s) => (s, false),
+                        Err(why) => return Err(Box::new(Unpassed { why, unsent: Some(req) })),
+                    }
+                }
+            };
+            match sender.try_send_request(req).await {
+                Ok(r) => return Ok((r, Kept { link: self.clone(), addr, sender })),
+                Err(mut e) => match e.take_message() {
+                    Some(unsent) if reused => req = unsent,
+                    unsent => return Err(Box::new(Unpassed { why: e.into_error().to_string(), unsent })),
+                },
+            }
         }
     }
 

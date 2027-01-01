@@ -2,12 +2,15 @@ import { useState } from "react"
 import { useQueryClient } from "@tanstack/react-query"
 import { createFileRoute } from "@tanstack/react-router"
 import {
+  getFleetQueryKey,
   getListNodesQueryKey,
   useCreateNode,
+  useFleet,
   useListNodes,
   useRemoveNode,
   useReplaceNodeToken,
   useStorage,
+  useUpdateFleet,
   useUpdateNode,
 } from "@workspace/api/endpoints/nodes"
 import { useGetDomains } from "@workspace/api/endpoints/domains"
@@ -71,7 +74,13 @@ import {
   TableHeader,
   TableRow,
 } from "@workspace/ui/components/table"
-import { CircleAlert, CircleArrowUp, HardDrive, Plus } from "lucide-react"
+import {
+  CircleAlert,
+  CircleArrowUp,
+  HardDrive,
+  Plus,
+  Split,
+} from "lucide-react"
 
 import { ApiErrorAlert } from "@/components/api-error"
 import { CopyField } from "@/components/copy-field"
@@ -123,6 +132,9 @@ function Fleet() {
         <VersionCard updates={updates.data} nodes={nodes.data} />
       )}
       <StorageCard />
+      {nodes.data && nodes.data.length > 1 && (
+        <SharingCard nodes={nodes.data} />
+      )}
       {nodes.isPending ? (
         <Skeleton className="h-32 w-full" />
       ) : nodes.isLoadingError ? (
@@ -134,8 +146,7 @@ function Fleet() {
               <TableCaption>
                 {nodes.data.some((n) => n.live?.online && n.live.plain_http) &&
                   "Nodes marked Plain HTTP send their token, and get app secrets, unencrypted: give the console a domain (under Domains) and they move to HTTPS by themselves. "}
-                Paused nodes stop their apps and answer 503, so a load balancer
-                sends traffic to the others.
+                Paused nodes stop their apps and take no requests.
               </TableCaption>
               <TableHeader>
                 <TableRow>
@@ -328,8 +339,9 @@ function StartUpdate({ version }: { version: string }) {
           <AlertDialogDescription>
             Each machine downloads {version}, checks it against the release's
             checksums, installs it and restarts, which restarts its apps: a few
-            seconds without them on that machine. Machines that joined go first.
-            This server goes last, and the console reconnects by itself.
+            seconds without them on that machine. Machines that joined go first,
+            one at a time. This server goes last, and the console reconnects by
+            itself.
           </AlertDialogDescription>
         </AlertDialogHeader>
         {start.isError && <ApiErrorAlert error={start.error} />}
@@ -397,6 +409,84 @@ function UpdateState({ node, target }: { node: NodeDto; target?: string }) {
     <Badge variant="secondary">
       {node.main ? "Updates last" : "Update queued"}
     </Badge>
+  )
+}
+
+/** Whether the main machine passes visitors' requests on to the others. */
+function SharingCard({ nodes }: { nodes: NodeDto[] }) {
+  const fleet = useFleet()
+  const update = useUpdateFleet()
+  const queryClient = useQueryClient()
+  const on = fleet.data?.share_requests === true
+  const open = nodes.filter(
+    (n) => !n.main && n.live?.online && n.live.open_port
+  )
+  return (
+    <Card>
+      <CardHeader>
+        <CardTitle>
+          <Split aria-hidden className="mr-2 inline size-4" />
+          Requests
+        </CardTitle>
+        <CardDescription>
+          Visitors reach this server, and it picks the machine that runs their
+          app or has the most room for it.
+        </CardDescription>
+      </CardHeader>
+      <CardContent>
+        <div className="flex flex-col gap-4">
+          {fleet.isLoadingError && <ApiErrorAlert error={fleet.error} />}
+          {update.isError && <ApiErrorAlert error={update.error} />}
+          <Field orientation="horizontal">
+            <Checkbox
+              id="share-requests"
+              checked={on}
+              disabled={!fleet.data || update.isPending}
+              onCheckedChange={(checked) =>
+                update.mutate(
+                  { data: { share_requests: checked === true } },
+                  {
+                    onSuccess: (data) =>
+                      queryClient.setQueryData(getFleetQueryKey(), data),
+                  }
+                )
+              }
+            />
+            <FieldLabel htmlFor="share-requests">
+              Share requests between machines
+            </FieldLabel>
+          </Field>
+          <p className="text-sm text-muted-foreground">
+            An app runs on one machine at a time, unless its{" "}
+            <code className="font-mono">app.toml</code> sets{" "}
+            <code className="font-mono">max_nodes</code>.
+          </p>
+          {on && open.length > 0 && (
+            <Alert>
+              <CircleAlert />
+              <AlertTitle>
+                Apps can be reached directly on{" "}
+                {open.map((n) => n.name).join(", ")}
+              </AlertTitle>
+              <AlertDescription>
+                <p>
+                  Requests come through this server now. If nothing else sends
+                  traffic there, close the port: in{" "}
+                  <code className="font-mono">/etc/dod/dod.env</code> on that
+                  machine, replace{" "}
+                  <code className="font-mono">RUNTIME_LISTEN=…</code> with{" "}
+                  <code className="font-mono">RUNTIME_PORT=8080</code>, then run{" "}
+                  <code className="font-mono">
+                    sudo systemctl restart dod-node
+                  </code>
+                  .
+                </p>
+              </AlertDescription>
+            </Alert>
+          )}
+        </div>
+      </CardContent>
+    </Card>
   )
 }
 
@@ -555,7 +645,9 @@ function NodeRow({
           {live?.online && live.plain_http && (
             <Badge variant="destructive">Plain HTTP</Badge>
           )}
-          {node.replace_token && <Badge variant="destructive">Replace its token</Badge>}
+          {node.replace_token && (
+            <Badge variant="destructive">Replace its token</Badge>
+          )}
           <UpdateState node={node} target={target} />
           <LinkState node={node} nodes={nodes} />
         </span>
@@ -674,7 +766,9 @@ function ReplaceToken({ node }: { node: NodeDto }) {
       <DialogContent>
         <DialogHeader>
           <DialogTitle>
-            {replace.isSuccess ? `Run this on ${node.name}` : `A new token for ${node.name}`}
+            {replace.isSuccess
+              ? `Run this on ${node.name}`
+              : `A new token for ${node.name}`}
           </DialogTitle>
           <DialogDescription>
             {replace.isSuccess
@@ -709,7 +803,8 @@ function ReplaceToken({ node }: { node: NodeDto }) {
                   onCheckedChange={(on) => setAllowHttp(on === true)}
                 />
                 <FieldLabel htmlFor={`replace-http-${node.name}`}>
-                  This server has no HTTPS: both machines are on a private network
+                  This server has no HTTPS: both machines are on a private
+                  network
                 </FieldLabel>
               </Field>
             )}
@@ -718,13 +813,20 @@ function ReplaceToken({ node }: { node: NodeDto }) {
                 Cancel
               </Button>
               <Button
-                disabled={replace.isPending || !domains.data || (plain && !allowHttp)}
+                disabled={
+                  replace.isPending || !domains.data || (plain && !allowHttp)
+                }
                 onClick={() =>
                   replace.mutate(
-                    { name: node.name, data: { allow_http: plain && allowHttp } },
+                    {
+                      name: node.name,
+                      data: { allow_http: plain && allowHttp },
+                    },
                     {
                       onSuccess: () =>
-                        void queryClient.invalidateQueries({ queryKey: getListNodesQueryKey() }),
+                        void queryClient.invalidateQueries({
+                          queryKey: getListNodesQueryKey(),
+                        }),
                     }
                   )
                 }
@@ -754,9 +856,9 @@ function RemoveNode({ name }: { name: string }) {
           <AlertDialogTitle>Remove {name}?</AlertDialogTitle>
           <AlertDialogDescription>
             Its token stops working at once, and the key that opens app secrets
-            in the bucket is replaced, so it can&apos;t read new ones. It stops its
-            apps, and the other machines take over their data. Uninstall it there
-            when you&apos;re ready (install.sh --uninstall).
+            in the bucket is replaced, so it can&apos;t read new ones. It stops
+            its apps, and the other machines take over their data. Uninstall it
+            there when you&apos;re ready (install.sh --uninstall).
           </AlertDialogDescription>
         </AlertDialogHeader>
         <Alert>
@@ -933,7 +1035,8 @@ function AddNode({ shared }: { shared: boolean }) {
               >
                 Cancel
               </Button>
-              <Button type="submit" 
+              <Button
+                type="submit"
                 disabled={
                   create.isPending ||
                   !shared ||

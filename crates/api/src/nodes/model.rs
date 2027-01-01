@@ -54,6 +54,9 @@ pub struct NodeLive {
     /// It calls this service over plain HTTP from another machine: its
     /// token and the bucket's keys can be read on the way.
     pub plain_http: bool,
+    /// Anyone can reach its apps' port: it doesn't listen on its own machine
+    /// only.
+    pub open_port: bool,
     /// It updates itself when told (installed with the update unit).
     pub can_update: bool,
     /// How its last update went: `updating v0.4.0`, `updated v0.4.0`, or

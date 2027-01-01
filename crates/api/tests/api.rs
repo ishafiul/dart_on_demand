@@ -2655,6 +2655,15 @@ async fn every_machine_updates_with_the_main_one_last() {
     // Joined machines first; the main one waits for them.
     let (_, a) = api.send(Method::POST, "/v1/node/report", &tokens[1], report("v0.3.0")).await;
     assert_eq!(told(&a).as_deref(), Some("v0.4.0"));
+    // One at a time, so the others take its requests meanwhile.
+    for _ in 0..2 {
+        assert_eq!(told(&api.send(Method::POST, "/v1/node/report", &tokens[2], report("v0.3.0")).await.1), None, "eu-1 has its turn");
+    }
+    assert_eq!(told(&api.send(Method::POST, "/v1/node/report", &tokens[1], report("v0.3.0")).await.1).as_deref(), Some("v0.4.0"), "still");
+    let mut broken = report("v0.3.0");
+    broken["update_status"] = json!("failed v0.4.0: no space left");
+    api.send(Method::POST, "/v1/node/report", &tokens[1], broken).await;
+    assert_eq!(told(&api.send(Method::POST, "/v1/node/report", &tokens[2], report("v0.3.0")).await.1).as_deref(), Some("v0.4.0"), "one that failed holds up no other");
     assert!(a["update_id"].as_str().is_some_and(|id| !id.is_empty()));
     assert_eq!(told(&api.send(Method::POST, "/v1/node/report", &tokens[0], report("v0.3.0")).await.1), None, "eu-1 and eu-2 aren't done");
     api.send(Method::POST, "/v1/node/report", &tokens[1], report("v0.4.0")).await;
@@ -4074,6 +4083,16 @@ async fn nodes_get_the_list_of_the_others() {
     assert_eq!(list["peers"], json!([{ "name": "eu-1", "node": "neu", "key": "a2V5Mg==", "address": "203.0.113.7:8091" }]));
     let (_, theirs) = api.get("/v1/node/peers?wait=0", &eu).await;
     assert_eq!(theirs["peers"], json!([{ "name": "home", "node": "nhome", "key": "a2V5MQ==", "address": "198.51.100.1:8091" }]));
+
+    // Shared requests: off at first, and only the main node hears of it.
+    assert_eq!(list["share"], false);
+    assert_eq!(api.get("/v1/fleet", &admin).await.1, json!({ "share_requests": false }));
+    let bob = api.user(&admin, "bob@example.com").await;
+    assert_eq!(api.send(Method::PUT, "/v1/fleet", &bob, json!({ "share_requests": true })).await.0, StatusCode::FORBIDDEN);
+    assert_eq!(api.send(Method::PUT, "/v1/fleet", &admin, json!({ "share_requests": true })).await.1, json!({ "share_requests": true }));
+    let (_, now) = api.get(&format!("/v1/node/peers?wait=20&have={}", list["version"].as_str().unwrap()), &home).await;
+    assert_eq!(now["share"], true, "at once");
+    assert_eq!(api.get("/v1/node/peers?wait=0", &eu).await.1["share"], false);
 
     // The Fleet page shows who reaches whom.
     let (_, nodes) = api.get("/v1/nodes", &admin).await;

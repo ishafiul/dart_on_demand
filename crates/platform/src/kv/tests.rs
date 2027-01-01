@@ -534,7 +534,7 @@ async fn nodes_connected_by_the_service_share_and_take_over() {
         };
         let kv = Kv::open(cfg, store.clone()).unwrap();
         let served = kv.clone();
-        link.start(move |io| peer::connection(io, served.clone(), None, None));
+        link.start(move |io| peer::connection(io, served.clone(), None, None, None));
         let key = link.status(id).unwrap().key.unwrap();
         (kv, Peer { name: id.into(), node: id.into(), key, address: Some(format!("127.0.0.1:{port}")) })
     };
@@ -543,6 +543,7 @@ async fn nodes_connected_by_the_service_share_and_take_over() {
         version: format!("{}{}", peers.len(), removed.len()),
         peers: peers.iter().map(|p| (*p).clone()).collect(),
         removed: removed.iter().map(|r| r.to_string()).collect(),
+        share: false,
     };
     let run = |f: Box<dyn FnOnce() + Send>| async { tokio::task::spawn_blocking(f).await.unwrap() };
 

@@ -57,7 +57,11 @@ pub(crate) fn error_in(body: &[u8]) -> Option<String> {
 pub struct Platform {
     pub kv: Arc<Kv>,
     pub objects: Arc<objects::Objects>,
+    front: Arc<std::sync::OnceLock<NewFront>>,
 }
+
+/// Makes what answers on one connection from another node.
+pub type NewFront = Box<dyn Fn() -> kv::peer::Front + Send + Sync>;
 
 /// Stops an app's platform socket when the app stops.
 pub struct Serving(JoinHandle<()>);
@@ -127,9 +131,10 @@ impl Platform {
         let objects = Arc::new(objects::Objects::new(kv.clone()));
         objects.set_queue_limit(cfg.queue_limit);
         objects.start();
+        let front: Arc<std::sync::OnceLock<NewFront>> = Default::default();
         link.start({
-            let (kv, objects) = (kv.clone(), objects.clone());
-            move |io| kv::peer::connection(io, kv.clone(), Some(objects.clone()), None)
+            let (kv, objects, front) = (kv.clone(), objects.clone(), front.clone());
+            move |io| kv::peer::connection(io, kv.clone(), Some(objects.clone()), None, front.get().map(|f: &NewFront| f()))
         });
         if let Some(listen) = &cfg.peer_listen {
             let token = cfg.peer_token.clone().ok_or("RUNTIME_PEER_LISTEN needs RUNTIME_PEER_TOKEN")?;
@@ -155,7 +160,12 @@ impl Platform {
                 _ => "off (single node)".into(),
             }
         ));
-        Ok(Arc::new(Platform { kv, objects }))
+        Ok(Arc::new(Platform { kv, objects, front }))
+    }
+
+    /// Who answers the visitors' requests other nodes send here.
+    pub fn set_front(&self, f: NewFront) {
+        let _ = self.front.set(f);
     }
 
     /// Serves `app`'s socket at `path` until the returned guard drops: its

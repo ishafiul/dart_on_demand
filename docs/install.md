@@ -143,21 +143,55 @@ With the apps in S3, any Linux machine can run them too:
 
 1. On the console's **Fleet** page, **Add a machine** and give it a name. You get one command with its token.
    It needs the console's domain and HTTPS first: joining sends the bucket's S3 keys, the key for app secrets and the node's token. On a private network you can allow plain HTTP instead.
-2. Run that command on the new machine, as root. It installs only the node, asks the deploy service for the bucket's settings, and starts. Add `--listen 0.0.0.0` to serve on every interface.
+2. Run that command on the new machine, as root. It installs only the node, asks the deploy service for the bucket's settings, and starts.
 3. Allow TCP port 8091 in your cloud provider's firewall, on every machine: [they talk to each other there](#how-the-machines-reach-each-other). The installer opens it in `ufw` and `firewalld`.
-4. Point your load balancer (or DNS) at every node's port 8080.
+4. Turn on **Share requests between machines** on the Fleet page: your main server then [sends the new machine visitors](#sharing-requests). Nothing changes in DNS. Until then a machine that joined runs only cron jobs, queues and durable objects.
 
 The node shows up on the Fleet page within seconds, with its version, platform, apps running, CPU and memory. From there:
 
-- **Pause:** the node finishes the requests it's on, stops every app, and answers 503 (with `Retry-After`) until resumed, so a load balancer's health check moves traffic to the others. Use it before maintenance. It follows within a few seconds, and the page shows *Pausing…* until it has. Its [durable objects](durable-objects.md) move to another node when they are next needed, and their WebSockets reconnect there. A paused node stays paused when it restarts.
+- **Pause:** the node finishes the requests it's on, stops every app, and takes no more until resumed: the others get them. One that is reached directly answers 503 (with `Retry-After`). Use it before maintenance. It follows within a few seconds, and the page shows *Pausing…* until it has. Its [durable objects](durable-objects.md) move to another node when they are next needed, and their WebSockets reconnect there. A paused node stays paused when it restarts.
 - **Resume:** apps start again on their next request.
 - **Remove:** its token stops working at once, the other machines cut their connections with it, and the key that opens app secrets in the bucket is replaced. It stops its apps, and the others take over its data. Uninstall it on the machine with `install.sh --uninstall`.
 
 The **main** node, the one on the machine with the deploy service and console, can't be paused or removed: the installer marks it. Only machines that joined can be.
 
+### Sharing requests
+
+With **Share requests between machines** on, visitors still reach your main server, and its node picks the machine for each request. Caddy, certificates and your apps' domains stay as they are. The switch is off until an admin turns it on, also after an update.
+
+| The app | Its requests go to |
+|---|---|
+| runs on a machine | that machine |
+| runs nowhere | the least busy machine, by CPU and memory, which starts it. That's the main server unless another has at least 10 percentage points more free |
+| is more than its machines can take | one machine more, up to [`max_nodes`](isolation.md#more-machines-for-one-app) in its `app.toml`. Without it, an app stays on one machine at a time |
+| would do with one machine fewer for 30 seconds | the others. The machine added last stops its copies once they're idle |
+
+Only machines that can run the app's build take part: same platform and Dart version, running a release that knows how to share.
+
+**When something fails,** a request is never sent twice once an app may have seen it:
+
+| | What visitors notice |
+|---|---|
+| A machine is full, paused, updating or restarting | Nothing: the request goes to another one |
+| The app doesn't start there | It's tried on one other machine, then the error is shown |
+| A machine can't be reached | Nothing, for new requests: they go to another one |
+| A connection breaks after the request was sent | `502` for that request |
+| A machine dies or goes silent | No new requests go there after 3 seconds, or at once when it refuses connections. Those it was working on end after 10 seconds at most |
+| No machine has room | `503` with `Retry-After` |
+| The deploy service is down | Nothing: the machines go on with the list they have |
+| The main server is down | Everything [that comes through it](#when-the-main-server-is-down) fails |
+
+WebSockets stay on the machine they were opened on, and count as load there. A socket of a [durable object](durable-objects.md) still reaches the machine that owns the object.
+
+**What it costs:** see [Performance](performance.md#requests-shared-between-machines). Traffic of apps on other machines goes through the main server, so count it in that server's bandwidth.
+
+**Close the apps' port on machines that joined.** With `--listen 0.0.0.0` they take requests on port 8080 from anyone, as plain HTTP. That was needed for a load balancer of your own. Once requests come through the main server it isn't, and the Fleet page warns about such machines: replace `RUNTIME_LISTEN=0.0.0.0:8080` with `RUNTIME_PORT=8080` in their `/etc/dod/dod.env` and run `sudo systemctl restart dod-node`.
+
+**With a load balancer of your own** in front of every machine, leave the switch off: each machine serves what it gets. Install the machines with `--listen 0.0.0.0`, and keep port 8080 closed to everyone but the load balancer.
+
 ### How the machines reach each other
 
-An app's KV stores, queues, cron jobs and durable objects are each on one machine at a time. When another one needs them, it asks that machine, on TCP port 8091. This sets itself up, on servers installed before it existed too, once every machine is updated:
+An app's KV stores, queues, cron jobs and durable objects are each on one machine at a time. When another one needs them, it asks that machine, on TCP port 8091. [Shared requests](#sharing-requests) take the same way. This sets itself up, on servers installed before it existed too, once every machine is updated:
 
 - **Encrypted, with a key per machine:** each machine makes its own key, and the deploy service gives every machine the list of the others. Both sides of a connection (TLS 1.3) must be on it, so the machines can be at different providers, over the internet.
 - **Open only when needed:** a machine on its own doesn't listen on the port. Anyone who isn't on the list is turned away before a request is read.
@@ -208,7 +242,7 @@ The deploy service, the console and Caddy run on one machine, the main server. T
 
 There is no time limit: nothing a node needs to serve expires. Without the service it reads the bucket every 30 seconds.
 
-**What makes requests reach them:** a load balancer or DNS that knows every machine. If your apps' domain leads only to the main server, its Caddy is down too, and visitors get nothing until you point it elsewhere or [take over](#take-over-from-a-lost-main-server). With one machine, everything is down with it.
+**What makes requests reach them:** a load balancer or DNS of your own that knows every machine. If your apps' domain leads only to the main server, its Caddy and the router are down too, also with [shared requests](#sharing-requests), and visitors get nothing until you point it elsewhere or [take over](#take-over-from-a-lost-main-server). With one machine, everything is down with it.
 
 ### Take over from a lost main server
 
@@ -241,7 +275,7 @@ The **Fleet** page shows the release this server runs and, when there's a newer 
 When you start an update:
 
 1. Each machine that joined hears about it within seconds, in the answer to its regular report. Its node writes the release into `/var/lib/dod/node/update-request`.
-2. A root-owned systemd unit watching that file (`dod-update.path`, from the installer) runs that release's own installer with `--version`. That's the same as running it by hand, with the same checks against the release's checksums. The machine restarts its node, so its apps restart once.
+2. A root-owned systemd unit watching that file (`dod-update.path`, from the installer) runs that release's own installer with `--version`. That's the same as running it by hand, with the same checks against the release's checksums. The machine restarts its node, so its apps restart once. Machines take turns: the next one starts when this one is back with the new release, when it failed, or after 10 minutes. With [shared requests](#sharing-requests), the others take its visitors meanwhile.
 3. Once every other online machine runs the new release, this server's machine goes last. That restarts the deploy service and the console, which reconnects by itself.
 
 Each app's request count, cold starts, last request, analytics and logs go on where they were: a node that stops first sends the deploy service what it has left, and the counts of all machines are kept in its database. If the deploy service doesn't answer for 5 seconds at that moment, the requests, logs and output that the node hadn't sent yet are lost.

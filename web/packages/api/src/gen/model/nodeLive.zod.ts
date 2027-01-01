@@ -37,6 +37,7 @@ export const NodeLive = zod.object({
 }).describe('Its link to the other nodes; none from older nodes, and while apps are\nin a folder.'),zod.null()]).optional(),
   "mem_bytes": zod.int().min(nodeLiveMemBytesMin),
   "online": zod.boolean().describe('Reported in the last 15 seconds.'),
+  "open_port": zod.boolean().describe('Anyone can reach its apps\' port: it doesn\'t listen on its own machine\nonly.'),
   "paused": zod.boolean().describe('Whether the node itself says it\'s paused (it follows within seconds).'),
   "plain_http": zod.boolean().describe('It calls this service over plain HTTP from another machine: its\ntoken and the bucket\'s keys can be read on the way.'),
   "reported_at": zod.iso.datetime({"offset":true}),

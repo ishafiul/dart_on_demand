@@ -49,6 +49,9 @@ pub struct NodeReport {
     /// It calls this service over plain HTTP from another machine.
     #[serde(default)]
     pub plain_http: bool,
+    /// It serves apps on more than its loopback address.
+    #[serde(default)]
+    pub open_port: bool,
     /// It can update itself (installed with the update unit).
     #[serde(default)]
     pub can_update: bool,

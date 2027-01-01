@@ -424,6 +424,7 @@ impl BucketCatalog {
     }
 
     /// A snapshot runs only on the Dart version and platform it was built for.
+    // `runs_on` asks the same for another node.
     fn check_compatible(&self, m: &Manifest) -> Result<(), String> {
         if !m.target.is_empty() && m.target != self.node.target {
             return Err(format!(
@@ -781,6 +782,13 @@ impl Catalog for BucketCatalog {
         known.retain(|app, _| index.contains_key(app));
         known.insert(name.to_string(), (m.version.clone(), rules.clone()));
         rules
+    }
+
+    fn runs_on(&self, name: &str, target: &str, dart: &str) -> bool {
+        let index = self.index.read().unwrap();
+        index.get(name).is_some_and(|m| {
+            (m.target.is_empty() || m.target == target) && (m.dart.is_empty() || dart.is_empty() || m.dart == dart)
+        })
     }
 
     fn site(&self, name: &str) -> Option<Site> {

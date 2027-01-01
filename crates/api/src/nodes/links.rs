@@ -15,10 +15,23 @@ use tokio::time::Instant;
 use utoipa::{IntoParams, ToSchema};
 
 use super::{repo, NodeService};
-use crate::auth::token;
+use crate::audit::{self, Event};
+use crate::auth::{token, AuthUser};
 use crate::entity::node;
 use crate::error::{ApiError, ApiResult, ErrorBody};
+use crate::settings;
 use crate::state::AppState;
+
+/// Set while the main node shares requests.
+const SHARE: &str = "share_requests";
+
+/// Settings for all machines together.
+#[derive(Serialize, Deserialize, ToSchema)]
+pub struct FleetDto {
+    /// The main machine passes visitors' requests on to the others when they
+    /// suit an app better. Off at first.
+    pub share_requests: bool,
+}
 
 /// What a node says about its link to the others.
 #[derive(Deserialize, ToSchema)]
@@ -83,13 +96,15 @@ pub struct PeerList {
     pub peers: Vec<PeerDto>,
     /// Ids of removed nodes: what they own is free to take over.
     pub removed: Vec<String>,
+    /// For the main node: share visitors' requests with the others.
+    pub share: bool,
 }
 
 impl PeerList {
-    fn new(peers: Vec<PeerDto>, removed: Vec<String>) -> PeerList {
-        let said = serde_json::to_vec(&(&peers, &removed)).unwrap_or_default();
+    fn new(peers: Vec<PeerDto>, removed: Vec<String>, share: bool) -> PeerList {
+        let said = serde_json::to_vec(&(&peers, &removed, share)).unwrap_or_default();
         let version = Sha256::digest(&said).iter().take(8).map(|b| format!("{b:02x}")).collect();
-        PeerList { version, peers, removed }
+        PeerList { version, peers, removed, share }
     }
 }
 
@@ -149,6 +164,29 @@ impl NodeService {
         Ok(())
     }
 
+    /// Whether the main node shares visitors' requests with the others.
+    async fn shares(&self) -> ApiResult<bool> {
+        Ok(settings::get(&self.db, SHARE).await?.is_some())
+    }
+
+    pub async fn fleet(&self, me: &AuthUser) -> ApiResult<FleetDto> {
+        me.require_admin()?;
+        Ok(FleetDto { share_requests: self.shares().await? })
+    }
+
+    /// The main node follows at once.
+    pub async fn update_fleet(&self, me: &AuthUser, req: FleetDto) -> ApiResult<FleetDto> {
+        me.require_admin()?;
+        if self.shares().await? != req.share_requests {
+            settings::set(&self.db, SHARE, req.share_requests.then_some("on")).await?;
+            let detail = if req.share_requests { "on" } else { "off" };
+            let e = Event { user_id: Some(me.id()), team_id: None, app: None, action: "node.share", detail: detail.into() };
+            audit::record(&self.db, e).await?;
+            self.links_changed();
+        }
+        self.fleet(me).await
+    }
+
     /// Nodes that wait for the list get it now.
     pub(super) fn links_changed(&self) {
         self.links.send_modify(|n| *n += 1);
@@ -172,7 +210,8 @@ impl NodeService {
             let peers = others
                 .filter_map(|n| Some(PeerDto { name: n.name, node: n.kv_node?, key: n.peer_key?, address: n.peer_address }))
                 .collect();
-            let list = PeerList::new(peers, repo::removed(&self.db).await?);
+            let share = me.node.main && self.shares().await?;
+            let list = PeerList::new(peers, repo::removed(&self.db).await?, share);
             if have != Some(list.version.as_str()) || tokio::time::timeout_at(until, changed.changed()).await.is_err() {
                 return Ok(list);
             }
@@ -201,6 +240,20 @@ pub(super) struct Have {
     have: Option<String>,
     /// Seconds to wait for another list (default 25, at most 50).
     wait: Option<u64>,
+}
+
+/// Settings for all machines together (admins only).
+#[utoipa::path(get, path = "/fleet", tag = "nodes", security(("token" = [])),
+    responses((status = 200, description = "OK", body = FleetDto), (status = 403, description = "Not allowed", body = ErrorBody)))]
+pub(super) async fn fleet(me: AuthUser, State(s): State<AppState>) -> ApiResult<Json<FleetDto>> {
+    Ok(Json(s.nodes.fleet(&me).await?))
+}
+
+/// Changes them (admins only). Machines follow at once.
+#[utoipa::path(put, path = "/fleet", tag = "nodes", security(("token" = [])), request_body = FleetDto,
+    responses((status = 200, description = "OK", body = FleetDto), (status = 403, description = "Not allowed", body = ErrorBody)))]
+pub(super) async fn update_fleet(me: AuthUser, State(s): State<AppState>, Json(req): Json<FleetDto>) -> ApiResult<Json<FleetDto>> {
+    Ok(Json(s.nodes.update_fleet(&me, req).await?))
 }
 
 /// For nodes (node token): the other nodes, to send them requests for data

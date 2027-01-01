@@ -32,6 +32,8 @@ pub struct ReqLog {
     pub(super) rules: Arc<RequestRules>,
     /// It started the app.
     pub cold: bool,
+    /// Another node answered it, and logs and counts it.
+    pub elsewhere: bool,
     /// What the request log keeps for every request, like Cloudflare's
     /// default HTTP request fields (no headers, no cookies).
     pub info: Info,
@@ -122,6 +124,7 @@ impl ReqLog {
             client,
             rules: Default::default(),
             cold: false,
+            elsewhere: false,
             info,
             response_bytes: 0,
             content_type: None,
@@ -144,6 +147,9 @@ impl ReqLog {
     }
 
     pub fn write(&self, app: &str) {
+        if self.elsewhere {
+            return;
+        }
         let to_terminal = match self.level {
             ReqLogLevel::Off => false,
             ReqLogLevel::Errors => self.status >= 400,

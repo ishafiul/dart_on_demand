@@ -36,7 +36,7 @@ Start with `dod logs --errors` (or `logs` with `errors`): it has the crash and w
 | it hangs, or holds on to an old connection or address | `dod restart` |
 | a timer or job doesn't run | the app sleeps: use `[[cron]]` |
 | `504` | the answer didn't start within 30 s: `request_timeout`, or a queue |
-| `503` with `Retry-After` when busy | more than `max_in_flight` at once: `max_copies`, or make requests faster |
+| `503` with `Retry-After` when busy | more than `max_in_flight` at once: `max_copies`, `max_nodes` with several machines, or make requests faster |
 | `429` | `[rate_limit]`, or the month's KV writes are used up |
 | killed, `limit` in the log | over `memory` or `disk`: raise it, or stream instead of holding data in memory |
 | `Operation not permitted` | it runs a program or opens something the sandbox blocks |

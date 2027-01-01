@@ -17,6 +17,8 @@ pub const IDLE_TIMEOUT_SECS: std::ops::RangeInclusive<f64> = 5.0..=600.0;
 
 /// The most copies of one app a node runs at once.
 pub const MAX_COPIES: usize = 16;
+/// Most machines one app may run on at once (`max_nodes`).
+pub const MAX_NODES: usize = 64;
 
 /// The range of a `[[postgres]]` binding's `max_connections`: connections
 /// one node keeps to that database for the app.
@@ -271,6 +273,8 @@ pub enum Listen {
 ///                      # default: the node's, 20 s)
 /// max_copies = 4       # copies the node may run when one is busy (1 to 16;
 ///                      # default: the node's, half its cores)
+/// max_nodes = 3        # machines it may run on at once when it's busy and
+///                      # machines share requests (1 to 64; default 1)
 /// max_in_flight = 500  # requests one copy works on at once; more get 503
 ///                      # (default: the node's, 1000; WebSockets don't count)
 /// request_timeout = 120 # seconds until its answer has to start, after the
@@ -338,6 +342,7 @@ pub struct AppFile {
     pub listen: Option<Listen>,
     pub idle_timeout: Option<f64>,
     pub max_copies: Option<usize>,
+    pub max_nodes: Option<usize>,
     pub max_in_flight: Option<usize>,
     pub request_timeout: Option<f64>,
     pub assets: Option<String>,
@@ -450,6 +455,8 @@ pub struct RequestRules {
     pub bandwidth: Option<u64>,
     /// How long its answer may take to start; None: the node's.
     pub request_timeout: Option<Duration>,
+    /// Machines it may run on at once; None: one.
+    pub max_nodes: Option<usize>,
 }
 
 /// Only those sections of a settings file; the defaults if the file can't be
@@ -459,6 +466,7 @@ pub fn request_rules(text: &str) -> RequestRules {
         .map(|f| RequestRules {
             bandwidth: f.bandwidth().unwrap_or_default(),
             request_timeout: f.request_timeout().unwrap_or_default(),
+            max_nodes: f.max_nodes,
             log: f.log,
             rate_limit: f.rate_limit,
         })
@@ -622,6 +630,11 @@ pub fn parse_settings(text: &str, defaults: &Limits) -> Result<Settings, String>
     if let Some(n) = file.max_copies {
         if !(1..=MAX_COPIES).contains(&n) {
             return Err(format!("max_copies must be 1 to {MAX_COPIES}, got {n}"));
+        }
+    }
+    if let Some(n) = file.max_nodes {
+        if !(1..=MAX_NODES).contains(&n) {
+            return Err(format!("max_nodes must be 1 to {MAX_NODES}, got {n}"));
         }
     }
     if let Some(n) = file.max_in_flight {
@@ -882,6 +895,11 @@ mod tests {
         assert_eq!(parse_settings("max_copies = 1\n", &Limits::default()).unwrap().max_copies, Some(1));
         assert!(parse_settings("max_copies = 0\n", &Limits::default()).is_err());
         assert!(parse_settings("max_copies = 17\n", &Limits::default()).is_err());
+        assert_eq!(request_rules("max_nodes = 3\n").max_nodes, Some(3));
+        assert_eq!(request_rules("").max_nodes, None);
+        assert!(parse_settings("max_nodes = 3\n", &Limits::default()).is_ok());
+        assert!(parse_settings("max_nodes = 0\n", &Limits::default()).is_err());
+        assert!(parse_settings("max_nodes = 65\n", &Limits::default()).is_err());
         assert_eq!(parse_settings("max_in_flight = 500\n", &Limits::default()).unwrap().max_in_flight, Some(500));
         assert!(parse_settings("max_in_flight = 0\n", &Limits::default()).is_err());
     }

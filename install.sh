@@ -1297,12 +1297,11 @@ if [[ "$NODE_ONLY" == 1 ]]; then
   echo "  settings    $ETC/dod.env"
   echo "  logs        journalctl -u dod-node -f"
   echo
-  echo "  It shows up on the console's Fleet page within seconds. Send it traffic"
-  echo "  from your load balancer (or DNS) along with the other nodes."
+  echo "  It shows up on the console's Fleet page within seconds. Turn on \"Share"
+  echo "  requests between machines\" there, and your main server sends it visitors."
   echo "  The machines talk to each other on TCP port $PEER_PORT (encrypted). If your cloud"
   echo "  provider has a firewall, allow it there on every machine; the Fleet page"
   echo "  shows whether they reach each other."
-  [[ "$LISTEN" != 127.0.0.1 ]] || echo "  It listens on 127.0.0.1 only: run the installer with --listen 0.0.0.0, or put a proxy in front."
   exit 0
 fi
 echo

@@ -59,7 +59,7 @@ fn node(name: &str) -> Node {
 fn connect(nodes: &[&Node]) {
     for n in nodes {
         let peers = nodes.iter().filter(|o| o.peer != n.peer).map(|o| o.peer.clone()).collect();
-        n.link.set(Peers { version: "1".into(), peers, removed: vec![] });
+        n.link.set(Peers { version: "1".into(), peers, removed: vec![], share: false });
     }
 }
 
@@ -117,7 +117,7 @@ async fn strangers_get_nothing() {
     let (a, b, stranger) = (node("a"), node("b"), node("stranger"));
     connect(&[&a, &b]);
     until("both reach", || sees(&a, &b) && sees(&b, &a)).await;
-    stranger.link.set(Peers { version: "1".into(), peers: vec![b.peer.clone()], removed: vec![] });
+    stranger.link.set(Peers { version: "1".into(), peers: vec![b.peer.clone()], removed: vec![], share: false });
     // Then its request isn't even sent
     let e = ask(&stranger, &b).await.unwrap_err();
     assert!(!e.reached && e.why.contains("doesn't know this node's key"), "{e:?}");
@@ -138,7 +138,7 @@ async fn a_node_must_prove_it_is_the_one_asked() {
     connect(&[&a, &b]);
     until("both reach", || sees(&a, &b) && sees(&b, &a)).await;
     let other = Peer { key: c.peer.key.clone(), ..b.peer.clone() };
-    a.link.set(Peers { version: "2".into(), peers: vec![other], removed: vec![] });
+    a.link.set(Peers { version: "2".into(), peers: vec![other], removed: vec![], share: false });
     // Then nothing is sent to it
     let e = ask(&a, &b).await.unwrap_err();
     assert!(!e.reached && e.why.contains("didn't prove"), "{e:?}");
@@ -154,7 +154,7 @@ async fn a_removed_node_is_cut_off_at_once() {
     until("both reach", || sees(&a, &b) && sees(&b, &a)).await;
     ask(&b, &a).await.unwrap();
     // When a hears that b was removed (and b hears nothing)
-    a.link.set(Peers { version: "2".into(), peers: vec![], removed: vec![b.peer.node.clone()] });
+    a.link.set(Peers { version: "2".into(), peers: vec![], removed: vec![b.peer.node.clone()], share: false });
     // Then b's connections are of no use any more, and it gets no new one
     tokio::time::sleep(Duration::from_millis(100)).await;
     let before = a.asked.load(Ordering::SeqCst);
