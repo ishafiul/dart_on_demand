@@ -130,6 +130,26 @@ pub fn clear_sso(secure: bool) -> HeaderValue {
     header(sso_name(secure), "", 0, secure)
 }
 
+/// The cookie of a browser that is on GitHub's pages for the GitHub App.
+fn github_name(secure: bool) -> &'static str {
+    match secure {
+        true => "__Host-dod_github",
+        false => "dod_github",
+    }
+}
+
+pub fn github(headers: &HeaderMap, secure: bool) -> Option<String> {
+    cookie(headers, github_name(secure)).filter(|v| !v.is_empty())
+}
+
+pub fn set_github(raw: &str, secure: bool) -> HeaderValue {
+    header(github_name(secure), raw, 3600, secure)
+}
+
+pub fn clear_github(secure: bool) -> HeaderValue {
+    header(github_name(secure), "", 0, secure)
+}
+
 #[cfg(test)]
 mod tests {
     use super::describe;

@@ -27,6 +27,8 @@ pub struct AppState {
     pub quotas: crate::quotas::QuotaService,
     pub secrets: SecretService,
     pub previews: crate::previews::PreviewService,
+    /// Deploying apps from GitHub.
+    pub github: crate::github::GithubService,
     pub login: LoginService,
     /// Signing in with GitHub, Google or another provider.
     pub sso: crate::sso::SsoService,
@@ -89,6 +91,7 @@ impl AppState {
         );
         let secrets = SecretService::new(db.clone(), master.clone(), apps.clone());
         AppState {
+            github: crate::github::GithubService::new(db.clone(), apps.clone(), live.clone(), site.clone(), master.clone(), Default::default()),
             previews: crate::previews::PreviewService::new(db.clone(), apps.clone(), secrets.clone()),
             app_domains: crate::app_domains::AppDomainService::new(db.clone(), apps.clone(), domains.clone(), site.clone()),
             updates,
@@ -132,6 +135,7 @@ impl AppState {
     pub fn with_maximums(mut self, memory: Option<u64>, maximums: store::settings::Maximums) -> AppState {
         self.apps = self.apps.with_maximums(memory, maximums);
         self.quotas = self.apps.quotas.clone();
+        self.github = self.github.with_apps(self.apps.clone());
         self
     }
 

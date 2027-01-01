@@ -50,11 +50,11 @@ impl About {
             About::Tokens => (&[], &["token."]),
             About::Secrets => (&["env"], &[]),
             About::Domains => (&["domains"], &["domain."]),
-            About::Server => (&["update", "update.stop", "backup"], &["node."]),
+            About::Server => (&["update", "update.stop", "backup"], &["node.", "github-app."]),
             About::Data => (&[], &["data."]),
             About::Apps => (
                 &["deploy", "rollback", "remove", "erase", "version.delete", "build.upload", "assets.upload", "libs.upload"],
-                &["app."],
+                &["app.", "github."],
             ),
         }
     }

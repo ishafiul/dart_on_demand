@@ -14,6 +14,7 @@ pub mod asset_bundle;
 pub mod build;
 pub mod email_change;
 pub mod event;
+pub mod github_repo;
 pub mod identity;
 pub mod invite;
 pub mod lib_bundle;

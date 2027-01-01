@@ -33,21 +33,22 @@ impl TokenService {
             return Err(ApiError::Unauthorized);
         }
         let user = users::repo::by_id(&self.db, t.user_id).await?.ok_or(ApiError::Unauthorized)?;
-        let (token_id, expires_at) = (t.id, t.expires_at);
+        let (token_id, expires_at, previews_only) = (t.id, t.expires_at, t.previews_only);
         let only = t.team_id.map(|team_id| Only { team_id, app: t.app.clone() });
         // Unknown names (from a newer version) are dropped, not granted.
         let scopes = Scopes::parse(&t.scopes).unwrap_or_else(|_| Scopes::parse("").unwrap());
         if t.last_used_at.is_none_or(|at| now - at > TOUCH_EVERY) {
             repo::touch(&self.db, t).await?;
         }
-        Ok(AuthUser { user, token_id, scopes, expires_at, only })
+        Ok(AuthUser { user, token_id, scopes, expires_at, only, previews_only })
     }
 
     pub async fn list(&self, me: &AuthUser) -> ApiResult<Vec<TokenDto>> {
         let all = repo::for_user(&self.db, me.id()).await?;
         let mut out = Vec::new();
-        // One for a team or app sees no others.
-        for t in all.into_iter().filter(|t| me.only.is_none() || t.id == me.token_id) {
+        // One for a team or app sees no others. Those of workflow runs end by
+        // themselves, and with their repository.
+        for t in all.into_iter().filter(|t| t.id == me.token_id || (me.only.is_none() && t.github_repo_id.is_none())) {
             out.push(self.dto(t, me).await?);
         }
         Ok(out)

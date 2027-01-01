@@ -38,6 +38,8 @@ pub struct AuthUser {
     pub expires_at: Option<DateTime<Utc>>,
     /// The one team or app the token is for; None: all the user reaches.
     pub only: Option<Only>,
+    /// It deploys and deletes previews, and changes nothing else.
+    pub previews_only: bool,
 }
 
 /// What a token for one team or one app reaches.
@@ -73,6 +75,17 @@ impl AuthUser {
 
     /// The token must have `scope`.
     pub fn require(&self, scope: Scope) -> Result<(), ApiError> {
+        if self.previews_only && scope != Scope::AppsRead {
+            return Err(ApiError::Forbidden(
+                "this run can only deploy previews: the app itself is deployed by pushes to the branch it's connected to".into(),
+            ));
+        }
+        self.require_for_previews(scope)
+    }
+
+    /// Like [`AuthUser::require`], for what a preview takes too: uploading,
+    /// and deploying and deleting previews.
+    pub fn require_for_previews(&self, scope: Scope) -> Result<(), ApiError> {
         if self.scopes.has(scope) {
             Ok(())
         } else {
@@ -188,7 +201,7 @@ impl FromRequestParts<AppState> for SignedIn {
             return Err(ApiError::Forbidden(format!("a request from the console needs the {CONSOLE_HEADER} header")));
         }
         let scopes = crate::login::LoginService::grantable(&user, Scopes::all());
-        Ok(SignedIn(AuthUser { user, token_id: 0, scopes, expires_at: None, only: None }))
+        Ok(SignedIn(AuthUser { user, token_id: 0, scopes, expires_at: None, only: None, previews_only: false }))
     }
 }
 

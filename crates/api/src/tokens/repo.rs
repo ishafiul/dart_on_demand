@@ -1,6 +1,7 @@
 use chrono::{DateTime, Utc};
 use sea_orm::{
     ActiveModelTrait, ColumnTrait, ConnectionTrait, DbErr, EntityTrait, IntoActiveModel, PaginatorTrait, QueryFilter, QueryOrder, Set,
+    Unchanged,
 };
 
 use crate::auth::token::NewToken;
@@ -30,10 +31,18 @@ pub async fn insert<C: ConnectionTrait>(
         parent_id: Set(parent_id),
         team_id: Set(only.as_ref().map(|o| o.team_id)),
         app: Set(only.and_then(|o| o.app)),
+        github_repo_id: Set(None),
+        previews_only: Set(false),
         ..Default::default()
     }
     .insert(db)
     .await
+}
+
+/// Makes a new token one of a workflow run.
+pub async fn for_run<C: ConnectionTrait>(db: &C, id: i64, github_repo_id: i64, previews_only: bool) -> Result<(), DbErr> {
+    let t = token::ActiveModel { id: Unchanged(id), github_repo_id: Set(Some(github_repo_id)), previews_only: Set(previews_only), ..Default::default() };
+    t.update(db).await.map(|_| ())
 }
 
 pub async fn by_hash<C: ConnectionTrait>(db: &C, hash: &str) -> Result<Option<token::Model>, DbErr> {

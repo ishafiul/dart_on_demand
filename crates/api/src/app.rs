@@ -36,6 +36,7 @@ use crate::{apps, browser, cron, kv, live, login, nodes, queues, secrets, setup,
         (name = "audit", description = "Who did what"),
         (name = "alerts", description = "Problems, and who is told about them"),
         (name = "previews", description = "Versions of an app to try, each at its own address"),
+        (name = "github", description = "Deploying apps from GitHub repositories"),
         (name = "log-drains", description = "Other services that apps' logs are sent to"),
         (name = "quotas", description = "What a team may use in all"),
         (name = "builds", description = "Uploaded AOT builds"),
@@ -76,6 +77,7 @@ fn routes() -> OpenApiRouter<AppState> {
         .merge(crate::alerts::router())
         .merge(crate::drains::router())
         .merge(crate::previews::router())
+        .merge(crate::github::router())
         .merge(apps::router())
         .merge(crate::app_domains::router())
         .merge(secrets::router())
@@ -114,7 +116,8 @@ pub fn with_console(state: AppState, console: Option<&Path>) -> Router {
         .route("/openapi.json", get(move || async move { Json(spec) }))
         .merge(Scalar::with_url("/docs", api).title("Deploy API").custom_html(browser::docs_html()))
         .merge(crate::domains::web_router())
-        .merge(crate::sso::web_router());
+        .merge(crate::sso::web_router())
+        .merge(crate::github::web_router());
     let router = match console {
         None => router.merge(login::web_router().merge(setup::web_router()).layer(from_fn(browser::own_forms))),
         Some(dir) => {

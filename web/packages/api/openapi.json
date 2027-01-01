@@ -1389,6 +1389,303 @@
         ]
       }
     },
+    "/v1/apps/{name}/github": {
+      "get": {
+        "tags": [
+          "github"
+        ],
+        "summary": "The repository an app is deployed from.",
+        "operationId": "app_github",
+        "parameters": [
+          {
+            "name": "name",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "OK",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/AppGithub"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "Not found",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "token": []
+          }
+        ]
+      },
+      "put": {
+        "tags": [
+          "github"
+        ],
+        "summary": "Deploy an app from a repository from now on. Takes signing in with\nGitHub as someone who can push to it.",
+        "operationId": "connect_github",
+        "parameters": [
+          {
+            "name": "name",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/ConnectRepo"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "description": "OK",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/AppGithub"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "The request is invalid",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "You can't push to the repository",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "Not found",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "Sign in with GitHub first, or the GitHub App can't reach the repository",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "token": []
+          }
+        ]
+      },
+      "delete": {
+        "tags": [
+          "github"
+        ],
+        "summary": "Deploy an app from its repository no longer. Runs that deploy right now\nare refused too.",
+        "operationId": "disconnect_github",
+        "parameters": [
+          {
+            "name": "name",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "204": {
+            "description": "Done, no content"
+          },
+          "404": {
+            "description": "Not found, or not connected",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "token": []
+          }
+        ]
+      },
+      "patch": {
+        "tags": [
+          "github"
+        ],
+        "summary": "Change the branch or folder an app is deployed from, or whether pull\nrequests get previews. Open a pull request for the workflow after it.",
+        "operationId": "change_github",
+        "parameters": [
+          {
+            "name": "name",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/ChangeRepo"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "description": "OK",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/AppGithub"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "The request is invalid",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "Not found, or not connected",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "token": []
+          }
+        ]
+      }
+    },
+    "/v1/apps/{name}/github/pull-request": {
+      "post": {
+        "tags": [
+          "github"
+        ],
+        "summary": "Open a pull request with the GitHub Actions workflow that deploys the\napp, or bring the open one up to date.",
+        "operationId": "open_github_pull_request",
+        "parameters": [
+          {
+            "name": "name",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "OK",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/WorkflowPullRequest"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "Not found, or not connected",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "GitHub refused it; the error says why",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
+          "503": {
+            "description": "GitHub can't be reached",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "token": []
+          }
+        ]
+      }
+    },
     "/v1/apps/{name}/kv": {
       "get": {
         "tags": [
@@ -3879,6 +4176,377 @@
             "token": []
           }
         ]
+      }
+    },
+    "/v1/github": {
+      "get": {
+        "tags": [
+          "github"
+        ],
+        "summary": "This server's GitHub App, and whether you're signed in with GitHub.",
+        "operationId": "github_status",
+        "responses": {
+          "200": {
+            "description": "OK",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/GithubStatus"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Not signed in, or the token is invalid",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "token": []
+          }
+        ]
+      }
+    },
+    "/v1/github/app": {
+      "post": {
+        "tags": [
+          "github"
+        ],
+        "summary": "Make this server's GitHub App (admins only): post the answer's `manifest`\nto its `url` from the browser, and GitHub sends it back here.",
+        "operationId": "make_github_app",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/NewGithubApp"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "description": "OK",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/GithubManifest"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "The request is invalid",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Not an admin",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "There is one already",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "token": []
+          }
+        ]
+      },
+      "delete": {
+        "tags": [
+          "github"
+        ],
+        "summary": "Forget this server's GitHub App (admins only). Delete it on GitHub too.",
+        "operationId": "remove_github_app",
+        "responses": {
+          "204": {
+            "description": "Done, no content"
+          },
+          "403": {
+            "description": "Not an admin",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "There is none",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "token": []
+          }
+        ]
+      }
+    },
+    "/v1/github/apps": {
+      "post": {
+        "tags": [
+          "github"
+        ],
+        "summary": "Make a new app that is deployed from a repository.",
+        "operationId": "import_github_repo",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/ImportRepo"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "201": {
+            "description": "Created",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ImportedApp"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "The request is invalid",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "You can't push to the repository",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "The team has an app of that name, or no room for one",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "token": []
+          }
+        ]
+      }
+    },
+    "/v1/github/repos": {
+      "get": {
+        "tags": [
+          "github"
+        ],
+        "summary": "The repositories you can push to, that the GitHub App can reach.",
+        "operationId": "list_github_repos",
+        "responses": {
+          "200": {
+            "description": "OK",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "array",
+                  "items": {
+                    "$ref": "#/components/schemas/GithubRepoDto"
+                  }
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "Sign in with GitHub first",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
+          "503": {
+            "description": "GitHub can't be reached",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "token": []
+          }
+        ]
+      }
+    },
+    "/v1/github/sign-in": {
+      "post": {
+        "tags": [
+          "github"
+        ],
+        "summary": "Sign in with GitHub, to choose a repository: send the browser to the\nanswer's `url`.",
+        "operationId": "github_sign_in",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/GithubSignIn"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "description": "OK",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/GithubSignInAt"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "The token is narrower than signing in",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "This server has no GitHub App yet",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "token": []
+          }
+        ]
+      }
+    },
+    "/v1/github/token": {
+      "post": {
+        "tags": [
+          "github"
+        ],
+        "summary": "For GitHub Actions: trade a run's identity (OpenID Connect) for a token\nfor the app its repository is connected to. It ends after an hour.",
+        "operationId": "github_run_token",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/RunIdentity"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "description": "OK",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/RunToken"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "The run may not deploy",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "The repository has several apps, or the GitHub App can't reach it",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
+          "503": {
+            "description": "GitHub can't be reached",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          }
+        }
       }
     },
     "/v1/invite-requests": {
@@ -8449,6 +9117,23 @@
           }
         }
       },
+      "AppGithub": {
+        "type": "object",
+        "description": "An app's repository.",
+        "properties": {
+          "connected": {
+            "oneOf": [
+              {
+                "$ref": "#/components/schemas/ConnectedRepo",
+                "description": "None: it isn't connected to one."
+              },
+              {
+                "type": "null"
+              }
+            ]
+          }
+        }
+      },
       "AppLive": {
         "type": "object",
         "description": "An app's state on the nodes, for the console.",
@@ -9178,6 +9863,30 @@
           }
         }
       },
+      "ChangeRepo": {
+        "type": "object",
+        "description": "What to change; what's left out stays.",
+        "properties": {
+          "branch": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "path": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "previews": {
+            "type": [
+              "boolean",
+              "null"
+            ]
+          }
+        }
+      },
       "Changes": {
         "type": "object",
         "description": "What changed since a node's last look.",
@@ -9247,6 +9956,33 @@
           }
         }
       },
+      "ConnectRepo": {
+        "type": "object",
+        "required": [
+          "repo"
+        ],
+        "properties": {
+          "branch": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "Default: the repository's."
+          },
+          "path": {
+            "type": "string",
+            "description": "The project's folder in the repository; default: all of it."
+          },
+          "previews": {
+            "type": "boolean",
+            "description": "Give each pull request a preview."
+          },
+          "repo": {
+            "type": "string",
+            "description": "`owner/name`: one you can push to, that the GitHub App can reach."
+          }
+        }
+      },
       "Connected": {
         "type": "object",
         "required": [
@@ -9261,6 +9997,69 @@
           "since": {
             "type": "string",
             "format": "date-time"
+          }
+        }
+      },
+      "ConnectedRepo": {
+        "type": "object",
+        "required": [
+          "repo",
+          "url",
+          "branch",
+          "path",
+          "previews",
+          "workflow",
+          "since"
+        ],
+        "properties": {
+          "branch": {
+            "type": "string",
+            "description": "Pushes to it deploy the app."
+          },
+          "by": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "Whose deploys these are; none if that account is gone."
+          },
+          "path": {
+            "type": "string",
+            "description": "The project's folder in the repository; empty: all of it."
+          },
+          "previews": {
+            "type": "boolean",
+            "description": "Pull requests get a preview each."
+          },
+          "pull_request": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "The last pull request that adds or changes that file."
+          },
+          "repo": {
+            "type": "string",
+            "description": "`owner/name`."
+          },
+          "since": {
+            "type": "string",
+            "format": "date-time"
+          },
+          "url": {
+            "type": "string"
+          },
+          "used_at": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "format": "date-time",
+            "description": "When a run of the workflow last asked to deploy. None: none did yet."
+          },
+          "workflow": {
+            "type": "string",
+            "description": "The workflow's file in the repository."
           }
         }
       },
@@ -9999,6 +10798,117 @@
           }
         }
       },
+      "GithubAppDto": {
+        "type": "object",
+        "required": [
+          "name",
+          "url",
+          "install_url"
+        ],
+        "properties": {
+          "install_url": {
+            "type": "string",
+            "description": "Where someone gives it repositories."
+          },
+          "name": {
+            "type": "string"
+          },
+          "url": {
+            "type": "string",
+            "description": "Its page on GitHub."
+          }
+        }
+      },
+      "GithubManifest": {
+        "type": "object",
+        "description": "What the browser posts to GitHub, as the form field `manifest`.",
+        "required": [
+          "url",
+          "manifest"
+        ],
+        "properties": {
+          "manifest": {
+            "type": "string",
+            "description": "JSON."
+          },
+          "url": {
+            "type": "string"
+          }
+        }
+      },
+      "GithubRepoDto": {
+        "type": "object",
+        "description": "A repository you can push to, that the GitHub App can reach.",
+        "required": [
+          "repo",
+          "private",
+          "default_branch"
+        ],
+        "properties": {
+          "default_branch": {
+            "type": "string"
+          },
+          "private": {
+            "type": "boolean"
+          },
+          "repo": {
+            "type": "string",
+            "description": "`owner/name`."
+          }
+        }
+      },
+      "GithubSignIn": {
+        "type": "object",
+        "properties": {
+          "next": {
+            "type": "string",
+            "description": "The console's page to come back to."
+          }
+        }
+      },
+      "GithubSignInAt": {
+        "type": "object",
+        "required": [
+          "url"
+        ],
+        "properties": {
+          "url": {
+            "type": "string",
+            "description": "Send the browser there."
+          }
+        }
+      },
+      "GithubStatus": {
+        "type": "object",
+        "description": "Whether apps can be deployed from GitHub here, and what you still have to\ndo for it.",
+        "required": [
+          "local_only"
+        ],
+        "properties": {
+          "app": {
+            "oneOf": [
+              {
+                "$ref": "#/components/schemas/GithubAppDto",
+                "description": "This server's GitHub App; none until an admin makes it."
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "local_only": {
+            "type": "boolean",
+            "description": "GitHub's runners can't reach this server at the address it has."
+          },
+          "signed_in_as": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "The GitHub account you signed in with, for a few hours at most."
+          }
+        }
+      },
       "HttpsStatus": {
         "type": "object",
         "description": "The console's certificate.",
@@ -10016,6 +10926,45 @@
           "state": {
             "type": "string",
             "description": "`off` (no console domain), `waiting` (getting the certificate) or\n`ready` (the console is served over HTTPS at its domain)."
+          }
+        }
+      },
+      "ImportRepo": {
+        "allOf": [
+          {
+            "$ref": "#/components/schemas/ConnectRepo"
+          },
+          {
+            "type": "object",
+            "required": [
+              "name"
+            ],
+            "properties": {
+              "name": {
+                "type": "string",
+                "description": "What the team calls the app."
+              },
+              "team": {
+                "type": [
+                  "string",
+                  "null"
+                ],
+                "description": "The team that gets it. Default: your only team."
+              }
+            }
+          }
+        ],
+        "description": "A new app, deployed from GitHub from the start."
+      },
+      "ImportedApp": {
+        "type": "object",
+        "required": [
+          "app"
+        ],
+        "properties": {
+          "app": {
+            "type": "string",
+            "description": "The app's id."
           }
         }
       },
@@ -10878,6 +11827,22 @@
           }
         },
         "additionalProperties": false
+      },
+      "NewGithubApp": {
+        "type": "object",
+        "properties": {
+          "next": {
+            "type": "string",
+            "description": "The console's page to come back to."
+          },
+          "organization": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "The GitHub organization that owns it; none: your own account."
+          }
+        }
       },
       "NewWebhook": {
         "type": "object",
@@ -12337,6 +13302,52 @@
           }
         }
       },
+      "RunIdentity": {
+        "type": "object",
+        "required": [
+          "token"
+        ],
+        "properties": {
+          "app": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "The app's id or name. Needed when the repository has several."
+          },
+          "token": {
+            "type": "string",
+            "description": "What GitHub gave the run to prove what it is (OpenID Connect), for\nthis server's address as the audience."
+          }
+        }
+      },
+      "RunToken": {
+        "type": "object",
+        "required": [
+          "token",
+          "app",
+          "expires_at",
+          "previews_only"
+        ],
+        "properties": {
+          "app": {
+            "type": "string",
+            "description": "The app's id."
+          },
+          "expires_at": {
+            "type": "string",
+            "format": "date-time"
+          },
+          "previews_only": {
+            "type": "boolean",
+            "description": "It can deploy and delete previews, and not change the app itself."
+          },
+          "token": {
+            "type": "string",
+            "description": "An API token for the one app."
+          }
+        }
+      },
       "SecondStep": {
         "type": "object",
         "description": "`POST /v1/session/code`: the second step, after signing in with another\nservice.",
@@ -13414,6 +14425,18 @@
             "description": "At most 500."
           }
         }
+      },
+      "WorkflowPullRequest": {
+        "type": "object",
+        "properties": {
+          "url": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "The pull request with the workflow. None: the branch has it already."
+          }
+        }
       }
     },
     "securitySchemes": {
@@ -13463,6 +14486,10 @@
     {
       "name": "previews",
       "description": "Versions of an app to try, each at its own address"
+    },
+    {
+      "name": "github",
+      "description": "Deploying apps from GitHub repositories"
     },
     {
       "name": "log-drains",
