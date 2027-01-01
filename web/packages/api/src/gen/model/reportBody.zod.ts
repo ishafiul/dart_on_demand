@@ -53,6 +53,10 @@ export const reportBodyIdleTimeoutSecsMin = 0;
 
 export const reportBodyKvOneWriteLimitMin = 0;
 
+export const reportBodyLinkOnePeersItemMsMin = 0;
+
+export const reportBodyLinkOnePortMin = 0;
+
 export const reportBodyLogsItemAtMin = 0;
 
 export const reportBodyLogsItemCpuMicrosMin = 0;
@@ -126,6 +130,19 @@ export const ReportBody = zod.object({
   "write_limit": zod.int().min(reportBodyKvOneWriteLimitMin).nullish().describe('Writes allowed per app per month; none means no limit.')
 }).describe('The node\'s kv settings; absent from nodes older than kv.'),zod.null()]).optional(),
   "last": zod.boolean().optional().describe('The node is stopping: this is its last report.'),
+  "link": zod.union([zod.object({
+  "address": zod.string().nullish().describe('Where they reach it, if not at the address it reports from:\n`10.0.0.5` or `node.example.com:9091`.'),
+  "key": zod.string().nullish().describe('Its public key (base64); none when nodes were connected by hand.'),
+  "node": zod.string().describe('Its id in the bucket.'),
+  "peers": zod.array(zod.object({
+  "error": zod.string().nullish().describe('Why not, and what to do about it.'),
+  "ms": zod.int().min(reportBodyLinkOnePeersItemMsMin).nullish(),
+  "name": zod.string().describe('The other node\'s name.'),
+  "ok": zod.boolean()
+}).describe('Whether a node reached another one the last time it looked (every few\nseconds).')).optional().describe('The others, as it last reached them.'),
+  "port": zod.int().min(reportBodyLinkOnePortMin).describe('Where it listens for the others.'),
+  "problem": zod.string().nullish().describe('Why it can\'t listen.')
+}).describe('How the other nodes reach it, and whether it reaches them; absent from\nolder nodes, and while apps are in a folder.'),zod.null()]).optional(),
   "logs": zod.array(zod.object({
   "app": zod.string().optional(),
   "at": zod.int().min(reportBodyLogsItemAtMin).describe('Unix time in milliseconds.'),

@@ -13,12 +13,15 @@ export const createdNodeOneLiveOneAppsRunningMin = 0;
 
 export const createdNodeOneLiveOneCoresMin = 0;
 
+export const createdNodeOneLiveOneLinkOnePeersItemMsMin = 0;
+
 export const createdNodeOneLiveOneMemBytesMin = 0;
 
 
 export const CreatedNode = zod.object({
   "created_at": zod.iso.datetime({"offset":true}),
   "last_seen_at": zod.iso.datetime({"offset":true}).nullish().describe('The last time it called the deploy service.'),
+  "link_problem": zod.string().nullish().describe('Why the other nodes can\'t be connected with it, if the service knows.'),
   "live": zod.union([zod.object({
   "apps": zod.int().min(createdNodeOneLiveOneAppsMin).describe('Apps it knows of, and how many of them run now.'),
   "apps_running": zod.int().min(createdNodeOneLiveOneAppsRunningMin),
@@ -26,6 +29,16 @@ export const CreatedNode = zod.object({
   "cores": zod.int().min(createdNodeOneLiveOneCoresMin),
   "cpu_percent": zod.number().describe('All its apps together; per core (200 = two cores).'),
   "dart": zod.string(),
+  "link": zod.union([zod.object({
+  "by_hand": zod.boolean().describe('Connected by hand (`RUNTIME_PEER_*`): plain HTTP, and not with the\nnodes the deploy service connects.'),
+  "peers": zod.array(zod.object({
+  "error": zod.string().nullish().describe('Why not, and what to do about it.'),
+  "ms": zod.int().min(createdNodeOneLiveOneLinkOnePeersItemMsMin).nullish(),
+  "name": zod.string().describe('The other node\'s name.'),
+  "ok": zod.boolean()
+}).describe('Whether a node reached another one the last time it looked (every few\nseconds).')).describe('The others, as it last reached them.'),
+  "problem": zod.string().nullish().describe('Why the others can\'t reach it.')
+}).describe('Its link to the other nodes; none from older nodes, and while apps are\nin a folder.'),zod.null()]).optional(),
   "mem_bytes": zod.int().min(createdNodeOneLiveOneMemBytesMin),
   "online": zod.boolean().describe('Reported in the last 15 seconds.'),
   "paused": zod.boolean().describe('Whether the node itself says it\'s paused (it follows within seconds).'),

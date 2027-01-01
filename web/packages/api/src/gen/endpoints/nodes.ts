@@ -35,6 +35,7 @@ import {
   NodeConfig,
   NodeDto,
   NodeEnv,
+  PeerList,
   Platform,
   ReportAnswer,
   StorageDto
@@ -45,6 +46,7 @@ import type {
   ErrorBody,
   NodeJob,
   NodeJobDone,
+  NodePeersParams,
   NodeReport,
   NodeWorkParams,
   ReplaceToken,
@@ -819,6 +821,203 @@ export function useNodeEnvKeySuspense<TData = Awaited<ReturnType<typeof nodeEnvK
  ):  UseSuspenseQueryResult<TData, TError> & { queryKey: DataTag<QueryKey, TData, TError> } {
 
   const queryOptions = getNodeEnvKeySuspenseQueryOptions(options)
+
+  const query = useSuspenseQuery(queryOptions, queryClient) as  UseSuspenseQueryResult<TData, TError> & { queryKey: DataTag<QueryKey, TData, TError> };
+
+  return withQueryKey(query, queryOptions.queryKey);
+}
+
+
+
+
+
+
+export const getNodePeersUrl = (params?: NodePeersParams,) => {
+  const normalizedParams = new URLSearchParams();
+
+  Object.entries(params || {}).forEach(([key, value]) => {
+
+    if (value !== undefined) {
+      normalizedParams.append(key, value === null ? 'null' : String(value))
+    }
+  });
+
+  const stringifiedParams = normalizedParams.toString();
+
+  return stringifiedParams.length > 0 ? `/v1/node/peers?${stringifiedParams}` : `/v1/node/peers`
+}
+
+/**
+ * @summary For nodes (node token): the other nodes, to send them requests for data
+they own and to know theirs. Waits up to `wait` seconds while the list is
+still `have`, so a removed node is cut off at once.
+ */
+export const nodePeers = async (params?: NodePeersParams, options?: Parameters<typeof apiFetch>[1]): Promise<PeerList> => {
+
+  return apiFetch<PeerList>(getNodePeersUrl(params),
+  {
+    ...options,
+    method: 'GET'
+
+    ,
+    schema: PeerList
+  }
+);}
+
+
+
+
+
+export const getNodePeersQueryKey = (params?: NodePeersParams,) => {
+    return [
+    `/v1/node/peers`, ...(params ? [params] : [])
+    ] as const;
+    }
+
+
+export const getNodePeersQueryOptions = <TData = Awaited<ReturnType<typeof nodePeers>>, TError = ErrorType<ErrorBody>>(params?: NodePeersParams, options?: { query?:Partial<UseQueryOptions<Awaited<ReturnType<typeof nodePeers>>, TError, TData>>, request?: SecondParameter<typeof apiFetch>}
+) => {
+
+const {query: queryOptions, request: requestOptions} = options ?? {};
+
+  const queryKey =  queryOptions?.queryKey ?? getNodePeersQueryKey(params);
+
+
+
+    const queryFn: QueryFunction<Awaited<ReturnType<typeof nodePeers>>> = ({ signal }) => nodePeers(params, { signal, ...requestOptions });
+
+
+
+
+
+   return  { queryKey, queryFn, ...queryOptions} as UseQueryOptions<Awaited<ReturnType<typeof nodePeers>>, TError, TData> & { queryKey: DataTag<QueryKey, TData, TError> }
+}
+
+export type NodePeersQueryResult = NonNullable<Awaited<ReturnType<typeof nodePeers>>>
+export type NodePeersQueryError = ErrorType<ErrorBody>
+
+
+/**
+ * @summary For nodes (node token): the other nodes, to send them requests for data
+they own and to know theirs. Waits up to `wait` seconds while the list is
+still `have`, so a removed node is cut off at once.
+ */
+export function useNodePeers<TData = Awaited<ReturnType<typeof nodePeers>>, TError = ErrorType<ErrorBody>>(
+ params: undefined |  NodePeersParams, options: { query:Partial<UseQueryOptions<Awaited<ReturnType<typeof nodePeers>>, TError, TData>> & Pick<
+        DefinedInitialDataOptions<
+          Awaited<ReturnType<typeof nodePeers>>,
+          TError,
+          Awaited<ReturnType<typeof nodePeers>>
+        > , 'initialData'
+      >, request?: SecondParameter<typeof apiFetch>}
+ , queryClient?: QueryClient
+  ):  DefinedUseQueryResult<TData, TError> & { queryKey: DataTag<QueryKey, TData, TError> }
+/**
+ * @summary For nodes (node token): the other nodes, to send them requests for data
+they own and to know theirs. Waits up to `wait` seconds while the list is
+still `have`, so a removed node is cut off at once.
+ */
+export function useNodePeers<TData = Awaited<ReturnType<typeof nodePeers>>, TError = ErrorType<ErrorBody>>(
+ params?: NodePeersParams, options?: { query?:Partial<UseQueryOptions<Awaited<ReturnType<typeof nodePeers>>, TError, TData>> & Pick<
+        UndefinedInitialDataOptions<
+          Awaited<ReturnType<typeof nodePeers>>,
+          TError,
+          Awaited<ReturnType<typeof nodePeers>>
+        > , 'initialData'
+      >, request?: SecondParameter<typeof apiFetch>}
+ , queryClient?: QueryClient
+  ):  UseQueryResult<TData, TError> & { queryKey: DataTag<QueryKey, TData, TError> }
+/**
+ * @summary For nodes (node token): the other nodes, to send them requests for data
+they own and to know theirs. Waits up to `wait` seconds while the list is
+still `have`, so a removed node is cut off at once.
+ */
+export function useNodePeers<TData = Awaited<ReturnType<typeof nodePeers>>, TError = ErrorType<ErrorBody>>(
+ params?: NodePeersParams, options?: { query?:Partial<UseQueryOptions<Awaited<ReturnType<typeof nodePeers>>, TError, TData>>, request?: SecondParameter<typeof apiFetch>}
+ , queryClient?: QueryClient
+  ):  UseQueryResult<TData, TError> & { queryKey: DataTag<QueryKey, TData, TError> }
+/**
+ * @summary For nodes (node token): the other nodes, to send them requests for data
+they own and to know theirs. Waits up to `wait` seconds while the list is
+still `have`, so a removed node is cut off at once.
+ */
+export function useNodePeers<TData = Awaited<ReturnType<typeof nodePeers>>, TError = ErrorType<ErrorBody>>(
+ params?: NodePeersParams, options?: { query?:Partial<UseQueryOptions<Awaited<ReturnType<typeof nodePeers>>, TError, TData>>, request?: SecondParameter<typeof apiFetch>}
+ , queryClient?: QueryClient
+ ):  UseQueryResult<TData, TError> & { queryKey: DataTag<QueryKey, TData, TError> } {
+
+  const queryOptions = getNodePeersQueryOptions(params,options)
+
+  const query = useQuery(queryOptions, queryClient) as  UseQueryResult<TData, TError> & { queryKey: DataTag<QueryKey, TData, TError> };
+
+  return withQueryKey(query, queryOptions.queryKey);
+}
+
+
+
+
+
+
+export const getNodePeersSuspenseQueryOptions = <TData = Awaited<ReturnType<typeof nodePeers>>, TError = ErrorType<ErrorBody>>(params?: NodePeersParams, options?: { query?:Partial<UseSuspenseQueryOptions<Awaited<ReturnType<typeof nodePeers>>, TError, TData>>, request?: SecondParameter<typeof apiFetch>}
+) => {
+
+const {query: queryOptions, request: requestOptions} = options ?? {};
+
+  const queryKey =  queryOptions?.queryKey ?? getNodePeersQueryKey(params);
+
+
+
+    const queryFn: QueryFunction<Awaited<ReturnType<typeof nodePeers>>> = ({ signal }) => nodePeers(params, { signal, ...requestOptions });
+
+
+
+
+
+   return  queryOptionsBuilder({ queryKey, ...queryOptions, queryFn: queryOptions?.queryFn ?? queryFn}) as UseSuspenseQueryOptions<Awaited<ReturnType<typeof nodePeers>>, TError, TData> & { queryKey: DataTag<QueryKey, TData, TError> } & { throwOnError?: ((this: never, error: TError) => boolean) & { readonly __inferenceOnly: never } }
+}
+
+export type NodePeersSuspenseQueryResult = NonNullable<Awaited<ReturnType<typeof nodePeers>>>
+export type NodePeersSuspenseQueryError = ErrorType<ErrorBody>
+
+
+/**
+ * @summary For nodes (node token): the other nodes, to send them requests for data
+they own and to know theirs. Waits up to `wait` seconds while the list is
+still `have`, so a removed node is cut off at once.
+ */
+export function useNodePeersSuspense<TData = Awaited<ReturnType<typeof nodePeers>>, TError = ErrorType<ErrorBody>>(
+ params: undefined |  NodePeersParams, options: { query:Partial<UseSuspenseQueryOptions<Awaited<ReturnType<typeof nodePeers>>, TError, TData>>, request?: SecondParameter<typeof apiFetch>}
+ , queryClient?: QueryClient
+  ):  UseSuspenseQueryResult<TData, TError> & { queryKey: DataTag<QueryKey, TData, TError> }
+/**
+ * @summary For nodes (node token): the other nodes, to send them requests for data
+they own and to know theirs. Waits up to `wait` seconds while the list is
+still `have`, so a removed node is cut off at once.
+ */
+export function useNodePeersSuspense<TData = Awaited<ReturnType<typeof nodePeers>>, TError = ErrorType<ErrorBody>>(
+ params?: NodePeersParams, options?: { query?:Partial<UseSuspenseQueryOptions<Awaited<ReturnType<typeof nodePeers>>, TError, TData>>, request?: SecondParameter<typeof apiFetch>}
+ , queryClient?: QueryClient
+  ):  UseSuspenseQueryResult<TData, TError> & { queryKey: DataTag<QueryKey, TData, TError> }
+/**
+ * @summary For nodes (node token): the other nodes, to send them requests for data
+they own and to know theirs. Waits up to `wait` seconds while the list is
+still `have`, so a removed node is cut off at once.
+ */
+export function useNodePeersSuspense<TData = Awaited<ReturnType<typeof nodePeers>>, TError = ErrorType<ErrorBody>>(
+ params?: NodePeersParams, options?: { query?:Partial<UseSuspenseQueryOptions<Awaited<ReturnType<typeof nodePeers>>, TError, TData>>, request?: SecondParameter<typeof apiFetch>}
+ , queryClient?: QueryClient
+  ):  UseSuspenseQueryResult<TData, TError> & { queryKey: DataTag<QueryKey, TData, TError> }
+/**
+ * @summary For nodes (node token): the other nodes, to send them requests for data
+they own and to know theirs. Waits up to `wait` seconds while the list is
+still `have`, so a removed node is cut off at once.
+ */
+export function useNodePeersSuspense<TData = Awaited<ReturnType<typeof nodePeers>>, TError = ErrorType<ErrorBody>>(
+ params?: NodePeersParams, options?: { query?:Partial<UseSuspenseQueryOptions<Awaited<ReturnType<typeof nodePeers>>, TError, TData>>, request?: SecondParameter<typeof apiFetch>}
+ , queryClient?: QueryClient
+ ):  UseSuspenseQueryResult<TData, TError> & { queryKey: DataTag<QueryKey, TData, TError> } {
+
+  const queryOptions = getNodePeersSuspenseQueryOptions(params,options)
 
   const query = useSuspenseQuery(queryOptions, queryClient) as  UseSuspenseQueryResult<TData, TError> & { queryKey: DataTag<QueryKey, TData, TError> };
 
