@@ -59,7 +59,7 @@ Everything about accounts and teams is in the console. There are no CLI commands
 - **Account, email address:** change the address you sign in with. A link goes to the new one, and nothing changes until you open it (within a day). The old address is told, and unused password links stop working. It needs a server that [sends email](#email).
 - **Account, password:** change your password. That signs you out everywhere else and cancels unused password links; tick **Also revoke my API tokens** if someone else may know the old one.
 - **Account, other ways to sign in:** connect your account at GitHub, Google or your company's sign-in service, or disconnect it (see [Signing in with another service](#signing-in-with-another-service)).
-- **Tokens:** tokens for CI and other machines, for all your teams' apps, one team's or one app.
+- **Tokens:** tokens for CI and other machines, for all your teams' apps, one team's or one app. Deploys [from GitHub](github.md) need none.
 
 ## Audit log
 

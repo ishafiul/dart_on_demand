@@ -73,7 +73,9 @@ An app started from the desktop may not find `dod` on its `PATH`: give the full 
 
 ## CI and scripts
 
-Without a browser, set two variables. They win over the saved sign-in:
+From GitHub, no token is needed: in the console, **Import from GitHub** makes an app from a repository, and **GitHub** in an app's **Settings** connects one you have. It opens a pull request with the workflow; after that every push to the branch deploys, and pull requests get previews. Connecting takes a person who signs in with GitHub: ask the user to do it. See [the docs](https://github.com/ishafiul/dart_on_demand/blob/main/docs/github.md).
+
+Elsewhere without a browser, set two variables. They win over the saved sign-in:
 
 ```sh
 DOD_API=https://deploy.example.com DOD_TOKEN=dod_... dod deploy
@@ -81,4 +83,4 @@ DOD_API=https://deploy.example.com DOD_TOKEN=dod_... dod deploy
 
 Make the token in the console (**Settings**, **Tokens**), or with `dod token create ci --expires 90 --app shop --scope "apps:read apps:deploy"`. Give it only what the job needs, for one app. It's shown once: it belongs in the CI's secret store, not in a chat.
 
-For GitHub there's an action that deploys the main branch and a preview for each pull request: see the full page `previews`.
+The action that deploys on GitHub also takes a token: see the full pages `github` and `previews`.
