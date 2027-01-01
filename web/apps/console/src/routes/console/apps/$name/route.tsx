@@ -8,6 +8,7 @@ import { ExternalLink } from "lucide-react"
 import { ApiErrorAlert } from "@/components/api-error"
 import { AppState } from "@/components/console/app-state"
 import { PreviewNotice } from "@/components/console/previews"
+import { RestartApp } from "@/components/console/restart-app"
 
 export const Route = createFileRoute("/console/apps/$name")({
   head: ({ params }) => ({
@@ -57,6 +58,10 @@ function AppLayout() {
             </a>
           )}
         </div>
+        {/* A static site has no process. */}
+        {app.data.live?.build && (
+          <RestartApp app={name} label={app.data.label || app.data.name} />
+        )}
       </div>
       {app.data.preview && (
         <PreviewNotice of={app.data.preview} live={Boolean(app.data.live)} />

@@ -40,6 +40,7 @@ import { ApiErrorAlert } from "@/components/api-error"
 import { RollbackDialog } from "@/components/console/rollback-dialog"
 import { actionName } from "@/lib/audit"
 import { ago, count, cpu, megabytes, seconds } from "@/lib/format"
+import { sourceText } from "@/lib/source"
 
 export const Route = createFileRoute("/console/apps/$name/")({
   head: ({ params }) => ({ meta: [{ title: `Overview · ${params.name} · Dart on Demand` }] }),
@@ -96,8 +97,18 @@ function Overview() {
                           {v.settings.env.length > 0 &&
                             ` · env: ${v.settings.env.join(", ")}`}
                         </p>
+                        {sourceText(v.source) && (
+                          <p className="min-w-40 text-xs break-words whitespace-normal text-muted-foreground">
+                            {sourceText(v.source)}
+                          </p>
+                        )}
                       </TableCell>
-                      <TableCell>{ago(v.deployed_at)}</TableCell>
+                      <TableCell>
+                        {ago(v.deployed_at)}
+                        {v.source?.by && (
+                          <p className="text-xs text-muted-foreground">{v.source.by}</p>
+                        )}
+                      </TableCell>
                       <TableCell>{megabytes(v.size)}</TableCell>
                       <TableCell className="text-right">
                         {!v.live && (

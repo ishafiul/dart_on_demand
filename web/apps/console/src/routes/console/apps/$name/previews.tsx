@@ -21,6 +21,7 @@ import {
   previewText,
 } from "@/components/console/previews"
 import { ago } from "@/lib/format"
+import { sourceText } from "@/lib/source"
 
 export const Route = createFileRoute("/console/apps/$name/previews")({
   head: ({ params }) => ({ meta: [{ title: `Previews · ${params.name} · Dart on Demand` }] }),
@@ -106,6 +107,7 @@ function Preview({
               <>
                 <code className="font-mono">{p.live.version}</code> · deployed{" "}
                 {ago(p.live.deployed_at)}
+                {p.live.source?.by && ` by ${p.live.source.by}`}
               </>
             ) : (
               "Offline"
@@ -122,6 +124,9 @@ function Preview({
             <span className="min-w-0 break-all">{p.url}</span>
             <ExternalLink className="size-3.5 shrink-0" />
           </a>
+        )}
+        {sourceText(p.live?.source) && (
+          <p className="text-sm break-words text-muted-foreground">{sourceText(p.live?.source)}</p>
         )}
         <p className="text-sm text-muted-foreground">{previewText(p)}</p>
       </div>

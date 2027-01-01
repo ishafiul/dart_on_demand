@@ -20,7 +20,7 @@ function CronJobs() {
   return (
     <ResourceList
       title="Cron jobs"
-      description="Work your apps do on a schedule, in UTC. Jobs whose last run failed come first."
+      description="Work your apps do on a schedule. Jobs whose last run failed come first."
       kind="cron"
       options={(app) => getListCronJobsQueryOptions(app)}
       columns={["Schedule", "Next run", "Last run", "Handled by"]}
@@ -35,7 +35,10 @@ function CronJobs() {
           ),
           urgent: j.last_run?.error != null,
           cells: [
-            <code className="font-mono">{j.schedule}</code>,
+            <span className="flex flex-col">
+              <code className="font-mono">{j.schedule}</code>
+              <span className="text-xs text-muted-foreground">{j.timezone ?? "UTC"}</span>
+            </span>,
             <NextRun job={j} />,
             <LastRun job={j} />,
             <span className="block min-w-32 font-mono break-all whitespace-normal text-muted-foreground">{j.path ?? "CronJobs.on"}</span>,
@@ -45,7 +48,7 @@ function CronJobs() {
       empty={{
         title: "No cron jobs yet",
         text: "Run work on a schedule, such as a nightly cleanup. Give an app a job in its settings (app.toml), deploy, and handle it with the dod_platform package.",
-        settings: `[[cron]]\nname = "cleanup"\nschedule = "0 3 * * *"`,
+        settings: `[[cron]]\nname = "cleanup"\nschedule = "0 3 * * *"\ntimezone = "Europe/Berlin"`,
         docs: "cron",
       }}
     />

@@ -6,6 +6,7 @@ const names: Record<string, string> = {
   login: "Signed in with dod",
   deploy: "Deployed",
   rollback: "Rolled back",
+  restart: "Restarted",
   remove: "Took offline",
   erase: "Deleted its data",
   "app.adopt": "Adopted from the bucket",
