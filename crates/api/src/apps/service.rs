@@ -672,9 +672,7 @@ impl AppService {
             Some(v) => store::bucket::pick_version(&versions, v)
                 .map_err(ApiError::BadRequest)?
                 .ok_or_else(|| ApiError::NotFound(format!("{name} has no version {v}")))?,
-            None => versions
-                .iter()
-                .find(|m| Some(&m.version) != cur.as_ref())
+            None => store::bucket::version_before(&versions, cur.as_deref())
                 .ok_or_else(|| ApiError::Conflict(format!("{name} has no earlier version to roll back to")))?,
         };
         let version = target.version.clone();
