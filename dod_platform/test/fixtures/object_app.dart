@@ -15,6 +15,8 @@ class Counter extends DurableObject {
       case '/other':
         final r = await DurableObjectNamespace('COUNTERS').getByName('other').fetch('/');
         return ObjectResponse.json(r.cookies);
+      case '/visit':
+        return DurableObjectNamespace('COUNTERS').getByName('alice').fetch(request.uri.queryParameters['path']!);
     }
     final n = (storage.get<int>('n') ?? 0) + 1;
     storage.put('n', n);

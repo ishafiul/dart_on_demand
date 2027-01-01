@@ -11,12 +11,14 @@ void main() {
   late Process app;
   late HttpClient client;
   final saved = <String, String>{};
+  final asked = <String>[];
   var failNextLoad = false;
 
   InternetAddress socket(String name) => InternetAddress('${dir.path}/$name', type: InternetAddressType.unix);
 
   setUp(() async {
     saved.clear();
+    asked.clear();
     // Short: a Unix socket's path has at most about 100 bytes.
     dir = Directory('/tmp').createTempSync('dod');
     node = await HttpServer.bind(socket('p'), 0);
@@ -24,6 +26,7 @@ void main() {
       final body = await utf8.decoder.bind(r).join();
       final res = r.response;
       if (r.uri.path.startsWith('/do/')) {
+        asked.add('${r.uri}');
         res.headers
           ..add('set-cookie', 'x=1')
           ..add('set-cookie', 'y=2, 3');
@@ -95,5 +98,18 @@ void main() {
     expect(res.headers['set-cookie'], ['a=1; Path=/', 'b=2; HttpOnly']);
     final (_, got) = await ask('/other');
     expect(jsonDecode(got), ['x=1', 'y=2, 3']);
+  });
+
+  test('a path stays within its object', () async {
+    for (final p in ['/../bob/secret', '/%2e%2e/bob/secret', 'a/./b/../c?next=/../d', '/a%2Fb?q=1%262', '/%252e%252e/x']) {
+      await ask('/visit?path=${Uri.encodeQueryComponent(p)}');
+    }
+    expect(asked, [
+      '/do/COUNTERS/name/alice/bob/secret',
+      '/do/COUNTERS/name/alice/bob/secret',
+      '/do/COUNTERS/name/alice/a/c?next=/../d',
+      '/do/COUNTERS/name/alice/a%2Fb?q=1%262',
+      '/do/COUNTERS/name/alice/%252e%252e/x',
+    ]);
   });
 }

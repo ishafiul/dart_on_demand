@@ -88,6 +88,7 @@ void main() {
     expect(id, matches(RegExp(r'^[0-9a-f]{64}$')));
     expect((await ns.get(id).fetch('/')).json, {'n': 1, 'name': null});
     expect(() => ns.get('nope'), throwsArgumentError);
+    expect(() => ns.getByName('..'), throwsArgumentError);
     expect(DurableObjectNamespace('MISSING').getByName('x').fetch('/'), throwsA(isA<DurableObjectException>()));
   });
 }
