@@ -23,6 +23,9 @@ export function SiteHeader() {
           <Button asChild variant="ghost">
             <Link to="/docs">Docs</Link>
           </Button>
+          <Button asChild variant="ghost" className="hidden sm:inline-flex">
+            <Link to="/changelog">Changelog</Link>
+          </Button>
           <ThemeToggle />
           <Button asChild>
             <Link to="/request-invite">Request an invite</Link>
