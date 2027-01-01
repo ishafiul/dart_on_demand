@@ -16,7 +16,7 @@ use futures_util::FutureExt;
 use store::bucket::Manifest;
 use tokio::io::AsyncReadExt;
 
-use super::app::{App, DirGuard, Failed, Instance, Procs, Running};
+use super::app::{App, DirGuard, Failed, Instance, Procs, Running, Work};
 use super::registry::Registry;
 use super::scale::Step;
 use crate::catalog::{AppSpec, Catalog, Listen, Revision};
@@ -65,6 +65,8 @@ pub struct Supervisor {
     /// Paused by an admin in the console: apps are stopped and none starts
     /// until resumed.
     pub paused: AtomicBool,
+    /// Percent of all cores in use, at the last look.
+    pub machine_cpu: std::sync::atomic::AtomicU32,
     /// Versions checked so far ([`Supervisor::check`]), to tell their folders
     /// apart.
     pub checks: AtomicU64,
@@ -531,6 +533,7 @@ impl Supervisor {
             }
             sys.refresh_cpu_usage();
             let machine_cpu = sys.global_cpu_usage();
+            self.machine_cpu.store(machine_cpu as u32, Ordering::Relaxed);
             for app in registry.all() {
                 let id = app.id;
                 if busy.insert(id) {
@@ -791,6 +794,8 @@ impl Supervisor {
         let per_copy = spec.limits.cpu.map_or(1.0, |c| c.min(1.0));
         let Some((busy, served)) = procs.scale.observe(Instant::now(), cpu, requests, per_copy) else { return };
         let max = self.max_copies_for(spec);
+        let copies_most = self.copies_most(app, registry, spec, machine_cpu, open.len());
+        *app.work.lock().unwrap() = Work { cpu: busy, per_copy, copies_most };
         match procs.scale.decide(busy, served, open.len(), per_copy, max) {
             Step::Hold => {}
             Step::Grow(n) => {
@@ -840,6 +845,15 @@ impl Supervisor {
                 }
             }
         }
+    }
+
+    /// How many copies the app could have now (see `may_grow`).
+    fn copies_most(&self, app: &App, registry: &Registry, spec: &AppSpec, machine_cpu: f32, open: usize) -> usize {
+        if (spec.max_copies.is_none() && app.counters.ws_open.load(Ordering::Relaxed) > 0) || machine_cpu >= MACHINE_BUSY {
+            return open;
+        }
+        let extra: usize = registry.all().iter().map(|a| a.instances().len().saturating_sub(1)).sum();
+        (open + self.extra_copies.saturating_sub(extra)).min(self.max_copies_for(spec)).max(open)
     }
 
     /// How many of the `n` copies an app wants may start: none while it
@@ -950,7 +964,7 @@ impl Supervisor {
 /// How long the node waits for requests in flight when it stops. With what
 /// comes after (stopping apps, handing over stores, the last report), it stays
 /// within the service's `TimeoutStopSec` in install.sh: systemd kills it then.
-const SHUTDOWN_DRAIN: Duration = Duration::from_secs(30);
+pub(crate) const SHUTDOWN_DRAIN: Duration = Duration::from_secs(30);
 
 /// How often an app's files are counted.
 const DISK_EVERY_MS: u64 = 2000;
@@ -1176,6 +1190,7 @@ mod check_tests {
             growing: Default::default(),
             stopping: Default::default(),
             paused: Default::default(),
+            machine_cpu: Default::default(),
             checks: Default::default(),
         };
         let registry = Registry::new(catalog);

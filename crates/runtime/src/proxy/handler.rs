@@ -23,6 +23,7 @@ use crate::apps::app::now_ms;
 use crate::apps::supervisor::Ensured;
 use crate::apps::{App, Instance};
 use crate::node::Node;
+use crate::router::{self, refused_by, why, Kind, Passed, Place, Refusal, Relay, Via};
 use crate::telemetry::procstat::sample;
 
 /// `application/json`, without parameters such as `; charset=utf-8`.
@@ -40,26 +41,46 @@ fn drop_node_headers(h: &mut hyper::HeaderMap) {
     }
 }
 
+/// A visitor's request.
 pub async fn handle(node: Arc<Node>, ctx: Arc<ConnCtx>, mut req: Request<Incoming>) -> Result<Response<RespBody>, Infallible> {
     drop_node_headers(req.headers_mut());
-    let mut rl = ReqLog::new(node.cfg.req_log, &req, ctx.peer.map(|p| node.cfg.trusted_proxies.client(p.ip(), req.headers())));
+    let client = ctx.peer.map(|p| node.cfg.trusted_proxies.client(p.ip(), req.headers()));
+    Ok(answer(node, ctx, req, client, None).await)
+}
+
+/// A visitor's request that another node passes on. That one did what comes
+/// before the app (rate limits, static files, the app's bandwidth).
+pub(crate) async fn handle_passed(node: Arc<Node>, ctx: Arc<ConnCtx>, mut req: Request<Incoming>, via: Via) -> Response<RespBody> {
+    drop_node_headers(req.headers_mut());
+    let client = via.client;
+    answer(node, ctx, req, client, Some(via)).await
+}
+
+async fn answer(node: Arc<Node>, ctx: Arc<ConnCtx>, req: Request<Incoming>, client: Option<std::net::IpAddr>, via: Option<Via>) -> Response<RespBody> {
+    let passed = via.is_some();
+    let mut rl = ReqLog::new(node.cfg.req_log, &req, client);
     if super::ws::is_websocket(&req) {
-        let (app, resp) = match super::ws::handle(&node, &ctx, req, &mut rl).await {
+        let (app, resp) = match super::ws::handle(&node, &ctx, req, &mut rl, via).await {
             Ok(ok) => ok,
             Err(fail) => fail,
         };
         rl.status = resp.status().as_u16();
-        rl.write(&app);
-        return Ok(resp.map(Either::Left));
+        // Whoever passed it on tries elsewhere, or logs it.
+        if !(passed && why(&resp).is_some()) {
+            rl.write(&app);
+        }
+        return resp.map(Either::Left);
     }
-    match route(&node, &ctx, req, &mut rl).await {
-        Ok(ok) => {
+    match route(&node, &ctx, req, &mut rl, via).await {
+        // Logged and counted where it ran.
+        Ok(Ran::There(resp)) => resp.map(|b| Either::Right(Either::Right(Either::Right(b)))),
+        Ok(Ran::Here(ok)) => {
             rl.status = ok.parts.status.as_u16();
             rl.content_type = content_type(&ok.parts.headers);
             if let Some(h) = rl.headers.as_mut() {
                 h.response = crate::telemetry::recent::headers(&ok.parts.headers);
             }
-            let hold = Hold::new(bandwidth(&node, &rl));
+            let hold = Hold::new(bandwidth(&node, &rl).filter(|_| !passed));
             let body = AppBody {
                 inner: ok.body,
                 ended: false,
@@ -68,9 +89,11 @@ pub async fn handle(node: Arc<Node>, ctx: Arc<ConnCtx>, mut req: Request<Incomin
                 log: rl,
                 in_flight: ok.in_flight,
                 hold,
+                _there: ok.there,
             };
-            Ok(Response::from_parts(ok.parts, Either::Right(Either::Left(body))))
+            Response::from_parts(ok.parts, Either::Right(Either::Left(body)))
         }
+        Err((_, resp)) if passed && why(&resp).is_some() => resp.map(Either::Left),
         Err((app, resp)) => {
             rl.status = resp.status().as_u16();
             rl.content_type = content_type(resp.headers());
@@ -78,17 +101,17 @@ pub async fn handle(node: Arc<Node>, ctx: Arc<ConnCtx>, mut req: Request<Incomin
             if let Some(h) = rl.headers.as_mut() {
                 h.response = crate::telemetry::recent::headers(resp.headers());
             }
-            let rate = bandwidth(&node, &rl);
+            let rate = bandwidth(&node, &rl).filter(|_| !passed);
             let counted = rate.is_some() || matches!(resp.body(), Own::File(_));
             match ctx.app(&node.apps, &app).filter(|_| counted) {
                 Some(app) => {
                     rl.response_bytes = 0;
                     let hold = Hold::new(rate);
-                    Ok(resp.map(|inner| Either::Right(Either::Right(Served { inner, piece: Bytes::new(), app, hold, log: rl }))))
+                    resp.map(|inner| Either::Right(Either::Right(Either::Left(Served { inner, piece: Bytes::new(), app, hold, log: rl }))))
                 }
                 None => {
                     rl.write(&app);
-                    Ok(resp.map(Either::Left))
+                    resp.map(Either::Left)
                 }
             }
         }
@@ -108,6 +131,15 @@ struct Forwarded {
     conn: crate::upstream::Conn,
     instance: Arc<Instance>,
     in_flight: InFlight,
+    /// Counted by the router, when requests are shared.
+    there: Option<router::There>,
+}
+
+/// What answers a request: the app here, or another node.
+#[allow(clippy::large_enum_variant)]
+enum Ran {
+    Here(Forwarded),
+    There(Response<Relay>),
 }
 
 /// A response the node makes itself (an error, or a static file), and the
@@ -145,8 +177,12 @@ pub(super) fn failed(node: &Node, app: &str, what: &str, why: &str, rl: &mut Req
     text(StatusCode::BAD_GATEWAY, body)
 }
 
-async fn route(node: &Node, ctx: &ConnCtx, req: Request<Incoming>, rl: &mut ReqLog) -> Result<Forwarded, Fail> {
-    let Some(name) = app_name(&req, || node.is_local(), |h| node.apps.catalog.by_domain(h)) else {
+async fn route(node: &Arc<Node>, ctx: &ConnCtx, req: Request<Incoming>, rl: &mut ReqLog, via: Option<Via>) -> Result<Ran, Fail> {
+    let name = match &via {
+        Some(v) => Some(v.app.clone()),
+        None => app_name(&req, || node.is_local(), |h| node.apps.catalog.by_domain(h)),
+    };
+    let Some(name) = name else {
         rl.note = "no app selected".into();
         let msg = match node.is_local() {
             true => format!(
@@ -164,37 +200,186 @@ async fn route(node: &Node, ctx: &ConnCtx, req: Request<Incoming>, rl: &mut ReqL
     }
     let Some(app) = ctx.app(&node.apps, name) else {
         rl.note = "no such app".into();
-        return Err((name.to_string(), not_found(node, name)));
+        return Err((name.to_string(), refused_by(not_found(node, name), Refusal::Gone)));
     };
-    app.counters.requests.fetch_add(1, Ordering::Relaxed);
     rl.known(node.apps.catalog.request_rules(name));
-    if let Some(resp) = to_main_domain(node, name, &req) {
-        rl.note = "to its main address".into();
+    let count = || app.counters.requests.fetch_add(1, Ordering::Relaxed);
+    if let Some(v) = via {
+        return passed_on(node, ctx, &app, req, rl, v.place).await;
+    }
+    let share = node.router.on();
+    if !share {
+        count();
+    }
+    let before = before_the_app(node, &app, &req, rl).await;
+    if let Some(resp) = before {
+        if share {
+            count();
+        }
         return Err((name.to_string(), resp));
     }
-    if let Some(site) = node.apps.catalog.site(name) {
-        if let Some(resp) = super::assets::serve(node, name, &site, &req, rl).await {
-            return Err((name.to_string(), resp));
-        }
-        if site.only {
-            return Err((name.to_string(), super::assets::missing(node, name, &site, &req, rl).await));
-        }
-    }
-
-    if let Some(resp) = limited(&app, rl) {
-        return Err((name.to_string(), resp));
-    }
-
-    let limit = rl.rules.request_timeout.unwrap_or(node.cfg.request_timeout);
     let began = Instant::now();
     let (parts, body) = req.into_parts();
     let (body, uploaded) = Upload::new(body);
-    let mut req = Request::from_parts(parts, body);
-    let mut retried = false;
+    let req = Request::from_parts(parts, body);
+    if share {
+        return shared(node, ctx, &app, req, uploaded, began, rl).await;
+    }
+    let entered = enter(node, &app, false, rl).await?;
+    run(node, ctx, &app, Place::new(&app, entered), req, uploaded, began, rl).await.map(Ran::Here)
+}
+
+/// What the node answers itself, without the app: a redirect to its main
+/// domain, a static file, or that it's over its rate limit.
+async fn before_the_app(node: &Node, app: &Arc<App>, req: &Request<Incoming>, rl: &mut ReqLog) -> Option<Response<Own>> {
+    let name = app.name();
+    if let Some(resp) = to_main_domain(node, name, req) {
+        rl.note = "to its main address".into();
+        return Some(resp);
+    }
+    if let Some(site) = node.apps.catalog.site(name) {
+        if let Some(resp) = super::assets::serve(node, name, &site, req, rl).await {
+            return Some(resp);
+        }
+        if site.only {
+            return Some(super::assets::missing(node, name, &site, req, rl).await);
+        }
+    }
+    limited(app, rl)
+}
+
+/// A request that another node passes on: counted only if it gets to the app.
+async fn passed_on(node: &Node, ctx: &ConnCtx, app: &Arc<App>, req: Request<Incoming>, rl: &mut ReqLog, place: Option<Place>) -> Result<Ran, Fail> {
+    let place = match place {
+        Some(p) => p,
+        None => Place::new(app, enter(node, app, false, rl).await?),
+    };
+    app.counters.requests.fetch_add(1, Ordering::Relaxed);
+    let began = Instant::now();
+    let (parts, body) = req.into_parts();
+    let (body, uploaded) = Upload::new(body);
+    run(node, ctx, app, place, Request::from_parts(parts, body), uploaded, began, rl).await.map(Ran::Here)
+}
+
+/// A place in the app for another node's request, whose body comes later.
+pub(crate) async fn place(node: &Node, app: &Arc<App>) -> Result<Place, Response<Own>> {
+    let req = Request::new(());
+    let mut rl = ReqLog::new(crate::config::ReqLogLevel::Off, &req, None);
+    enter(node, app, false, &mut rl).await.map(|e| Place::new(app, e)).map_err(|(_, resp)| resp)
+}
+
+/// Runs the request on the node that suits it best (see [`router`]), and on
+/// the next one as long as no app has seen it.
+async fn shared(node: &Arc<Node>, ctx: &ConnCtx, app: &Arc<App>, mut req: Request<Upload>, uploaded: Option<Arc<AtomicU64>>, began: Instant, rl: &mut ReqLog) -> Result<Ran, Fail> {
+    let limit = rl.rules.request_timeout.unwrap_or(node.cfg.request_timeout);
+    let count = || app.counters.requests.fetch_add(1, Ordering::Relaxed);
+    let mut next = Next::default();
+    while let Some(there) = next.pick(node, app, Kind::Request, rl) {
+        if router::is_here(node, &there.id) {
+            match enter(node, app, false, rl).await {
+                Ok(e) => {
+                    count();
+                    let mut ran = run(node, ctx, app, Place::new(app, e), req, uploaded, began, rl).await?;
+                    ran.there = Some(there);
+                    return Ok(Ran::Here(ran));
+                }
+                Err((_, resp)) => next.refused(node, app, &there.id, resp, std::mem::take(&mut rl.note)),
+            }
+            continue;
+        }
+        match router::pass(node, &there.id, app.name(), rl.client, req, limit).await {
+            Passed::Answer(resp, kept) => {
+                let hold = Hold::new(bandwidth(node, rl));
+                return Ok(Ran::There(resp.map(|b| Relay::new(node, there, app.clone(), b, kept, hold))));
+            }
+            Passed::Not(said, back) => {
+                req = *back;
+                next.not(node, app, &there.id, said);
+            }
+            Passed::Broken(e) => {
+                count();
+                return Err((app.name().to_string(), failed(node, app.name(), "didn't answer", &e, rl)));
+            }
+            Passed::Unread(e) => {
+                count();
+                rl.note = format!("its body: {e}");
+                return Err((app.name().to_string(), text(StatusCode::BAD_REQUEST, "the request's body didn't arrive\n")));
+            }
+        }
+    }
+    count();
+    Err((app.name().to_string(), next.give_up(app, rl)))
+}
+
+/// The nodes a request was offered to.
+#[derive(Default)]
+pub(super) struct Next {
+    tried: Vec<router::Id>,
+    failed: usize,
+    /// The last answer that wasn't an app's, and why for the log.
+    said: Option<(Refusal, Response<Own>, String)>,
+}
+
+impl Next {
+    pub(super) fn pick(&self, node: &Arc<Node>, app: &App, kind: Kind, rl: &ReqLog) -> Option<router::There> {
+        // An app that starts on neither of two nodes won't on a third.
+        if self.failed >= 2 {
+            return None;
+        }
+        router::pick(node, app.name(), kind, rl.rules.max_nodes, &self.tried)
+    }
+
+    pub(super) fn refused(&mut self, node: &Node, app: &App, id: &router::Id, resp: Response<Own>, note: String) {
+        let why = why(&resp).unwrap_or(Refusal::Failed);
+        router::refused(node, app.name(), id, why);
+        self.tried.push(id.clone());
+        self.failed += usize::from(why == Refusal::Failed);
+        // Full says more to a visitor than paused, and what broke the most.
+        let weight = |r: Refusal| match r {
+            Refusal::Failed => 3,
+            Refusal::Full => 2,
+            _ => 1,
+        };
+        if self.said.as_ref().is_none_or(|(r, _, _)| weight(why) >= weight(*r)) {
+            self.said = Some((why, resp, note));
+        }
+    }
+
+    pub(super) fn not(&mut self, node: &Node, app: &App, id: &router::Id, said: Option<(Refusal, Response<Own>)>) {
+        match said {
+            Some((why, resp)) => self.refused(node, app, id, refused_by(resp, why), format!("another machine: {}", why.name())),
+            None => self.tried.push(id.clone()),
+        }
+    }
+
+    /// The answer when no node took the request.
+    pub(super) fn give_up(self, app: &App, rl: &mut ReqLog) -> Response<Own> {
+        let Some((why, resp, note)) = self.said else {
+            rl.note = "no machine can take it now".into();
+            let mut resp = text(StatusCode::SERVICE_UNAVAILABLE, "no server can take this request now, try again\n");
+            resp.headers_mut().insert(hyper::header::RETRY_AFTER, hyper::header::HeaderValue::from_static("5"));
+            return resp;
+        };
+        if why == Refusal::Full && self.tried.len() > 1 {
+            app.counters.shed.fetch_add(1, Ordering::Relaxed);
+        }
+        rl.note = note;
+        resp
+    }
+}
+
+/// Runs the request in the app on this node, where it has its `place`.
+#[allow(clippy::too_many_arguments)]
+async fn run(node: &Node, ctx: &ConnCtx, app: &Arc<App>, place: Place, mut req: Request<Upload>, uploaded: Option<Arc<AtomicU64>>, began: Instant, rl: &mut ReqLog) -> Result<Forwarded, Fail> {
+    let limit = rl.rules.request_timeout.unwrap_or(node.cfg.request_timeout);
+    let mut place = Some(place);
     loop {
-        let (instance, cold, before) = enter(node, &app, retried, rl).await?;
-        let in_flight = InFlight(app.clone(), instance.clone());
-        measure(rl, &app, &instance, before);
+        let retried = place.is_none();
+        let Place { instance, cold, before, in_flight } = match place.take() {
+            Some(p) => p,
+            None => Place::new(app, enter(node, app, true, rl).await?),
+        };
+        measure(rl, app, &instance, before);
         if cold {
             rl.note = "cold start".into();
             rl.cold = true;
@@ -203,13 +388,12 @@ async fn route(node: &Node, ctx: &ConnCtx, req: Request<Incoming>, rl: &mut ReqL
         match in_time(forward(ctx, &instance, req), began, limit, uploaded.as_deref()).await {
             Some(Ok((resp, conn))) => {
                 let (parts, body) = resp.into_parts();
-                return Ok(Forwarded { parts, body, conn, instance, in_flight });
+                return Ok(Forwarded { parts, body, conn, instance, in_flight, there: None });
             }
             // Could not connect, and the request was not sent: the process may
             // have died. Check it (and restart) once via the supervisor.
             Some(Err(FwdErr::Connect(_, r))) if !retried => {
                 drop(in_flight);
-                retried = true;
                 req = *r;
             }
             Some(Err(FwdErr::Connect(e, _))) | Some(Err(FwdErr::Other(e))) => {
@@ -296,27 +480,28 @@ pub(super) async fn enter(node: &Node, app: &Arc<App>, force_check: bool, rl: &m
         Ensured::Gone => {
             node.apps.forget(app);
             rl.note = "no such app".into();
-            Err((app.name().to_string(), not_found(node, app.name())))
+            Err((app.name().to_string(), refused_by(not_found(node, app.name()), Refusal::Gone)))
         }
         Ensured::Stopping => {
             rl.note = "node stopping".into();
             let body = "the server is restarting, try again\n".to_string();
-            Err((app.name().to_string(), text(StatusCode::SERVICE_UNAVAILABLE, body)))
+            Err((app.name().to_string(), refused_by(text(StatusCode::SERVICE_UNAVAILABLE, body), Refusal::Stopping)))
         }
         Ensured::Paused => {
             rl.note = "node paused".into();
             let mut resp = text(StatusCode::SERVICE_UNAVAILABLE, "this server is paused, try another one\n".to_string());
             resp.headers_mut().insert(hyper::header::RETRY_AFTER, hyper::header::HeaderValue::from_static("5"));
-            Err((app.name().to_string(), resp))
+            Err((app.name().to_string(), refused_by(resp, Refusal::Paused)))
         }
         Ensured::Crashing(left, why) => {
             let mut resp = failed(node, app.name(), "keeps crashing, try again later", &why, rl);
             *resp.status_mut() = StatusCode::SERVICE_UNAVAILABLE;
             resp.headers_mut().insert(hyper::header::RETRY_AFTER, (left.as_secs_f64().ceil() as u64).max(1).into());
-            Err((app.name().to_string(), resp))
+            Err((app.name().to_string(), refused_by(resp, Refusal::Failed)))
         }
         Ensured::Failed(e) => {
-            Err((app.name().to_string(), failed(node, app.name(), "failed to start", &e.to_string(), rl)))
+            let resp = failed(node, app.name(), "failed to start", &e.to_string(), rl);
+            Err((app.name().to_string(), refused_by(resp, Refusal::Failed)))
         }
     }
 }
@@ -335,7 +520,7 @@ fn shed(node: &Node, app: &Arc<App>, i: Arc<Instance>, cold: bool, before: usize
     rl.note = format!("busy: {busy} requests in flight in each copy (max_in_flight {limit})");
     let mut resp = text(StatusCode::SERVICE_UNAVAILABLE, format!("app '{}' is busy, try again\n", app.name()));
     resp.headers_mut().insert(hyper::header::RETRY_AFTER, hyper::header::HeaderValue::from_static("1"));
-    Err((app.name().to_string(), resp))
+    Err((app.name().to_string(), refused_by(resp, Refusal::Full)))
 }
 
 /// At most one request per app is measured in this many ms (100 a second):

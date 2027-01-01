@@ -18,6 +18,7 @@
 //! - [`upstream`]: kept-alive HTTP connections to one app process.
 //! - [`apps`]: per-app state, the registry, and the supervisor (start, stop, crash).
 //! - [`proxy`]: the public HTTP server: pick the app, admit, forward.
+//! - [`router`]: on the main node, shares visitors' requests with the others.
 //! - [`node`]: wires everything together and runs until a signal.
 
 pub mod apps;
@@ -26,6 +27,7 @@ pub mod config;
 pub mod launcher;
 pub mod node;
 pub mod proxy;
+pub mod router;
 pub mod telemetry;
 pub mod upstream;
 

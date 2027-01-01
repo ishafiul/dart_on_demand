@@ -9,8 +9,8 @@
 //! - [`reqlog`]: one log line per request.
 //! - `assets`: an app's static files, served without waking it.
 //!
-//! On several nodes, a router in front would use the same `resolve` rules and
-//! pick a node by the load each node reports.
+//! On several nodes, the main one may pass a request on to another: see
+//! [`crate::router`].
 
 mod assets;
 pub mod body;
@@ -21,6 +21,8 @@ pub mod handler;
 mod ws;
 pub mod reqlog;
 pub mod resolve;
+
+pub(crate) use ws::is_websocket;
 
 use std::sync::Arc;
 use std::time::Duration;

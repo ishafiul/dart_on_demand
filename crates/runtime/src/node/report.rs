@@ -64,6 +64,8 @@ struct Report {
     paused: bool,
     /// It calls the deploy service over plain HTTP, from another machine.
     plain_http: bool,
+    /// It serves apps on more than its own machine's loopback address.
+    open_port: bool,
     /// It updates itself when told (RUNTIME_UPDATE_FILE).
     can_update: bool,
     /// How its last update went, from the update unit.
@@ -283,6 +285,7 @@ pub async fn run(node: Arc<Node>, api: Service, token: String, mut stop: oneshot
             version: store::VERSION,
             paused: node.supervisor.paused.load(Ordering::SeqCst),
             plain_http: api.is_plain(),
+            open_port: node.cfg.listen.as_deref().is_some_and(|l| !l.starts_with("127.") && !l.starts_with("[::1]") && !l.starts_with("localhost:")),
             can_update: node.cfg.update_file.is_some(),
             update_status: node.cfg.update_file.as_deref().and_then(update_status),
             run: run.clone(),
