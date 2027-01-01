@@ -103,6 +103,8 @@ These need a sign-in with data access, except `cron list` and `cron runs`:
 | `dod node add NAME` | prints its token |
 | `dod node pause NAME` | it stops its apps and answers 503 |
 | `dod node resume NAME` | |
-| `dod node remove NAME` | its token stops working |
+| `dod node remove NAME` | its token stops working, it stops its apps, and the other machines take over their data |
+
+Machines connect to each other by themselves, encrypted, on TCP port 8091: open it in each provider's firewall. The console's Fleet page shows which ones can't be reached and why. Until they connect, an app on one machine gets errors for KV and durable objects that another one owns.
 
 Only in the console: accounts and invitations to the server, quotas, alerts, backups, server updates, the server's own domains.

@@ -43,6 +43,7 @@ Allow ports 80 and 443 in your cloud provider's firewall (a security group), if 
 | `--bucket s3://NAME` with `--s3-endpoint URL` | keeps apps in an S3 bucket from the start, so more machines can join (see [Start on S3](#start-on-s3)) | a folder, `/var/lib/dod/bucket` |
 | `--s3-region REGION` | the bucket's region (R2: `auto`) | `us-east-1` |
 | `--join URL` with `--token TOKEN` | installs only a node, which joins the deploy service at URL (see [More machines](#more-machines)) | |
+| `--peer-address ADDR` | how your other machines reach this one, like `10.0.0.5` or `node.example.com:9091` (see [below](#how-the-machines-reach-each-other)) | its public address, port 8091 |
 | `--allow-http` | with `--join`: joins over plain HTTP, only for a private network | refuses |
 | `--uninstall` | removes the services and programs, keeps settings and data | |
 | `--uninstall --purge` | removes everything | |
@@ -143,15 +144,37 @@ With the apps in S3, any Linux machine can run them too:
 1. On the console's **Fleet** page, **Add a machine** and give it a name. You get one command with its token.
    It needs the console's domain and HTTPS first: joining sends the bucket's S3 keys, the key for app secrets and the node's token. On a private network you can allow plain HTTP instead.
 2. Run that command on the new machine, as root. It installs only the node, asks the deploy service for the bucket's settings, and starts. Add `--listen 0.0.0.0` to serve on every interface.
-3. Point your load balancer (or DNS) at every node's port 8080.
+3. Allow TCP port 8091 in your cloud provider's firewall, on every machine: [they talk to each other there](#how-the-machines-reach-each-other). The installer opens it in `ufw` and `firewalld`.
+4. Point your load balancer (or DNS) at every node's port 8080.
 
 The node shows up on the Fleet page within seconds, with its version, platform, apps running, CPU and memory. From there:
 
 - **Pause:** the node finishes the requests it's on, stops every app, and answers 503 (with `Retry-After`) until resumed, so a load balancer's health check moves traffic to the others. Use it before maintenance. It follows within a few seconds, and the page shows *Pausing…* until it has. Its [durable objects](durable-objects.md) move to another node when they are next needed, and their WebSockets reconnect there. A paused node stays paused when it restarts.
 - **Resume:** apps start again on their next request.
-- **Remove:** its token stops working at once, and the key that opens app secrets in the bucket is replaced. Uninstall it on the machine with `install.sh --uninstall`.
+- **Remove:** its token stops working at once, the other machines cut their connections with it, and the key that opens app secrets in the bucket is replaced. It stops its apps, and the others take over its data. Uninstall it on the machine with `install.sh --uninstall`.
 
 The **main** node, the one on the machine with the deploy service and console, can't be paused or removed: the installer marks it. Only machines that joined can be.
+
+### How the machines reach each other
+
+An app's KV stores, queues, cron jobs and durable objects are each on one machine at a time. When another one needs them, it asks that machine, on TCP port 8091. This sets itself up, on servers installed before it existed too, once every machine is updated:
+
+- **Encrypted, with a key per machine:** each machine makes its own key, and the deploy service gives every machine the list of the others. Both sides of a connection (TLS 1.3) must be on it, so the machines can be at different providers, over the internet.
+- **Open only when needed:** a machine on its own doesn't listen on the port. Anyone who isn't on the list is turned away before a request is read.
+- **A removed machine** is off the list at once, and its open connections are cut. Replacing a machine's token takes it off too, until it joins again with the new one.
+- **The list is kept on each machine,** so they still reach each other while the main server is down.
+
+The **Fleet** page shows for each machine whether it reaches the others, and what to do if not:
+
+| It says | What to do |
+|---|---|
+| `no connection to 203.0.113.7:8091 ...` | Allow TCP port 8091 on that machine: in its own firewall, and in the provider's (a security group) |
+| its public address isn't known | On that machine, run the installer again with `--peer-address` and the address the others reach it at |
+| `... didn't prove it is eu-1` | Something else answers at that address. Two machines behind one router need a port each: `RUNTIME_PEER_PORT=8092` in one's `dod.env`, and that port forwarded to it |
+| its disk is a copy of another's | On the copy: `systemctl stop dod-node`, delete `/var/lib/dod/node`, start it again |
+| Connected by hand | `RUNTIME_PEER_LISTEN` or `RUNTIME_PEER_TOKEN` is set in its `dod.env`. That link keeps working, but it's plain HTTP and only reaches machines set up the same way. Remove the `RUNTIME_PEER_*` lines on every machine and restart `dod-node` to use the encrypted one |
+
+An address is taken from where a machine's reports come from. Use `--peer-address` when that's wrong: on a private network, behind NAT, or when the console's domain goes through a proxy like Cloudflare's.
 
 When the main server is down, joined machines keep serving: see [When the main server is down](#when-the-main-server-is-down).
 
@@ -166,7 +189,7 @@ A machine that joined holds the bucket's S3 keys, and could read the secrets of 
 3. On the main server, `sudo dod-server bucket keys`: it asks for the new keys, checks them, saves them and restarts the services.
 4. On each machine that joined, get them too: `curl -fsSL https://raw.githubusercontent.com/ishafiul/dart_on_demand/main/install.sh | sudo bash -s -- --join https://deploy.example.com`. It uses the token it has.
 5. Delete the old keys at the provider. Only now is the machine cut off from the bucket.
-6. Change the secrets themselves (`dod env set`), such as database passwords: the machine may have read the old values. If you set `RUNTIME_PEER_TOKEN`, change it on every node too.
+6. Change the secrets themselves (`dod env set`), such as database passwords: the machine may have read the old values. If you connected the machines by hand with `RUNTIME_PEER_TOKEN`, change it on every one too.
 
 ## When the main server is down
 
