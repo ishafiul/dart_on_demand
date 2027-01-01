@@ -23,7 +23,7 @@ pub struct Pool {
     /// One permit per connection in use: at most `max` lent at once, and a
     /// connection is only opened while holding one, so at most `max` exist.
     permits: Arc<Semaphore>,
-    pub max: usize,
+    max: Mutex<Max>,
     open: AtomicUsize,
     /// How long an app waits for a free connection.
     wait: Duration,
@@ -31,12 +31,19 @@ pub struct Pool {
     idle_timeout: Duration,
 }
 
+struct Max {
+    connections: usize,
+    /// Permits to take back once their connections are: `max` was lowered
+    /// while they were lent.
+    owed: usize,
+}
+
 /// A connection lent to one session. Dropped without `give_back` (the app
 /// went away mid-query, or the session was cancelled), it closes.
 pub struct Lent {
     conn: Option<ServerConn>,
     pool: Arc<Pool>,
-    _permit: OwnedSemaphorePermit,
+    permit: Option<OwnedSemaphorePermit>,
 }
 
 impl Pool {
@@ -46,10 +53,33 @@ impl Pool {
             target,
             idle: Mutex::new(Vec::new()),
             permits: Arc::new(Semaphore::new(max)),
-            max,
+            max: Mutex::new(Max { connections: max, owed: 0 }),
             open: AtomicUsize::new(0),
             wait,
             idle_timeout,
+        }
+    }
+
+    pub fn max(&self) -> usize {
+        self.max.lock().unwrap().connections
+    }
+
+    /// Changes how many connections may be open. With more than that in use,
+    /// they close as their sessions end.
+    pub fn set_max(&self, to: usize) {
+        let mut m = self.max.lock().unwrap();
+        let from = std::mem::replace(&mut m.connections, to);
+        if to >= from {
+            let kept = m.owed.min(to - from);
+            m.owed -= kept;
+            self.permits.add_permits(to - from - kept);
+            return;
+        }
+        m.owed += from - to - self.permits.forget_permits(from - to);
+        drop(m);
+        let mut idle = self.idle.lock().unwrap();
+        while self.open() > to && idle.pop().is_some() {
+            self.open.fetch_sub(1, Ordering::Relaxed);
         }
     }
 
@@ -61,7 +91,7 @@ impl Pool {
             _ => {
                 return Err(format!(
                     "all {} connections of the pool are in use (waited {:?}); raise max_connections or use fewer at once",
-                    self.max, self.wait
+                    self.max(), self.wait
                 ))
             }
         };
@@ -72,7 +102,7 @@ impl Pool {
                 self.open.fetch_sub(1, Ordering::Relaxed);
                 continue; // closed by dropping it
             }
-            return Ok(Lent { conn: Some(c), pool: self.clone(), _permit: permit });
+            return Ok(Lent { conn: Some(c), pool: self.clone(), permit: Some(permit) });
         }
         let t0 = Instant::now();
         let conn = self.target.connect().await.map_err(|e| {
@@ -88,10 +118,10 @@ impl Pool {
                 self.binding,
                 self.target.url.describe(),
                 ms(t0.elapsed()),
-                self.max
+                self.max()
             ),
         );
-        Ok(Lent { conn: Some(conn), pool: self.clone(), _permit: permit })
+        Ok(Lent { conn: Some(conn), pool: self.clone(), permit: Some(permit) })
     }
 
     /// Closes connections idle for `idle_timeout`.
@@ -118,7 +148,7 @@ impl Lent {
     /// Resets the connection (see `ServerConn::reset`) and puts it back; it
     /// closes instead if that fails.
     pub async fn give_back(mut self, status: u8) {
-        if self.conn().reset(status).await.is_ok() {
+        if self.pool.open() <= self.pool.max() && self.conn().reset(status).await.is_ok() {
             let conn = self.conn.take().unwrap();
             self.pool.idle.lock().unwrap().push(conn);
         }
@@ -129,6 +159,11 @@ impl Drop for Lent {
     fn drop(&mut self) {
         if self.conn.take().is_some() {
             self.pool.open.fetch_sub(1, Ordering::Relaxed);
+        }
+        let mut m = self.pool.max.lock().unwrap();
+        if m.owed > 0 {
+            m.owed -= 1;
+            self.permit.take().expect("held until now").forget();
         }
     }
 }

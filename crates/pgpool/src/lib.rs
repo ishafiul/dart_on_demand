@@ -155,12 +155,15 @@ impl Postgres {
     }
 
     /// The pool for one of an app's bindings, made on first use (or anew
-    /// when its URL changed), and its TCP password.
+    /// when its URL changed), and its TCP password. A new `max` applies to the
+    /// pool there is.
     fn pool_for(&self, app: &str, binding: &str, max: Option<usize>, raw: &str) -> Result<(Arc<Pool>, String), String> {
         let url = DbUrl::parse(binding, raw)?;
+        let max = max.unwrap_or(self.cfg.max_connections);
         let key = (app.to_string(), binding.to_string());
         let same = |e: &&Entry| e.url == url;
         if let Some(e) = self.pools.lock().unwrap().get(&key).filter(same) {
+            e.pool.set_max(max);
             return Ok((e.pool.clone(), e.token.clone()));
         }
         // Reads a file: not while holding the lock.
@@ -168,9 +171,10 @@ impl Postgres {
             .map_err(|e| format!("postgres {binding}: {e}"))?;
         let mut pools = self.pools.lock().unwrap();
         if let Some(e) = pools.get(&key).filter(same) {
+            e.pool.set_max(max);
             return Ok((e.pool.clone(), e.token.clone())); // made meanwhile
         }
-        let pool = Arc::new(Pool::new(binding, target, max.unwrap_or(self.cfg.max_connections), self.cfg.wait, self.cfg.idle));
+        let pool = Arc::new(Pool::new(binding, target, max, self.cfg.wait, self.cfg.idle));
         let token = random_hex(16);
         let mut tokens = self.tokens.lock().unwrap();
         if let Some(old) = pools.insert(key, Entry { url, pool: pool.clone(), token: token.clone() }) {
