@@ -71,6 +71,13 @@ pub struct Watching {
     watchers: Arc<Mutex<HashMap<String, broadcast::Sender<RequestDto>>>>,
 }
 
+impl Watching {
+    /// The app's id.
+    pub fn app(&self) -> &str {
+        &self.app
+    }
+}
+
 impl Drop for Watching {
     fn drop(&mut self) {
         let mut w = self.watchers.lock().unwrap();
