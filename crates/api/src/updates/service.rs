@@ -199,6 +199,25 @@ impl UpdateService {
         self.dto().await
     }
 
+    /// Ends the update to `target` once every machine runs it. One that is
+    /// offline is waited for; one that never joined isn't.
+    async fn finish(&self, target: &str) -> ApiResult<()> {
+        if newer(target, &self.cfg.current) {
+            return Ok(());
+        }
+        let done = |n: &node::Model| match self.live.node(&n.name) {
+            Some(l) => !newer(target, &l.version),
+            // Not heard from since this service started.
+            None => n.last_seen_at.is_none(),
+        };
+        if crate::nodes::repo::all(&self.db).await?.iter().all(done) {
+            settings::set(&self.db, TARGET, None).await?;
+            settings::set(&self.db, TARGET_AT, None).await?;
+            tracing::info!("every machine runs {target}: the update is done");
+        }
+        Ok(())
+    }
+
     /// What to tell a node that reports `version`: the release to update to
     /// and the request's id, or None. Never to the release it runs or an
     /// older one. One at a time, so the others take its requests meanwhile,
@@ -206,6 +225,7 @@ impl UpdateService {
     pub async fn instruction(&self, n: &node::Model, version: &str, can_update: bool) -> ApiResult<Option<(String, String)>> {
         let Some((target, at)) = self.target().await? else { return Ok(None) };
         if !newer(&target, version) {
+            self.finish(&target).await?;
             return Ok(None);
         }
         if n.main {
