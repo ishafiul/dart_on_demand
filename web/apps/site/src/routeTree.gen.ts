@@ -10,8 +10,11 @@
 
 import { Route as rootRouteImport } from './routes/__root'
 import { Route as IndexRouteImport } from './routes/index'
+import { Route as ChangelogRouteRouteImport } from './routes/changelog/route'
 import { Route as DocsRouteRouteImport } from './routes/docs/route'
 import { Route as RequestInviteRouteImport } from './routes/request-invite'
+import { Route as ChangelogIndexRouteImport } from './routes/changelog/index'
+import { Route as ChangelogVersionRouteImport } from './routes/changelog/$version'
 import { Route as DocsIndexRouteImport } from './routes/docs/index'
 import { Route as DocsCliRouteImport } from './routes/docs/cli'
 import { Route as DocsKvRouteImport } from './routes/docs/kv'
@@ -24,6 +27,11 @@ const IndexRoute = IndexRouteImport.update({
   path: '/',
   getParentRoute: () => rootRouteImport,
 } as any)
+const ChangelogRouteRoute = ChangelogRouteRouteImport.update({
+  id: '/changelog',
+  path: '/changelog',
+  getParentRoute: () => rootRouteImport,
+} as any)
 const DocsRouteRoute = DocsRouteRouteImport.update({
   id: '/docs',
   path: '/docs',
@@ -33,6 +41,16 @@ const RequestInviteRoute = RequestInviteRouteImport.update({
   id: '/request-invite',
   path: '/request-invite',
   getParentRoute: () => rootRouteImport,
+} as any)
+const ChangelogIndexRoute = ChangelogIndexRouteImport.update({
+  id: '/',
+  path: '/',
+  getParentRoute: () => ChangelogRouteRoute,
+} as any)
+const ChangelogVersionRoute = ChangelogVersionRouteImport.update({
+  id: '/$version',
+  path: '/$version',
+  getParentRoute: () => ChangelogRouteRoute,
 } as any)
 const DocsIndexRoute = DocsIndexRouteImport.update({
   id: '/',
@@ -67,74 +85,91 @@ const DocsStartRoute = DocsStartRouteImport.update({
 
 export interface FileRoutesByFullPath {
   '/': typeof IndexRoute
+  '/changelog': typeof ChangelogRouteRouteWithChildren
   '/docs': typeof DocsRouteRouteWithChildren
   '/request-invite': typeof RequestInviteRoute
+  '/changelog/$version': typeof ChangelogVersionRoute
   '/docs/cli': typeof DocsCliRoute
   '/docs/kv': typeof DocsKvRoute
   '/docs/objects': typeof DocsObjectsRoute
   '/docs/runner': typeof DocsRunnerRoute
   '/docs/start': typeof DocsStartRoute
+  '/changelog/': typeof ChangelogIndexRoute
   '/docs/': typeof DocsIndexRoute
 }
 export interface FileRoutesByTo {
   '/': typeof IndexRoute
   '/request-invite': typeof RequestInviteRoute
+  '/changelog/$version': typeof ChangelogVersionRoute
   '/docs/cli': typeof DocsCliRoute
   '/docs/kv': typeof DocsKvRoute
   '/docs/objects': typeof DocsObjectsRoute
   '/docs/runner': typeof DocsRunnerRoute
   '/docs/start': typeof DocsStartRoute
+  '/changelog': typeof ChangelogIndexRoute
   '/docs': typeof DocsIndexRoute
 }
 export interface FileRoutesById {
   __root__: typeof rootRouteImport
   '/': typeof IndexRoute
+  '/changelog': typeof ChangelogRouteRouteWithChildren
   '/docs': typeof DocsRouteRouteWithChildren
   '/request-invite': typeof RequestInviteRoute
+  '/changelog/$version': typeof ChangelogVersionRoute
   '/docs/cli': typeof DocsCliRoute
   '/docs/kv': typeof DocsKvRoute
   '/docs/objects': typeof DocsObjectsRoute
   '/docs/runner': typeof DocsRunnerRoute
   '/docs/start': typeof DocsStartRoute
+  '/changelog/': typeof ChangelogIndexRoute
   '/docs/': typeof DocsIndexRoute
 }
 export interface FileRouteTypes {
   fileRoutesByFullPath: FileRoutesByFullPath
   fullPaths:
     | '/'
+    | '/changelog'
     | '/docs'
     | '/request-invite'
+    | '/changelog/$version'
     | '/docs/cli'
     | '/docs/kv'
     | '/docs/objects'
     | '/docs/runner'
     | '/docs/start'
+    | '/changelog/'
     | '/docs/'
   fileRoutesByTo: FileRoutesByTo
   to:
     | '/'
     | '/request-invite'
+    | '/changelog/$version'
     | '/docs/cli'
     | '/docs/kv'
     | '/docs/objects'
     | '/docs/runner'
     | '/docs/start'
+    | '/changelog'
     | '/docs'
   id:
     | '__root__'
     | '/'
+    | '/changelog'
     | '/docs'
     | '/request-invite'
+    | '/changelog/$version'
     | '/docs/cli'
     | '/docs/kv'
     | '/docs/objects'
     | '/docs/runner'
     | '/docs/start'
+    | '/changelog/'
     | '/docs/'
   fileRoutesById: FileRoutesById
 }
 export interface RootRouteChildren {
   IndexRoute: typeof IndexRoute
+  ChangelogRouteRoute: typeof ChangelogRouteRouteWithChildren
   DocsRouteRoute: typeof DocsRouteRouteWithChildren
   RequestInviteRoute: typeof RequestInviteRoute
 }
@@ -146,6 +181,13 @@ declare module '@tanstack/react-router' {
       path: '/'
       fullPath: '/'
       preLoaderRoute: typeof IndexRouteImport
+      parentRoute: typeof rootRouteImport
+    }
+    '/changelog': {
+      id: '/changelog'
+      path: '/changelog'
+      fullPath: '/changelog'
+      preLoaderRoute: typeof ChangelogRouteRouteImport
       parentRoute: typeof rootRouteImport
     }
     '/docs': {
@@ -161,6 +203,20 @@ declare module '@tanstack/react-router' {
       fullPath: '/request-invite'
       preLoaderRoute: typeof RequestInviteRouteImport
       parentRoute: typeof rootRouteImport
+    }
+    '/changelog/': {
+      id: '/changelog/'
+      path: '/'
+      fullPath: '/changelog/'
+      preLoaderRoute: typeof ChangelogIndexRouteImport
+      parentRoute: typeof ChangelogRouteRoute
+    }
+    '/changelog/$version': {
+      id: '/changelog/$version'
+      path: '/$version'
+      fullPath: '/changelog/$version'
+      preLoaderRoute: typeof ChangelogVersionRouteImport
+      parentRoute: typeof ChangelogRouteRoute
     }
     '/docs/': {
       id: '/docs/'
@@ -207,6 +263,20 @@ declare module '@tanstack/react-router' {
   }
 }
 
+interface ChangelogRouteRouteChildren {
+  ChangelogVersionRoute: typeof ChangelogVersionRoute
+  ChangelogIndexRoute: typeof ChangelogIndexRoute
+}
+
+const ChangelogRouteRouteChildren: ChangelogRouteRouteChildren = {
+  ChangelogVersionRoute: ChangelogVersionRoute,
+  ChangelogIndexRoute: ChangelogIndexRoute,
+}
+
+const ChangelogRouteRouteWithChildren = ChangelogRouteRoute._addFileChildren(
+  ChangelogRouteRouteChildren,
+)
+
 interface DocsRouteRouteChildren {
   DocsCliRoute: typeof DocsCliRoute
   DocsKvRoute: typeof DocsKvRoute
@@ -231,6 +301,7 @@ const DocsRouteRouteWithChildren = DocsRouteRoute._addFileChildren(
 
 const rootRouteChildren: RootRouteChildren = {
   IndexRoute: IndexRoute,
+  ChangelogRouteRoute: ChangelogRouteRouteWithChildren,
   DocsRouteRoute: DocsRouteRouteWithChildren,
   RequestInviteRoute: RequestInviteRoute,
 }

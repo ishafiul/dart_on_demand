@@ -74,6 +74,16 @@ function DocsHome() {
           </CardHeader>
         </Card>
       </Link>
+      <Link to="/changelog" className="mt-4 block">
+        <Card>
+          <CardHeader>
+            <CardTitle>Changelog</CardTitle>
+            <CardDescription>
+              What's new in each release: features, bug fixes and security fixes.
+            </CardDescription>
+          </CardHeader>
+        </Card>
+      </Link>
     </>
   )
 }
