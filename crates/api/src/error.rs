@@ -26,6 +26,9 @@ pub enum ApiError {
     NotFound(String),
     #[error("{0}")]
     Conflict(String),
+    /// It was here, and someone removed it.
+    #[error("{0}")]
+    Gone(String),
     #[error("{0}")]
     TooLarge(String),
     /// Throttled: the message, and seconds until trying again is allowed.
@@ -52,7 +55,7 @@ pub struct ErrorBody {
     pub error: String,
     /// For programs: `bad_request`, `unauthorized`, `two_step` (send
     /// a code too), `two_step_setup` (set it up first), `forbidden`,
-    /// `not_found`, `conflict`, `too_large`, `too_many`, `unavailable`, `internal`.
+    /// `not_found`, `conflict`, `gone`, `too_large`, `too_many`, `unavailable`, `internal`.
     pub code: String,
 }
 
@@ -66,6 +69,7 @@ impl ApiError {
             ApiError::Forbidden(_) => (StatusCode::FORBIDDEN, "forbidden"),
             ApiError::NotFound(_) => (StatusCode::NOT_FOUND, "not_found"),
             ApiError::Conflict(_) => (StatusCode::CONFLICT, "conflict"),
+            ApiError::Gone(_) => (StatusCode::GONE, "gone"),
             ApiError::TooLarge(_) => (StatusCode::PAYLOAD_TOO_LARGE, "too_large"),
             ApiError::TooMany(..) => (StatusCode::TOO_MANY_REQUESTS, "too_many"),
             ApiError::Bucket(_) | ApiError::Unavailable(_) => (StatusCode::SERVICE_UNAVAILABLE, "unavailable"),

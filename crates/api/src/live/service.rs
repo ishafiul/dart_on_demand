@@ -139,6 +139,7 @@ impl LiveService {
             plain_http: r.plain_http,
             can_update: r.can_update,
             update_status: r.update_status.clone(),
+            link: r.link.map(|l| crate::nodes::links::NodeLink { by_hand: l.key.is_none(), problem: l.problem, peers: l.peers }),
         };
         self.nodes.lock().unwrap().insert(node.to_string(), live);
         {

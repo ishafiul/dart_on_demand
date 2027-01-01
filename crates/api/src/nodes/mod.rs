@@ -3,6 +3,7 @@
 //! machine) get the shared bucket's settings. Admins pause and resume nodes.
 
 mod handlers;
+pub mod links;
 pub mod model;
 pub mod repo;
 mod service;

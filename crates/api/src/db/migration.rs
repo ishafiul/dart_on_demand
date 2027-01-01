@@ -7,7 +7,7 @@ pub struct Migrator;
 #[async_trait::async_trait]
 impl MigratorTrait for Migrator {
     fn migrations() -> Vec<Box<dyn MigrationTrait>> {
-        vec![Box::new(M0001Accounts), Box::new(M0002Secrets), Box::new(M0003BrowserLogin), Box::new(M0004AppMinutes), Box::new(M0005RequestLogs), Box::new(M0006AppUsage), Box::new(M0007AssetBundles), Box::new(M0008LibBundles), Box::new(M0009NodePause), Box::new(M0010NodeMain), Box::new(M0011Settings), Box::new(M0012AppLabels), Box::new(M0013FirstTokens), Box::new(M0014Makers), Box::new(M0015ReportOnce), Box::new(M0016AppOutput), Box::new(M0017UnusedFiles), Box::new(M0018AppDomains), Box::new(M0019TeamQuotas), Box::new(M0020TokenReach), Box::new(M0021SessionDevices), Box::new(M0022TwoStep), Box::new(M0023EmailChanges), Box::new(M0024Identities), Box::new(M0025TeamEvents), Box::new(M0026Alerts), Box::new(M0027LogDrains), Box::new(M0028Previews), Box::new(M0029AppCounts)]
+        vec![Box::new(M0001Accounts), Box::new(M0002Secrets), Box::new(M0003BrowserLogin), Box::new(M0004AppMinutes), Box::new(M0005RequestLogs), Box::new(M0006AppUsage), Box::new(M0007AssetBundles), Box::new(M0008LibBundles), Box::new(M0009NodePause), Box::new(M0010NodeMain), Box::new(M0011Settings), Box::new(M0012AppLabels), Box::new(M0013FirstTokens), Box::new(M0014Makers), Box::new(M0015ReportOnce), Box::new(M0016AppOutput), Box::new(M0017UnusedFiles), Box::new(M0018AppDomains), Box::new(M0019TeamQuotas), Box::new(M0020TokenReach), Box::new(M0021SessionDevices), Box::new(M0022TwoStep), Box::new(M0023EmailChanges), Box::new(M0024Identities), Box::new(M0025TeamEvents), Box::new(M0026Alerts), Box::new(M0027LogDrains), Box::new(M0028Previews), Box::new(M0029AppCounts), Box::new(M0030NodeLinks)]
     }
 }
 
@@ -1123,5 +1123,40 @@ impl MigrationTrait for M0029AppCounts {
 
     async fn down(&self, m: &SchemaManager) -> Result<(), DbErr> {
         m.drop_table(Table::drop().table("app_counts").to_owned()).await
+    }
+}
+
+/// How nodes reach each other, and the nodes that were removed.
+pub struct M0030NodeLinks;
+
+impl MigrationName for M0030NodeLinks {
+    fn name(&self) -> &str {
+        "m0030_node_links"
+    }
+}
+
+#[async_trait::async_trait]
+impl MigrationTrait for M0030NodeLinks {
+    async fn up(&self, m: &SchemaManager) -> Result<(), DbErr> {
+        for column in ["kv_node", "peer_key", "peer_address"] {
+            m.alter_table(Table::alter().table("nodes").add_column(string_null(column)).to_owned()).await?;
+        }
+        m.create_table(
+            Table::create()
+                .table("removed_nodes")
+                .col(string("hash").primary_key())
+                .col(string_null("kv_node"))
+                .col(timestamp_with_time_zone("removed_at"))
+                .to_owned(),
+        )
+        .await
+    }
+
+    async fn down(&self, m: &SchemaManager) -> Result<(), DbErr> {
+        m.drop_table(Table::drop().table("removed_nodes").to_owned()).await?;
+        for column in ["kv_node", "peer_key", "peer_address"] {
+            m.alter_table(Table::alter().table("nodes").drop_column(column).to_owned()).await?;
+        }
+        Ok(())
     }
 }

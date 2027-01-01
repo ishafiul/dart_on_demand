@@ -26,15 +26,17 @@ const INSTALLER: &str = "https://raw.githubusercontent.com/ishafiul/dart_on_dema
 
 #[derive(Clone)]
 pub struct NodeService {
-    db: DatabaseConnection,
+    pub(super) db: DatabaseConnection,
     fleet: Arc<Fleet>,
     /// Where joining nodes call, and where apps are reached.
     site: crate::site::Site,
+    /// Counts the changes to how nodes reach each other.
+    pub(super) links: Arc<tokio::sync::watch::Sender<u64>>,
 }
 
 impl NodeService {
     pub fn new(db: DatabaseConnection, site: crate::site::Site) -> NodeService {
-        NodeService { db, fleet: Default::default(), site }
+        NodeService { db, fleet: Default::default(), site, links: Arc::new(tokio::sync::watch::Sender::new(0)) }
     }
 
     pub fn with_fleet(mut self, fleet: Fleet) -> NodeService {
@@ -109,12 +111,12 @@ impl NodeService {
     pub async fn list(&self, me: &AuthUser) -> ApiResult<Vec<NodeDto>> {
         me.require_admin()?;
         let users = users::repo::all(&self.db).await?;
-        Ok(repo::all(&self.db)
-            .await?
-            .into_iter()
+        let all = repo::all(&self.db).await?;
+        Ok(all
+            .iter()
             .map(|n| {
                 let left = n.created_by.is_some_and(|by| !users.iter().any(|u| u.id == by && u.admin));
-                NodeDto { replace_token: left && !n.main, ..n.into() }
+                NodeDto { replace_token: left && !n.main, link_problem: NodeService::link_problem(n, &all), ..n.clone().into() }
             })
             .collect())
     }
@@ -155,11 +157,14 @@ impl NodeService {
         }
         let new = token::generate_with(token::NODE_PREFIX);
         repo::set_token(&tx, n.id, &new.hash, me.id()).await?;
+        // Who saw the old token may have put a key of their own in its place.
+        repo::set_link(&tx, n.id, n.kv_node.as_deref(), None, None).await?;
         let e = Event { user_id: Some(me.id()), team_id: None, app: None, action: "node.token", detail: name.into() };
         audit::record(&tx, e).await?;
         crate::secrets::replace_env_key(&tx).await?;
         let n = repo::by_name(&tx, name).await?.ok_or_else(missing)?;
         tx.commit().await?;
+        self.links_changed();
         let join_command = self.join_command(&new.raw);
         Ok(CreatedNode { node: n.into(), token: new.raw, join_command })
     }
@@ -197,11 +202,12 @@ impl NodeService {
         Ok(n.name)
     }
 
-    /// Removes a node: its token stops working, and the env key it holds is
-    /// replaced. Follow with [`crate::secrets::SecretService::seal_soon`].
+    /// Removes a node: its token stops working, the others cut it off, and the
+    /// env key it holds is replaced. Follow with [`crate::secrets::SecretService::seal_soon`].
     pub async fn remove(&self, me: &AuthUser, name: &str) -> ApiResult<()> {
         me.require_admin()?;
-        if repo::by_name(&self.db, name).await?.is_some_and(|n| n.main) {
+        let n = repo::by_name(&self.db, name).await?.ok_or_else(|| ApiError::NotFound(format!("no node named {name}")))?;
+        if n.main {
             return Err(ApiError::Conflict(format!(
                 "{name} runs on the deploy service's own machine and can't be removed"
             )));
@@ -210,10 +216,12 @@ impl NodeService {
         if !repo::delete(&tx, name).await? {
             return Err(ApiError::NotFound(format!("no node named {name}")));
         }
+        repo::add_removed(&tx, &n).await?;
         let e = Event { user_id: Some(me.id()), team_id: None, app: None, action: "node.remove", detail: name.into() };
         audit::record(&tx, e).await?;
         crate::secrets::replace_env_key(&tx).await?;
         tx.commit().await?;
+        self.links_changed();
         Ok(())
     }
 }

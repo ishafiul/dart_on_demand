@@ -23,6 +23,7 @@ pub mod node;
 pub mod oauth_code;
 pub mod preview_var;
 pub mod recovery_code;
+pub mod removed_node;
 pub mod request_log;
 pub mod secret;
 pub mod session;
