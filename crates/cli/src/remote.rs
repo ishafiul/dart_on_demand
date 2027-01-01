@@ -136,9 +136,14 @@ pub struct Version {
     pub deployed_at: DateTime<Utc>,
     pub live: bool,
     pub settings: Settings,
-    /// Empty from an older service.
-    #[serde(default)]
+    /// Empty from an older service, and for a version from before this was
+    /// kept, which a newer one answers with `null`.
+    #[serde(default, deserialize_with = "null_is_empty")]
     pub source: Source,
+}
+
+fn null_is_empty<'de, D: serde::Deserializer<'de>>(d: D) -> Result<Source, D::Error> {
+    Ok(Option::deserialize(d)?.unwrap_or_default())
 }
 
 #[derive(Deserialize)]
@@ -980,5 +985,24 @@ impl Client {
 
     pub fn remove_node(&self, name: &str) -> Result<(), String> {
         self.delete(&format!("/nodes/{}", seg(name)))
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn reads_a_version_from_before_its_source_was_kept() {
+        let version = |more: &str| {
+            let v = format!(
+                r#"{{"version":"1","build":"","size":0,"deployed_at":"2026-12-24T00:00:00Z","live":true,"settings":{{"limits":[],"env":[]}}{more}}}"#
+            );
+            serde_json::from_str::<App>(&format!(r#"{{"name":"shop-x","team":"me","live":{v}}}"#)).unwrap().live.unwrap().source
+        };
+        // Left out by an older service, null from a newer one
+        assert_eq!(version(""), Source::default());
+        assert_eq!(version(r#","source":null"#), Source::default());
+        assert_eq!(version(r#","source":{"commit":"abc","uncommitted":false}"#).commit.as_deref(), Some("abc"));
     }
 }
