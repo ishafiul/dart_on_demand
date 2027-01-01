@@ -25,8 +25,9 @@ pub mod peer;
 
 use std::collections::{HashMap, HashSet};
 use std::path::PathBuf;
+use std::sync::atomic::{AtomicUsize, Ordering};
 use std::sync::{Arc, Mutex, RwLock};
-use std::time::{Duration, SystemTime, UNIX_EPOCH};
+use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 
 use store::blob::BlobStore;
 
@@ -225,6 +226,11 @@ struct Slot {
     binding: String,
     state: Mutex<State>,
 }
+
+/// How many cells close at once when the node stops, and how long they may
+/// take together to get their last writes to the bucket.
+const CLOSE_AT_ONCE: usize = 16;
+const CLOSE_ALL: Duration = Duration::from_secs(10);
 
 /// How long to trust that a cell is on another node before asking the
 /// bucket again.
@@ -746,9 +752,17 @@ impl Kv {
     /// bucket. On shutdown.
     pub fn close_all(&self) {
         let slots: Vec<Arc<Slot>> = self.slots.lock().unwrap().values().cloned().collect();
-        for s in slots {
-            self.release(&s, Duration::from_secs(5));
-        }
+        let (next, until) = (AtomicUsize::new(0), Instant::now() + CLOSE_ALL);
+        std::thread::scope(|t| {
+            for _ in 0..slots.len().min(CLOSE_AT_ONCE) {
+                t.spawn(|| {
+                    while let Some(s) = slots.get(next.fetch_add(1, Ordering::Relaxed)) {
+                        let left = until.saturating_duration_since(Instant::now());
+                        self.release(s, left.min(Duration::from_secs(5)));
+                    }
+                });
+            }
+        });
     }
 
     fn upkeep(&self) {

@@ -1212,7 +1212,10 @@ ProtectHome=yes
 # The node puts each app in its own cgroup, with its memory, CPU and process limits.
 Delegate=yes
 LimitNOFILE=1048576
-TimeoutStopSec=30
+# It finishes requests (up to 30 s), stops its apps itself, hands over its
+# stores and sends its last report.
+KillMode=mixed
+TimeoutStopSec=60
 
 [Install]
 WantedBy=multi-user.target

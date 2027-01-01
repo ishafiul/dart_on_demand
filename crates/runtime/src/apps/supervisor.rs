@@ -774,17 +774,24 @@ impl Supervisor {
     /// Closes every copy and waits for requests in flight and cron runs to
     /// finish, up to `drain_timeout`. Under the app's lock.
     async fn drain(&self, app: &App, procs: &Procs) {
+        self.drain_for(app, procs, self.drain_timeout, true).await;
+    }
+
+    /// [`Supervisor::drain`] for at most `time`. Without `sockets`, WebSockets
+    /// the app serves itself aren't waited for.
+    async fn drain_for(&self, app: &App, procs: &Procs, time: Duration, sockets: bool) {
         for r in procs.running() {
             r.instance.close();
         }
-        let deadline = Instant::now() + self.drain_timeout;
+        let deadline = Instant::now() + time;
+        let working = |i: &Instance| if sockets { i.in_flight() } else { i.requests_of(i.in_flight()) };
         loop {
-            let left: usize = procs.running().map(|r| r.instance.in_flight()).sum();
+            let left: usize = procs.running().map(|r| working(&r.instance)).sum();
             if left == 0 {
                 return;
             }
             if Instant::now() > deadline {
-                log(Event::Warn, app.name(), format!("{left} requests still running after {:?}, stopping anyway", self.drain_timeout));
+                log(Event::Warn, app.name(), format!("{left} requests still running after {time:?}, stopping anyway"));
                 return;
             }
             tokio::time::sleep(Duration::from_millis(1)).await;
@@ -815,16 +822,17 @@ impl Supervisor {
     }
 
     /// Stops every process. Each app first finishes the requests it has in
-    /// flight (up to `drain_timeout`, all apps at once); requests that arrive
-    /// meanwhile get 503 instead of starting an app.
+    /// flight (up to `drain_timeout`, at most [`SHUTDOWN_DRAIN`], all apps at
+    /// once); requests that arrive meanwhile get 503 instead of starting an
+    /// app. Open WebSockets are cut: they could stay open for days.
     pub async fn shutdown(&self, registry: &Registry) {
         self.stopping.store(true, Ordering::SeqCst);
-        let deadline = Instant::now() + self.drain_timeout;
+        let deadline = Instant::now() + self.drain_timeout.min(SHUTDOWN_DRAIN);
         let stops = registry.all().into_iter().map(|app| async move {
             let mut g = app.proc.lock().await;
             if g.any() {
-                let in_flight = app.in_flight();
-                self.drain(&app, &g).await;
+                let in_flight = g.running().map(|r| r.instance.requests_of(r.instance.in_flight())).sum::<usize>();
+                self.drain_for(&app, &g, deadline.saturating_duration_since(Instant::now()), false).await;
                 let why = match in_flight {
                     0 => "runtime exiting".to_string(),
                     1 => "runtime exiting, finished 1 request first".to_string(),
@@ -839,6 +847,11 @@ impl Supervisor {
         let _ = std::fs::remove_dir_all(&self.socket_dir);
     }
 }
+
+/// How long the node waits for requests in flight when it stops. With what
+/// comes after (stopping apps, handing over stores, the last report), it stays
+/// within the service's `TimeoutStopSec` in install.sh: systemd kills it then.
+const SHUTDOWN_DRAIN: Duration = Duration::from_secs(30);
 
 /// How often an app's files are counted.
 const DISK_EVERY_MS: u64 = 2000;
