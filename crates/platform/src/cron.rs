@@ -699,9 +699,12 @@ mod tests {
     async fn follows_the_deployed_schedule() {
         let (bed, app) = (Bed::new("deploys"), App::new(0));
         let a = bed.node("a", &app).await;
-        a.set_crons("shop", jobs("0 0 1 1 *")).await.unwrap();
+        // Half a year away, so today is never between the two.
+        let month: u32 = super::super::kv::month(now_ms())[5..].parse().unwrap();
+        let on = |day: u32| jobs(&format!("0 0 {day} {} *", (month + 5) % 12 + 1));
+        a.set_crons("shop", on(1)).await.unwrap();
         let before = cell(&a).alarm().unwrap();
-        a.set_crons("shop", jobs("0 0 2 1 *")).await.unwrap();
+        a.set_crons("shop", on(2)).await.unwrap();
         assert_eq!(cell(&a).alarm(), Some(before + 24 * 60 * MIN));
         assert_eq!(bed.wakes(), 1, "the old wake entry is gone");
 

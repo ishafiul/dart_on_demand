@@ -422,9 +422,12 @@ class ObjectRequest {
 
 /// An object's answer.
 class ObjectResponse {
-  /// [body] is a String (sent as UTF-8), bytes, or null.
-  ObjectResponse(Object? body, {this.status = 200, Map<String, String>? headers})
+  /// [body] is a String (sent as UTF-8), bytes, or null. [cookies] are
+  /// `Set-Cookie` values, like `id=7; Path=/; HttpOnly`: a header each, which
+  /// [headers] can't hold.
+  ObjectResponse(Object? body, {this.status = 200, Map<String, String>? headers, List<String> cookies = const []})
       : headers = {...?headers},
+        cookies = [...cookies],
         bytes = switch (body) {
           null => Uint8List(0),
           String s => Uint8List.fromList(utf8.encode(s)),
@@ -432,11 +435,12 @@ class ObjectResponse {
           _ => throw ArgumentError.value(body, 'body', 'use a String, bytes or ObjectResponse.json'),
         };
 
-  ObjectResponse.json(Object? value, {int status = 200, Map<String, String>? headers})
-      : this(jsonEncode(value), status: status, headers: {'content-type': 'application/json', ...?headers});
+  ObjectResponse.json(Object? value, {int status = 200, Map<String, String>? headers, List<String> cookies = const []})
+      : this(jsonEncode(value), status: status, headers: {'content-type': 'application/json', ...?headers}, cookies: cookies);
 
   final int status;
   final Map<String, String> headers;
+  final List<String> cookies;
   final Uint8List bytes;
 
   String get text => utf8.decode(bytes);
@@ -608,7 +612,7 @@ Future<ObjectResponse> _run(_Live live, ObjectRequest request) async {
   final accepted = response.headers['x-dod-ws-accept'] == '1' ? state._sockets[response.headers['x-dod-ws-id']] : null;
   if (accepted != null) {
     // What it sent the new socket travels with the acceptance.
-    response = ObjectResponse(jsonEncode(accepted._early), headers: response.headers);
+    response = ObjectResponse(jsonEncode(accepted._early), headers: response.headers, cookies: response.cookies);
     accepted._early.clear();
     accepted._confirmed = true;
   }
@@ -721,7 +725,9 @@ class _NodeRuntime extends _Runtime {
     }
   }
 
-  Future<(int, Map<String, String>, Uint8List)> _sendOnce(String method, Uri uri, Map<String, String> headers, List<int> body) async {
+  /// The answer's `Set-Cookie` headers go to [cookies] if it's given.
+  Future<(int, Map<String, String>, Uint8List)> _sendOnce(String method, Uri uri, Map<String, String> headers, List<int> body,
+      {List<String>? cookies}) async {
     final req = await _client.openUrl(method, uri);
     headers.forEach(req.headers.set);
     req.contentLength = body.length;
@@ -732,7 +738,13 @@ class _NodeRuntime extends _Runtime {
       out.add(chunk);
     }
     final h = <String, String>{};
-    res.headers.forEach((k, v) => h[k] = v.join(', '));
+    res.headers.forEach((k, v) {
+      if (k == 'set-cookie' && cookies != null) {
+        cookies.addAll(v);
+      } else {
+        h[k] = v.join(', ');
+      }
+    });
     return (res.statusCode, h, out.takeBytes());
   }
 
@@ -748,9 +760,10 @@ class _NodeRuntime extends _Runtime {
   Future<ObjectResponse> call(DurableObjectStub stub, String method, String path, Map<String, String> headers, List<int> body) async {
     final who = stub.name != null ? 'name/${Uri.encodeComponent(stub.name!)}' : 'id/${stub.id}';
     final uri = Uri.parse('http://localhost/do/${stub.binding}/$who$path');
-    final (status, h, bytes) = await _send(method, uri, headers, body);
+    final cookies = <String>[];
+    final (status, h, bytes) = await _sendOnce(method, uri, headers, body, cookies: cookies);
     if (h.containsKey('x-dod-error')) throw _error(status, bytes);
-    return ObjectResponse(bytes, status: status, headers: h);
+    return ObjectResponse(bytes, status: status, headers: h, cookies: cookies);
   }
 
   @override
@@ -827,10 +840,17 @@ class _NodeRuntime extends _Runtime {
 
       // A new activation (the object moved, or this is its first request
       // here) replaces the old instance and its in-memory state.
+      // Requests that waited for the same one look again after it: only the
+      // first starts the next, or the object would run twice.
       var pending = _live[key];
-      if (pending != null) {
+      while (pending != null) {
         final live = await pending.then<_Live?>((l) => l, onError: (_) => null);
-        if (live == null || live.epoch != epoch) pending = null;
+        if (live != null && live.epoch == epoch) break;
+        if (identical(_live[key], pending)) {
+          pending = null;
+        } else {
+          pending = _live[key];
+        }
       }
       pending ??= _live[key] = _activate(binding, id, name, epoch);
       final _Live live;
@@ -874,6 +894,9 @@ class _NodeRuntime extends _Runtime {
       }
       res.statusCode = out.status;
       out.headers.forEach(res.headers.set);
+      for (final c in out.cookies) {
+        res.headers.add('set-cookie', c);
+      }
       res.add(out.bytes);
     } on DurableObjectException catch (e) {
       fail(e.status, e.message);

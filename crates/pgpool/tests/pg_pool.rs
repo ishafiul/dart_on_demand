@@ -126,6 +126,36 @@ async fn tcp_needs_the_apps_password_and_pools_are_per_app() {
 }
 
 #[tokio::test]
+async fn a_new_limit_applies_to_the_same_database() {
+    let Some(url) = url() else { return eprintln!("PG_TEST_URL not set: skipped") };
+    let pg = Arc::new(Postgres::new(config()));
+    let (_s1, env, _d1) = serve(&pg, "shop", &url, 1).await;
+    let refused = || async {
+        let mut c = tokio_postgres::Config::new();
+        c.host_path(&env["DB_SOCKET_DIR"]).port(5432).user("x").dbname("x");
+        c.connect(tokio_postgres::NoTls).await.is_err()
+    };
+    let a = connect_unix(&env).await;
+    assert!(refused().await, "one at most");
+
+    let (_s2, _, _d2) = serve(&pg, "shop", &url, 3).await;
+    let (b, c) = (connect_unix(&env).await, connect_unix(&env).await);
+    assert!(refused().await, "three at most");
+
+    // Lowered with all in use: none is cut off, and they close as they end.
+    let (_s3, _, _d3) = serve(&pg, "shop", &url, 1).await;
+    let one: i32 = c.query_one("select 1", &[]).await.unwrap().get(0);
+    assert_eq!(one, 1);
+    drop((a, b));
+    tokio::time::sleep(Duration::from_millis(200)).await;
+    assert!(refused().await, "the third still has the only place");
+    drop(c);
+    tokio::time::sleep(Duration::from_millis(200)).await;
+    let _again = connect_unix(&env).await;
+    assert!(refused().await);
+}
+
+#[tokio::test]
 async fn cancels_a_running_query() {
     let Some(url) = url() else { return eprintln!("PG_TEST_URL not set: skipped") };
     let pg = Arc::new(Postgres::new(config()));

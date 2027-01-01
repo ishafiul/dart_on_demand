@@ -3760,13 +3760,14 @@ async fn changes_at_once_keep_the_latest_secrets() {
     // Given an app with two versions
     let (api, admin) = setup(1 << 20).await;
     let bob = api.user(&admin, "bob@example.com").await;
-    let mut shas = vec![];
+    let (mut shas, mut versions) = (vec![], vec![]);
     for tag in ["one", "two"] {
         let (data, sha) = snapshot(tag);
         api.upload("bob", &bob, &sha, &data).await;
         let (s, d) = api.send(Method::POST, "/v1/apps/shop/deploys", &bob, json!({ "build": sha })).await;
         assert!(s.is_success(), "{d}");
         shas.push(sha);
+        versions.push(d["version"].clone());
     }
     let id = api.bucket.apps().unwrap()[0].clone();
     let (by_name, by_id) = ("/v1/apps/shop".to_string(), format!("/v1/apps/{id}"));
@@ -3778,7 +3779,7 @@ async fn changes_at_once_keep_the_latest_secrets() {
         let (a, b, r, d) = tokio::join!(
             api.patch(&paths[0], &bob, set("A")),
             api.patch(&paths[1], &bob, set("B")),
-            api.send(Method::POST, "/v1/apps/shop/rollback", &bob, json!({})),
+            api.send(Method::POST, "/v1/apps/shop/rollback", &bob, json!({ "version": versions[0] })),
             api.send(Method::POST, "/v1/apps/shop/deploys", &bob, deploy),
         );
         for (s, v) in [&a, &b, &r, &d] {

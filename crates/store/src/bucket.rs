@@ -190,6 +190,13 @@ pub struct Bucket {
     pub store: Arc<dyn BlobStore>,
 }
 
+/// The newest version deployed before `live`, or the newest of all when none
+/// is live. `versions` are newest first, as [`Bucket::versions`] gives them.
+pub fn version_before<'a>(versions: &'a [Manifest], live: Option<&str>) -> Option<&'a Manifest> {
+    let after = live.and_then(|l| versions.iter().position(|m| m.version == l)).map_or(0, |i| i + 1);
+    versions.get(after)
+}
+
 fn current_key(app: &str) -> String {
     format!("apps/{app}/current.json")
 }
@@ -555,13 +562,8 @@ impl Bucket {
             Some(v) => {
                 pick_version(&versions, v)?.ok_or_else(|| format!("{app} has no version {v} (see `dod versions {app}`)"))?
             }
-            None => {
-                let cur = current.as_ref().map(|m| m.version.as_str());
-                versions
-                    .iter()
-                    .find(|m| Some(m.version.as_str()) != cur)
-                    .ok_or_else(|| format!("{app} has no earlier version to roll back to"))?
-            }
+            None => version_before(&versions, current.as_ref().map(|m| m.version.as_str()))
+                .ok_or_else(|| format!("{app} has no earlier version to roll back to"))?,
         };
         if !target.is_static() && !self.store.exists(&build_key(&target.build))? {
             return Err(format!("build {} of version {} is missing from the bucket", &target.build[..12], target.version));
@@ -837,6 +839,25 @@ mod tests {
         // What a broken version needs isn't known, so it isn't guessed.
         b.store.put("apps/blog/versions/bad.json", b"{").unwrap();
         assert!(b.used_files().is_err());
+        let _ = std::fs::remove_dir_all(&root);
+    }
+
+    #[test]
+    fn each_rollback_goes_one_version_further_back() {
+        let (b, root) = setup("back");
+        let mut ids = Vec::new();
+        for n in ["a", "b", "c"] {
+            let aot = snapshot(&root, &format!("{n}.aot"), n.as_bytes());
+            ids.push(b.deploy("shop", &aot, "").unwrap().manifest.version);
+            std::thread::sleep(Duration::from_millis(1100)); // order by deployed_at
+        }
+        let back = || b.rollback("shop", None, None).map(|(_, to)| to.version);
+        assert_eq!(back().unwrap(), ids[1]);
+        assert_eq!(back().unwrap(), ids[0], "not the newest again");
+        assert!(back().unwrap_err().contains("no earlier version"));
+        // Offline: the newest one.
+        b.remove("shop").unwrap();
+        assert_eq!(back().unwrap(), ids[2]);
         let _ = std::fs::remove_dir_all(&root);
     }
 

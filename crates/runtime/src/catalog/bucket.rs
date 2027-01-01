@@ -15,7 +15,7 @@
 //! snapshot looks for them, so each version loads its own.
 
 use std::collections::HashMap;
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::mpsc::SyncSender;
 use std::sync::{Arc, RwLock};
@@ -57,9 +57,38 @@ pub struct BucketCatalog {
     /// Static files unpacked on disk, by id: requests check this, not the disk.
     assets_ready: RwLock<HashMap<String, Files>>,
     /// One download of each bundle at a time.
-    assets_fetching: std::sync::Mutex<()>,
+    assets_fetching: OneEach,
     /// One set-up of a build with native libraries at a time.
-    libs_fetching: std::sync::Mutex<()>,
+    libs_fetching: OneEach,
+}
+
+/// Work of which one runs at a time for each name, and none while the cache
+/// is cleaned.
+#[derive(Default)]
+struct OneEach {
+    running: RwLock<()>,
+    names: std::sync::Mutex<HashMap<String, Arc<std::sync::Mutex<()>>>>,
+}
+
+impl OneEach {
+    fn run<T>(&self, name: &str, work: impl FnOnce() -> T) -> T {
+        let _running = self.running.read().unwrap_or_else(|e| e.into_inner());
+        let mine = self.names.lock().unwrap().entry(name.to_string()).or_default().clone();
+        let out = {
+            let _one = mine.lock().unwrap_or_else(|e| e.into_inner());
+            work()
+        };
+        let mut names = self.names.lock().unwrap();
+        if Arc::strong_count(&mine) == 2 {
+            names.remove(name); // nobody else waits for it
+        }
+        out
+    }
+
+    /// None while something runs.
+    fn stop(&self) -> Option<std::sync::RwLockWriteGuard<'_, ()>> {
+        self.running.try_write().ok()
+    }
 }
 
 static TMP_SEQ: AtomicU64 = AtomicU64::new(0);
@@ -494,6 +523,35 @@ impl BucketCatalog {
         self.prune_runs();
     }
 
+    /// Downloads and unpacks static files `id`, unless they're there.
+    fn download_assets(&self, id: &str) -> Result<Files, String> {
+        let dir = self.assets_dir(id);
+        if dir.is_dir() {
+            return Ok(self.files_ready(id, dir));
+        }
+        let root = self.cache.join("assets");
+        std::fs::create_dir_all(&root).map_err(|e| format!("{}: {e}", root.display()))?;
+        let seq = TMP_SEQ.fetch_add(1, Ordering::Relaxed);
+        let (tar, tmp) = (root.join(format!(".tmp-{}-{seq}.tar", std::process::id())), root.join(format!(".tmp-{}-{seq}", std::process::id())));
+        let result = (|| {
+            if !self.bucket.fetch_assets(id, &tar)? {
+                return Err(format!("static files {} are missing from the bucket", &id[..12]));
+            }
+            let (sha, _) = sha256_file(&tar)?;
+            if sha != id {
+                return Err(format!("static files {} are corrupt in the bucket (got {})", &id[..12], &sha[..12]));
+            }
+            store::assets::unpack(&tar, &tmp)?;
+            std::fs::rename(&tmp, &dir).map_err(|e| format!("{}: {e}", dir.display()))
+        })();
+        let _ = std::fs::remove_file(&tar);
+        if result.is_err() {
+            let _ = std::fs::remove_dir_all(&tmp);
+        }
+        result?;
+        Ok(self.files_ready(id, dir))
+    }
+
     /// Deletes run folders (builds with native libraries) that aren't live
     /// and weren't used for [`KEEP_UNUSED`], and leftovers of set-ups that
     /// broke off.
@@ -501,7 +559,7 @@ impl BucketCatalog {
         let live: std::collections::HashSet<String> =
             self.index.read().unwrap().values().filter(|m| !m.libs.is_empty()).map(run_name).collect();
         let Ok(dir) = std::fs::read_dir(self.cache.join("run")) else { return };
-        let _one = self.libs_fetching.lock().unwrap();
+        let Some(_none) = self.libs_fetching.stop() else { return }; // next time
         let mut n = 0;
         for e in dir.flatten() {
             let name = e.file_name().to_string_lossy().into_owned();
@@ -521,7 +579,7 @@ impl BucketCatalog {
     fn prune_assets(&self) {
         let live: std::collections::HashSet<String> = self.index.read().unwrap().values().map(|m| m.assets.clone()).collect();
         let Ok(dir) = std::fs::read_dir(self.cache.join("assets")) else { return };
-        let _one = self.assets_fetching.lock().unwrap();
+        let Some(_none) = self.assets_fetching.stop() else { return }; // next time
         let mut n = 0;
         for e in dir.flatten() {
             let name = e.file_name().to_string_lossy().into_owned();
@@ -568,9 +626,15 @@ impl BucketCatalog {
             let _ = std::fs::File::open(&dir).and_then(|f| f.set_modified(std::time::SystemTime::now()));
             return Ok((artifact, Some(dir)));
         }
-        let _one = self.libs_fetching.lock().unwrap();
+        self.libs_fetching.run(&run_name(m), || self.set_up_run(m, &build, &dir))?;
+        Ok((artifact, Some(dir)))
+    }
+
+    /// Downloads the version's native libraries and puts them with its build
+    /// in `dir`, unless that's done.
+    fn set_up_run(&self, m: &Manifest, build: &Path, dir: &Path) -> Result<(), String> {
         if dir.is_dir() {
-            return Ok((artifact, Some(dir)));
+            return Ok(());
         }
         let root = self.cache.join("run");
         std::fs::create_dir_all(&root).map_err(|e| format!("{}: {e}", root.display()))?;
@@ -590,16 +654,16 @@ impl BucketCatalog {
             std::fs::create_dir(&bin).map_err(|e| format!("{}: {e}", bin.display()))?;
             // Same disk: a link costs nothing; else a copy.
             let snap = bin.join(RUN_SNAPSHOT);
-            std::fs::hard_link(&build, &snap)
-                .or_else(|_| std::fs::copy(&build, &snap).map(|_| ()))
+            std::fs::hard_link(build, &snap)
+                .or_else(|_| std::fs::copy(build, &snap).map(|_| ()))
                 .map_err(|e| format!("{}: {e}", snap.display()))?;
-            std::fs::rename(&tmp, &dir).map_err(|e| format!("{}: {e}", dir.display()))
+            std::fs::rename(&tmp, dir).map_err(|e| format!("{}: {e}", dir.display()))
         })();
         let _ = std::fs::remove_file(&tar);
         if result.is_err() {
             let _ = std::fs::remove_dir_all(&tmp);
         }
-        result.map(|_| (artifact, Some(dir)))
+        result
     }
 
     fn has_build(&self, m: &Manifest) -> bool {
@@ -733,32 +797,7 @@ impl Catalog for BucketCatalog {
         if !store::bucket::is_sha256(id) {
             return Err(format!("bad static files id {id:?}"));
         }
-        let _one = self.assets_fetching.lock().unwrap();
-        let dir = self.assets_dir(id);
-        if dir.is_dir() {
-            return Ok(self.files_ready(id, dir));
-        }
-        let root = self.cache.join("assets");
-        std::fs::create_dir_all(&root).map_err(|e| format!("{}: {e}", root.display()))?;
-        let seq = TMP_SEQ.fetch_add(1, Ordering::Relaxed);
-        let (tar, tmp) = (root.join(format!(".tmp-{}-{seq}.tar", std::process::id())), root.join(format!(".tmp-{}-{seq}", std::process::id())));
-        let result = (|| {
-            if !self.bucket.fetch_assets(id, &tar)? {
-                return Err(format!("static files {} are missing from the bucket", &id[..12]));
-            }
-            let (sha, _) = sha256_file(&tar)?;
-            if sha != id {
-                return Err(format!("static files {} are corrupt in the bucket (got {})", &id[..12], &sha[..12]));
-            }
-            store::assets::unpack(&tar, &tmp)?;
-            std::fs::rename(&tmp, &dir).map_err(|e| format!("{}: {e}", dir.display()))
-        })();
-        let _ = std::fs::remove_file(&tar);
-        if result.is_err() {
-            let _ = std::fs::remove_dir_all(&tmp);
-        }
-        result?;
-        Ok(self.files_ready(id, dir))
+        self.assets_fetching.run(id, || self.download_assets(id))
     }
 
     fn exists(&self, name: &str) -> bool {
@@ -979,6 +1018,29 @@ mod tests {
         c.refresh_apps(&["shop".to_string()]).unwrap();
         assert!(c.load("shop").unwrap_err().contains("revision 3"));
         let _ = std::fs::remove_dir_all(&root);
+    }
+
+    #[test]
+    fn a_slow_download_holds_up_only_its_own() {
+        let all = Arc::new(OneEach::default());
+        let (began, go) = (std::sync::mpsc::channel(), std::sync::mpsc::channel::<()>());
+        let slow = std::thread::spawn({
+            let all = all.clone();
+            move || all.run("a", || (began.0.send(()).unwrap(), go.1.recv().unwrap()))
+        });
+        began.1.recv().unwrap();
+        assert_eq!(all.run("b", || 1), 1, "another name doesn't wait");
+        assert!(all.stop().is_none(), "no cleaning meanwhile");
+        let same = std::thread::spawn({
+            let all = all.clone();
+            move || all.run("a", || 2)
+        });
+        std::thread::sleep(Duration::from_millis(50));
+        assert!(!same.is_finished(), "the same name does");
+        go.0.send(()).unwrap();
+        slow.join().unwrap();
+        assert_eq!(same.join().unwrap(), 2);
+        assert!(all.stop().is_some() && all.names.lock().unwrap().is_empty());
     }
 
     #[test]

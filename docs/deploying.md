@@ -23,7 +23,7 @@ dod deploy --preview                  # try it at an address of its own first (p
 dod build                             # build only: .dart_tool/dod/<name>/ (bin/<name>.aot, lib/)
 dod apps                              # live version of each app
 dod versions hello                    # every version, * = live
-dod rollback hello [VERSION]          # the previous version, or a given one (a prefix is enough)
+dod rollback hello [VERSION]          # the version before the live one, or a given one (a prefix is enough)
 dod logs hello --follow               # what it prints, and its starts and crashes (see Logs)
 dod stats hello --range 7d            # its requests, errors, speed, CPU and memory
 dod rename hello greet                # another name; its address stays
@@ -51,6 +51,7 @@ What happens:
 - **Why it matters for R2 or S3:** a whole-bucket read is one listing plus one read per app, and each is a billed request. Every second with 100 apps that's about 260 million requests a month (about $97 on R2). Waiting for changes stays inside R2's free allowance.
 - When a running app's version changes, the node starts the new version beside the old one, which keeps answering until the new one is ready. From then on new requests go to the new version, and the old one only finishes its own: requests get up to `RUNTIME_REQUEST_TIMEOUT` (30 s), or the app's own `request_timeout` if that is longer, then what's left (a long stream, an open WebSocket) is cut; cron jobs and queue batches get their own timeout. Then it stops. Other apps notice nothing of it.
 - **Both versions run for a moment**, so both must work with the same database, and a timer in the app can run in both. They use up to twice the app's memory meanwhile. A durable object never runs in both: a request for an object the old version still works on waits until that's done.
+- **When a node stops** (an update, a restart), its apps finish their requests first, for at most 30 s. Open WebSockets are cut at once: clients connect again.
 - **If the new version doesn't start** while the old one is answering, the old one keeps running, the app's log says why, and the node tries again after 2 s, then less and less often (up to every minute). It's no safety net for a quiet app: an app without a request for a second is just stopped, and its next request starts the new version (or fails). `dod rollback` goes back.
 - A removed app gets no new requests, finishes the ones in flight and stops.
 - **Builds live on the node's disk** in `RUNTIME_CACHE`, named by hash. As soon as the node hears of a deploy, it downloads the new build and checks its SHA-256 (a build changed in the bucket is refused). So the first request after a deploy doesn't wait for a download, and no cold start reads the bucket: the node already knows each app's live version. A cold start only downloads when the build isn't there yet (for example, right after the node starts, or an app it hasn't seen). Measured with RustFS: 75 ms with a download, 41 ms from disk.

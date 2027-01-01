@@ -112,7 +112,8 @@ pub fn record(app: &str, path: Option<&str>, status: u16, micros: u64, cold: boo
     let m = current(&mut s, app);
     m.requests += 1;
     match status {
-        200..=299 => m.s2xx += 1,
+        // A 101 is a WebSocket that opened.
+        100..=299 => m.s2xx += 1,
         300..=399 => m.s3xx += 1,
         400..=499 => m.s4xx += 1,
         _ => m.s5xx += 1,
@@ -235,6 +236,14 @@ mod tests {
         assert_eq!(m.paths.get("/orders"), Some(&2), "the query doesn't count");
         assert_eq!((m.latency[0], m.latency[5], m.latency[11]), (1, 1, 1), "≤1 ms, ≤50 ms, ≤5 s");
         assert!(take_finished(usize::MAX).iter().all(|m| m.app != "t_app"), "sent once");
+    }
+
+    #[test]
+    fn an_opened_websocket_is_no_error() {
+        record("t_ws", Some("/ws"), 101, 800, false, None);
+        let s = state().lock().unwrap();
+        let m = &s.open["t_ws"];
+        assert_eq!((m.requests, m.s2xx, m.s5xx), (1, 1, 0));
     }
 
     #[test]

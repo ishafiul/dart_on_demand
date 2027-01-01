@@ -187,14 +187,24 @@ impl ReqLogLevel {
     }
 }
 
-fn env_secs(name: &str, default: f64) -> Duration {
-    Duration::from_secs_f64(
-        std::env::var(name).ok().and_then(|v| v.parse::<f64>().ok()).unwrap_or(default),
-    )
+/// Seconds, like `20` or `0.5`. An empty variable is as good as none.
+fn env_secs(name: &str, default: f64) -> Result<Duration, String> {
+    secs(name, &std::env::var(name).unwrap_or_default(), default)
 }
 
-fn env_parse<T: std::str::FromStr>(name: &str, default: T) -> T {
-    std::env::var(name).ok().and_then(|v| v.parse().ok()).unwrap_or(default)
+fn secs(name: &str, v: &str, default: f64) -> Result<Duration, String> {
+    let n = match v.trim() {
+        "" => default,
+        v => v.parse().map_err(|_| format!("{name}={v:?} is not a number of seconds, like 20"))?,
+    };
+    Duration::try_from_secs_f64(n).map_err(|_| format!("{name}={v:?} is not a number of seconds from 0"))
+}
+
+fn env_parse<T: std::str::FromStr>(name: &str, default: T) -> Result<T, String> {
+    match std::env::var(name).unwrap_or_default().trim() {
+        "" => Ok(default),
+        v => v.parse().map_err(|_| format!("{name}={v:?} is not a valid number")),
+    }
 }
 
 fn env_bool(name: &str, default: bool) -> Result<bool, String> {
@@ -299,7 +309,7 @@ impl Config {
         if peer_listen.is_some() && peer_token.is_none() {
             return Err("RUNTIME_PEER_LISTEN needs RUNTIME_PEER_TOKEN (the same on every node)".into());
         }
-        let port = env_parse("RUNTIME_PORT", 8080);
+        let port = env_parse("RUNTIME_PORT", 8080)?;
         let public_url = match std::env::var("RUNTIME_PUBLIC_URL").ok().filter(|v| !v.is_empty()) {
             Some(v) => AppUrls::parse(&v).map_err(|e| format!("RUNTIME_PUBLIC_URL={e}"))?,
             None => AppUrls::parse(&format!("http://{{app}}.localhost:{port}"))?,
@@ -331,7 +341,7 @@ impl Config {
             peer_token,
             kv_durability,
             kv_bucket: nonempty("RUNTIME_KV_BUCKET"),
-            kv_release: env_secs("RUNTIME_KV_RELEASE", 300.0),
+            kv_release: env_secs("RUNTIME_KV_RELEASE", 300.0)?,
             kv_write_limit: match nonempty("RUNTIME_KV_WRITE_LIMIT").as_deref() {
                 None => Some(30_000),
                 Some("none") => None,
@@ -347,7 +357,7 @@ impl Config {
                     _ => return Err(format!("RUNTIME_QUEUE_LIMIT={v:?} is not a number over 0, or none")),
                 },
             },
-            deploy_poll: env_secs("RUNTIME_DEPLOY_POLL", 1.0),
+            deploy_poll: env_secs("RUNTIME_DEPLOY_POLL", 1.0)?,
             api: std::env::var("RUNTIME_API").ok().filter(|v| !v.is_empty()),
             node_token: std::env::var("RUNTIME_NODE_TOKEN").ok().filter(|v| !v.is_empty()),
             update_file: std::env::var("RUNTIME_UPDATE_FILE").ok().filter(|v| !v.is_empty()).map(PathBuf::from),
@@ -358,7 +368,7 @@ impl Config {
             },
             apps_firewall: nonempty("RUNTIME_APPS_FIREWALL").map(PathBuf::from),
             aot_runtime,
-            idle_timeout: env_secs("RUNTIME_IDLE_TIMEOUT", 20.0),
+            idle_timeout: env_secs("RUNTIME_IDLE_TIMEOUT", 20.0)?,
             apps_memory: apps_memory()?,
             max_copies: match nonempty("RUNTIME_MAX_COPIES") {
                 None => (std::thread::available_parallelism().map(|n| n.get()).unwrap_or(1) / 2).clamp(1, store::settings::MAX_COPIES),
@@ -392,20 +402,20 @@ impl Config {
                         _ => return Err(format!("RUNTIME_PG_MAX_CONNECTIONS={v:?}: use 1 to {}", store::settings::PG_MAX_CONNECTIONS.end())),
                     },
                 },
-                idle: env_secs("RUNTIME_PG_IDLE", 300.0),
-                wait: env_secs("RUNTIME_PG_WAIT", 10.0),
+                idle: env_secs("RUNTIME_PG_IDLE", 300.0)?,
+                wait: env_secs("RUNTIME_PG_WAIT", 10.0)?,
                 ca_dir: nonempty("RUNTIME_PG_CA_DIR").unwrap_or_else(|| "/etc/dod/ca".into()).into(),
             },
-            startup_timeout: env_secs("RUNTIME_STARTUP_TIMEOUT", 10.0),
-            request_timeout: env_secs("RUNTIME_REQUEST_TIMEOUT", 30.0),
-            stop_grace: env_secs("RUNTIME_STOP_GRACE", 5.0),
-            stats_interval: env_secs("RUNTIME_STATS_INTERVAL", 5.0),
+            startup_timeout: env_secs("RUNTIME_STARTUP_TIMEOUT", 10.0)?,
+            request_timeout: env_secs("RUNTIME_REQUEST_TIMEOUT", 30.0)?,
+            stop_grace: env_secs("RUNTIME_STOP_GRACE", 5.0)?,
+            stats_interval: env_secs("RUNTIME_STATS_INTERVAL", 5.0)?,
             req_log,
             trusted_proxies: std::env::var("RUNTIME_TRUSTED_PROXIES")
                 .unwrap_or_default()
                 .parse()
                 .map_err(|e| format!("RUNTIME_TRUSTED_PROXIES: {e}"))?,
-            pool_max_idle: env_parse("RUNTIME_POOL_MAX_IDLE", 256),
+            pool_max_idle: env_parse("RUNTIME_POOL_MAX_IDLE", 256)?,
             sandbox,
             seccomp: env_bool("RUNTIME_SECCOMP", true)?,
             net_apps: net_apps(&std::env::var("RUNTIME_APPS_PRIVATE_ALLOW").unwrap_or_default()),
@@ -419,6 +429,16 @@ impl Config {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn mistyped_seconds_are_refused() {
+        let read = |v: &str| secs("RUNTIME_IDLE_TIMEOUT", v, 20.0);
+        assert_eq!(read("").unwrap(), Duration::from_secs(20));
+        assert_eq!(read(" 0.5 ").unwrap(), Duration::from_millis(500));
+        for bad in ["20s", "-1", "inf", "NaN", "1e300"] {
+            assert!(read(bad).unwrap_err().contains("RUNTIME_IDLE_TIMEOUT"), "{bad}");
+        }
+    }
 
     #[test]
     fn metrics_outside_need_a_token() {
