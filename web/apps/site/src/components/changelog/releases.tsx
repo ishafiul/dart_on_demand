@@ -12,6 +12,7 @@ import { Release081 } from "@/components/changelog/v0-8-1"
 import { Release082 } from "@/components/changelog/v0-8-2"
 import { Release090 } from "@/components/changelog/v0-9-0"
 import { Release091 } from "@/components/changelog/v0-9-1"
+import { Release0100 } from "@/components/changelog/v0-10-0"
 
 export type Release = {
   version: string
@@ -21,6 +22,13 @@ export type Release = {
 }
 
 export const releases: Array<Release> = [
+  {
+    version: "0.10.0",
+    date: "January 1, 2027",
+    summary:
+      "Connect an app to a GitHub repository, and every push deploys it, with no token to store.",
+    Notes: Release0100,
+  },
   {
     version: "0.9.1",
     date: "January 1, 2027",
