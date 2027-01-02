@@ -5,6 +5,7 @@ import {
   useChangeGithub,
   useConnectGithub,
   useDisconnectGithub,
+  useGithubStatus,
   useOpenGithubPullRequest,
 } from "@workspace/api/endpoints/github"
 import type { AppDto, ConnectedRepo } from "@workspace/api/model"
@@ -26,7 +27,7 @@ import { CircleCheck, GitPullRequest } from "lucide-react"
 
 import { ApiErrorAlert } from "@/components/api-error"
 import { Confirm } from "@/components/console/confirm"
-import { BranchAndFolder, GithubSteps, PreviewsField, RepoForm } from "@/components/console/github"
+import { BranchAndFolder, BuildField, GithubSteps, PreviewsField, RepoForm } from "@/components/console/github"
 import { docsUrl } from "@/lib/docs"
 import { ago } from "@/lib/format"
 
@@ -120,6 +121,7 @@ function Connected({ app, repo }: { app: AppDto; repo: ConnectedRepo }) {
       <dl className="flex flex-wrap gap-x-8 gap-y-4">
         <Detail label="Branch" value={repo.branch} />
         <Detail label="Folder" value={repo.path || "The whole repository"} />
+        <Detail label="Build command" value={repo.build || "None"} />
         <Detail label="Previews" value={repo.previews ? "For each pull request" : "Off"} />
         <Detail label="Last run" value={repo.used_at ? ago(repo.used_at) : "None yet"} />
       </dl>
@@ -171,7 +173,7 @@ function Detail({ label, value }: { label: string; value: string }) {
   return (
     <div>
       <dt className="text-sm text-muted-foreground">{label}</dt>
-      <dd className="font-medium">{value}</dd>
+      <dd className="font-medium break-words whitespace-pre-wrap">{value}</dd>
     </div>
   )
 }
@@ -180,13 +182,23 @@ function ChangeRepo({ app, repo }: { app: AppDto; repo: ConnectedRepo }) {
   const [open, setOpen] = useState(false)
   const [previews, setPreviews] = useState(repo.previews)
   const change = useChangeGithub()
+  const signedIn = Boolean(useGithubStatus().data?.signed_in_as)
   const queryClient = useQueryClient()
   const submit = (e: React.FormEvent<HTMLFormElement>) => {
     e.preventDefault()
     const form = new FormData(e.currentTarget)
     const text = (name: string) => String(form.get(name) ?? "").trim()
     change.mutate(
-      { name: app.name, data: { branch: text("branch"), path: text("path"), previews } },
+      {
+        name: app.name,
+        data: {
+          branch: text("branch"),
+          path: text("path"),
+          // Left out, it stays: changing it takes being signed in with GitHub
+          build: signedIn ? text("build") : undefined,
+          previews,
+        },
+      },
       {
         onSuccess: () => {
           void queryClient.invalidateQueries()
@@ -218,6 +230,7 @@ function ChangeRepo({ app, repo }: { app: AppDto; repo: ConnectedRepo }) {
           {change.isError && <ApiErrorAlert error={change.error} />}
           <FieldGroup>
             <BranchAndFolder branch={repo.branch} path={repo.path} />
+            <BuildField build={repo.build} locked={!signedIn} />
             <PreviewsField on={previews} onChange={setPreviews} />
           </FieldGroup>
           <DialogFooter>

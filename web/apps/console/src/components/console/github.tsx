@@ -16,6 +16,7 @@ import { Checkbox } from "@workspace/ui/components/checkbox"
 import { Field, FieldDescription, FieldGroup, FieldLabel } from "@workspace/ui/components/field"
 import { Input } from "@workspace/ui/components/input"
 import { Skeleton } from "@workspace/ui/components/skeleton"
+import { Textarea } from "@workspace/ui/components/textarea"
 
 import { ApiErrorAlert } from "@/components/api-error"
 import { Confirm } from "@/components/console/confirm"
@@ -24,15 +25,17 @@ import { docsUrl } from "@/lib/docs"
 /** The page to come back to from GitHub. */
 const here = () => window.location.pathname + window.location.search
 
+/** Sends the browser to GitHub, and back to this page. */
+const useSignIn = () =>
+  useGithubSignIn({ mutation: { onSuccess: ({ url }) => window.location.assign(url) } })
+
 /**
  * What it takes before someone can choose a repository: the server's GitHub
  * App, then signing in with GitHub. With both, the children.
  */
 export function GithubSteps({ children }: { children: React.ReactNode }) {
   const status = useGithubStatus()
-  const signIn = useGithubSignIn({
-    mutation: { onSuccess: ({ url }) => window.location.assign(url) },
-  })
+  const signIn = useSignIn()
   if (status.isPending) return <Skeleton className="h-24 w-full" />
   if (status.isLoadingError) return <ApiErrorAlert error={status.error} />
   const { app, signed_in_as, local_only } = status.data
@@ -186,7 +189,7 @@ export function RepoForm({
         e.preventDefault()
         const form = new FormData(e.currentTarget)
         const text = (name: string) => String(form.get(name) ?? "").trim()
-        onSubmit({ repo: repo.trim(), branch: text("branch") || null, path: text("path"), previews })
+        onSubmit({ repo: repo.trim(), branch: text("branch") || null, path: text("path"), build: text("build"), previews })
       }}
     >
       <FieldGroup>
@@ -221,6 +224,7 @@ export function RepoForm({
         </Field>
         {more}
         <BranchAndFolder branch="" path="" placeholder={chosen?.default_branch ?? "The repository's default"} />
+        <BuildField build="" />
         <PreviewsField on={previews} onChange={setPreviews} />
       </FieldGroup>
       {error != null && <ApiErrorAlert error={error} />}
@@ -277,6 +281,53 @@ export function BranchAndFolder({
         </FieldDescription>
       </Field>
     </>
+  )
+}
+
+/** What the workflow runs before it deploys. To change it, someone has to be
+ * signed in with GitHub: it runs in their repository. */
+export function BuildField({ build, locked = false }: { build: string; locked?: boolean }) {
+  const signIn = useSignIn()
+  return (
+    <Field>
+      <FieldLabel htmlFor="github-build">Build command (optional)</FieldLabel>
+      <Textarea
+        id="github-build"
+        name="build"
+        rows={2}
+        maxLength={2000}
+        autoCapitalize="none"
+        autoComplete="off"
+        autoCorrect="off"
+        spellCheck={false}
+        placeholder="npm ci && npm run build"
+        defaultValue={build}
+        readOnly={locked}
+        aria-describedby="github-build-hint"
+      />
+      <FieldDescription id="github-build-hint">
+        Runs in the project&apos;s folder on GitHub before each deploy, for files that aren&apos;t in
+        the repository. Dart and Flutter apps are compiled without it.{" "}
+        <a href={docsUrl("githubBuild")} target="_blank" rel="noreferrer">
+          Examples
+        </a>
+      </FieldDescription>
+      {locked && (
+        <div className="flex flex-wrap items-center justify-between gap-2">
+          <p className="text-sm text-muted-foreground">Sign in with GitHub to change it.</p>
+          <Button
+            type="button"
+            variant="outline"
+            size="sm"
+            disabled={signIn.isPending || signIn.isSuccess}
+            onClick={() => signIn.mutate({ data: { next: here() } })}
+          >
+            Continue with GitHub
+          </Button>
+        </div>
+      )}
+      {signIn.isError && <ApiErrorAlert error={signIn.error} />}
+    </Field>
   )
 }
 
