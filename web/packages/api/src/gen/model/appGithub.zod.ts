@@ -10,6 +10,7 @@ import * as zod from 'zod';
 export const AppGithub = zod.object({
   "connected": zod.union([zod.object({
   "branch": zod.string().describe('Pushes to it deploy the app.'),
+  "build": zod.string().describe('What the workflow runs in that folder before it deploys; empty:\nnothing.'),
   "by": zod.string().nullish().describe('Whose deploys these are; none if that account is gone.'),
   "path": zod.string().describe('The project\'s folder in the repository; empty: all of it.'),
   "previews": zod.boolean().describe('Pull requests get a preview each.'),

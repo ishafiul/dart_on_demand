@@ -19,6 +19,7 @@ const topics = {
   cron: { repo: "cron.md" },
   objects: { page: "/docs/objects", repo: "durable-objects.md" },
   github: { repo: "github.md" },
+  githubBuild: { repo: "github.md#build-command" },
   logDrains: { repo: "log-drains.md" },
   quotas: { repo: "accounts.md#team-quotas" },
   backups: { repo: "install.md#restore" },

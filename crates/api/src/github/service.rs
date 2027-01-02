@@ -104,6 +104,9 @@ fn failed(doing: &str, e: &ApiError) -> Failed {
     Failed
 }
 
+/// Bytes of a build command.
+const MOST_BUILD: usize = 2000;
+
 /// GitHub's keys, and when they were read.
 type Keys = Option<(Vec<Key>, Instant)>;
 
@@ -112,6 +115,13 @@ struct Found {
     id: i64,
     repo: String,
     branch: String,
+}
+
+/// What the workflow does with it, checked.
+struct Steps<'a> {
+    path: &'a str,
+    build: &'a str,
+    previews: bool,
 }
 
 /// `owner/name`, as it can go in an address.
@@ -144,6 +154,21 @@ fn check_path(path: &str) -> ApiResult<String> {
         return Ok(if path == "." { String::new() } else { path.to_string() });
     }
     Err(ApiError::BadRequest(format!("folder {path:?}: give it from the repository's top, like apps/server, with only letters, digits, -, _ and .")))
+}
+
+/// Commands go into the workflow as a block of text, so any will do that YAML
+/// takes as they are.
+fn check_build(build: &str) -> ApiResult<String> {
+    let build = build.replace("\r\n", "\n");
+    let build = build.trim().lines().map(str::trim_end).collect::<Vec<_>>().join("\n");
+    if build.len() > MOST_BUILD {
+        return Err(ApiError::BadRequest(format!("the build command is longer than {MOST_BUILD} bytes: put it in a script in the repository")));
+    }
+    let odd = |c: char| (c.is_control() && c != '\n' && c != '\t') || matches!(c, '\u{2028}' | '\u{2029}' | '\u{feff}' | '\u{fffe}' | '\u{ffff}');
+    if build.contains(odd) {
+        return Err(ApiError::BadRequest("the build command has characters that can't be seen: type it again".into()));
+    }
+    Ok(build)
 }
 
 /// What a run may do: true for previews only. Err: why nothing.
@@ -475,6 +500,7 @@ impl GithubService {
                 repo: c.repo,
                 branch: c.branch,
                 path: c.path,
+                build: c.build,
                 previews: c.previews,
                 pull_request: c.pull_request,
                 by,
@@ -489,10 +515,10 @@ impl GithubService {
         // token this was asked with.
         me.require_own()?;
         let (a, _) = self.app(me, name).await?;
-        let path = check_path(&from.path)?;
+        let (path, build) = (check_path(&from.path)?, check_build(&from.build)?);
         let found = self.find(me, &from).await?;
         let tx = self.db.begin().await?;
-        self.record_connected(&tx, me, &a, &found, &path, from.previews).await?;
+        self.record_connected(&tx, me, &a, &found, Steps { path: &path, build: &build, previews: from.previews }).await?;
         tx.commit().await?;
         self.get(me, &a.name).await
     }
@@ -503,10 +529,9 @@ impl GithubService {
         me: &AuthUser,
         a: &app::Model,
         found: &Found,
-        path: &str,
-        previews: bool,
+        Steps { path, build, previews }: Steps<'_>,
     ) -> ApiResult<()> {
-        let new = repo::New { app_id: a.id, repo_id: found.id, repo: &found.repo, branch: &found.branch, path, previews, user_id: me.id() };
+        let new = repo::New { app_id: a.id, repo_id: found.id, repo: &found.repo, branch: &found.branch, path, build, previews, user_id: me.id() };
         repo::connect(db, new).await?;
         let detail = format!("{} ({})", found.repo, found.branch);
         let e = Event { user_id: Some(me.id()), team_id: Some(a.team_id), app: Some(&a.name), action: "github.connect", detail };
@@ -520,9 +545,24 @@ impl GithubService {
         let branch = req.branch.as_deref().map(check_branch).transpose()?.unwrap_or(c.branch);
         let path = req.path.as_deref().map(check_path).transpose()?.unwrap_or(c.path);
         let previews = req.previews.unwrap_or(c.previews);
+        let build = req.build.as_deref().map(check_build).transpose()?.unwrap_or_else(|| c.build.clone());
+        if build != c.build {
+            // The pull request with the workflow runs it in the repository,
+            // with what its runs may use, before anyone has looked at it. So
+            // it takes someone who could push it there themselves.
+            let from = ConnectRepo { repo: c.repo.clone(), branch: Some(branch.clone()), path: String::new(), build: String::new(), previews };
+            if self.find(me, &from).await?.id != c.repo_id {
+                return Err(ApiError::Conflict(format!("{} is another repository now: connect the app again", c.repo)));
+            }
+        }
         let tx = self.db.begin().await?;
-        repo::change(&tx, c.id, &branch, &path, previews).await?;
-        let detail = format!("{}: branch {branch}, folder {}, previews {}", c.repo, if path.is_empty() { "/" } else { &path }, if previews { "on" } else { "off" });
+        repo::change(&tx, c.id, &branch, &path, &build, previews).await?;
+        let built = match (build == c.build, build.is_empty()) {
+            (true, _) => "",
+            (_, true) => ", no build command any more",
+            _ => ", another build command",
+        };
+        let detail = format!("{}: branch {branch}, folder {}, previews {}{built}", c.repo, if path.is_empty() { "/" } else { &path }, if previews { "on" } else { "off" });
         let e = Event { user_id: Some(me.id()), team_id: Some(a.team_id), app: Some(&a.name), action: "github.change", detail };
         audit::record(&tx, e).await?;
         tx.commit().await?;
@@ -542,7 +582,7 @@ impl GithubService {
     /// Makes an app that is deployed from GitHub from the start.
     pub async fn import(&self, me: &AuthUser, req: ImportRepo) -> ApiResult<ImportedApp> {
         me.require_own()?;
-        let path = check_path(&req.from.path)?;
+        let (path, build) = (check_path(&req.from.path)?, check_build(&req.from.build)?);
         let label = req.name.trim();
         let found = self.find(me, &req.from).await?;
         // As with a first deploy.
@@ -555,7 +595,7 @@ impl GithubService {
         self.apps.quotas.check_new_app(&team).await?;
         let tx = self.db.begin().await?;
         let a = apps::repo::insert(&tx, &id, label, team.id).await?;
-        self.record_connected(&tx, me, &a, &found, &path, req.from.previews).await?;
+        self.record_connected(&tx, me, &a, &found, Steps { path: &path, build: &build, previews: req.from.previews }).await?;
         tx.commit().await?;
         Ok(ImportedApp { app: id })
     }
@@ -612,6 +652,7 @@ impl GithubService {
             api: &self.site.public_url(),
             branch: &c.branch,
             path: &c.path,
+            build: &c.build,
             previews: c.previews,
             kind: Kind::of(pubspec.as_ref().map(|(t, _)| t.as_str())),
             dart: dart.as_deref(),
@@ -787,9 +828,22 @@ mod tests {
     }
 
     #[test]
+    fn a_build_command_is_text_that_can_be_seen() {
+        for (given, want) in [
+            ("", ""), (" \n ", ""), ("  npm ci && npm run build ", "npm ci && npm run build"),
+            ("if x; then\r\n\ty # z: \"'  \r\n\r\nfi\n", "if x; then\n\ty # z: \"'\n\nfi"),
+        ] {
+            assert_eq!(check_build(given).unwrap(), want, "{given:?}");
+        }
+        for bad in ["a\0b", "a\u{1b}[2K", "a\rb", "a\u{85}b", "a\u{2028}b", &"x".repeat(MOST_BUILD + 1)] {
+            assert!(check_build(bad).is_err(), "{bad:?}");
+        }
+    }
+
+    #[test]
     fn only_the_branch_deploys_the_app() {
         let mut c = github_repo::Model {
-            id: 1, app_id: 1, repo_id: 7, repo: "me/shop".into(), branch: "main".into(), path: String::new(), previews: true,
+            id: 1, app_id: 1, repo_id: 7, repo: "me/shop".into(), branch: "main".into(), path: String::new(), build: String::new(), previews: true,
             pull_request: None, user_id: 1, created_at: Utc::now(), used_at: None,
         };
         let run = |event: &str, git_ref: &str| {

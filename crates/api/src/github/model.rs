@@ -79,6 +79,9 @@ pub struct ConnectedRepo {
     pub branch: String,
     /// The project's folder in the repository; empty: all of it.
     pub path: String,
+    /// What the workflow runs in that folder before it deploys; empty:
+    /// nothing.
+    pub build: String,
     /// Pull requests get a preview each.
     pub previews: bool,
     /// The workflow's file in the repository.
@@ -102,6 +105,10 @@ pub struct ConnectRepo {
     /// The project's folder in the repository; default: all of it.
     #[serde(default)]
     pub path: String,
+    /// Shell commands the workflow runs in that folder before it deploys,
+    /// like `npm ci && npm run build`; default: none.
+    #[serde(default)]
+    pub build: String,
     /// Give each pull request a preview.
     #[serde(default = "yes")]
     pub previews: bool,
@@ -118,6 +125,10 @@ pub struct ChangeRepo {
     pub branch: Option<String>,
     #[serde(default)]
     pub path: Option<String>,
+    /// To change it, sign in with GitHub as someone who can push to the
+    /// repository.
+    #[serde(default)]
+    pub build: Option<String>,
     #[serde(default)]
     pub previews: Option<bool>,
 }

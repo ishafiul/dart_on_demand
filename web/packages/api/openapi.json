@@ -1559,7 +1559,7 @@
         "tags": [
           "github"
         ],
-        "summary": "Change the branch or folder an app is deployed from, or whether pull\nrequests get previews. Open a pull request for the workflow after it.",
+        "summary": "Change the branch or folder an app is deployed from, its build command, or\nwhether pull requests get previews. Open a pull request for the workflow\nafter it. Another build command takes signing in with GitHub as someone\nwho can push to the repository.",
         "operationId": "change_github",
         "parameters": [
           {
@@ -1602,8 +1602,28 @@
               }
             }
           },
+          "403": {
+            "description": "You can't push to the repository",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
           "404": {
             "description": "Not found, or not connected",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "Sign in with GitHub first",
             "content": {
               "application/json": {
                 "schema": {
@@ -9873,6 +9893,13 @@
               "null"
             ]
           },
+          "build": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "To change it, sign in with GitHub as someone who can push to the\nrepository."
+          },
           "path": {
             "type": [
               "string",
@@ -9969,6 +9996,10 @@
             ],
             "description": "Default: the repository's."
           },
+          "build": {
+            "type": "string",
+            "description": "Shell commands the workflow runs in that folder before it deploys,\nlike `npm ci && npm run build`; default: none."
+          },
           "path": {
             "type": "string",
             "description": "The project's folder in the repository; default: all of it."
@@ -10007,6 +10038,7 @@
           "url",
           "branch",
           "path",
+          "build",
           "previews",
           "workflow",
           "since"
@@ -10015,6 +10047,10 @@
           "branch": {
             "type": "string",
             "description": "Pushes to it deploy the app."
+          },
+          "build": {
+            "type": "string",
+            "description": "What the workflow runs in that folder before it deploys; empty:\nnothing."
           },
           "by": {
             "type": [
