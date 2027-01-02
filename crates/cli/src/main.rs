@@ -915,6 +915,7 @@ fn deploy_api(
     let bundle = match site {
         Some(s) => {
             let (dir, except) = s.files(settings_file.as_deref(), parsed.assets.as_deref())?;
+            there(&dir)?;
             let except: Vec<&str> = except.iter().map(String::as_str).collect();
             let b = Bundle::pack(&dir, &store::assets::ASSETS, &except).map_err(|e| format!("static files: {e}"))?;
             if b.packed.files == 0 {
@@ -926,9 +927,11 @@ fn deploy_api(
             (Some(p), Some(a)) => Some(p.parent().unwrap_or(Path::new(".")).join(a)),
             _ => None,
         }
-        .map(|dir| Bundle::pack(&dir, &store::assets::ASSETS, &[]))
-        .transpose()
-        .map_err(|e| format!("assets: {e}"))?,
+        .map(|dir| {
+            there(&dir)?;
+            Bundle::pack(&dir, &store::assets::ASSETS, &[]).map_err(|e| format!("assets: {e}"))
+        })
+        .transpose()?,
     };
     let libs = libs_dir.map(|dir| Bundle::pack(dir, &store::assets::LIBS, &[])).transpose().map_err(|e| format!("native libraries: {e}"))?;
     // With --team, the service finds the app in that team or makes it there.
@@ -1511,6 +1514,18 @@ fn stats(c: &Client, app: &str, range: &str, out: &AsJson) -> Result<(), String>
         }
     }
     Ok(())
+}
+
+/// That the folder with an app's static files is there. Often a build makes
+/// it, and git doesn't have it.
+fn there(files: &Path) -> Result<(), String> {
+    if files.is_dir() {
+        return Ok(());
+    }
+    Err(format!(
+        "assets: {}: no such folder. If a build makes it, run that first. Deploying from GitHub? Set the app's build command in the console: Settings, GitHub",
+        files.display()
+    ))
 }
 
 fn since(t: chrono::DateTime<chrono::Utc>) -> String {
