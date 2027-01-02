@@ -18,6 +18,7 @@ pub struct New<'a> {
     pub repo: &'a str,
     pub branch: &'a str,
     pub path: &'a str,
+    pub build: &'a str,
     pub previews: bool,
     pub user_id: i64,
 }
@@ -33,6 +34,7 @@ pub async fn connect<C: ConnectionTrait>(db: &C, n: New<'_>) -> Result<github_re
         repo: Set(n.repo.to_string()),
         branch: Set(n.branch.to_string()),
         path: Set(n.path.to_string()),
+        build: Set(n.build.to_string()),
         previews: Set(n.previews),
         pull_request: Set(None),
         user_id: Set(n.user_id),
@@ -50,11 +52,12 @@ pub async fn disconnect<C: ConnectionTrait>(db: &C, id: i64) -> Result<(), DbErr
     github_repo::Entity::delete_by_id(id).exec(db).await.map(|_| ())
 }
 
-pub async fn change<C: ConnectionTrait>(db: &C, id: i64, branch: &str, path: &str, previews: bool) -> Result<(), DbErr> {
+pub async fn change<C: ConnectionTrait>(db: &C, id: i64, branch: &str, path: &str, build: &str, previews: bool) -> Result<(), DbErr> {
     let a = github_repo::ActiveModel {
         id: Unchanged(id),
         branch: Set(branch.to_string()),
         path: Set(path.to_string()),
+        build: Set(build.to_string()),
         previews: Set(previews),
         ..Default::default()
     };

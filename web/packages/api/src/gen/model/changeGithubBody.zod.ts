@@ -9,6 +9,7 @@ import * as zod from 'zod';
 
 export const ChangeGithubBody = zod.object({
   "branch": zod.string().nullish(),
+  "build": zod.string().nullish().describe('To change it, sign in with GitHub as someone who can push to the\nrepository.'),
   "path": zod.string().nullish(),
   "previews": zod.boolean().nullish()
 }).describe('What to change; what\'s left out stays.')

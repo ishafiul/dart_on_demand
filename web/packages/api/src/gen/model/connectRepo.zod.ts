@@ -9,6 +9,7 @@ import * as zod from 'zod';
 
 export const ConnectRepo = zod.object({
   "branch": zod.string().nullish().describe('Default: the repository\'s.'),
+  "build": zod.string().optional().describe('Shell commands the workflow runs in that folder before it deploys,\nlike `npm ci && npm run build`; default: none.'),
   "path": zod.string().optional().describe('The project\'s folder in the repository; default: all of it.'),
   "previews": zod.boolean().optional().describe('Give each pull request a preview.'),
   "repo": zod.string().describe('`owner/name`: one you can push to, that the GitHub App can reach.')

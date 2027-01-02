@@ -32,6 +32,8 @@ pub struct Workflow<'a> {
     pub api: &'a str,
     pub branch: &'a str,
     pub path: &'a str,
+    /// What to run there first; empty: nothing.
+    pub build: &'a str,
     pub previews: bool,
     pub kind: Kind,
     /// The Dart version of the nodes, if they said.
@@ -55,11 +57,31 @@ const PREVIEWS_IF: &str = "    # Pull requests from forks and from Dependabot ca
       (github.event.pull_request.head.repo.full_name == github.repository && github.actor != 'dependabot[bot]')
 ";
 
+/// The step that builds the project, in its folder.
+fn build_step(build: &str, path: &str, previews: bool) -> String {
+    if build.is_empty() {
+        return String::new();
+    }
+    let mut step = String::from("      - name: Build\n");
+    if previews {
+        step += "        if: github.event.action != 'closed' # that only deletes the preview\n";
+    }
+    if !path.is_empty() {
+        step += &format!("        working-directory: \"{path}\"\n");
+    }
+    step += "        run: |\n";
+    for line in build.lines() {
+        // An empty line stays empty
+        step += &if line.is_empty() { "\n".to_string() } else { format!("          {line}\n") };
+    }
+    step
+}
+
 impl Workflow<'_> {
-    /// Everything in it is checked before (names, the branch, the folder),
-    /// so nothing has to be escaped.
+    /// Everything in it is checked before (names, the branch, the folder, the
+    /// build command), so nothing has to be escaped.
     pub fn text(&self) -> String {
-        let Workflow { app, label, api, branch, path, previews, kind, dart } = self;
+        let Workflow { app, label, api, branch, path, build, previews, kind, dart } = self;
         let when = |on: bool, text: &'static str| if on { text } else { "" };
         let dart_sdk = format!(
             "      - uses: dart-lang/setup-dart@v1\n{}",
@@ -69,8 +91,10 @@ impl Workflow<'_> {
             Kind::Dart => dart_sdk,
             Kind::DartFrog => format!("{dart_sdk}      - run: dart pub global activate dart_frog_cli\n"),
             Kind::Flutter => "      - uses: subosito/flutter-action@v2\n        with:\n          channel: stable\n".into(),
-            Kind::Files => "      # If the site has to be built, do that here.\n".into(),
+            Kind::Files if build.is_empty() => "      # If the site has to be built, do that here.\n".into(),
+            Kind::Files => String::new(),
         };
+        let build = build_step(build, path, *previews);
         let path = if path.is_empty() { String::new() } else { format!("          path: \"{path}\"\n") };
         format!(
             r#"# Deploys {label} to Dart on Demand at {api}.
@@ -96,7 +120,7 @@ jobs:
 {only}    runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
-{tools}      - uses: ishafiul/dart_on_demand/action@main
+{tools}{build}      - uses: ishafiul/dart_on_demand/action@main
         with:
           api: "{api}"
           name: "{app}"
@@ -128,6 +152,7 @@ mod tests {
             api: "https://deploy.example.com",
             branch: "main",
             path: "server",
+            build: "",
             previews: true,
             kind: Kind::Dart,
             dart: Some("3.14.1"),
@@ -140,11 +165,43 @@ mod tests {
         ] {
             assert!(t.contains(want), "no {want} in:\n{t}");
         }
-        assert!(!t.contains("secrets."));
+        assert!(!t.contains("secrets.") && !t.contains("run:"), "{t}");
 
         let t = Workflow { previews: false, path: "", kind: Kind::Files, ..all }.text();
         for not in ["pull_request:", "pull-requests", "setup-dart", "path:", "dependabot"] {
             assert!(!t.contains(not), "{not} in:\n{t}");
         }
+        assert!(t.contains("# If the site has to be built"));
+    }
+
+    #[test]
+    fn builds_before_it_deploys() {
+        let all = Workflow {
+            app: "shop-k3f9x2",
+            label: "shop",
+            api: "https://deploy.example.com",
+            branch: "main",
+            path: "apps/web",
+            build: "npm ci # \"all\": {it}\n\nif true; then\n  npm run build\nfi",
+            previews: true,
+            kind: Kind::Files,
+            dart: None,
+        };
+        let t = all.text();
+        let step = r#"      - uses: actions/checkout@v4
+      - name: Build
+        if: github.event.action != 'closed' # that only deletes the preview
+        working-directory: "apps/web"
+        run: |
+          npm ci # "all": {it}
+
+          if true; then
+            npm run build
+          fi
+      - uses: ishafiul/dart_on_demand/action@main
+"#;
+        assert!(t.contains(step), "{t}");
+        let t = Workflow { path: "", previews: false, build: "make", kind: Kind::Dart, ..all }.text();
+        assert!(t.contains("      - uses: dart-lang/setup-dart@v1\n      - name: Build\n        run: |\n          make\n      - uses: ishafiul"), "{t}");
     }
 }

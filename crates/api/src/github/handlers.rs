@@ -119,11 +119,14 @@ async fn connect_github(me: AuthUser, State(s): State<AppState>, Path(name): Pat
     Ok(Json(s.github.connect(&me, &name, req).await?))
 }
 
-/// Change the branch or folder an app is deployed from, or whether pull
-/// requests get previews. Open a pull request for the workflow after it.
+/// Change the branch or folder an app is deployed from, its build command, or
+/// whether pull requests get previews. Open a pull request for the workflow
+/// after it. Another build command takes signing in with GitHub as someone
+/// who can push to the repository.
 #[utoipa::path(patch, path = "/apps/{name}/github", tag = "github", security(("token" = [])), params(("name" = String, Path)), request_body = ChangeRepo,
     responses((status = 200, description = "OK", body = AppGithub), (status = 400, description = "The request is invalid", body = ErrorBody),
-        (status = 404, description = "Not found, or not connected", body = ErrorBody)))]
+        (status = 403, description = "You can't push to the repository", body = ErrorBody), (status = 404, description = "Not found, or not connected", body = ErrorBody),
+        (status = 409, description = "Sign in with GitHub first", body = ErrorBody)))]
 async fn change_github(me: AuthUser, State(s): State<AppState>, Path(name): Path<String>, Json(req): Json<ChangeRepo>) -> ApiResult<Json<AppGithub>> {
     me.require(Scope::AppsDeploy)?;
     Ok(Json(s.github.change(&me, &name, req).await?))

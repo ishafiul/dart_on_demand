@@ -17,6 +17,8 @@ pub struct Model {
     pub branch: String,
     /// The project's folder in it; empty: all of it.
     pub path: String,
+    /// What the workflow runs in that folder before it deploys; empty: nothing.
+    pub build: String,
     /// Pull requests, and other branches, may deploy previews.
     pub previews: bool,
     /// The pull request that adds the workflow, once it was made.

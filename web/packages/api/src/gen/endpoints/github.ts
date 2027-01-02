@@ -411,8 +411,10 @@ export const useDisconnectGithub = <TError = ErrorType<ErrorBody>,
 }
 
 /**
- * @summary Change the branch or folder an app is deployed from, or whether pull
-requests get previews. Open a pull request for the workflow after it.
+ * @summary Change the branch or folder an app is deployed from, its build command, or
+whether pull requests get previews. Open a pull request for the workflow
+after it. Another build command takes signing in with GitHub as someone
+who can push to the repository.
  */
 export const changeGithub = async (name: string,
     changeRepo: ChangeRepo, options?: Parameters<typeof apiFetch>[1]): Promise<AppGithub> => {
@@ -466,8 +468,10 @@ const {mutation: mutationOptions, request: requestOptions} = options ?
     export type ChangeGithubMutationVariables = {name: string;data: ChangeRepo}
 
     /**
- * @summary Change the branch or folder an app is deployed from, or whether pull
-requests get previews. Open a pull request for the workflow after it.
+ * @summary Change the branch or folder an app is deployed from, its build command, or
+whether pull requests get previews. Open a pull request for the workflow
+after it. Another build command takes signing in with GitHub as someone
+who can push to the repository.
  */
 export const useChangeGithub = <TError = ErrorType<ErrorBody>,
     TContext = unknown>(options?: { mutation?:UseMutationOptions<Awaited<ReturnType<typeof changeGithub>>, TError,ChangeGithubMutationVariables, TContext>, request?: SecondParameter<typeof apiFetch>}
